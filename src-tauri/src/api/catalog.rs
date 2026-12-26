@@ -13,6 +13,7 @@ use crate::economy::chest_parser::normalize_key;
 pub const AO_ITEMS_URL: &str =
     "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/items.json";
 const CATALOG_CACHE_FILENAME: &str = "item_catalog_v1.json";
+const ITEM_INDEX_CACHE_FILENAME: &str = "item_index_map_v1.json";
 const CATALOG_CACHE_VERSION: u32 = 1;
 const CATALOG_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -70,10 +71,27 @@ struct RawLocalizedNames {
 
 #[derive(Debug, Deserialize)]
 struct RawAoItem {
+    #[serde(rename = "Index", default, deserialize_with = "deserialize_optional_i32")]
+    index: Option<i32>,
     #[serde(rename = "UniqueName")]
     unique_name: Option<String>,
     #[serde(rename = "LocalizedNames")]
     localized_names: Option<RawLocalizedNames>,
+}
+
+fn deserialize_optional_i32<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(val) = opt else {
+        return Ok(None);
+    };
+    match val {
+        serde_json::Value::Number(n) => Ok(n.as_i64().and_then(|v| i32::try_from(v).ok())),
+        serde_json::Value::String(s) => Ok(s.trim().parse::<i32>().ok()),
+        _ => Ok(None),
+    }
 }
 
 struct IndexedCatalogItem {
@@ -87,6 +105,7 @@ struct IndexedCatalogItem {
 struct CatalogInner {
     entries: Vec<IndexedCatalogItem>,
     by_id: HashMap<String, usize>,
+    by_index: HashMap<i32, String>,
     source: CatalogSource,
     updated_at: Option<i64>,
 }
@@ -94,6 +113,7 @@ struct CatalogInner {
 impl CatalogInner {
     fn from_items(
         items: Vec<CatalogItem>,
+        by_index: HashMap<i32, String>,
         source: CatalogSource,
         updated_at: Option<i64>,
     ) -> Self {
@@ -145,6 +165,7 @@ impl CatalogInner {
         Self {
             entries,
             by_id,
+            by_index,
             source,
             updated_at,
         }
@@ -153,6 +174,7 @@ impl CatalogInner {
 
 pub struct ItemCatalog {
     cache_path: Option<PathBuf>,
+    index_cache_path: Option<PathBuf>,
     http: Client,
     inner: RwLock<CatalogInner>,
 }
@@ -166,18 +188,24 @@ impl Default for ItemCatalog {
 impl ItemCatalog {
     pub fn open(app_data_dir: &Path) -> Self {
         let cache_path = app_data_dir.join(CATALOG_CACHE_FILENAME);
+        let index_cache_path = app_data_dir.join(ITEM_INDEX_CACHE_FILENAME);
         let http = Client::builder()
             .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
 
+        let by_index = load_index_cache_file(&index_cache_path)
+            .filter(|m| !m.is_empty())
+            .unwrap_or_else(bundled_fallback_item_indices);
+
         let inner = match load_cache_file(&cache_path) {
             Some((items, updated_at)) if !items.is_empty() => {
-                CatalogInner::from_items(items, CatalogSource::Cached, Some(updated_at))
+                CatalogInner::from_items(items, by_index, CatalogSource::Cached, Some(updated_at))
             }
             _ => CatalogInner::from_items(
                 bundled_fallback_catalog(),
+                by_index,
                 CatalogSource::Fallback,
                 None,
             ),
@@ -185,6 +213,7 @@ impl ItemCatalog {
 
         Self {
             cache_path: Some(cache_path),
+            index_cache_path: Some(index_cache_path),
             http,
             inner: RwLock::new(inner),
         }
@@ -198,9 +227,43 @@ impl ItemCatalog {
             .unwrap_or_else(|_| Client::new());
         Self {
             cache_path: None,
+            index_cache_path: None,
             http,
-            inner: RwLock::new(CatalogInner::from_items(items, source, None)),
+            inner: RwLock::new(CatalogInner::from_items(
+                items,
+                bundled_fallback_item_indices(),
+                source,
+                None,
+            )),
         }
+    }
+
+    /// Creates an in-memory catalog with an explicit numeric Albion item-index map (used in tests).
+    pub fn with_item_indices(
+        items: Vec<CatalogItem>,
+        by_index: HashMap<i32, String>,
+        source: CatalogSource,
+    ) -> Self {
+        let http = Client::builder()
+            .user_agent("Pandora/0.1.0")
+            .timeout(Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            cache_path: None,
+            index_cache_path: None,
+            http,
+            inner: RwLock::new(CatalogInner::from_items(items, by_index, source, None)),
+        }
+    }
+
+    /// Resolves a numeric Albion item index (as sent over live game network packets) to its UniqueName.
+    pub fn resolve_by_numeric_id(&self, index: i32) -> Option<String> {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.by_index.get(&index).cloned()
     }
 
     pub fn status(&self, warning: Option<String>) -> CatalogStatus {
@@ -224,6 +287,9 @@ impl ItemCatalog {
         if guard.source == CatalogSource::Fallback {
             return true;
         }
+        if self.index_cache_path.is_some() && guard.by_index.len() < 100 {
+            return true;
+        }
         let now = Utc::now().timestamp();
         match guard.updated_at {
             Some(ts) => (now - ts) > CATALOG_TTL_SECS,
@@ -240,17 +306,30 @@ impl ItemCatalog {
 
         match self.http.get(AO_ITEMS_URL).send().await {
             Ok(resp) if resp.status().is_success() => match resp.text().await {
-                Ok(body) => match parse_ao_items_json(&body) {
-                    Ok(items) if !items.is_empty() => {
+                Ok(body) => match parse_ao_items_and_indices(&body) {
+                    Ok((items, by_index)) if !items.is_empty() => {
                         let now = Utc::now().timestamp();
                         if let Some(ref path) = self.cache_path {
                             let _ = save_cache_file(path, &items, now);
                         }
+                        if let Some(ref idx_path) = self.index_cache_path {
+                            let _ = save_index_cache_file(idx_path, &by_index);
+                        }
+                        let merged_indices = if by_index.is_empty() {
+                            bundled_fallback_item_indices()
+                        } else {
+                            by_index
+                        };
                         let mut guard = self
                             .inner
                             .write()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
-                        *guard = CatalogInner::from_items(items, CatalogSource::Live, Some(now));
+                        *guard = CatalogInner::from_items(
+                            items,
+                            merged_indices,
+                            CatalogSource::Live,
+                            Some(now),
+                        );
                         CatalogStatus {
                             total_items: guard.entries.len(),
                             source: guard.source,
@@ -1148,18 +1227,23 @@ pub fn infer_category(item_id: &str) -> &'static str {
     }
 }
 
-/// Parses `ao-bin-dumps/master/formatted/items.json` into a deduplicated, tradable ES/EN catalog.
-/// Non-tradable junk (`QUESTITEM_`, `SKIN_`, `UNIQUE_UNLOCK_`, `TREASURE_`, `LABOURER_CONTRACT`,
-/// internal/test items) and redundant enchantment/level duplicates (`@1..@4`, `_LEVEL1..4`) whose
-/// base item exists are omitted so autocomplete stays clean and combines cleanly with the UI
-/// enchantment selector.
-pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_json::Error> {
+/// Parses `ao-bin-dumps/master/formatted/items.json` into both the deduplicated tradable ES/EN
+/// catalog and a full numeric `Index -> UniqueName` lookup map for live packet decoding.
+pub fn parse_ao_items_and_indices(
+    raw_json: &str,
+) -> Result<(Vec<CatalogItem>, HashMap<i32, String>), serde_json::Error> {
     let raw_items: Vec<RawAoItem> = serde_json::from_str(raw_json)?;
 
+    let mut by_index: HashMap<i32, String> = HashMap::with_capacity(raw_items.len());
     let mut base_ids: HashSet<String> = HashSet::with_capacity(raw_items.len() / 2);
     for raw in &raw_items {
         if let Some(ref uid) = raw.unique_name {
             let trimmed = uid.trim().to_ascii_uppercase();
+            if !trimmed.is_empty() {
+                if let Some(idx) = raw.index {
+                    by_index.entry(idx).or_insert_with(|| trimmed.clone());
+                }
+            }
             if !trimmed.is_empty()
                 && !trimmed.contains('@')
                 && strip_resource_level_suffix(&trimmed).is_none()
@@ -1238,7 +1322,55 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
         });
     }
 
-    Ok(items)
+    Ok((items, by_index))
+}
+
+pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_json::Error> {
+    parse_ao_items_and_indices(raw_json).map(|(items, _)| items)
+}
+
+fn load_index_cache_file(path: &Path) -> Option<HashMap<i32, String>> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_index_cache_file(path: &Path, map: &HashMap<i32, String>) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    let json = serde_json::to_string(map)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp_path, json)?;
+    std::fs::rename(tmp_path, path)?;
+    Ok(())
+}
+
+/// Small offline index fallback for starter resources & artifact drops before the full remote
+/// item table finishes syncing.
+pub fn bundled_fallback_item_indices() -> HashMap<i32, String> {
+    HashMap::from([
+        (754, "T1_ROCK".to_string()),
+        (755, "T2_ROCK".to_string()),
+        (756, "T3_ROCK".to_string()),
+        (757, "T4_ROCK".to_string()),
+        (434, "T1_WOOD".to_string()),
+        (366, "T4_RUNE".to_string()),
+        (367, "T5_RUNE".to_string()),
+        (368, "T6_RUNE".to_string()),
+        (369, "T7_RUNE".to_string()),
+        (370, "T8_RUNE".to_string()),
+        (371, "T4_SOUL".to_string()),
+        (372, "T5_SOUL".to_string()),
+        (373, "T6_SOUL".to_string()),
+        (374, "T7_SOUL".to_string()),
+        (375, "T8_SOUL".to_string()),
+        (376, "T4_RELIC".to_string()),
+        (377, "T5_RELIC".to_string()),
+        (378, "T6_RELIC".to_string()),
+        (379, "T7_RELIC".to_string()),
+        (380, "T8_RELIC".to_string()),
+    ])
 }
 
 fn load_cache_file(path: &Path) -> Option<(Vec<CatalogItem>, i64)> {
@@ -1322,9 +1454,26 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_POTION_REVIVE", "Major Gigantify Potion", "Poción de agigantamiento mayor", "Consumable", 8),
         ("T8_MEAL_STEW", "Beef Stew", "Estofado de ternera", "Consumable", 8),
         ("T7_MEAL_OMELETTE", "Pork Omelette", "Tortilla de cerdo", "Consumable", 7),
+        ("T4_RUNE", "Adept's Rune", "Runa del adepto", "Resource", 4),
+        ("T5_RUNE", "Expert's Rune", "Runa del experto", "Resource", 5),
+        ("T6_RUNE", "Master's Rune", "Runa del maestro", "Resource", 6),
+        ("T7_RUNE", "Grandmaster's Rune", "Runa del gran maestro", "Resource", 7),
         ("T8_RUNE", "Elder's Rune", "Runa del anciano", "Resource", 8),
+        ("T4_SOUL", "Adept's Soul", "Alma del adepto", "Resource", 4),
+        ("T5_SOUL", "Expert's Soul", "Alma del experto", "Resource", 5),
+        ("T6_SOUL", "Master's Soul", "Alma del maestro", "Resource", 6),
+        ("T7_SOUL", "Grandmaster's Soul", "Alma del gran maestro", "Resource", 7),
         ("T8_SOUL", "Elder's Soul", "Alma del anciano", "Resource", 8),
+        ("T4_RELIC", "Adept's Relic", "Reliquia del adepto", "Resource", 4),
+        ("T5_RELIC", "Expert's Relic", "Reliquia del experto", "Resource", 5),
+        ("T6_RELIC", "Master's Relic", "Reliquia del maestro", "Resource", 6),
+        ("T7_RELIC", "Grandmaster's Relic", "Reliquia del gran maestro", "Resource", 7),
         ("T8_RELIC", "Elder's Relic", "Reliquia del anciano", "Resource", 8),
+        // Starter gathering resources so live stone/wood pickup has immediate ES/EN labels offline
+        ("T1_ROCK", "Rough Stone", "Piedra tosca", "Resource", 1),
+        ("T2_ROCK", "Limestone", "Caliza", "Resource", 2),
+        ("T3_ROCK", "Sandstone", "Arenisca", "Resource", 3),
+        ("T1_WOOD", "Rough Logs", "Troncos toscos", "Resource", 1),
         // Core raw & refined resources (T4–T8) so offline searches for "mineral" / "ore" / "wood" / etc. work immediately
         ("T4_ORE", "Iron Ore", "Mineral de hierro", "Resource", 4),
         ("T5_ORE", "Titanium Ore", "Mineral de titanio", "Resource", 5),

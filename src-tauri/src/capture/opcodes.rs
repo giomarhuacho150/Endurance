@@ -1,0 +1,383 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::capture::photon::{ParameterMap, Protocol16Value};
+
+pub const PHOTON_EVENTS_FILENAME: &str = "photon_events.json";
+pub const DEFAULT_PHOTON_EVENTS_JSON: &str = include_str!("default_photon_events.json");
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JoinResponseMapping {
+    #[serde(default)]
+    pub op_codes: Vec<i32>,
+    #[serde(default)]
+    pub local_object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub player_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub cluster_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub cluster_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub guild_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub equipment_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeClusterMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub op_codes: Vec<i32>,
+    #[serde(default)]
+    pub cluster_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub cluster_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub cluster_type_keys: Vec<u8>,
+    #[serde(default)]
+    pub dungeon_keywords: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewCharacterMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub player_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub guild_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub equipment_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthUpdateMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub target_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub causer_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub delta_keys: Vec<u8>,
+    #[serde(default)]
+    pub new_health_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewSimpleItemMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_type_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub quantity_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewEquipmentItemMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_type_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub quantity_keys: Vec<u8>,
+    #[serde(default)]
+    pub quality_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InventoryPutItemMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub item_object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_type_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub quantity_keys: Vec<u8>,
+    #[serde(default)]
+    pub quality_keys: Vec<u8>,
+    #[serde(default)]
+    pub container_id_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HarvestFinishedMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub harvester_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_type_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub quantity_keys: Vec<u8>,
+    #[serde(default)]
+    pub bonus_quantity_keys: Vec<u8>,
+    #[serde(default)]
+    pub premium_quantity_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OtherGrabbedLootMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub looted_from_keys: Vec<u8>,
+    #[serde(default)]
+    pub looter_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub is_silver_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_type_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub quantity_keys: Vec<u8>,
+    #[serde(default)]
+    pub quality_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewLootMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub container_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub source_name_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachItemContainerMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub container_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub item_object_ids_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewLootChestMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub template_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub rarity_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateLootChestMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub status_keys: Vec<u8>,
+    #[serde(default)]
+    pub opened_status_values: Vec<i32>,
+    #[serde(default)]
+    pub template_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub rarity_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChestOpenedMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub template_name_keys: Vec<u8>,
+    #[serde(default)]
+    pub rarity_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartyJoinedMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub member_ids_keys: Vec<u8>,
+    #[serde(default)]
+    pub member_names_keys: Vec<u8>,
+    #[serde(default)]
+    pub leader_name_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartyMemberDeltaMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub player_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub player_name_keys: Vec<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SimpleEventMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+}
+
+/// Externalizable mapping of Albion Online Photon event/operation codes and parameter keys.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PhotonEventsConfig {
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    #[serde(default)]
+    pub ignored_debug_event_codes: Vec<i32>,
+    pub join_response: JoinResponseMapping,
+    pub change_cluster: ChangeClusterMapping,
+    pub new_character: NewCharacterMapping,
+    pub health_update: HealthUpdateMapping,
+    pub new_simple_item: NewSimpleItemMapping,
+    pub new_equipment_item: NewEquipmentItemMapping,
+    pub inventory_put_item: InventoryPutItemMapping,
+    pub harvest_finished: HarvestFinishedMapping,
+    pub other_grabbed_loot: OtherGrabbedLootMapping,
+    pub new_loot: NewLootMapping,
+    pub attach_item_container: AttachItemContainerMapping,
+    pub new_loot_chest: NewLootChestMapping,
+    pub update_loot_chest: UpdateLootChestMapping,
+    pub chest_opened: ChestOpenedMapping,
+    pub party_joined: PartyJoinedMapping,
+    pub party_disbanded: SimpleEventMapping,
+    pub party_player_joined: PartyMemberDeltaMapping,
+    pub party_player_left: PartyMemberDeltaMapping,
+    pub dungeon_completed: SimpleEventMapping,
+}
+
+fn default_schema_version() -> u32 {
+    1
+}
+
+impl Default for PhotonEventsConfig {
+    fn default() -> Self {
+        serde_json::from_str(DEFAULT_PHOTON_EVENTS_JSON)
+            .expect("embedded default_photon_events.json must be valid JSON")
+    }
+}
+
+impl PhotonEventsConfig {
+    /// Loads `photon_events.json` from `config_dir` if present and valid,
+    /// falling back gracefully to embedded defaults.
+    pub fn load_from_dir(config_dir: &Path) -> (Self, PathBuf) {
+        let path = config_dir.join(PHOTON_EVENTS_FILENAME);
+        if let Ok(raw) = std::fs::read_to_string(&path) {
+            if let Ok(parsed) = serde_json::from_str::<Self>(&raw) {
+                return (parsed, path);
+            }
+        }
+        (Self::default(), path)
+    }
+
+    pub fn is_dungeon_cluster(&self, cluster_id: Option<&str>, cluster_name: Option<&str>, cluster_type: Option<&str>) -> bool {
+        let combined = format!(
+            "{} {} {}",
+            cluster_id.unwrap_or(""),
+            cluster_name.unwrap_or(""),
+            cluster_type.unwrap_or("")
+        )
+        .to_ascii_uppercase();
+        if combined.trim().is_empty() {
+            return false;
+        }
+        self.change_cluster
+            .dungeon_keywords
+            .iter()
+            .any(|kw| !kw.is_empty() && combined.contains(&kw.to_ascii_uppercase()))
+    }
+}
+
+pub fn first_i64(params: &ParameterMap, keys: &[u8]) -> Option<i64> {
+    keys.iter().find_map(|k| params.get(k).and_then(Protocol16Value::as_i64))
+}
+
+pub fn first_i32(params: &ParameterMap, keys: &[u8]) -> Option<i32> {
+    keys.iter().find_map(|k| params.get(k).and_then(Protocol16Value::as_i32))
+}
+
+pub fn first_u8(params: &ParameterMap, keys: &[u8]) -> Option<u8> {
+    keys.iter().find_map(|k| params.get(k).and_then(Protocol16Value::as_u8))
+}
+
+pub fn first_f64(params: &ParameterMap, keys: &[u8]) -> Option<f64> {
+    keys.iter().find_map(|k| params.get(k).and_then(Protocol16Value::as_f64))
+}
+
+pub fn first_bool(params: &ParameterMap, keys: &[u8]) -> Option<bool> {
+    keys.iter().find_map(|k| params.get(k).and_then(Protocol16Value::as_bool))
+}
+
+pub fn first_str<'a>(params: &'a ParameterMap, keys: &[u8]) -> Option<&'a str> {
+    keys.iter().find_map(|k| {
+        params
+            .get(k)
+            .and_then(Protocol16Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    })
+}
+
+pub fn first_string_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<String>> {
+    keys.iter()
+        .find_map(|k| params.get(k).and_then(Protocol16Value::as_string_list))
+}
+
+pub fn first_i32_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<i32>> {
+    keys.iter()
+        .find_map(|k| params.get(k).and_then(Protocol16Value::as_i32_list))
+}
+
+pub fn first_i64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<i64>> {
+    keys.iter()
+        .find_map(|k| params.get(k).and_then(Protocol16Value::as_i64_list))
+}
+
+/// Extracts either a string Albion Item UniqueName (e.g. `"T1_ROCK"`) or a numeric item index.
+pub enum RawItemRef {
+    UniqueName(String),
+    NumericIndex(i32),
+}
+
+pub fn first_item_ref(params: &ParameterMap, keys: &[u8]) -> Option<RawItemRef> {
+    for k in keys {
+        let Some(val) = params.get(k) else {
+            continue;
+        };
+        match val {
+            Protocol16Value::String(s) => {
+                let clean = s.trim();
+                if clean.is_empty() {
+                    continue;
+                }
+                if let Ok(idx) = clean.parse::<i32>() {
+                    return Some(RawItemRef::NumericIndex(idx));
+                }
+                return Some(RawItemRef::UniqueName(clean.to_ascii_uppercase()));
+            }
+            _ => {
+                if let Some(idx) = val.as_i32() {
+                    if idx > 0 {
+                        return Some(RawItemRef::NumericIndex(idx));
+                    }
+                }
+            }
+        }
+    }
+    None
+}

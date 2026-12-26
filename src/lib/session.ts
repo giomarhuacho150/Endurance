@@ -1,7 +1,13 @@
 import { listen } from "@tauri-apps/api/event";
+import type {
+  CombatLootLiveUpdate,
+  LanQrStatus,
+  ListenerStatusPayload,
+} from "../types/pandora";
 
 export type ChestRarity = "green" | "blue" | "purple" | "gold";
 export type LiveSessionStatus = "waiting" | "active";
+export type LiveLootSource = "chest" | "bag" | "pickup";
 
 export interface LiveLootHighlight {
   id: string;
@@ -11,8 +17,9 @@ export interface LiveLootHighlight {
   quality: number;
   quantity: number;
   estimatedSilver: number;
-  source: "chest" | "bag";
+  source: LiveLootSource;
   chestRarity?: ChestRarity;
+  pickedAtMs?: number;
 }
 
 export interface LiveLootBagsSummary {
@@ -32,10 +39,15 @@ export interface LiveSessionState {
   chests: Record<ChestRarity, number>;
   lootBags: LiveLootBagsSummary;
   highlightedLoot: LiveLootHighlight[];
+  recentPickups: LiveLootHighlight[];
+  zoneName: string | null;
 }
 
 const STORAGE_KEY = "pandora_live_session_v2";
 const LIVE_SESSION_EVENT = "pandora://live-session";
+const COMBAT_LOOT_EVENT = "pandora://combat-loot-update";
+const LISTENER_STATUS_EVENT = "pandora://listener-status";
+const LAN_QR_STATUS_EVENT = "pandora://lan-qr-status";
 
 export function createIdleLiveSession(): LiveSessionState {
   return {
@@ -58,12 +70,65 @@ export function createIdleLiveSession(): LiveSessionState {
       relics: 0,
     },
     highlightedLoot: [],
+    recentPickups: [],
+    zoneName: null,
   };
 }
 
 function clampNonNegInt(val: unknown): number {
   const n = Number(val);
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+function normalizeLootList(
+  rawList: unknown,
+  sortByValue: boolean,
+): LiveLootHighlight[] {
+  if (!Array.isArray(rawList)) return [];
+  const items = rawList
+    .filter(
+      (item): item is LiveLootHighlight =>
+        Boolean(item) &&
+        typeof item.itemId === "string" &&
+        item.itemId.trim().length > 0,
+    )
+    .map((item, idx): LiveLootHighlight => ({
+      id:
+        typeof item.id === "string" && item.id.trim()
+          ? item.id
+          : `${item.itemId}-${idx}`,
+      itemId: item.itemId.trim().toUpperCase(),
+      nameEs:
+        typeof item.nameEs === "string" && item.nameEs.trim()
+          ? item.nameEs.trim()
+          : item.itemId,
+      nameEn:
+        typeof item.nameEn === "string" && item.nameEn.trim()
+          ? item.nameEn.trim()
+          : item.itemId,
+      quality: Math.min(5, Math.max(1, clampNonNegInt(item.quality) || 1)),
+      quantity: Math.max(1, clampNonNegInt(item.quantity) || 1),
+      estimatedSilver: clampNonNegInt(item.estimatedSilver),
+      source:
+        item.source === "bag"
+          ? "bag"
+          : item.source === "pickup"
+            ? "pickup"
+            : "chest",
+      chestRarity:
+        item.chestRarity === "green" ||
+        item.chestRarity === "blue" ||
+        item.chestRarity === "purple" ||
+        item.chestRarity === "gold"
+          ? item.chestRarity
+          : undefined,
+      pickedAtMs: clampNonNegInt(item.pickedAtMs) || undefined,
+    }));
+
+  if (sortByValue) {
+    items.sort((a, b) => b.estimatedSilver - a.estimatedSilver);
+  }
+  return items.slice(0, 12);
 }
 
 export function normalizeLiveSession(
@@ -84,46 +149,6 @@ export function normalizeLiveSession(
   const chests = raw.chests;
   const bags = raw.lootBags;
 
-  const highlightedLoot: LiveLootHighlight[] = Array.isArray(
-    raw.highlightedLoot,
-  )
-    ? raw.highlightedLoot
-        .filter(
-          (item): item is LiveLootHighlight =>
-            Boolean(item) &&
-            typeof item.itemId === "string" &&
-            item.itemId.trim().length > 0,
-        )
-        .map((item, idx): LiveLootHighlight => ({
-          id:
-            typeof item.id === "string" && item.id.trim()
-              ? item.id
-              : `${item.itemId}-${idx}`,
-          itemId: item.itemId.trim().toUpperCase(),
-          nameEs:
-            typeof item.nameEs === "string" && item.nameEs.trim()
-              ? item.nameEs.trim()
-              : item.itemId,
-          nameEn:
-            typeof item.nameEn === "string" && item.nameEn.trim()
-              ? item.nameEn.trim()
-              : item.itemId,
-          quality: Math.min(5, Math.max(1, clampNonNegInt(item.quality) || 1)),
-          quantity: Math.max(1, clampNonNegInt(item.quantity) || 1),
-          estimatedSilver: clampNonNegInt(item.estimatedSilver),
-          source: item.source === "bag" ? "bag" : "chest",
-          chestRarity:
-            item.chestRarity === "green" ||
-            item.chestRarity === "blue" ||
-            item.chestRarity === "purple" ||
-            item.chestRarity === "gold"
-              ? item.chestRarity
-              : undefined,
-        }))
-        .sort((a, b) => b.estimatedSilver - a.estimatedSilver)
-        .slice(0, 12)
-    : [];
-
   return {
     status,
     startedAt,
@@ -143,7 +168,12 @@ export function normalizeLiveSession(
       souls: clampNonNegInt(bags?.souls),
       relics: clampNonNegInt(bags?.relics),
     },
-    highlightedLoot,
+    highlightedLoot: normalizeLootList(raw.highlightedLoot, true),
+    recentPickups: normalizeLootList(raw.recentPickups, false),
+    zoneName:
+      typeof raw.zoneName === "string" && raw.zoneName.trim().length > 0
+        ? raw.zoneName.trim()
+        : null,
   };
 }
 
@@ -181,7 +211,8 @@ export function hasLiveSessionActivity(session: LiveSessionState): boolean {
     session.lootBags.runes > 0 ||
     session.lootBags.souls > 0 ||
     session.lootBags.relics > 0 ||
-    session.highlightedLoot.length > 0
+    session.highlightedLoot.length > 0 ||
+    session.recentPickups.length > 0
   );
 }
 
@@ -200,6 +231,45 @@ export async function subscribeLiveSessionUpdates(
       },
     );
     return unlisten;
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeCombatLootUpdates(
+  onUpdate: (next: CombatLootLiveUpdate) => void,
+): Promise<() => void> {
+  try {
+    return await listen<CombatLootLiveUpdate>(COMBAT_LOOT_EVENT, (event) => {
+      if (event.payload) onUpdate(event.payload);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeListenerStatus(
+  onUpdate: (next: ListenerStatusPayload) => void,
+): Promise<() => void> {
+  try {
+    return await listen<ListenerStatusPayload>(
+      LISTENER_STATUS_EVENT,
+      (event) => {
+        if (event.payload) onUpdate(event.payload);
+      },
+    );
+  } catch {
+    return () => {};
+  }
+}
+
+export async function subscribeLanQrStatus(
+  onUpdate: (next: LanQrStatus) => void,
+): Promise<() => void> {
+  try {
+    return await listen<LanQrStatus>(LAN_QR_STATUS_EVENT, (event) => {
+      if (event.payload) onUpdate(event.payload);
+    });
   } catch {
     return () => {};
   }

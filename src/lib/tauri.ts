@@ -14,16 +14,21 @@ import type {
   CatalogStatus,
   ChestParseResult,
   ChestTimeFilter,
+  CombatLootLiveUpdate,
   CreateMarketplaceListingPayload,
   ExternalLootParseResult,
   GuildMemberEntry,
   GuildProfile,
   GuildSearchHit,
+  LanQrStatus,
   Language,
+  ListenerStatusPayload,
   MarketHistoryResponse,
   MarketplaceCommentRecord,
   MarketplaceListingRecord,
   MarketQueryResponse,
+  NetworkAdapterInfo,
+  PermissionDiagnostic,
   PingSplitRecord,
   PlayerProfileSnapshot,
   PlayerSearchHit,
@@ -32,6 +37,7 @@ import type {
   SplitDbRecord,
   SplitInput,
 } from "../types/pandora";
+import type { LiveSessionState } from "./session";
 
 export const api = {
   bootstrapApp: () => invoke<BootstrapPayload>("bootstrap_app"),
@@ -194,6 +200,43 @@ export const api = {
 
   deleteMarketplaceComment: (id: string) =>
     invoke<boolean>("cmd_delete_marketplace_comment", { id }),
+
+  getLiveSessionState: () =>
+    invoke<Partial<LiveSessionState>>("cmd_get_live_session_state"),
+
+  getCombatLootLiveState: () =>
+    invoke<CombatLootLiveUpdate>("cmd_get_combat_loot_live_state"),
+
+  getListenerStatus: () =>
+    invoke<ListenerStatusPayload>("cmd_get_listener_status"),
+
+  listNetworkAdapters: () =>
+    invoke<NetworkAdapterInfo[]>("cmd_list_network_adapters"),
+
+  getCaptureDiagnostic: () =>
+    invoke<PermissionDiagnostic>("cmd_get_capture_diagnostic"),
+
+  configureLiveCapture: (payload: {
+    enabled: boolean;
+    adapter_id: string | null;
+    debug_log_enabled: boolean;
+  }) => invoke<ListenerStatusPayload>("cmd_configure_live_capture", { payload }),
+
+  resetLiveSession: () =>
+    invoke<{
+      session: Partial<LiveSessionState>;
+      combat_loot: CombatLootLiveUpdate;
+      listener_status: ListenerStatusPayload;
+    }>("cmd_reset_live_session"),
+
+  reloadCaptureOpcodes: () => invoke<string>("cmd_reload_capture_opcodes"),
+
+  getLanQrStatus: () => invoke<LanQrStatus>("cmd_get_lan_qr_status"),
+
+  startLanQr: (language?: Language) =>
+    invoke<LanQrStatus>("cmd_start_lan_qr", { language: language ?? null }),
+
+  stopLanQr: () => invoke<LanQrStatus>("cmd_stop_lan_qr"),
 };
 
 export function downloadTextFile(

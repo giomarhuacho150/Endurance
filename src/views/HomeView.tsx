@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Globe,
+  MapPin,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -28,7 +29,9 @@ import {
   formatDurationHms,
   hasLiveSessionActivity,
   loadLiveSession,
+  normalizeLiveSession,
   saveLiveSession,
+  subscribeListenerStatus,
   subscribeLiveSessionUpdates,
   type ChestRarity,
   type LiveSessionState,
@@ -43,6 +46,7 @@ import type {
   AlbionServer,
   AppConfig,
   Language,
+  ListenerStatusPayload,
   PlayerProfileSnapshot,
 } from "../types/pandora";
 
@@ -58,6 +62,7 @@ interface HomeViewProps {
     playerId?: string | null,
     options?: { silentErrorToast?: boolean },
   ) => Promise<SyncPlayerResult>;
+  onOpenSettings?: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -123,6 +128,7 @@ export function HomeView({
   playerSnapshot,
   syncingPlayer,
   onSyncPlayer,
+  onOpenSettings,
   onNotify,
 }: HomeViewProps) {
   const t = TEXT[language];
@@ -138,6 +144,8 @@ export function HomeView({
   const [session, setSession] = useState<LiveSessionState>(() =>
     loadLiveSession(),
   );
+  const [listenerStatus, setListenerStatus] =
+    useState<ListenerStatusPayload | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Catalog-resolved short weapon names
@@ -150,13 +158,42 @@ export function HomeView({
   }, [session]);
 
   useEffect(() => {
-    let cleanup = () => {};
+    let active = true;
+    api
+      .getLiveSessionState()
+      .then((snap) => {
+        if (active && snap) setSession(normalizeLiveSession(snap));
+      })
+      .catch(() => {
+        /* ignore outside desktop runtime */
+      });
+    api
+      .getListenerStatus()
+      .then((st) => {
+        if (active) setListenerStatus(st);
+      })
+      .catch(() => {
+        /* ignore outside desktop runtime */
+      });
+
+    let unlistenSession = () => {};
+    let unlistenStatus = () => {};
     void subscribeLiveSessionUpdates((next) => {
-      setSession(next);
-    }).then((unlisten) => {
-      cleanup = unlisten;
+      if (active) setSession(next);
+    }).then((fn) => {
+      unlistenSession = fn;
     });
-    return () => cleanup();
+    void subscribeListenerStatus((next) => {
+      if (active) setListenerStatus(next);
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+
+    return () => {
+      active = false;
+      unlistenSession();
+      unlistenStatus();
+    };
   }, []);
 
   useEffect(() => {
@@ -267,9 +304,15 @@ export function HomeView({
     }
   }
 
-  function handleResetSession() {
-    setSession(createIdleLiveSession());
-    onNotify(language === "es" ? "Sesión limpiada." : "Session cleared.");
+  async function handleResetSession() {
+    try {
+      const snap = await api.resetLiveSession();
+      setSession(normalizeLiveSession(snap.session));
+      setListenerStatus(snap.listener_status);
+    } catch {
+      setSession(createIdleLiveSession());
+    }
+    onNotify(language === "es" ? "Sesión reiniciada." : "Session reset.");
   }
 
   // Verified Albion profile metrics (100% real data from Albion profile)
@@ -293,7 +336,12 @@ export function HomeView({
     : t.homeNoGuild;
 
   // Live session computed metrics
-  const isSessionActive = session.status === "active";
+  const isSessionActive =
+    session.status === "active" || listenerStatus?.state === "connected";
+  const needsPermission =
+    listenerStatus?.state === "permission_required" ||
+    listenerStatus?.state === "error";
+  const isListenerDisabled = listenerStatus?.state === "disabled";
   const effectiveElapsedMs =
     isSessionActive && session.startedAt
       ? Math.max(session.elapsedMs, nowMs - session.startedAt)
@@ -563,35 +611,69 @@ export function HomeView({
               {t.homeLiveSessionTitle}
             </h3>
 
-            <span
-              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${
-                isSessionActive
-                  ? "border-emerald-400/30 bg-emerald-400/12 text-[#34D399]"
-                  : "border-white/[0.09] bg-white/[0.04] text-[#A1A1AA]"
-              }`}
-            >
-              <span className="relative flex h-2 w-2">
-                <span
-                  className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-65 ${
-                    isSessionActive ? "bg-emerald-400" : "bg-[#E2B866]"
-                  }`}
-                />
-                <span
-                  className={`relative inline-flex h-2 w-2 rounded-full ${
-                    isSessionActive ? "bg-emerald-400" : "bg-[#E2B866]"
-                  }`}
-                />
+            {needsPermission && onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-2 rounded-full border border-[#F87171]/35 bg-[#F87171]/12 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#FCA5A5] transition-colors hover:bg-[#F87171]/20"
+              >
+                <span className="h-2 w-2 rounded-full bg-[#F87171]" />
+                <span>{t.homePermNeeded}</span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${
+                  isSessionActive
+                    ? "border-emerald-400/30 bg-emerald-400/12 text-[#34D399]"
+                    : needsPermission
+                      ? "border-[#F87171]/35 bg-[#F87171]/12 text-[#FCA5A5]"
+                      : "border-white/[0.09] bg-white/[0.04] text-[#A1A1AA]"
+                }`}
+              >
+                <span className="relative flex h-2 w-2">
+                  {!isListenerDisabled && !needsPermission && (
+                    <span
+                      className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-65 ${
+                        isSessionActive ? "bg-emerald-400" : "bg-[#E2B866]"
+                      }`}
+                    />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      isSessionActive
+                        ? "bg-emerald-400"
+                        : needsPermission
+                          ? "bg-[#F87171]"
+                          : isListenerDisabled
+                            ? "bg-[#71717A]"
+                            : "bg-[#E2B866]"
+                    }`}
+                  />
+                </span>
+                <span>
+                  {isSessionActive
+                    ? t.homeInMatch
+                    : needsPermission
+                      ? t.homePermNeeded
+                      : isListenerDisabled
+                        ? t.homeDetectionPaused
+                        : t.homeWaitingAlbion}
+                </span>
               </span>
-              <span>
-                {isSessionActive ? t.homeInMatch : t.homeWaitingAlbion}
+            )}
+
+            {session.zoneName && (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-0.5 text-[12px] font-medium text-[#D4D4D8]">
+                <MapPin className="h-3 w-3 text-[#E2B866]" />
+                <span className="max-w-[200px] truncate">{session.zoneName}</span>
               </span>
-            </span>
+            )}
           </div>
 
           {sessionHasData && (
             <button
               type="button"
-              onClick={handleResetSession}
+              onClick={() => void handleResetSession()}
               className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12px]"
             >
               <RotateCcw className="h-3.5 w-3.5 text-[#98989F]" />
@@ -779,7 +861,72 @@ export function HomeView({
           </div>
         </div>
 
-        {/* Band 4: Botín destacado */}
+        {/* Band 4: Recogido recientemente (immediate live pickups) */}
+        {session.recentPickups.length > 0 && (
+          <div className="border-t border-white/[0.06] px-6 py-4.5">
+            <div className="flex items-center gap-2.5">
+              <h4 className="text-[13.5px] font-semibold text-[#FAFAFA]">
+                {t.homeRecentPickupsTitle}
+              </h4>
+              <span className="tabular-nums text-[12px] font-semibold text-[#98989F]">
+                {session.recentPickups.length}
+              </span>
+            </div>
+
+            <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
+              {session.recentPickups.map((item) => {
+                const itemName =
+                  language === "es" ? item.nameEs : item.nameEn;
+                const sourceLabel =
+                  item.source === "chest"
+                    ? t.homeSourceChest
+                    : item.source === "bag"
+                      ? t.homeSourceBag
+                      : t.homeSourcePickup;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex w-[195px] shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2.5 transition-colors hover:border-white/[0.16]"
+                  >
+                    <div className="relative shrink-0">
+                      <AlbionItemIcon
+                        itemId={item.itemId}
+                        quality={item.quality}
+                        size={38}
+                        alt={itemName}
+                      />
+                      <span className="tabular-nums absolute -right-1.5 -bottom-1.5 rounded-md border border-white/[0.15] bg-[#111113] px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#FAFAFA]">
+                        ×{item.quantity}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        title={itemName}
+                        className="truncate text-[12.5px] font-semibold text-[#FAFAFA]"
+                      >
+                        {itemName}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#8E8E93]">
+                          {sourceLabel}
+                        </span>
+                        {item.estimatedSilver > 0 && (
+                          <span className="tabular-nums text-[12px] font-semibold text-[#E2B866]">
+                            {formatCompactSilver(item.estimatedSilver)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Band 5: Botín destacado */}
         <div className="border-t border-white/[0.06] px-6 py-4.5">
           <div className="flex items-center gap-2.5">
             <h4 className="text-[13.5px] font-semibold text-[#FAFAFA]">
@@ -802,7 +949,11 @@ export function HomeView({
                 const itemName =
                   language === "es" ? item.nameEs : item.nameEn;
                 const sourceLabel =
-                  item.source === "chest" ? t.homeSourceChest : t.homeSourceBag;
+                  item.source === "chest"
+                    ? t.homeSourceChest
+                    : item.source === "bag"
+                      ? t.homeSourceBag
+                      : t.homeSourcePickup;
 
                 return (
                   <div

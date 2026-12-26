@@ -40,14 +40,18 @@ import {
   formatSilver,
   TEXT,
 } from "../lib/i18n";
+import { subscribeCombatLootUpdates } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
   AuditItemRecord,
   AuditReport,
+  CallerLootBatch,
   ChestParseResult,
   ChestTimeFilter,
+  CombatLootLiveUpdate,
   DeathLossEntry,
+  ExternalLootEvent,
   GuildProfile,
   Language,
   ManualResolution,
@@ -208,6 +212,8 @@ export function CombatLootView({
   const [combatMetrics, setCombatMetrics] = useState<
     Record<string, PlayerCombatMetrics>
   >({});
+  const [liveCombatLoot, setLiveCombatLoot] =
+    useState<CombatLootLiveUpdate | null>(null);
 
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
   const [manualSilverOverride, setManualSilverOverride] = useState<
@@ -289,7 +295,7 @@ export function CombatLootView({
     setHasCustomTitle(trimmed.length > 0 && trimmed !== defaultForCurrent);
   }
 
-  // Load persisted ping history from SQLite
+  // Load persisted ping history from SQLite and subscribe to live party/combat/loot telemetry
   useEffect(() => {
     let active = true;
     api
@@ -300,10 +306,83 @@ export function CombatLootView({
       .catch(() => {
         /* ignore outside Tauri */
       });
+
+    api
+      .getCombatLootLiveState()
+      .then((snap) => {
+        if (active) setLiveCombatLoot(snap);
+      })
+      .catch(() => {
+        /* ignore outside Tauri */
+      });
+
+    let unlistenLive = () => {};
+    void subscribeCombatLootUpdates((next) => {
+      if (active) setLiveCombatLoot(next);
+    }).then((fn) => {
+      unlistenLive = fn;
+    });
+
     return () => {
       active = false;
+      unlistenLive();
     };
   }, []);
+
+  // Keep per-player Damage/Healing & weapon metrics synced with live telemetry
+  useEffect(() => {
+    if (!liveCombatLoot) return;
+    setCombatMetrics((prev) => {
+      const next: Record<string, PlayerCombatMetrics> = { ...prev };
+      for (const member of liveCombatLoot.party_members) {
+        const key = member.player_name.toLowerCase();
+        const existing = next[key];
+        next[key] = {
+          weaponId: member.weapon_id ?? existing?.weaponId,
+          role: existing?.role,
+          damage: member.damage,
+          healing: member.healing,
+        };
+      }
+      return next;
+    });
+  }, [liveCombatLoot]);
+
+  const liveLootEvents = useMemo<ExternalLootEvent[]>(() => {
+    if (!liveCombatLoot) return [];
+    const sourceLabel = isEs ? "En vivo" : "Live";
+    const events: ExternalLootEvent[] = [];
+    for (const member of liveCombatLoot.party_members) {
+      for (const item of member.looted_items) {
+        events.push({
+          timestamp: item.timestamp_utc,
+          epoch_secs: null,
+          player: member.player_name,
+          player_guild: null,
+          player_alliance: null,
+          item_id: item.item_id,
+          item_name: isEs ? item.name_es : item.name_en,
+          enchantment: item.enchantment,
+          quantity: item.quantity,
+          looted_from: null,
+          estimated_value: item.estimated_unit_value,
+          caller_source: sourceLabel,
+        });
+      }
+    }
+    return events;
+  }, [liveCombatLoot, isEs]);
+
+  const liveLootSignature = useMemo(
+    () =>
+      liveLootEvents
+        .map(
+          (e) =>
+            `${e.player}:${e.item_id ?? e.item_name}:${e.quantity}:${e.estimated_value}`,
+        )
+        .join("|"),
+    [liveLootEvents],
+  );
 
   const activeTimeFilter = useMemo<ChestTimeFilter>(() => {
     switch (timePreset) {
@@ -327,12 +406,14 @@ export function CombatLootView({
       deaths: DeathLossEntry[];
       manualRes: ManualResolution[];
       filter: ChestTimeFilter;
+      liveEvents?: ExternalLootEvent[];
     }) => {
       const hasChest = params.chestRaw.trim().length > 0;
       const filledBatches = params.batches.filter(
         (b) => b.raw.trim().length > 0,
       );
-      if (!hasChest && filledBatches.length === 0) {
+      const liveEvs = params.liveEvents ?? liveLootEvents;
+      if (!hasChest && filledBatches.length === 0 && liveEvs.length === 0) {
         setChestPreview(null);
         setAuditReport(null);
         return;
@@ -352,7 +433,13 @@ export function CombatLootView({
             };
         setChestPreview(hasChest ? chestRes : null);
 
-        const parsedBatches = [];
+        const parsedBatches: CallerLootBatch[] = [];
+        if (liveEvs.length > 0) {
+          parsedBatches.push({
+            caller_name: isEs ? "En vivo" : "Live",
+            events: liveEvs,
+          });
+        }
         for (const slot of filledBatches) {
           const parsed = await api.parseExternalLootLog(slot.raw, slot.name);
           parsedBatches.push({
@@ -377,12 +464,12 @@ export function CombatLootView({
         setBusy(false);
       }
     },
-    [activeProfile?.members, onNotify],
+    [activeProfile?.members, onNotify, liveLootEvents, isEs],
   );
 
-  // Re-run whenever UTC time filter changes and we already have a chest log
+  // Re-run whenever UTC time filter or live loot updates arrive
   useEffect(() => {
-    if (!rawChestLog.trim()) return;
+    if (!rawChestLog.trim() && liveLootEvents.length === 0) return;
     const timer = setTimeout(() => {
       void recomputeContent({
         chestRaw: rawChestLog,
@@ -390,11 +477,12 @@ export function CombatLootView({
         deaths: deathLosses,
         manualRes: resolutions,
         filter: activeTimeFilter,
+        liveEvents: liveLootEvents,
       });
     }, 150);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTimeFilter]);
+  }, [activeTimeFilter, liveLootSignature]);
 
   // Resolve real Albion icons for chest-only items without item_id via local catalog
   useEffect(() => {
@@ -552,6 +640,12 @@ export function CombatLootView({
     setAuditReport(null);
     setManualSilverOverride(null);
     setRowFilter("all");
+    void api
+      .resetLiveSession()
+      .then((snap) => setLiveCombatLoot(snap.combat_loot))
+      .catch(() => {
+        setLiveCombatLoot(null);
+      });
   }
 
   async function handleResolveItem(item: AuditItemRecord) {
@@ -610,69 +704,107 @@ export function CombatLootView({
     [resolvedIcons],
   );
 
-  // Build unified per-player rows
+  // Build unified per-player rows (merges pasted chest audit + live party/damage/healing/loot)
   const playerRows = useMemo<UnifiedPlayerRow[]>(() => {
-    if (!auditReport) return [];
-
     const itemsByPlayer = new Map<string, AuditItemRecord[]>();
-    for (const item of auditReport.items) {
-      const key = item.player_name.toLowerCase();
-      const arr = itemsByPlayer.get(key) ?? [];
-      arr.push(item);
-      itemsByPlayer.set(key, arr);
-    }
-
     const withdrawalsByPlayer = new Map<string, SuspiciousWithdrawal[]>();
-    for (const w of auditReport.suspicious_withdrawals) {
-      const key = w.player_name.toLowerCase();
-      const arr = withdrawalsByPlayer.get(key) ?? [];
-      arr.push(w);
-      withdrawalsByPlayer.set(key, arr);
+    const seenKeys = new Set<string>();
+    const rows: UnifiedPlayerRow[] = [];
+
+    if (auditReport) {
+      for (const item of auditReport.items) {
+        const key = item.player_name.toLowerCase();
+        const arr = itemsByPlayer.get(key) ?? [];
+        arr.push(item);
+        itemsByPlayer.set(key, arr);
+      }
+
+      for (const w of auditReport.suspicious_withdrawals) {
+        const key = w.player_name.toLowerCase();
+        const arr = withdrawalsByPlayer.get(key) ?? [];
+        arr.push(w);
+        withdrawalsByPlayer.set(key, arr);
+      }
+
+      for (const p of auditReport.players) {
+        const key = p.player_name.toLowerCase();
+        seenKeys.add(key);
+        const items = itemsByPlayer.get(key) ?? [];
+        const withdrawals = withdrawalsByPlayer.get(key) ?? [];
+        const metrics = combatMetrics[key];
+
+        const isSelf =
+          playerSnapshot &&
+          playerSnapshot.name.toLowerCase() === key &&
+          playerSnapshot.latest_equipment.MainHand?.Type;
+
+        const firstItemIcon = items
+          .map((it) => resolveIconForItem(it))
+          .find((id) => id.length > 0);
+
+        const weaponId =
+          metrics?.weaponId ||
+          (isSelf ? playerSnapshot!.latest_equipment.MainHand!.Type : "") ||
+          firstItemIcon ||
+          FALLBACK_WEAPON_POOL[hashPlayerIndex(p.player_name)];
+
+        const lootedItems = items.filter((i) => i.quantity_looted > 0);
+        const depositedItems = items.filter((i) => i.quantity_deposited > 0);
+        const missingItems = items.filter((i) => i.quantity_missing > 0);
+        const hasIssue = p.total_missing > 0 || withdrawals.length > 0;
+
+        rows.push({
+          playerName: p.player_name,
+          weaponId,
+          role: metrics?.role,
+          damage: metrics?.damage ?? 0,
+          healing: metrics?.healing ?? 0,
+          lootedItems,
+          depositedItems,
+          missingItems,
+          withdrawals,
+          totalLooted: p.total_looted,
+          totalDeposited: p.total_deposited,
+          totalMissing: p.total_missing,
+          missingSilver: p.estimated_missing_silver,
+          hasIssue,
+        });
+      }
     }
 
-    const rows: UnifiedPlayerRow[] = auditReport.players.map((p) => {
-      const key = p.player_name.toLowerCase();
-      const items = itemsByPlayer.get(key) ?? [];
-      const withdrawals = withdrawalsByPlayer.get(key) ?? [];
-      const metrics = combatMetrics[key];
+    // Include live party members who have damage/healing or are synced in party even before looting/depositing
+    if (liveCombatLoot) {
+      for (const member of liveCombatLoot.party_members) {
+        const key = member.player_name.toLowerCase();
+        if (seenKeys.has(key)) continue;
+        seenKeys.add(key);
+        const isSelf =
+          playerSnapshot &&
+          playerSnapshot.name.toLowerCase() === key &&
+          playerSnapshot.latest_equipment.MainHand?.Type;
+        const weaponId =
+          member.weapon_id ||
+          (isSelf ? playerSnapshot!.latest_equipment.MainHand!.Type : "") ||
+          FALLBACK_WEAPON_POOL[hashPlayerIndex(member.player_name)];
 
-      const isSelf =
-        playerSnapshot &&
-        playerSnapshot.name.toLowerCase() === key &&
-        playerSnapshot.latest_equipment.MainHand?.Type;
-
-      const firstItemIcon = items
-        .map((it) => resolveIconForItem(it))
-        .find((id) => id.length > 0);
-
-      const weaponId =
-        metrics?.weaponId ||
-        (isSelf ? playerSnapshot!.latest_equipment.MainHand!.Type : "") ||
-        firstItemIcon ||
-        FALLBACK_WEAPON_POOL[hashPlayerIndex(p.player_name)];
-
-      const lootedItems = items.filter((i) => i.quantity_looted > 0);
-      const depositedItems = items.filter((i) => i.quantity_deposited > 0);
-      const missingItems = items.filter((i) => i.quantity_missing > 0);
-      const hasIssue = p.total_missing > 0 || withdrawals.length > 0;
-
-      return {
-        playerName: p.player_name,
-        weaponId,
-        role: metrics?.role,
-        damage: metrics?.damage ?? 0,
-        healing: metrics?.healing ?? 0,
-        lootedItems,
-        depositedItems,
-        missingItems,
-        withdrawals,
-        totalLooted: p.total_looted,
-        totalDeposited: p.total_deposited,
-        totalMissing: p.total_missing,
-        missingSilver: p.estimated_missing_silver,
-        hasIssue,
-      };
-    });
+        rows.push({
+          playerName: member.player_name,
+          weaponId,
+          role: undefined,
+          damage: member.damage,
+          healing: member.healing,
+          lootedItems: [],
+          depositedItems: [],
+          missingItems: [],
+          withdrawals: [],
+          totalLooted: 0,
+          totalDeposited: 0,
+          totalMissing: 0,
+          missingSilver: 0,
+          hasIssue: false,
+        });
+      }
+    }
 
     // Missing / problematic players always surface at the top
     return rows.sort((a, b) => {
@@ -682,7 +814,13 @@ export function CombatLootView({
       }
       return b.damage + b.healing - (a.damage + a.healing);
     });
-  }, [auditReport, combatMetrics, playerSnapshot, resolveIconForItem]);
+  }, [
+    auditReport,
+    combatMetrics,
+    liveCombatLoot,
+    playerSnapshot,
+    resolveIconForItem,
+  ]);
 
   const maxDamage = useMemo(
     () => Math.max(1, ...playerRows.map((r) => r.damage)),
@@ -1210,9 +1348,17 @@ export function CombatLootView({
       {/* Live Per-Player Table */}
       <Panel className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4">
-          <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
-            {isEs ? "Resumen por jugador" : "Player summary"}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+              {isEs ? "Resumen por jugador" : "Player summary"}
+            </h3>
+            {liveCombatLoot?.connected && (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[11px] font-semibold text-[#34D399]">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <span>{isEs ? "En vivo" : "Live"}</span>
+              </span>
+            )}
+          </div>
 
           {playerRows.length > 0 && (
             <div className="flex items-center gap-1.5">
@@ -1247,6 +1393,15 @@ export function CombatLootView({
             </div>
           )}
         </div>
+
+        {/* Subtle 1-line party sync hint when not yet synced in a live party */}
+        {!liveCombatLoot?.in_party && (
+          <div className="border-b border-white/[0.05] bg-white/[0.015] px-6 py-2 text-[12px] text-[#8E8E93]">
+            {isEs
+              ? "Si ya estabas en grupo, cambia de mapa para sincronizar la party."
+              : "If you were already in a party, change zones to sync your group."}
+          </div>
+        )}
 
         {playerRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">

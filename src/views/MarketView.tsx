@@ -171,8 +171,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const dropdownPortalRef = useRef<HTMLDivElement>(null);
   const requestSeqRef = useRef(0);
   const historySeqRef = useRef(0);
+  const focusedBaseIdRef = useRef<string | null>(DEFAULT_FOCUSED_ITEM.baseId);
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
+  focusedBaseIdRef.current = focusedItem?.baseId ?? null;
   const lastCatalogQueryRef = useRef<{ query: string; tier: number | null }>({
     query: "",
     tier: null,
@@ -453,6 +455,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     const supportsEnch =
       item.supports_enchantment !== false &&
       itemSupportsEnchantment(cleanBase);
+
+    if (focusedBaseIdRef.current !== cleanBase) {
+      // Reset Calidad automatically to "Todas" (0) whenever picking a different item
+      // so a specific quality filter from a previous item never hides quotes on the next item.
+      setQuality(0);
+    }
 
     setFocusedItem({
       baseId: cleanBase,

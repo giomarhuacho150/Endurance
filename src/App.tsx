@@ -21,6 +21,7 @@ import type {
 import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
+import { MobileQrView } from "./views/MobileQrView";
 import { PvpHistoryView } from "./views/PvpHistoryView";
 import { SettingsView } from "./views/SettingsView";
 
@@ -37,6 +38,9 @@ const FALLBACK_CONFIG: AppConfig = {
   player_avatar: null,
   player_avatars: {},
   region_sessions: {},
+  live_capture_enabled: true,
+  capture_adapter: null,
+  capture_debug_log: false,
 };
 
 const ALL_SERVERS: AlbionServer[] = ["americas", "europe", "asia"];
@@ -392,6 +396,7 @@ export default function App() {
                   playerSnapshot={playerSnapshot}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
+                  onOpenSettings={() => setActiveTab("settings")}
                   onNotify={notify}
                 />
               )}
@@ -425,6 +430,9 @@ export default function App() {
                   playerName={playerSnapshot?.name ?? activePlayerName ?? null}
                   onNotify={notify}
                 />
+              )}
+              {activeTab === "mobileqr" && (
+                <MobileQrView language={config.language} onNotify={notify} />
               )}
               {activeTab === "settings" && (
                 <SettingsView

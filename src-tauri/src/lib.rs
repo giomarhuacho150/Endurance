@@ -1,6 +1,8 @@
 pub mod api;
+pub mod capture;
 pub mod core;
 pub mod economy;
+pub mod lan_qr;
 pub mod storage;
 
 use std::collections::BTreeMap;
@@ -20,6 +22,11 @@ use crate::api::killboard::{
     enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
     PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
+use crate::capture::source::{NetworkAdapterInfo, PermissionDiagnostic};
+use crate::capture::tracker::{
+    CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
+};
+use crate::capture::{CaptureManager, CaptureManagerInit};
 use crate::core::config::{AlbionServer, AppConfig, RegionPlayerSession};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
 use crate::core::i18n::Language;
@@ -33,16 +40,19 @@ use crate::economy::discord_fmt::{
     format_audit_discord, format_split_discord,
 };
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
+use crate::lan_qr::{LanQrManager, LanQrStatus};
 use crate::storage::db::{
     AuditItemDbRow, AuditSessionRecord, CacheStats, Database, MarketplaceCommentRecord,
     MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord, SplitDbRecord,
 };
 
 pub struct AppState {
-    pub db: Database,
+    pub db: Arc<Database>,
     pub aodp: AodpClient,
     pub catalog: Arc<ItemCatalog>,
     pub killboard: KillboardClient,
+    pub capture: Arc<CaptureManager>,
+    pub lan_qr: LanQrManager,
 }
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
@@ -291,6 +301,13 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
 fn save_app_config(state: State<'_, AppState>, config: AppConfig) -> Result<AppConfig, String> {
     let clean = config.sanitized()?;
     state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    state.capture.set_server(clean.active_server);
+    state.capture.set_local_player_hint(clean.player_name.clone());
+    state.capture.configure(
+        clean.live_capture_enabled,
+        clean.capture_adapter.clone(),
+        clean.capture_debug_log,
+    );
     Ok(clean)
 }
 
@@ -814,6 +831,8 @@ async fn cmd_sync_player_profile(
                 },
             );
             let _ = state.db.save_app_config(&cfg);
+            state.capture.set_server(cfg.active_server);
+            state.capture.set_local_player_hint(cfg.player_name.clone());
         }
     }
 
@@ -1026,6 +1045,104 @@ fn cmd_delete_marketplace_comment(
         .map_err(|e| e.to_string())
 }
 
+#[derive(Debug, Deserialize)]
+pub struct ConfigureLiveCapturePayload {
+    pub enabled: bool,
+    #[serde(default)]
+    pub adapter_id: Option<String>,
+    #[serde(default)]
+    pub debug_log_enabled: bool,
+}
+
+#[tauri::command]
+fn cmd_get_live_session_state(state: State<'_, AppState>) -> LiveSessionPayload {
+    state.capture.current_session()
+}
+
+#[tauri::command]
+fn cmd_get_combat_loot_live_state(state: State<'_, AppState>) -> CombatLootLiveUpdate {
+    state.capture.current_combat_loot()
+}
+
+#[tauri::command]
+fn cmd_get_listener_status(state: State<'_, AppState>) -> ListenerStatusPayload {
+    state.capture.current_status()
+}
+
+#[tauri::command]
+fn cmd_list_network_adapters(state: State<'_, AppState>) -> Vec<NetworkAdapterInfo> {
+    state.capture.list_adapters()
+}
+
+#[tauri::command]
+fn cmd_get_capture_diagnostic(state: State<'_, AppState>) -> PermissionDiagnostic {
+    state.capture.permission_diagnostic()
+}
+
+#[tauri::command]
+fn cmd_configure_live_capture(
+    state: State<'_, AppState>,
+    payload: ConfigureLiveCapturePayload,
+) -> Result<ListenerStatusPayload, String> {
+    let mut cfg = state
+        .db
+        .get_app_config()
+        .map_err(|e| e.to_string())?
+        .sanitized()?;
+    cfg.live_capture_enabled = payload.enabled;
+    cfg.capture_adapter = payload
+        .adapter_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+        .map(ToOwned::to_owned);
+    cfg.capture_debug_log = payload.debug_log_enabled;
+    let clean = cfg.sanitized()?;
+    state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+
+    Ok(state.capture.configure(
+        clean.live_capture_enabled,
+        clean.capture_adapter,
+        clean.capture_debug_log,
+    ))
+}
+
+#[tauri::command]
+fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
+    state.capture.reset_session()
+}
+
+#[tauri::command]
+fn cmd_reload_capture_opcodes(state: State<'_, AppState>) -> Result<String, String> {
+    state.capture.reload_opcodes()
+}
+
+#[tauri::command]
+fn cmd_get_lan_qr_status(state: State<'_, AppState>) -> LanQrStatus {
+    state.lan_qr.status()
+}
+
+#[tauri::command]
+async fn cmd_start_lan_qr(
+    state: State<'_, AppState>,
+    language: Option<Language>,
+) -> Result<LanQrStatus, String> {
+    let lang = match language {
+        Some(l) => l,
+        None => state
+            .db
+            .get_app_config()
+            .map(|c| c.language)
+            .unwrap_or(Language::Es),
+    };
+    state.lan_qr.start(lang).await
+}
+
+#[tauri::command]
+fn cmd_stop_lan_qr(state: State<'_, AppState>) -> LanQrStatus {
+    state.lan_qr.stop()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1034,10 +1151,14 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
+            let app_config_dir = app
+                .path()
+                .app_config_dir()
+                .unwrap_or_else(|_| app_data_dir.clone());
             let db_path = app_data_dir.join("pandora.sqlite");
-            let db = Database::open(&db_path).map_err(|e| -> Box<dyn std::error::Error> {
+            let db = Arc::new(Database::open(&db_path).map_err(|e| -> Box<dyn std::error::Error> {
                 Box::new(e)
-            })?;
+            })?);
             let catalog = Arc::new(ItemCatalog::open(&app_data_dir));
             if catalog.is_stale_or_fallback() {
                 let bg_catalog = Arc::clone(&catalog);
@@ -1045,6 +1166,24 @@ pub fn run() {
                     let _ = bg_catalog.ensure_loaded(false).await;
                 });
             }
+            let initial_cfg = db
+                .get_app_config()
+                .ok()
+                .and_then(|c| c.sanitized().ok())
+                .unwrap_or_default();
+            let capture = Arc::new(CaptureManager::new(CaptureManagerInit {
+                app_handle: app.handle().clone(),
+                db: Arc::clone(&db),
+                catalog: Arc::clone(&catalog),
+                app_data_dir,
+                app_config_dir,
+                initial_server: initial_cfg.active_server,
+                initial_player_hint: initial_cfg.player_name.clone(),
+                initial_enabled: initial_cfg.live_capture_enabled,
+                initial_adapter: initial_cfg.capture_adapter.clone(),
+                initial_debug_log: initial_cfg.capture_debug_log,
+            }));
+            let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_icon(tauri::include_image!("icons/128x128.png"));
             }
@@ -1053,6 +1192,8 @@ pub fn run() {
                 aodp: AodpClient::new(),
                 catalog,
                 killboard: KillboardClient::new(),
+                capture,
+                lan_qr,
             });
             Ok(())
         })
@@ -1098,6 +1239,17 @@ pub fn run() {
             cmd_delete_marketplace_listing,
             cmd_add_marketplace_comment,
             cmd_delete_marketplace_comment,
+            cmd_get_live_session_state,
+            cmd_get_combat_loot_live_state,
+            cmd_get_listener_status,
+            cmd_list_network_adapters,
+            cmd_get_capture_diagnostic,
+            cmd_configure_live_capture,
+            cmd_reset_live_session,
+            cmd_reload_capture_opcodes,
+            cmd_get_lan_qr_status,
+            cmd_start_lan_qr,
+            cmd_stop_lan_qr,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pandora application");

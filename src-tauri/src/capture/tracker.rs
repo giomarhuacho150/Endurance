@@ -1,0 +1,1564 @@
+use std::collections::{BTreeMap, HashMap, VecDeque};
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+use crate::api::catalog::{parse_enchantment_from_item_id, ItemCatalog};
+use crate::capture::opcodes::{
+    first_bool, first_f64, first_i32, first_i32_list, first_i64, first_i64_list, first_item_ref,
+    first_str, first_string_list, first_u8, PhotonEventsConfig, RawItemRef,
+};
+use crate::capture::photon::PhotonMessage;
+use crate::capture::source::PermissionDiagnostic;
+use crate::core::config::AlbionServer;
+use crate::storage::db::Database;
+
+const MAX_HIGHLIGHTED_LOOT: usize = 12;
+const MAX_RECENT_PICKUPS: usize = 12;
+const DEDUPE_WINDOW_MS: i64 = 1_200;
+const CHEST_LOOT_CONTEXT_MS: i64 = 15_000;
+const BAG_LOOT_CONTEXT_MS: i64 = 12_000;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChestRarity {
+    Green,
+    Blue,
+    Purple,
+    Gold,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LootSource {
+    Chest,
+    Bag,
+    Pickup,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ChestCounts {
+    pub green: u32,
+    pub blue: u32,
+    pub purple: u32,
+    pub gold: u32,
+}
+
+impl ChestCounts {
+    pub fn increment(&mut self, rarity: ChestRarity) {
+        match rarity {
+            ChestRarity::Green => self.green = self.green.saturating_add(1),
+            ChestRarity::Blue => self.blue = self.blue.saturating_add(1),
+            ChestRarity::Purple => self.purple = self.purple.saturating_add(1),
+            ChestRarity::Gold => self.gold = self.gold.saturating_add(1),
+        }
+    }
+
+    pub fn total(&self) -> u32 {
+        self.green + self.blue + self.purple + self.gold
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LootBagsSummary {
+    pub bags_opened: u32,
+    pub items_count: u64,
+    pub runes: u64,
+    pub souls: u64,
+    pub relics: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveLootHighlight {
+    pub id: String,
+    pub item_id: String,
+    pub name_es: String,
+    pub name_en: String,
+    pub quality: u8,
+    pub quantity: i64,
+    pub estimated_silver: i64,
+    pub source: LootSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chest_rarity: Option<ChestRarity>,
+    #[serde(default)]
+    pub picked_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveSessionPayload {
+    pub status: String,
+    pub started_at: Option<i64>,
+    pub elapsed_ms: i64,
+    pub dungeons_completed: u32,
+    pub estimated_silver: i64,
+    pub chests: ChestCounts,
+    pub loot_bags: LootBagsSummary,
+    pub highlighted_loot: Vec<LiveLootHighlight>,
+    pub recent_pickups: Vec<LiveLootHighlight>,
+    pub zone_name: Option<String>,
+}
+
+impl Default for LiveSessionPayload {
+    fn default() -> Self {
+        Self {
+            status: "waiting".to_string(),
+            started_at: None,
+            elapsed_ms: 0,
+            dungeons_completed: 0,
+            estimated_silver: 0,
+            chests: ChestCounts::default(),
+            loot_bags: LootBagsSummary::default(),
+            highlighted_loot: Vec::new(),
+            recent_pickups: Vec::new(),
+            zone_name: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveLootedItem {
+    pub item_id: String,
+    pub name_es: String,
+    pub name_en: String,
+    pub enchantment: u8,
+    pub quality: u8,
+    pub quantity: i64,
+    pub estimated_unit_value: i64,
+    pub timestamp_utc: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LiveCombatPlayer {
+    pub player_name: String,
+    pub weapon_id: Option<String>,
+    pub damage: i64,
+    pub healing: i64,
+    pub looted_items: Vec<LiveLootedItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct CombatLootLiveUpdate {
+    pub connected: bool,
+    pub in_party: bool,
+    pub zone_name: Option<String>,
+    pub party_members: Vec<LiveCombatPlayer>,
+    pub updated_at_ms: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ListenerConnectionState {
+    Disabled,
+    Waiting,
+    Connected,
+    PermissionRequired,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListenerStatusPayload {
+    pub enabled: bool,
+    pub state: ListenerConnectionState,
+    pub adapter_id: Option<String>,
+    pub adapter_label: Option<String>,
+    pub packets_seen: u64,
+    pub events_decoded: u64,
+    pub last_packet_at_ms: Option<i64>,
+    pub diagnostic: Option<PermissionDiagnostic>,
+    pub error_message: Option<String>,
+    pub debug_log_enabled: bool,
+    pub debug_log_path: Option<String>,
+    pub opcodes_config_path: Option<String>,
+}
+
+impl Default for ListenerStatusPayload {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            state: ListenerConnectionState::Waiting,
+            adapter_id: None,
+            adapter_label: None,
+            packets_seen: 0,
+            events_decoded: 0,
+            last_packet_at_ms: None,
+            diagnostic: None,
+            error_message: None,
+            debug_log_enabled: false,
+            debug_log_path: None,
+            opcodes_config_path: None,
+        }
+    }
+}
+
+/// Complete live telemetry snapshot shared between Tauri desktop IPC events and the read-only LAN QR companion.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct LiveTelemetrySnapshot {
+    pub session: LiveSessionPayload,
+    pub combat_loot: CombatLootLiveUpdate,
+    pub listener_status: ListenerStatusPayload,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct TrackerUpdateFlags {
+    pub session_changed: bool,
+    pub combat_loot_changed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct SpawnedItem {
+    item_id: String,
+    quantity: i64,
+    quality: u8,
+    source: LootSource,
+}
+
+#[derive(Debug, Clone)]
+struct KnownChest {
+    rarity: ChestRarity,
+    opened: bool,
+}
+
+#[derive(Debug, Clone)]
+struct KnownLootBag {
+    source_name: String,
+    opened: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PartyMemberState {
+    player_name: String,
+    weapon_id: Option<String>,
+    damage: i64,
+    healing: i64,
+    looted_items: Vec<LiveLootedItem>,
+}
+
+#[derive(Debug, Clone)]
+struct RecentDedupeKey {
+    ts_ms: i64,
+    player_key: String,
+    item_id: String,
+    quantity: i64,
+}
+
+/// Pure, deterministic live session and CombatLoot state aggregator.
+/// Stores ZERO world coordinates or entity positions (strict compliance).
+pub struct SessionTracker {
+    opcodes: PhotonEventsConfig,
+    server: AlbionServer,
+    connected: bool,
+    local_object_id: Option<i64>,
+    local_player_name: Option<String>,
+    fallback_player_hint: Option<String>,
+
+    // Entity registry (IDs -> names & main-hand weapons only; never positions)
+    entity_names: HashMap<i64, String>,
+    entity_weapons: HashMap<String, String>,
+    spawned_items: HashMap<i64, SpawnedItem>,
+    known_chests: HashMap<i64, KnownChest>,
+    known_bags: HashMap<i64, KnownLootBag>,
+    recent_bag_sources: HashMap<String, i64>,
+
+    // Zone / dungeon state
+    current_zone_id: Option<String>,
+    current_zone_name: Option<String>,
+    in_dungeon: bool,
+    dungeon_chest_opened_in_zone: bool,
+
+    // Context windows for attributing looted items to recently opened chests/bags
+    last_opened_chest: Option<(ChestRarity, i64)>,
+    last_opened_bag_ms: Option<i64>,
+
+    // Live session metrics
+    started_at_ms: Option<i64>,
+    last_activity_ms: Option<i64>,
+    dungeons_completed: u32,
+    estimated_silver: i64,
+    chests: ChestCounts,
+    loot_bags: LootBagsSummary,
+    highlighted_loot: Vec<LiveLootHighlight>,
+    recent_pickups: VecDeque<LiveLootHighlight>,
+    next_highlight_seq: u64,
+
+    // CombatLoot state
+    in_party: bool,
+    party_members: BTreeMap<String, PartyMemberState>,
+    recent_dedupe: VecDeque<RecentDedupeKey>,
+}
+
+impl SessionTracker {
+    pub fn new(opcodes: PhotonEventsConfig, server: AlbionServer) -> Self {
+        Self {
+            opcodes,
+            server,
+            connected: false,
+            local_object_id: None,
+            local_player_name: None,
+            fallback_player_hint: None,
+            entity_names: HashMap::new(),
+            entity_weapons: HashMap::new(),
+            spawned_items: HashMap::new(),
+            known_chests: HashMap::new(),
+            known_bags: HashMap::new(),
+            recent_bag_sources: HashMap::new(),
+            current_zone_id: None,
+            current_zone_name: None,
+            in_dungeon: false,
+            dungeon_chest_opened_in_zone: false,
+            last_opened_chest: None,
+            last_opened_bag_ms: None,
+            started_at_ms: None,
+            last_activity_ms: None,
+            dungeons_completed: 0,
+            estimated_silver: 0,
+            chests: ChestCounts::default(),
+            loot_bags: LootBagsSummary::default(),
+            highlighted_loot: Vec::new(),
+            recent_pickups: VecDeque::new(),
+            next_highlight_seq: 1,
+            in_party: false,
+            party_members: BTreeMap::new(),
+            recent_dedupe: VecDeque::new(),
+        }
+    }
+
+    pub fn opcodes(&self) -> &PhotonEventsConfig {
+        &self.opcodes
+    }
+
+    pub fn set_opcodes(&mut self, opcodes: PhotonEventsConfig) {
+        self.opcodes = opcodes;
+    }
+
+    pub fn set_server(&mut self, server: AlbionServer) {
+        self.server = server;
+    }
+
+    pub fn set_local_player_hint(&mut self, name: Option<String>) {
+        self.fallback_player_hint = name.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    }
+
+    pub fn set_connected(&mut self, connected: bool, now_ms: i64) -> bool {
+        let changed = self.connected != connected;
+        self.connected = connected;
+        if connected && self.started_at_ms.is_none() {
+            self.started_at_ms = Some(now_ms);
+            self.last_activity_ms = Some(now_ms);
+        }
+        changed
+    }
+
+    /// Resets session counters and combat/loot metrics while preserving the live connection & known entity names.
+    pub fn reset_session(&mut self, now_ms: i64) {
+        self.started_at_ms = if self.connected { Some(now_ms) } else { None };
+        self.last_activity_ms = self.started_at_ms;
+        self.dungeons_completed = 0;
+        self.estimated_silver = 0;
+        self.chests = ChestCounts::default();
+        self.loot_bags = LootBagsSummary::default();
+        self.highlighted_loot.clear();
+        self.recent_pickups.clear();
+        self.recent_dedupe.clear();
+        self.recent_bag_sources.clear();
+        self.dungeon_chest_opened_in_zone = false;
+        self.last_opened_chest = None;
+        self.last_opened_bag_ms = None;
+
+        // Keep current party roster names/weapons, but reset their damage, healing, and looted items.
+        for member in self.party_members.values_mut() {
+            member.damage = 0;
+            member.healing = 0;
+            member.looted_items.clear();
+        }
+        if !self.in_party {
+            self.party_members.clear();
+        }
+    }
+
+    pub fn build_live_session_payload(&self, now_ms: i64) -> LiveSessionPayload {
+        let elapsed_ms = match self.started_at_ms {
+            Some(start) if self.connected => now_ms.saturating_sub(start).max(0),
+            Some(start) => self
+                .last_activity_ms
+                .unwrap_or(start)
+                .saturating_sub(start)
+                .max(0),
+            None => 0,
+        };
+        LiveSessionPayload {
+            status: if self.connected {
+                "active".to_string()
+            } else {
+                "waiting".to_string()
+            },
+            started_at: self.started_at_ms,
+            elapsed_ms,
+            dungeons_completed: self.dungeons_completed,
+            estimated_silver: self.estimated_silver,
+            chests: self.chests,
+            loot_bags: self.loot_bags,
+            highlighted_loot: self.highlighted_loot.clone(),
+            recent_pickups: self.recent_pickups.iter().cloned().collect(),
+            zone_name: self.current_zone_name.clone(),
+        }
+    }
+
+    pub fn build_combat_loot_update(&self, now_ms: i64) -> CombatLootLiveUpdate {
+        let mut members: Vec<LiveCombatPlayer> = self
+            .party_members
+            .values()
+            .map(|m| LiveCombatPlayer {
+                player_name: m.player_name.clone(),
+                weapon_id: m.weapon_id.clone(),
+                damage: m.damage,
+                healing: m.healing,
+                looted_items: m.looted_items.clone(),
+            })
+            .collect();
+
+        members.sort_by(|a, b| {
+            (b.damage + b.healing)
+                .cmp(&(a.damage + a.healing))
+                .then_with(|| a.player_name.cmp(&b.player_name))
+        });
+
+        CombatLootLiveUpdate {
+            connected: self.connected,
+            in_party: self.in_party,
+            zone_name: self.current_zone_name.clone(),
+            party_members: members,
+            updated_at_ms: now_ms,
+        }
+    }
+
+    /// Processes a single decoded Photon message and returns flags indicating which UI feeds changed.
+    pub fn process_message(
+        &mut self,
+        msg: &PhotonMessage,
+        now_ms: i64,
+        catalog: &ItemCatalog,
+        db: &Database,
+    ) -> TrackerUpdateFlags {
+        let mut flags = TrackerUpdateFlags::default();
+        if !self.connected {
+            self.connected = true;
+            flags.session_changed = true;
+            flags.combat_loot_changed = true;
+        }
+        if self.started_at_ms.is_none() {
+            self.started_at_ms = Some(now_ms);
+            flags.session_changed = true;
+        }
+        self.last_activity_ms = Some(now_ms);
+
+        match msg {
+            PhotonMessage::OperationResponse {
+                albion_code,
+                parameters,
+                ..
+            } => {
+                if self.opcodes.join_response.op_codes.contains(albion_code) {
+                    self.handle_join_response(parameters, catalog, &mut flags);
+                }
+                if self.opcodes.change_cluster.op_codes.contains(albion_code) {
+                    self.handle_cluster_change(parameters, &mut flags);
+                }
+            }
+            PhotonMessage::EventData {
+                albion_code,
+                parameters,
+                ..
+            } => {
+                if self.opcodes.change_cluster.event_codes.contains(albion_code) {
+                    self.handle_cluster_change(parameters, &mut flags);
+                }
+                if self.opcodes.new_character.event_codes.contains(albion_code) {
+                    self.handle_new_character(parameters, catalog, &mut flags);
+                }
+                if self.opcodes.health_update.event_codes.contains(albion_code) {
+                    self.handle_health_update(parameters, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .new_simple_item
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_new_simple_item(parameters, catalog);
+                }
+                if self
+                    .opcodes
+                    .new_equipment_item
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_new_equipment_item(parameters, catalog);
+                }
+                if self
+                    .opcodes
+                    .inventory_put_item
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_inventory_put_item(parameters, now_ms, catalog, db, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .harvest_finished
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_harvest_finished(parameters, now_ms, catalog, db, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .other_grabbed_loot
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_other_grabbed_loot(parameters, now_ms, catalog, db, &mut flags);
+                }
+                if self.opcodes.new_loot.event_codes.contains(albion_code) {
+                    self.handle_new_loot(parameters);
+                }
+                if self
+                    .opcodes
+                    .attach_item_container
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_attach_item_container(parameters, now_ms, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .new_loot_chest
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_new_loot_chest(parameters);
+                }
+                if self
+                    .opcodes
+                    .update_loot_chest
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_update_loot_chest(parameters, now_ms, &mut flags);
+                }
+                if self.opcodes.chest_opened.event_codes.contains(albion_code) {
+                    self.handle_chest_opened(parameters, now_ms, &mut flags);
+                }
+                if self.opcodes.party_joined.event_codes.contains(albion_code) {
+                    self.handle_party_joined(parameters, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .party_disbanded
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_party_disbanded(&mut flags);
+                }
+                if self
+                    .opcodes
+                    .party_player_joined
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_party_player_joined(parameters, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .party_player_left
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.handle_party_player_left(parameters, &mut flags);
+                }
+                if self
+                    .opcodes
+                    .dungeon_completed
+                    .event_codes
+                    .contains(albion_code)
+                {
+                    self.dungeons_completed = self.dungeons_completed.saturating_add(1);
+                    self.dungeon_chest_opened_in_zone = false;
+                    flags.session_changed = true;
+                }
+            }
+            PhotonMessage::OperationRequest { .. } => {}
+        }
+
+        flags
+    }
+
+    fn effective_local_player_name(&self) -> String {
+        self.local_player_name
+            .clone()
+            .or_else(|| self.fallback_player_hint.clone())
+            .unwrap_or_else(|| "Tú".to_string())
+    }
+
+    fn resolve_item_id(&self, raw: RawItemRef, catalog: &ItemCatalog) -> Option<String> {
+        match raw {
+            RawItemRef::UniqueName(name) => Some(name),
+            RawItemRef::NumericIndex(idx) => catalog
+                .resolve_by_numeric_id(idx)
+                .or_else(|| Some(format!("ITEM_{idx}"))),
+        }
+    }
+
+    fn extract_main_hand_weapon(
+        &self,
+        params: &crate::capture::photon::ParameterMap,
+        keys: &[u8],
+        catalog: &ItemCatalog,
+    ) -> Option<String> {
+        if let Some(indices) = first_i32_list(params, keys) {
+            if let Some(&first_idx) = indices.first() {
+                if first_idx > 0 {
+                    return catalog.resolve_by_numeric_id(first_idx);
+                }
+            }
+        }
+        if let Some(names) = first_string_list(params, keys) {
+            if let Some(first) = names.first() {
+                let clean = first.trim();
+                if !clean.is_empty() {
+                    return Some(clean.to_ascii_uppercase());
+                }
+            }
+        }
+        None
+    }
+
+    fn handle_join_response(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        catalog: &ItemCatalog,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.join_response;
+        let obj_id = first_i64(params, &cfg.local_object_id_keys);
+        let player_name = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned);
+        let weapon = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog);
+
+        if let Some(id) = obj_id {
+            self.local_object_id = Some(id);
+            if let Some(ref name) = player_name {
+                self.entity_names.insert(id, name.clone());
+            }
+        }
+        if let Some(name) = player_name {
+            let key = name.to_ascii_lowercase();
+            if let Some(w) = weapon {
+                self.entity_weapons.insert(key.clone(), w.clone());
+                if let Some(member) = self.party_members.get_mut(&key) {
+                    member.weapon_id = Some(w);
+                    flags.combat_loot_changed = true;
+                }
+            }
+            self.local_player_name = Some(name);
+        }
+
+        let cluster_id = first_str(params, &cfg.cluster_id_keys).map(ToOwned::to_owned);
+        let cluster_name = first_str(params, &cfg.cluster_name_keys).map(ToOwned::to_owned);
+        if cluster_id.is_some() || cluster_name.is_some() {
+            self.apply_zone_transition(cluster_id, cluster_name, None, flags);
+        }
+    }
+
+    fn handle_cluster_change(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.change_cluster;
+        let cluster_id = first_str(params, &cfg.cluster_id_keys).map(ToOwned::to_owned);
+        let cluster_name = first_str(params, &cfg.cluster_name_keys).map(ToOwned::to_owned);
+        let cluster_type = first_str(params, &cfg.cluster_type_keys).map(ToOwned::to_owned);
+        if cluster_id.is_some() || cluster_name.is_some() || cluster_type.is_some() {
+            self.apply_zone_transition(cluster_id, cluster_name, cluster_type, flags);
+        }
+    }
+
+    fn apply_zone_transition(
+        &mut self,
+        cluster_id: Option<String>,
+        cluster_name: Option<String>,
+        cluster_type: Option<String>,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let changed_cluster = match (&self.current_zone_id, &cluster_id) {
+            (Some(prev), Some(next)) => prev != next,
+            (None, Some(_)) => true,
+            _ => match (&self.current_zone_name, &cluster_name) {
+                (Some(prev), Some(next)) => prev != next,
+                (None, Some(_)) => true,
+                _ => false,
+            },
+        };
+
+        if changed_cluster && self.in_dungeon && self.dungeon_chest_opened_in_zone {
+            self.dungeons_completed = self.dungeons_completed.saturating_add(1);
+            self.dungeon_chest_opened_in_zone = false;
+            flags.session_changed = true;
+        }
+
+        let is_dungeon = self.opcodes.is_dungeon_cluster(
+            cluster_id.as_deref(),
+            cluster_name.as_deref(),
+            cluster_type.as_deref(),
+        );
+        self.in_dungeon = is_dungeon;
+        if let Some(id) = cluster_id {
+            self.current_zone_id = Some(id);
+        }
+        let display_name = cluster_name.or_else(|| self.current_zone_id.clone());
+        if display_name != self.current_zone_name {
+            self.current_zone_name = display_name;
+            flags.session_changed = true;
+            flags.combat_loot_changed = true;
+        }
+
+        if changed_cluster {
+            // Reset transient zone containers/chests; preserve party roster & session counters.
+            self.known_chests.clear();
+            self.known_bags.clear();
+            self.spawned_items.clear();
+            self.last_opened_chest = None;
+            self.last_opened_bag_ms = None;
+        }
+    }
+
+    fn handle_new_character(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        catalog: &ItemCatalog,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.new_character;
+        let Some(name) = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned) else {
+            return;
+        };
+        if let Some(obj_id) = first_i64(params, &cfg.object_id_keys) {
+            self.entity_names.insert(obj_id, name.clone());
+        }
+        if let Some(weapon) = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog) {
+            let key = name.to_ascii_lowercase();
+            self.entity_weapons.insert(key.clone(), weapon.clone());
+            if let Some(member) = self.party_members.get_mut(&key) {
+                if member.weapon_id.as_deref() != Some(weapon.as_str()) {
+                    member.weapon_id = Some(weapon);
+                    flags.combat_loot_changed = true;
+                }
+            }
+        }
+    }
+
+    fn handle_health_update(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.health_update;
+        let Some(delta) = first_f64(params, &cfg.delta_keys) else {
+            return;
+        };
+        if !delta.is_finite() || delta.abs() < 0.5 {
+            return;
+        }
+        let target_id = first_i64(params, &cfg.target_id_keys);
+        let Some(causer_id) = first_i64(params, &cfg.causer_id_keys) else {
+            return;
+        };
+
+        let causer_name = if let Some(name) = self.entity_names.get(&causer_id) {
+            name.clone()
+        } else if self.local_object_id == Some(causer_id) {
+            self.effective_local_player_name()
+        } else {
+            return;
+        };
+
+        let key = causer_name.to_ascii_lowercase();
+        let is_local = self
+            .local_player_name
+            .as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(&causer_name))
+            || self.local_object_id == Some(causer_id);
+
+        if self.in_party && !self.party_members.contains_key(&key) && !is_local {
+            return;
+        }
+        if !self.in_party && !is_local && !self.party_members.contains_key(&key) {
+            return;
+        }
+
+        let amount = delta.abs().round() as i64;
+        if amount <= 0 {
+            return;
+        }
+
+        if delta < 0.0 {
+            // Do not count self-damage as outgoing DPS.
+            if target_id == Some(causer_id) {
+                return;
+            }
+            let member = self.ensure_party_member(&causer_name);
+            member.damage = member.damage.saturating_add(amount);
+            flags.combat_loot_changed = true;
+        } else {
+            let member = self.ensure_party_member(&causer_name);
+            member.healing = member.healing.saturating_add(amount);
+            flags.combat_loot_changed = true;
+        }
+    }
+
+    fn handle_new_simple_item(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        catalog: &ItemCatalog,
+    ) {
+        let cfg = &self.opcodes.new_simple_item;
+        let Some(obj_id) = first_i64(params, &cfg.object_id_keys) else {
+            return;
+        };
+        let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) else {
+            return;
+        };
+        let Some(item_id) = self.resolve_item_id(raw_item, catalog) else {
+            return;
+        };
+        let quantity = first_i64(params, &cfg.quantity_keys).unwrap_or(1).max(1);
+        self.spawned_items.insert(
+            obj_id,
+            SpawnedItem {
+                item_id,
+                quantity,
+                quality: 1,
+                source: LootSource::Pickup,
+            },
+        );
+        if self.spawned_items.len() > 2048 {
+            self.spawned_items.clear();
+        }
+    }
+
+    fn handle_new_equipment_item(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        catalog: &ItemCatalog,
+    ) {
+        let cfg = &self.opcodes.new_equipment_item;
+        let Some(obj_id) = first_i64(params, &cfg.object_id_keys) else {
+            return;
+        };
+        let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) else {
+            return;
+        };
+        let Some(item_id) = self.resolve_item_id(raw_item, catalog) else {
+            return;
+        };
+        let quantity = first_i64(params, &cfg.quantity_keys).unwrap_or(1).max(1);
+        let quality = first_u8(params, &cfg.quality_keys).unwrap_or(1).clamp(1, 5);
+        self.spawned_items.insert(
+            obj_id,
+            SpawnedItem {
+                item_id,
+                quantity,
+                quality,
+                source: LootSource::Pickup,
+            },
+        );
+        if self.spawned_items.len() > 2048 {
+            self.spawned_items.clear();
+        }
+    }
+
+    fn handle_inventory_put_item(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        catalog: &ItemCatalog,
+        db: &Database,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.inventory_put_item;
+        let mut resolved: Option<SpawnedItem> = None;
+
+        if let Some(item_obj_id) = first_i64(params, &cfg.item_object_id_keys) {
+            if let Some(spawned) = self.spawned_items.remove(&item_obj_id) {
+                resolved = Some(spawned);
+            }
+        }
+
+        if resolved.is_none() {
+            if let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) {
+                if let Some(item_id) = self.resolve_item_id(raw_item, catalog) {
+                    let quantity = first_i64(params, &cfg.quantity_keys).unwrap_or(1).max(1);
+                    let quality = first_u8(params, &cfg.quality_keys).unwrap_or(1).clamp(1, 5);
+                    resolved = Some(SpawnedItem {
+                        item_id,
+                        quantity,
+                        quality,
+                        source: LootSource::Pickup,
+                    });
+                }
+            }
+        }
+
+        let Some(mut item) = resolved else {
+            return;
+        };
+
+        let mut chest_rarity = None;
+        if item.source == LootSource::Pickup {
+            if let Some((rarity, ts)) = self.last_opened_chest {
+                if now_ms.saturating_sub(ts) <= CHEST_LOOT_CONTEXT_MS {
+                    item.source = LootSource::Chest;
+                    chest_rarity = Some(rarity);
+                }
+            } else if let Some(ts) = self.last_opened_bag_ms {
+                if now_ms.saturating_sub(ts) <= BAG_LOOT_CONTEXT_MS {
+                    item.source = LootSource::Bag;
+                }
+            }
+        }
+
+        let looter = self.effective_local_player_name();
+        self.record_item_acquisition(
+            &looter,
+            &item.item_id,
+            item.quantity,
+            item.quality,
+            item.source,
+            chest_rarity,
+            now_ms,
+            catalog,
+            db,
+            flags,
+        );
+    }
+
+    fn handle_harvest_finished(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        catalog: &ItemCatalog,
+        db: &Database,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.harvest_finished;
+        let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) else {
+            return;
+        };
+        let Some(item_id) = self.resolve_item_id(raw_item, catalog) else {
+            return;
+        };
+        let base_qty = first_i64(params, &cfg.quantity_keys).unwrap_or(0).max(0);
+        let bonus_qty = first_i64(params, &cfg.bonus_quantity_keys)
+            .unwrap_or(0)
+            .max(0);
+        let premium_qty = first_i64(params, &cfg.premium_quantity_keys)
+            .unwrap_or(0)
+            .max(0);
+        let total_qty = (base_qty + bonus_qty + premium_qty).max(1);
+
+        let harvester_id = first_i64(params, &cfg.harvester_id_keys);
+        let harvester_name = match harvester_id {
+            Some(id) if self.local_object_id == Some(id) => self.effective_local_player_name(),
+            Some(id) => match self.entity_names.get(&id) {
+                Some(name) => name.clone(),
+                None => self.effective_local_player_name(),
+            },
+            None => self.effective_local_player_name(),
+        };
+
+        self.record_item_acquisition(
+            &harvester_name,
+            &item_id,
+            total_qty,
+            1,
+            LootSource::Pickup,
+            None,
+            now_ms,
+            catalog,
+            db,
+            flags,
+        );
+    }
+
+    fn handle_other_grabbed_loot(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        catalog: &ItemCatalog,
+        db: &Database,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.other_grabbed_loot;
+        let is_silver = first_bool(params, &cfg.is_silver_keys).unwrap_or(false);
+        let quantity = first_i64(params, &cfg.quantity_keys).unwrap_or(1).max(1);
+
+        if is_silver {
+            self.estimated_silver = self.estimated_silver.saturating_add(quantity);
+            flags.session_changed = true;
+            return;
+        }
+
+        let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) else {
+            return;
+        };
+        let Some(item_id) = self.resolve_item_id(raw_item, catalog) else {
+            return;
+        };
+        let quality = first_u8(params, &cfg.quality_keys).unwrap_or(1).clamp(1, 5);
+        let looter_name = first_str(params, &cfg.looter_name_keys)
+            .map(ToOwned::to_owned)
+            .unwrap_or_else(|| self.effective_local_player_name());
+        let looted_from = first_str(params, &cfg.looted_from_keys).unwrap_or("");
+
+        let (source, chest_rarity) = if let Some(rarity) = classify_chest_rarity(Some(looted_from), None)
+            .filter(|_| looted_from.to_ascii_uppercase().contains("CHEST"))
+        {
+            (LootSource::Chest, Some(rarity))
+        } else if let Some((rarity, ts)) = self.last_opened_chest {
+            if now_ms.saturating_sub(ts) <= CHEST_LOOT_CONTEXT_MS {
+                (LootSource::Chest, Some(rarity))
+            } else {
+                (LootSource::Bag, None)
+            }
+        } else if !looted_from.is_empty() {
+            // Attribute mob/corpse loot to a bag and count distinct bag openings cleanly.
+            let bag_key = looted_from.to_ascii_lowercase();
+            let recently_opened = self
+                .recent_bag_sources
+                .get(&bag_key)
+                .is_some_and(|&ts| now_ms.saturating_sub(ts) <= BAG_LOOT_CONTEXT_MS);
+            if !recently_opened
+                && !self
+                    .last_opened_bag_ms
+                    .is_some_and(|ts| now_ms.saturating_sub(ts) <= 3_000)
+            {
+                self.loot_bags.bags_opened = self.loot_bags.bags_opened.saturating_add(1);
+                flags.session_changed = true;
+            }
+            self.recent_bag_sources.insert(bag_key, now_ms);
+            (LootSource::Bag, None)
+        } else if self
+            .last_opened_bag_ms
+            .is_some_and(|ts| now_ms.saturating_sub(ts) <= BAG_LOOT_CONTEXT_MS)
+        {
+            (LootSource::Bag, None)
+        } else {
+            (LootSource::Pickup, None)
+        };
+
+        self.record_item_acquisition(
+            &looter_name,
+            &item_id,
+            quantity,
+            quality,
+            source,
+            chest_rarity,
+            now_ms,
+            catalog,
+            db,
+            flags,
+        );
+    }
+
+    fn handle_new_loot(&mut self, params: &crate::capture::photon::ParameterMap) {
+        let cfg = &self.opcodes.new_loot;
+        let Some(container_id) = first_i64(params, &cfg.container_id_keys) else {
+            return;
+        };
+        let source_name = first_str(params, &cfg.source_name_keys)
+            .unwrap_or("Mob")
+            .to_string();
+        self.known_bags.entry(container_id).or_insert(KnownLootBag {
+            source_name,
+            opened: false,
+        });
+    }
+
+    fn handle_attach_item_container(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.attach_item_container;
+        let Some(container_id) = first_i64(params, &cfg.container_id_keys) else {
+            return;
+        };
+
+        let is_known_chest = self.known_chests.contains_key(&container_id);
+        if !is_known_chest {
+            let bag = self.known_bags.entry(container_id).or_insert(KnownLootBag {
+                source_name: "Mob".to_string(),
+                opened: false,
+            });
+            if !bag.opened {
+                bag.opened = true;
+                self.loot_bags.bags_opened = self.loot_bags.bags_opened.saturating_add(1);
+                self.recent_bag_sources
+                    .insert(bag.source_name.to_ascii_lowercase(), now_ms);
+                flags.session_changed = true;
+            }
+            self.last_opened_bag_ms = Some(now_ms);
+        }
+
+        if let Some(item_ids) = first_i64_list(params, &cfg.item_object_ids_keys) {
+            let src = if is_known_chest {
+                LootSource::Chest
+            } else {
+                LootSource::Bag
+            };
+            for item_obj_id in item_ids {
+                if let Some(item) = self.spawned_items.get_mut(&item_obj_id) {
+                    item.source = src;
+                }
+            }
+        }
+    }
+
+    fn handle_new_loot_chest(&mut self, params: &crate::capture::photon::ParameterMap) {
+        let cfg = &self.opcodes.new_loot_chest;
+        let Some(obj_id) = first_i64(params, &cfg.object_id_keys) else {
+            return;
+        };
+        let template = first_str(params, &cfg.template_name_keys);
+        let rarity_num = first_i32(params, &cfg.rarity_keys);
+        let rarity = classify_chest_rarity(template, rarity_num).unwrap_or(ChestRarity::Green);
+        self.known_chests.entry(obj_id).or_insert(KnownChest {
+            rarity,
+            opened: false,
+        });
+    }
+
+    fn handle_update_loot_chest(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.update_loot_chest;
+        let Some(obj_id) = first_i64(params, &cfg.object_id_keys) else {
+            return;
+        };
+
+        let status_is_opened = first_i32(params, &cfg.status_keys)
+            .is_some_and(|st| cfg.opened_status_values.contains(&st))
+            || first_str(params, &cfg.status_keys).is_some_and(|st| {
+                let up = st.to_ascii_uppercase();
+                up.contains("OPEN") || up.contains("LOOT")
+            });
+
+        if !status_is_opened {
+            return;
+        }
+
+        let template = first_str(params, &cfg.template_name_keys);
+        let rarity_num = first_i32(params, &cfg.rarity_keys);
+        let inferred = classify_chest_rarity(template, rarity_num);
+        self.mark_chest_opened(obj_id, inferred, now_ms, flags);
+    }
+
+    fn handle_chest_opened(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        now_ms: i64,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.chest_opened;
+        let obj_id = first_i64(params, &cfg.object_id_keys).unwrap_or(now_ms);
+        let template = first_str(params, &cfg.template_name_keys);
+        let rarity_num = first_i32(params, &cfg.rarity_keys);
+        let inferred = classify_chest_rarity(template, rarity_num);
+        self.mark_chest_opened(obj_id, inferred, now_ms, flags);
+    }
+
+    fn mark_chest_opened(
+        &mut self,
+        obj_id: i64,
+        inferred_rarity: Option<ChestRarity>,
+        now_ms: i64,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let entry = self.known_chests.entry(obj_id).or_insert(KnownChest {
+            rarity: inferred_rarity.unwrap_or(ChestRarity::Green),
+            opened: false,
+        });
+        if let Some(r) = inferred_rarity {
+            entry.rarity = r;
+        }
+        if entry.opened {
+            return;
+        }
+        entry.opened = true;
+        let rarity = entry.rarity;
+        self.chests.increment(rarity);
+        self.last_opened_chest = Some((rarity, now_ms));
+        if self.in_dungeon {
+            self.dungeon_chest_opened_in_zone = true;
+        }
+        flags.session_changed = true;
+    }
+
+    fn handle_party_joined(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.party_joined;
+        let mut names = first_string_list(params, &cfg.member_names_keys).unwrap_or_default();
+        if let Some(leader) = first_str(params, &cfg.leader_name_keys) {
+            if !names.iter().any(|n| n.eq_ignore_ascii_case(leader)) {
+                names.push(leader.to_string());
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+
+        let mut next_members = BTreeMap::new();
+        for raw_name in names {
+            let clean = raw_name.trim().to_string();
+            if clean.is_empty() {
+                continue;
+            }
+            let key = clean.to_ascii_lowercase();
+            let existing = self.party_members.remove(&key);
+            let known_weapon = self.entity_weapons.get(&key).cloned();
+            next_members.insert(
+                key,
+                match existing {
+                    Some(mut prev) => {
+                        if prev.weapon_id.is_none() {
+                            prev.weapon_id = known_weapon;
+                        }
+                        prev
+                    }
+                    None => PartyMemberState {
+                        player_name: clean,
+                        weapon_id: known_weapon,
+                        damage: 0,
+                        healing: 0,
+                        looted_items: Vec::new(),
+                    },
+                },
+            );
+        }
+
+        self.party_members = next_members;
+        self.in_party = !self.party_members.is_empty();
+        flags.combat_loot_changed = true;
+    }
+
+    fn handle_party_player_joined(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.party_player_joined;
+        let Some(name) = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned) else {
+            return;
+        };
+        self.ensure_party_member(&name);
+        self.in_party = true;
+        flags.combat_loot_changed = true;
+    }
+
+    fn handle_party_player_left(
+        &mut self,
+        params: &crate::capture::photon::ParameterMap,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let cfg = &self.opcodes.party_player_left;
+        if let Some(name) = first_str(params, &cfg.player_name_keys) {
+            let key = name.to_ascii_lowercase();
+            if self.party_members.remove(&key).is_some() {
+                if self.party_members.is_empty() {
+                    self.in_party = false;
+                }
+                flags.combat_loot_changed = true;
+            }
+        }
+    }
+
+    fn handle_party_disbanded(&mut self, flags: &mut TrackerUpdateFlags) {
+        if self.in_party || !self.party_members.is_empty() {
+            self.in_party = false;
+            self.party_members.clear();
+            flags.combat_loot_changed = true;
+        }
+    }
+
+    fn ensure_party_member(&mut self, player_name: &str) -> &mut PartyMemberState {
+        let clean = player_name.trim().to_string();
+        let key = clean.to_ascii_lowercase();
+        let known_weapon = self.entity_weapons.get(&key).cloned();
+        self.party_members
+            .entry(key)
+            .or_insert_with(|| PartyMemberState {
+                player_name: clean,
+                weapon_id: known_weapon,
+                damage: 0,
+                healing: 0,
+                looted_items: Vec::new(),
+            })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_item_acquisition(
+        &mut self,
+        player_name: &str,
+        item_id: &str,
+        quantity: i64,
+        quality: u8,
+        source: LootSource,
+        chest_rarity: Option<ChestRarity>,
+        now_ms: i64,
+        catalog: &ItemCatalog,
+        db: &Database,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let clean_item_id = item_id.trim().to_ascii_uppercase();
+        if clean_item_id.is_empty() || quantity <= 0 {
+            return;
+        }
+        let player_key = player_name.trim().to_ascii_lowercase();
+
+        // Short-window dedupe so picking up 1 item that fires multiple Photon events counts once.
+        while let Some(front) = self.recent_dedupe.front() {
+            if now_ms.saturating_sub(front.ts_ms) > DEDUPE_WINDOW_MS {
+                self.recent_dedupe.pop_front();
+            } else {
+                break;
+            }
+        }
+        if self.recent_dedupe.iter().any(|k| {
+            k.player_key == player_key && k.item_id == clean_item_id && k.quantity == quantity
+        }) {
+            return;
+        }
+        self.recent_dedupe.push_back(RecentDedupeKey {
+            ts_ms: now_ms,
+            player_key: player_key.clone(),
+            item_id: clean_item_id.clone(),
+            quantity,
+        });
+
+        let (name_en, name_es) = catalog.resolve_display_names(&clean_item_id);
+        let unit_silver = db.estimate_item_silver(self.server, &clean_item_id, quality);
+        let total_silver = unit_silver.saturating_mul(quantity);
+        let enchantment = parse_enchantment_from_item_id(&clean_item_id);
+
+        // Update session metrics (local player or active party loot).
+        let is_local_or_party = !self.in_party
+            || self.party_members.contains_key(&player_key)
+            || self
+                .local_player_name
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(player_name))
+            || self
+                .fallback_player_hint
+                .as_deref()
+                .is_some_and(|n| n.eq_ignore_ascii_case(player_name));
+
+        if is_local_or_party {
+            if total_silver > 0 {
+                self.estimated_silver = self.estimated_silver.saturating_add(total_silver);
+            }
+            if source == LootSource::Bag {
+                self.loot_bags.items_count =
+                    self.loot_bags.items_count.saturating_add(quantity as u64);
+            }
+            match classify_artifact_relic(&clean_item_id) {
+                Some(ArtifactRelicKind::Rune) => {
+                    self.loot_bags.runes = self.loot_bags.runes.saturating_add(quantity as u64);
+                }
+                Some(ArtifactRelicKind::Soul) => {
+                    self.loot_bags.souls = self.loot_bags.souls.saturating_add(quantity as u64);
+                }
+                Some(ArtifactRelicKind::Relic) => {
+                    self.loot_bags.relics = self.loot_bags.relics.saturating_add(quantity as u64);
+                }
+                None => {}
+            }
+
+            let entry = LiveLootHighlight {
+                id: format!("live-{}-{}", self.next_highlight_seq, clean_item_id),
+                item_id: clean_item_id.clone(),
+                name_es: name_es.clone(),
+                name_en: name_en.clone(),
+                quality: quality.clamp(1, 5),
+                quantity,
+                estimated_silver: total_silver,
+                source,
+                chest_rarity,
+                picked_at_ms: now_ms,
+            };
+            self.next_highlight_seq = self.next_highlight_seq.saturating_add(1);
+
+            // Always push to recent_pickups (newest first) so even a T1 rough stone shows up immediately!
+            self.recent_pickups.push_front(entry.clone());
+            while self.recent_pickups.len() > MAX_RECENT_PICKUPS {
+                self.recent_pickups.pop_back();
+            }
+
+            // Merge or insert into highlightedLoot sorted by highest estimated silver.
+            if let Some(existing) = self.highlighted_loot.iter_mut().find(|h| {
+                h.item_id == entry.item_id && h.quality == entry.quality && h.source == entry.source
+            }) {
+                existing.quantity = existing.quantity.saturating_add(entry.quantity);
+                existing.estimated_silver = existing
+                    .estimated_silver
+                    .saturating_add(entry.estimated_silver);
+                existing.picked_at_ms = now_ms;
+            } else {
+                self.highlighted_loot.push(entry);
+            }
+            self.highlighted_loot.sort_by(|a, b| {
+                b.estimated_silver
+                    .cmp(&a.estimated_silver)
+                    .then_with(|| b.picked_at_ms.cmp(&a.picked_at_ms))
+            });
+            self.highlighted_loot.truncate(MAX_HIGHLIGHTED_LOOT);
+            flags.session_changed = true;
+        }
+
+        // Update CombatLoot player row (merges same item_id + quality for clean display).
+        let member = self.ensure_party_member(player_name);
+        let ts_utc = DateTime::<Utc>::from_timestamp_millis(now_ms)
+            .unwrap_or_else(Utc::now)
+            .to_rfc3339();
+        if let Some(existing) = member.looted_items.iter_mut().find(|it| {
+            it.item_id == clean_item_id && it.quality == quality.clamp(1, 5)
+        }) {
+            existing.quantity = existing.quantity.saturating_add(quantity);
+            if existing.estimated_unit_value == 0 && unit_silver > 0 {
+                existing.estimated_unit_value = unit_silver;
+            }
+            existing.timestamp_utc = ts_utc;
+        } else {
+            member.looted_items.push(LiveLootedItem {
+                item_id: clean_item_id,
+                name_es,
+                name_en,
+                enchantment,
+                quality: quality.clamp(1, 5),
+                quantity,
+                estimated_unit_value: unit_silver,
+                timestamp_utc: ts_utc,
+            });
+        }
+        flags.combat_loot_changed = true;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArtifactRelicKind {
+    Rune,
+    Soul,
+    Relic,
+}
+
+/// Classifies Albion artifact currency drops (`RUNE`, `SOUL`, `RELIC`) without false positives
+/// on unrelated items such as `RUNITE` ore/bars.
+pub fn classify_artifact_relic(item_id: &str) -> Option<ArtifactRelicKind> {
+    let upper = item_id.trim().to_ascii_uppercase();
+    let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
+    let has_token = |token: &str| base.split('_').any(|part| part == token);
+    if has_token("RUNE") {
+        Some(ArtifactRelicKind::Rune)
+    } else if has_token("SOUL") {
+        Some(ArtifactRelicKind::Soul)
+    } else if has_token("RELIC") {
+        Some(ArtifactRelicKind::Relic)
+    } else {
+        None
+    }
+}
+
+/// Classifies Albion chest rarity from a template/object name or numeric rarity code.
+pub fn classify_chest_rarity(
+    template_name: Option<&str>,
+    rarity_code: Option<i32>,
+) -> Option<ChestRarity> {
+    if let Some(raw) = template_name {
+        let up = raw.to_ascii_uppercase();
+        if up.contains("GOLD")
+            || up.contains("LEGENDARY")
+            || up.contains("MYTHIC")
+            || up.contains("ORANGE")
+        {
+            return Some(ChestRarity::Gold);
+        }
+        if up.contains("PURPLE") || up.contains("RARE") || up.contains("EPIC") {
+            return Some(ChestRarity::Purple);
+        }
+        if up.contains("BLUE") || up.contains("UNCOMMON") {
+            return Some(ChestRarity::Blue);
+        }
+        if up.contains("GREEN") || up.contains("COMMON") || up.contains("STANDARD") {
+            return Some(ChestRarity::Green);
+        }
+    }
+    match rarity_code {
+        Some(4) => Some(ChestRarity::Gold),
+        Some(3) => Some(ChestRarity::Purple),
+        Some(2) => Some(ChestRarity::Blue),
+        Some(0 | 1) => Some(ChestRarity::Green),
+        _ => None,
+    }
+}
+
+/// Formats a single decoded Photon message for the opt-in `pandora_events_debug.log` file.
+pub fn format_debug_log_line(
+    msg: &PhotonMessage,
+    ignored_event_codes: &[i32],
+    now_ms: i64,
+) -> Option<String> {
+    let ts = DateTime::<Utc>::from_timestamp_millis(now_ms)
+        .unwrap_or_else(Utc::now)
+        .format("%Y-%m-%dT%H:%M:%S%.3fZ");
+
+    let (kind, raw_code, albion_code, params) = match msg {
+        PhotonMessage::EventData {
+            event_code,
+            albion_code,
+            parameters,
+        } => {
+            if ignored_event_codes.contains(albion_code) {
+                return None;
+            }
+            ("Event", *event_code, *albion_code, parameters)
+        }
+        PhotonMessage::OperationRequest {
+            op_code,
+            albion_code,
+            parameters,
+        } => ("OpReq", *op_code, *albion_code, parameters),
+        PhotonMessage::OperationResponse {
+            op_code,
+            albion_code,
+            parameters,
+            ..
+        } => ("OpResp", *op_code, *albion_code, parameters),
+    };
+
+    let mut pairs = Vec::with_capacity(params.len());
+    for (k, v) in params {
+        pairs.push(format!("{k}:{}", v.debug_summary()));
+    }
+    Some(format!(
+        "[{ts}] kind={kind} code={albion_code} raw={raw_code} keys={{{}}}",
+        pairs.join(", ")
+    ))
+}

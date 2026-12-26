@@ -874,6 +874,77 @@ impl Database {
         Ok(deleted)
     }
 
+    /// Estimates a single item's unit silver value from the local SQLite price cache.
+    /// Prefers exact `(server, item_id, quality)` non-zero sell prices, falling back to any cached
+    /// quality, buy orders, or the base item ID if enchanted quotes are not cached yet.
+    pub fn estimate_item_silver(&self, server: AlbionServer, item_id: &str, quality: u8) -> i64 {
+        let upper = item_id.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            return 0;
+        }
+        let mut candidates = vec![upper.clone()];
+        if let Some((base, _)) = upper.split_once('@') {
+            let clean_base = base
+                .strip_suffix("_LEVEL1")
+                .or_else(|| base.strip_suffix("_LEVEL2"))
+                .or_else(|| base.strip_suffix("_LEVEL3"))
+                .or_else(|| base.strip_suffix("_LEVEL4"))
+                .unwrap_or(base)
+                .to_string();
+            if !clean_base.is_empty() && clean_base != upper {
+                candidates.push(clean_base);
+            }
+        }
+
+        let entries = match self.get_cached_prices(server, &candidates) {
+            Ok(rows) if !rows.is_empty() => rows,
+            _ => return 0,
+        };
+
+        let pick_best = |filter_item: &str, exact_quality: Option<u8>| -> i64 {
+            let mut sells: Vec<i64> = entries
+                .iter()
+                .filter(|e| {
+                    e.item_id == filter_item
+                        && exact_quality.is_none_or(|q| e.quality == q)
+                        && e.sell_price_min > 0
+                })
+                .map(|e| e.sell_price_min)
+                .collect();
+            if !sells.is_empty() {
+                sells.sort_unstable();
+                return sells[sells.len() / 2];
+            }
+            let mut buys: Vec<i64> = entries
+                .iter()
+                .filter(|e| {
+                    e.item_id == filter_item
+                        && exact_quality.is_none_or(|q| e.quality == q)
+                        && e.buy_price_max > 0
+                })
+                .map(|e| e.buy_price_max)
+                .collect();
+            if !buys.is_empty() {
+                buys.sort_unstable();
+                return buys[buys.len() / 2];
+            }
+            0
+        };
+
+        let q = quality.clamp(1, 5);
+        for candidate in &candidates {
+            let exact = pick_best(candidate, Some(q));
+            if exact > 0 {
+                return exact;
+            }
+            let any_q = pick_best(candidate, None);
+            if any_q > 0 {
+                return any_q;
+            }
+        }
+        0
+    }
+
     pub fn save_marketplace_listing(
         &self,
         listing: &MarketplaceListingRecord,

@@ -66,6 +66,10 @@ pub struct RegionPlayerSession {
     pub player_main_weapon: Option<String>,
 }
 
+fn default_live_capture_enabled() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
     pub language: Language,
@@ -92,6 +96,15 @@ pub struct AppConfig {
     /// Per-region linked character sessions keyed by server code ("americas", "europe", "asia").
     #[serde(default)]
     pub region_sessions: BTreeMap<String, RegionPlayerSession>,
+    /// Whether passive local game-event detection is enabled.
+    #[serde(default = "default_live_capture_enabled")]
+    pub live_capture_enabled: bool,
+    /// Preferred network adapter identifier (`None` = automatic selection).
+    #[serde(default)]
+    pub capture_adapter: Option<String>,
+    /// Opt-in diagnostic event calibration log (OFF by default).
+    #[serde(default)]
+    pub capture_debug_log: bool,
 }
 
 /// Upper bound for the stored avatar data URL (the UI downsizes to 160px first).
@@ -124,6 +137,7 @@ impl AppConfig {
         self.player_id = clean(self.player_id);
         self.player_main_weapon = clean(self.player_main_weapon);
         self.player_avatar = clean(self.player_avatar);
+        self.capture_adapter = clean(self.capture_adapter);
         if let Some(avatar) = &self.player_avatar {
             validate_avatar_data_url(avatar)?;
         }
@@ -273,6 +287,9 @@ impl Default for AppConfig {
             player_avatar: None,
             player_avatars: BTreeMap::new(),
             region_sessions: BTreeMap::new(),
+            live_capture_enabled: true,
+            capture_adapter: None,
+            capture_debug_log: false,
         }
     }
 }

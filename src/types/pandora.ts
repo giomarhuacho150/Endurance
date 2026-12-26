@@ -37,6 +37,9 @@ export interface AppConfig {
   player_avatar?: string | null;
   player_avatars?: Record<string, string>;
   region_sessions?: Record<string, RegionPlayerSession>;
+  live_capture_enabled?: boolean;
+  capture_adapter?: string | null;
+  capture_debug_log?: boolean;
 }
 
 export interface ActivityPreset {
@@ -648,4 +651,87 @@ export interface SplitTransferPayload {
   activity: ActivityProfile;
   deposited_silver: number;
   players: SplitTransferPlayer[];
+}
+
+export type AdapterKind = "any" | "ethernet" | "wifi" | "vpn" | "other";
+
+export interface NetworkAdapterInfo {
+  id: string;
+  label: string;
+  description: string | null;
+  addresses: string[];
+  kind: AdapterKind;
+  is_up: boolean;
+  is_running: boolean;
+  is_loopback: boolean;
+  recommended: boolean;
+}
+
+export interface PermissionDiagnostic {
+  os: string;
+  needs_permission: boolean;
+  title_es: string;
+  title_en: string;
+  summary_es: string;
+  summary_en: string;
+  command_hint: string | null;
+}
+
+export type ListenerConnectionState =
+  | "disabled"
+  | "waiting"
+  | "connected"
+  | "permission_required"
+  | "error";
+
+export interface ListenerStatusPayload {
+  enabled: boolean;
+  state: ListenerConnectionState;
+  adapter_id: string | null;
+  adapter_label: string | null;
+  packets_seen: number;
+  events_decoded: number;
+  last_packet_at_ms: number | null;
+  diagnostic: PermissionDiagnostic | null;
+  error_message: string | null;
+  debug_log_enabled: boolean;
+  debug_log_path: string | null;
+  opcodes_config_path: string | null;
+}
+
+export interface LiveLootedItem {
+  item_id: string;
+  name_es: string;
+  name_en: string;
+  enchantment: number;
+  quality: number;
+  quantity: number;
+  estimated_unit_value: number;
+  timestamp_utc: string;
+}
+
+export interface LiveCombatPlayer {
+  player_name: string;
+  weapon_id: string | null;
+  damage: number;
+  healing: number;
+  looted_items: LiveLootedItem[];
+}
+
+export interface CombatLootLiveUpdate {
+  connected: boolean;
+  in_party: boolean;
+  zone_name: string | null;
+  party_members: LiveCombatPlayer[];
+  updated_at_ms: number;
+}
+
+export interface LanQrStatus {
+  running: boolean;
+  url: string | null;
+  lan_ip: string | null;
+  port: number | null;
+  qr_svg: string | null;
+  connected_clients: number;
+  error: string | null;
 }

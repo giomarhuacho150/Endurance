@@ -3,6 +3,7 @@ import {
   Clock,
   Home,
   LogOut,
+  QrCode,
   Settings,
   Skull,
   Store,
@@ -26,6 +27,7 @@ export type ActiveTab =
   | "pvp"
   | "market"
   | "marketplace"
+  | "mobileqr"
   | "settings";
 
 interface SidebarProps {
@@ -95,6 +97,7 @@ export function Sidebar({
     { id: "pvp", label: t.navPvpHistory, icon: Skull },
     { id: "market", label: t.navMarket, icon: TrendingUp },
     { id: "marketplace", label: t.navMarketplace, icon: Store },
+    { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
   ];
 
   const playerName = playerSnapshot?.name ?? config.player_name ?? null;
@@ -204,7 +207,7 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Main Navigation: 5 Clean Sections */}
+      {/* Main Navigation: 6 Clean Sections */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {navItems.map(renderNavButton)}
       </nav>

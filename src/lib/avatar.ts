@@ -1,3 +1,5 @@
+import type { AppConfig } from "../types/pandora";
+
 const ALLOWED_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
 const MAX_DIMENSION = 160;
 
@@ -57,4 +59,37 @@ export function playerInitials(name: string | null | undefined): string {
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
   }
   return clean.slice(0, 2).toUpperCase();
+}
+
+export function normalizeAvatarKey(name: string | null | undefined): string {
+  return (name ?? "").trim().toLowerCase();
+}
+
+/**
+ * Resolves the custom avatar strictly for the given character name so switching players
+ * never inherits the previous character's photo.
+ */
+export function resolvePlayerAvatar(
+  config: AppConfig,
+  playerName: string | null | undefined,
+): string | null {
+  const key = normalizeAvatarKey(playerName);
+  if (!key) return null;
+
+  const scoped = config.player_avatars?.[key];
+  if (typeof scoped === "string" && scoped.trim().length > 0) {
+    return scoped;
+  }
+
+  const hasScopedEntries =
+    config.player_avatars && Object.keys(config.player_avatars).length > 0;
+  if (
+    !hasScopedEntries &&
+    config.player_avatar &&
+    normalizeAvatarKey(config.player_name) === key
+  ) {
+    return config.player_avatar;
+  }
+
+  return null;
 }

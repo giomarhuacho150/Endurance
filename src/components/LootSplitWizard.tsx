@@ -271,13 +271,6 @@ function createSplitId(): string {
   return `ping-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-const REPAIR_QUICK_ADDS = [
-  { amount: 100_000, label: "+100K" },
-  { amount: 250_000, label: "+250K" },
-  { amount: 500_000, label: "+500K" },
-  { amount: 1_000_000, label: "+1M" },
-] as const;
-
 export function LootSplitWizard({
   open,
   language,
@@ -613,7 +606,7 @@ export function LootSplitWizard({
                 </p>
               </div>
 
-              <div className="space-y-3">
+              <div>
                 <SilverInput
                   value={chestSilver}
                   onChange={setChestSilver}
@@ -624,27 +617,6 @@ export function LootSplitWizard({
                   className="wl-input tabular-nums w-full rounded-xl py-3.5 pr-20 pl-4 text-[24px] font-bold text-[#E2B866]"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
                 />
-
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="tabular-nums text-[12.5px] font-medium text-[#98989F]">
-                    {formatSilver(chestSilver, language)} silver
-                    {chestSilver >= 1_000
-                      ? ` · ${formatCompactSilver(chestSilver, language)}`
-                      : ""}
-                  </span>
-                  <div className="flex flex-wrap gap-1.5">
-                    {[1_000_000, 5_000_000, 10_000_000].map((delta) => (
-                      <button
-                        key={delta}
-                        type="button"
-                        onClick={() => setChestSilver((v) => v + delta)}
-                        className="tabular-nums rounded-lg border border-white/[0.08] bg-[#17171A] px-2.5 py-1 text-[11.5px] font-semibold text-[#FAFAFA] transition-colors hover:border-white/[0.18]"
-                      >
-                        +{delta / 1_000_000}M
-                      </button>
-                    ))}
-                  </div>
-                </div>
               </div>
 
               {/* Optional Bank Repair */}
@@ -664,7 +636,7 @@ export function LootSplitWizard({
                     <Plus className="h-4 w-4" />
                   </button>
                 ) : (
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#FAFAFA]">
                         <Wrench className="h-3.5 w-3.5 text-[#E2B866]" />
@@ -690,44 +662,6 @@ export function LootSplitWizard({
                       className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-16 pl-3.5 text-[16px] font-bold text-[#FAFAFA]"
                       ariaLabel={isEs ? "Reparación del banco" : "Bank repair"}
                     />
-
-                    {/* Live Readout + Quick-Add Pills */}
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="tabular-nums text-[12px] font-medium text-[#98989F]">
-                        {formatSilver(bankRepair, language)} silver
-                        {bankRepair >= 1_000
-                          ? ` · ${formatCompactSilver(bankRepair, language)}`
-                          : ""}
-                      </span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {REPAIR_QUICK_ADDS.map((pill) => (
-                          <button
-                            key={pill.amount}
-                            type="button"
-                            onClick={() =>
-                              setBankRepair((v) => v + pill.amount)
-                            }
-                            className="tabular-nums rounded-md border border-white/[0.08] bg-[#17171A] px-2 py-1 text-[11px] font-semibold text-[#FAFAFA] transition-colors hover:border-white/[0.18]"
-                          >
-                            {pill.label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-
-                    {/* Live Net Chest Summary Line */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.08] bg-[#0B0B0E]/85 px-3 py-2 text-[12px]">
-                      <span className="font-medium text-[#98989F]">
-                        {isEs ? "Cofre neto" : "Net chest"}
-                      </span>
-                      <span className="tabular-nums font-medium text-[#A1A1AA]">
-                        {formatSilver(summary.gross, language)} −{" "}
-                        {formatSilver(summary.repair, language)} ={" "}
-                        <strong className="font-semibold text-[#E2B866]">
-                          {formatSilver(summary.netAfterRepair, language)} silver
-                        </strong>
-                      </span>
-                    </div>
 
                     {repairExceedsChest && (
                       <p className="text-[11.5px] text-amber-300/90">

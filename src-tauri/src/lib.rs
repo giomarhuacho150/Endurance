@@ -16,8 +16,8 @@ use crate::api::aodp::{
 };
 use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
 use crate::api::killboard::{
-    GuildSearchHit, KillboardClient, PlayerProfileSnapshot, PlayerSearchHit, RegearFetchResponse,
-    RegearFilterCriteria,
+    enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
+    PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
 use crate::core::config::{AlbionServer, AppConfig};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
@@ -89,6 +89,8 @@ pub struct MarketFetchPayload {
     pub quality: u8,
     #[serde(default)]
     pub force_refresh: bool,
+    #[serde(default)]
+    pub cache_only: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -574,6 +576,7 @@ async fn cmd_fetch_market_prices(
         locations: &payload.locations,
         quality: payload.quality,
         force_refresh: payload.force_refresh,
+        cache_only: payload.cache_only,
         ttl_secs: config.price_cache_ttl_secs,
     };
     state
@@ -645,11 +648,13 @@ async fn cmd_sync_player_profile(
     nick: String,
     player_id: Option<String>,
 ) -> Result<PlayerProfileSnapshot, String> {
-    let snapshot = state
+    let mut snapshot = state
         .killboard
         .sync_player_profile(server, &nick, player_id.as_deref())
         .await
         .map_err(|e| e.to_string())?;
+
+    enrich_snapshot_gear_values(&mut snapshot, &state.db);
 
     if let Ok(json) = serde_json::to_string(&snapshot) {
         let _ = state.db.set_setting_raw(PLAYER_PROFILE_CACHE_KEY, &json);
@@ -657,6 +662,7 @@ async fn cmd_sync_player_profile(
 
     if let Ok(mut cfg) = state.db.get_app_config() {
         let switched_player = cfg.player_id.as_deref() != Some(snapshot.player_id.as_str());
+        cfg.switch_player_avatar_scope(&snapshot.name);
         cfg.active_server = server;
         cfg.player_name = Some(snapshot.name.clone());
         cfg.player_id = Some(snapshot.player_id.clone());

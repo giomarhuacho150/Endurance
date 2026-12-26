@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   Backpack,
-  Camera,
   Coins,
   Compass,
   Flame,
@@ -24,7 +23,7 @@ import type { SyncPlayerResult } from "../App";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { ChestIcon } from "../components/ChestIcon";
 import { Panel } from "../components/ui";
-import { playerInitials, processAvatarFile } from "../lib/avatar";
+import { playerInitials, resolvePlayerAvatar } from "../lib/avatar";
 import {
   formatCompactFame,
   formatCompactSilver,
@@ -68,7 +67,6 @@ interface HomeViewProps {
     playerId?: string | null,
     options?: { silentErrorToast?: boolean },
   ) => Promise<SyncPlayerResult>;
-  onUploadAvatar: (dataUrl: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
 
@@ -155,11 +153,9 @@ export function HomeView({
   playerSnapshot,
   syncingPlayer,
   onSyncPlayer,
-  onUploadAvatar,
   onNotify,
 }: HomeViewProps) {
   const t = TEXT[language];
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const displayName = playerSnapshot?.name ?? config.player_name ?? "";
   const playerServer = playerSnapshot?.server ?? activeServer;
@@ -303,19 +299,6 @@ export function HomeView({
     }
   }
 
-  async function handleAvatarChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const dataUrl = await processAvatarFile(file);
-      await onUploadAvatar(dataUrl);
-      onNotify(language === "es" ? "Foto actualizada." : "Photo updated.");
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err));
-    }
-  }
-
   function handleResetSession() {
     setSession(createIdleLiveSession());
     onNotify(language === "es" ? "Sesión limpiada." : "Session cleared.");
@@ -360,7 +343,7 @@ export function HomeView({
 
   const maxWeaponUses = topWeapons[0]?.uses ?? 1;
 
-  const avatarUrl = config.player_avatar ?? null;
+  const avatarUrl = resolvePlayerAvatar(config, displayName);
   const mainWeaponId =
     playerSnapshot?.latest_equipment.MainHand?.Type ??
     config.player_main_weapon ??
@@ -370,14 +353,6 @@ export function HomeView({
 
   return (
     <div className="space-y-6">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/png,image/jpeg,image/webp"
-        className="hidden"
-        onChange={(e) => void handleAvatarChange(e)}
-      />
-
       {/* HERO: Protagonist Player Profile + 100% Verified Albion Stats */}
       <Panel className="wl-stagger-1 relative overflow-hidden border-white/[0.11] p-6 sm:p-7">
         {/* Ambient protagonist glow */}
@@ -391,15 +366,10 @@ export function HomeView({
         />
 
         <div className="relative space-y-6">
-          {/* Top Hero Row: Big Avatar + Prominent Player Name + Guild/Alliance + Actions */}
+          {/* Top Hero Row: Big Avatar (read-only; managed in Ajustes) + Player Name + Guild/Alliance + Actions */}
           <div className="flex flex-wrap items-start justify-between gap-5">
             <div className="flex min-w-0 items-center gap-5">
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                title={language === "es" ? "Cambiar foto" : "Change photo"}
-                className="group relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-2xl border border-white/[0.16] bg-[#0B0B0E]/90 shadow-[0_12px_36px_rgba(0,0,0,0.55)] ring-1 ring-[#E2B866]/20 transition-all duration-200 hover:scale-[1.03] hover:border-[#E2B866]/50 sm:h-[96px] sm:w-[96px]"
-              >
+              <div className="relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-2xl border border-white/[0.16] bg-[#0B0B0E]/90 shadow-[0_12px_36px_rgba(0,0,0,0.55)] ring-1 ring-[#E2B866]/20 sm:h-[96px] sm:w-[96px]">
                 {avatarUrl ? (
                   <img
                     src={avatarUrl}
@@ -419,13 +389,7 @@ export function HomeView({
                     {playerInitials(displayName)}
                   </span>
                 )}
-                <span className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black/68 opacity-0 transition-opacity group-hover:opacity-100">
-                  <Camera className="h-5 w-5 text-[#FAFAFA]" />
-                  <span className="text-[10.5px] font-semibold text-[#FAFAFA]">
-                    {language === "es" ? "Foto" : "Photo"}
-                  </span>
-                </span>
-              </button>
+              </div>
 
               <div className="min-w-0 space-y-2.5">
                 <h2 className="truncate text-[30px] font-extrabold leading-none tracking-tight text-[#FAFAFA] sm:text-[38px]">
@@ -604,24 +568,29 @@ export function HomeView({
                   <Scale className="h-4 w-4" />
                 </div>
               </div>
-              <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                <span
-                  className={`tabular-nums text-[27px] font-bold leading-none tracking-tight ${
-                    fameRatio >= 1
-                      ? "text-[#34D399]"
-                      : fameRatio > 0
-                        ? "text-[#F87171]"
-                        : "text-[#FAFAFA]"
-                  }`}
-                >
-                  {fameRatio.toFixed(2)}
+              <div
+                className={`tabular-nums mt-2.5 text-[27px] font-bold leading-none tracking-tight ${
+                  fameRatio >= 1
+                    ? "text-[#34D399]"
+                    : fameRatio > 0
+                      ? "text-[#F87171]"
+                      : "text-[#FAFAFA]"
+                }`}
+              >
+                {fameRatio.toFixed(2)}
+              </div>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-[#98989F]">
+                <span className="truncate">
+                  {language === "es" ? "Fama muerte" : "Death fame"}
                 </span>
-                <span className="tabular-nums text-[11.5px] text-[#98989F]">
-                  {language === "es" ? "Muerte" : "Death"}{" "}
+                <span
+                  title={formatSilver(deathFame, language)}
+                  className="tabular-nums shrink-0 whitespace-nowrap font-medium text-[#D4D4D8]"
+                >
                   {formatCompactFame(deathFame)}
                 </span>
               </div>
-              <div className="mt-2.5 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
                 {totalPvpFamePool > 0 && (
                   <>
                     <div

@@ -2,7 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, RefreshCw, Trash2 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { PageHeader, Panel } from "../components/ui";
-import { playerInitials, processAvatarFile } from "../lib/avatar";
+import {
+  normalizeAvatarKey,
+  playerInitials,
+  processAvatarFile,
+  resolvePlayerAvatar,
+} from "../lib/avatar";
 import { formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type {
@@ -10,10 +15,12 @@ import type {
   CacheStats,
   CatalogStatus,
   Language,
+  PlayerProfileSnapshot,
 } from "../types/pandora";
 
 interface SettingsViewProps {
   config: AppConfig;
+  playerSnapshot?: PlayerProfileSnapshot | null;
   onChangeLanguage: (lang: Language) => void;
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onNotify: (msg: string) => void;
@@ -28,6 +35,7 @@ const CACHE_DURATIONS = [
 
 export function SettingsView({
   config,
+  playerSnapshot = null,
   onChangeLanguage,
   onSaveConfig,
   onNotify,
@@ -35,6 +43,13 @@ export function SettingsView({
   const language = config.language;
   const t = TEXT[language];
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
+  const currentAvatar = resolvePlayerAvatar(config, currentPlayerName);
+  const currentWeapon =
+    playerSnapshot?.latest_equipment.MainHand?.Type ??
+    config.player_main_weapon ??
+    null;
 
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
@@ -108,7 +123,16 @@ export function SettingsView({
     if (!file) return;
     try {
       const dataUrl = await processAvatarFile(file);
-      await onSaveConfig({ ...config, player_avatar: dataUrl });
+      const key = normalizeAvatarKey(currentPlayerName);
+      const nextAvatars = { ...(config.player_avatars ?? {}) };
+      if (key) {
+        nextAvatars[key] = dataUrl;
+      }
+      await onSaveConfig({
+        ...config,
+        player_avatar: dataUrl,
+        player_avatars: nextAvatars,
+      });
       onNotify(
         language === "es"
           ? "Foto de perfil guardada."
@@ -120,7 +144,16 @@ export function SettingsView({
   }
 
   async function handleRemoveAvatar() {
-    await onSaveConfig({ ...config, player_avatar: null });
+    const key = normalizeAvatarKey(currentPlayerName);
+    const nextAvatars = { ...(config.player_avatars ?? {}) };
+    if (key) {
+      delete nextAvatars[key];
+    }
+    await onSaveConfig({
+      ...config,
+      player_avatar: null,
+      player_avatars: nextAvatars,
+    });
     onNotify(
       language === "es"
         ? "Foto eliminada. Mostrando icono de arma."
@@ -133,33 +166,39 @@ export function SettingsView({
       <PageHeader title={t.settingsTitle} />
 
       <div className="space-y-4">
-          {/* Player Avatar */}
+          {/* Player Avatar (sole avatar manager, scoped per character name) */}
           <Panel className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#17171A]">
-                  {config.player_avatar ? (
+                  {currentAvatar ? (
                     <img
-                      src={config.player_avatar}
-                      alt={config.player_name ?? "Player"}
+                      src={currentAvatar}
+                      alt={currentPlayerName ?? "Player"}
                       className="h-full w-full object-cover"
                     />
-                  ) : config.player_main_weapon ? (
+                  ) : currentWeapon ? (
                     <AlbionItemIcon
-                      itemId={config.player_main_weapon}
+                      itemId={currentWeapon}
                       size={48}
                       className="!rounded-none !border-0 !bg-transparent"
                     />
                   ) : (
                     <span className="flex h-full w-full items-center justify-center text-[14px] font-semibold text-[#FAFAFA]">
-                      {playerInitials(config.player_name)}
+                      {playerInitials(currentPlayerName)}
                     </span>
                   )}
                 </div>
                 <div>
                   <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
                     {language === "es" ? "Foto de perfil" : "Profile photo"}
+                    {currentPlayerName ? ` · ${currentPlayerName}` : ""}
                   </h3>
+                  <p className="mt-0.5 text-[12.5px] text-[#98989F]">
+                    {language === "es"
+                      ? "Cada personaje mantiene su propia foto al cambiar de jugador."
+                      : "Each character keeps its own photo when switching players."}
+                  </p>
                 </div>
               </div>
 
@@ -179,7 +218,7 @@ export function SettingsView({
                   <Camera className="h-3.5 w-3.5" />
                   {language === "es" ? "Subir imagen" : "Upload photo"}
                 </button>
-                {config.player_avatar && (
+                {currentAvatar && (
                   <button
                     type="button"
                     onClick={() => void handleRemoveAvatar()}

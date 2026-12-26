@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::core::i18n::Language;
@@ -76,10 +78,32 @@ pub struct AppConfig {
     /// Optional local avatar stored as a `data:image/(png|jpeg|webp);base64,...` URL.
     #[serde(default)]
     pub player_avatar: Option<String>,
+    /// Per-character custom avatars keyed by lowercase character name.
+    #[serde(default)]
+    pub player_avatars: BTreeMap<String, String>,
 }
 
-/// Upper bound for the stored avatar data URL (the UI downsizes to 128px first).
+/// Upper bound for the stored avatar data URL (the UI downsizes to 160px first).
 pub const MAX_AVATAR_DATA_URL_LEN: usize = 1_500_000;
+
+fn validate_avatar_data_url(avatar: &str) -> Result<(), String> {
+    let allowed = [
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/webp;base64,",
+    ];
+    if !allowed.iter().any(|prefix| avatar.starts_with(prefix)) {
+        return Err("Formato de imagen no admitido (usa PNG, JPG o WebP)".to_string());
+    }
+    if avatar.len() > MAX_AVATAR_DATA_URL_LEN {
+        return Err("La imagen de perfil es demasiado grande".to_string());
+    }
+    Ok(())
+}
+
+pub fn normalize_player_avatar_key(name: &str) -> String {
+    name.trim().to_ascii_lowercase()
+}
 
 impl AppConfig {
     /// Normalizes optional player fields and rejects unsupported avatar payloads.
@@ -90,19 +114,53 @@ impl AppConfig {
         self.player_main_weapon = clean(self.player_main_weapon);
         self.player_avatar = clean(self.player_avatar);
         if let Some(avatar) = &self.player_avatar {
-            let allowed = [
-                "data:image/png;base64,",
-                "data:image/jpeg;base64,",
-                "data:image/webp;base64,",
-            ];
-            if !allowed.iter().any(|prefix| avatar.starts_with(prefix)) {
-                return Err("Formato de imagen no admitido (usa PNG, JPG o WebP)".to_string());
+            validate_avatar_data_url(avatar)?;
+        }
+
+        let mut normalized_map = BTreeMap::new();
+        for (raw_name, raw_avatar) in self.player_avatars {
+            let key = normalize_player_avatar_key(&raw_name);
+            let val = raw_avatar.trim().to_string();
+            if key.is_empty() || val.is_empty() {
+                continue;
             }
-            if avatar.len() > MAX_AVATAR_DATA_URL_LEN {
-                return Err("La imagen de perfil es demasiado grande".to_string());
+            validate_avatar_data_url(&val)?;
+            normalized_map.insert(key, val);
+        }
+
+        // Preserve legacy single avatar under the active player's key when migrating.
+        if let (Some(name), Some(avatar)) = (&self.player_name, &self.player_avatar) {
+            let key = normalize_player_avatar_key(name);
+            if !key.is_empty() {
+                normalized_map.entry(key).or_insert_with(|| avatar.clone());
             }
         }
+
+        self.player_avatars = normalized_map;
+
+        // Keep legacy `player_avatar` aligned with the active player's scoped entry.
+        if let Some(name) = &self.player_name {
+            let key = normalize_player_avatar_key(name);
+            self.player_avatar = self.player_avatars.get(&key).cloned();
+        } else {
+            self.player_avatar = None;
+        }
+
         Ok(self)
+    }
+
+    /// Switches active character identity while keeping custom avatars strictly scoped per character name.
+    pub fn switch_player_avatar_scope(&mut self, next_player_name: &str) {
+        if let (Some(prev_name), Some(prev_avatar)) = (&self.player_name, &self.player_avatar) {
+            let prev_key = normalize_player_avatar_key(prev_name);
+            if !prev_key.is_empty() {
+                self.player_avatars
+                    .entry(prev_key)
+                    .or_insert_with(|| prev_avatar.clone());
+            }
+        }
+        let next_key = normalize_player_avatar_key(next_player_name);
+        self.player_avatar = self.player_avatars.get(&next_key).cloned();
     }
 }
 
@@ -119,6 +177,7 @@ impl Default for AppConfig {
             player_id: None,
             player_main_weapon: None,
             player_avatar: None,
+            player_avatars: BTreeMap::new(),
         }
     }
 }
@@ -162,5 +221,34 @@ mod tests {
         .sanitized()
         .unwrap();
         assert_eq!(blank.player_name, None);
+    }
+
+    #[test]
+    fn custom_avatars_are_scoped_per_character_name() {
+        let mut cfg = AppConfig {
+            player_name: Some("Kaelen".to_string()),
+            player_avatar: Some("data:image/webp;base64,AAAA".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized()
+        .unwrap();
+
+        assert_eq!(
+            cfg.player_avatars.get("kaelen").map(String::as_str),
+            Some("data:image/webp;base64,AAAA")
+        );
+
+        // Switching to another player must NOT inherit Kaelen's photo
+        cfg.switch_player_avatar_scope("ShadowBlade");
+        cfg.player_name = Some("ShadowBlade".to_string());
+        assert_eq!(cfg.player_avatar, None);
+
+        // Switching back to Kaelen restores Kaelen's photo
+        cfg.switch_player_avatar_scope("kaelen");
+        cfg.player_name = Some("Kaelen".to_string());
+        assert_eq!(
+            cfg.player_avatar.as_deref(),
+            Some("data:image/webp;base64,AAAA")
+        );
     }
 }

@@ -6,6 +6,7 @@ import {
   type ActiveTab,
 } from "./components/Sidebar";
 import { WelcomeGate } from "./components/WelcomeGate";
+import { normalizeAvatarKey } from "./lib/avatar";
 import { sanitizeUserMessage } from "./lib/i18n";
 import { api } from "./lib/tauri";
 import type {
@@ -18,6 +19,7 @@ import type {
 import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
+import { PvpHistoryView } from "./views/PvpHistoryView";
 import { RegearsView } from "./views/RegearsView";
 import { SettingsView } from "./views/SettingsView";
 
@@ -32,6 +34,7 @@ const FALLBACK_CONFIG: AppConfig = {
   player_id: null,
   player_main_weapon: null,
   player_avatar: null,
+  player_avatars: {},
 };
 
 export interface SyncPlayerResult {
@@ -85,14 +88,24 @@ export default function App() {
     config.player_name?.trim() && config.player_id?.trim(),
   );
 
-  // Silently refresh cached player profile once if an older cache lacks PvE fame or snapshot.
+  // Silently refresh cached player profile once if an older cache lacks PvE fame or PvP gear values.
   useEffect(() => {
     if (bootstrapping || !hasVerifiedPlayer || autoRefreshedRef.current) return;
+    const missingPvpValuation = Boolean(
+      playerSnapshot &&
+        playerSnapshot.combats.length > 0 &&
+        playerSnapshot.combats.every(
+          (c) =>
+            typeof c.estimated_gear_value !== "number" ||
+            c.estimated_gear_value === 0,
+        ),
+    );
     const needsRefresh =
       !playerSnapshot ||
       playerSnapshot.player_id !== config.player_id ||
       typeof playerSnapshot.pve_fame !== "number" ||
-      (playerSnapshot.pve_fame === 0 && playerSnapshot.kill_fame > 0);
+      (playerSnapshot.pve_fame === 0 && playerSnapshot.kill_fame > 0) ||
+      missingPvpValuation;
     if (!needsRefresh) return;
 
     autoRefreshedRef.current = true;
@@ -138,10 +151,6 @@ export default function App() {
     void handleSaveConfig({ ...config, active_server: server });
   }
 
-  async function handleUploadAvatar(dataUrl: string) {
-    await handleSaveConfig({ ...config, player_avatar: dataUrl });
-  }
-
   async function handleSyncPlayer(
     server: AlbionServer,
     nick: string,
@@ -154,11 +163,20 @@ export default function App() {
       setPlayerSnapshot(snap);
       setConfig((prev) => {
         const switched = prev.player_id !== snap.player_id;
+        const nextAvatars = { ...(prev.player_avatars ?? {}) };
+        const prevKey = normalizeAvatarKey(prev.player_name);
+        if (prevKey && prev.player_avatar && !nextAvatars[prevKey]) {
+          nextAvatars[prevKey] = prev.player_avatar;
+        }
+        const nextKey = normalizeAvatarKey(snap.name);
+        const scopedAvatar = nextKey ? (nextAvatars[nextKey] ?? null) : null;
         return {
           ...prev,
           active_server: server,
           player_name: snap.name,
           player_id: snap.player_id,
+          player_avatar: scopedAvatar,
+          player_avatars: nextAvatars,
           player_main_weapon:
             snap.latest_equipment.MainHand?.Type ??
             (switched ? null : prev.player_main_weapon),
@@ -240,8 +258,6 @@ export default function App() {
             onChangeServer={handleChangeServer}
             config={config}
             playerSnapshot={playerSnapshot}
-            onUploadAvatar={handleUploadAvatar}
-            onNotify={notify}
           />
 
           <main className="relative z-10 flex-1 overflow-y-auto bg-transparent px-6 py-7 lg:px-10">
@@ -254,7 +270,6 @@ export default function App() {
                   playerSnapshot={playerSnapshot}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
-                  onUploadAvatar={handleUploadAvatar}
                   onNotify={notify}
                 />
               )}
@@ -266,10 +281,18 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
+              {activeTab === "pvp" && (
+                <PvpHistoryView
+                  language={config.language}
+                  playerSnapshot={playerSnapshot}
+                  syncingPlayer={syncingPlayer}
+                  onSyncPlayer={handleSyncPlayer}
+                />
+              )}
               {activeTab === "market" && (
                 <MarketView
                   language={config.language}
-                  defaultServer={activeServer}
+                  server={activeServer}
                   playerName={playerSnapshot?.name ?? config.player_name ?? null}
                   onNotify={notify}
                 />
@@ -278,13 +301,15 @@ export default function App() {
                 <RegearsView
                   language={config.language}
                   activeProfile={activeProfile}
-                  defaultServer={activeServer}
+                  playerSnapshot={playerSnapshot}
+                  server={activeServer}
                   onNotify={notify}
                 />
               )}
               {activeTab === "settings" && (
                 <SettingsView
                   config={config}
+                  playerSnapshot={playerSnapshot}
                   onChangeLanguage={handleChangeLanguage}
                   onSaveConfig={handleSaveConfig}
                   onNotify={notify}

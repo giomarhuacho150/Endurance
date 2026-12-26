@@ -7,12 +7,13 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::api::catalog::{item_supports_quality, ItemCatalog};
+use crate::api::catalog::{
+    item_supports_enchantment, item_supports_quality, sanitize_market_item_id, ItemCatalog,
+};
 use crate::core::config::AlbionServer;
 use crate::storage::db::{Database, PriceCacheEntry, StorageError};
 
-const MIN_LIVE_REQUEST_SPACING: Duration = Duration::from_millis(550);
-const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 12;
+const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 6;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
 
@@ -217,6 +218,8 @@ pub struct ItemMarketComparison {
     pub display_name_es: String,
     pub quality: u8,
     pub supports_quality: bool,
+    #[serde(default = "default_supports_enchantment")]
+    pub supports_enchantment: bool,
     pub quotes: Vec<CityPriceQuote>,
     pub cheapest_sell_city: Option<String>,
     pub cheapest_sell_price: i64,
@@ -225,6 +228,10 @@ pub struct ItemMarketComparison {
     pub black_market_buy_price: i64,
     pub black_market_sell_price: i64,
     pub arbitrage_profit_silver: i64,
+}
+
+fn default_supports_enchantment() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -242,8 +249,8 @@ pub struct MarketQueryResponse {
 
 #[derive(Debug, Default)]
 struct ThrottleState {
-    last_live_call: Option<Instant>,
-    cooldown_until: Option<Instant>,
+    prices_cooldown_until: Option<Instant>,
+    history_cooldown_until: Option<Instant>,
 }
 
 type HistoryCacheKey = (AlbionServer, String, u8, usize);
@@ -291,6 +298,7 @@ pub struct MarketPriceRequest<'a> {
     pub locations: &'a [String],
     pub quality: u8,
     pub force_refresh: bool,
+    pub cache_only: bool,
     pub ttl_secs: i64,
 }
 
@@ -308,12 +316,12 @@ impl AodpClient {
         }
     }
 
-    fn remaining_cooldown_secs(&self) -> Option<u64> {
+    fn remaining_prices_cooldown_secs(&self) -> Option<u64> {
         let guard = self
             .throttle
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let until = guard.cooldown_until?;
+        let until = guard.prices_cooldown_until?;
         let now = Instant::now();
         if until > now {
             Some((until - now).as_secs().max(1))
@@ -322,40 +330,42 @@ impl AodpClient {
         }
     }
 
-    fn record_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
+    fn remaining_history_cooldown_secs(&self) -> Option<u64> {
+        let guard = self
+            .throttle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let until = guard.history_cooldown_until?;
+        let now = Instant::now();
+        if until > now {
+            Some((until - now).as_secs().max(1))
+        } else {
+            None
+        }
+    }
+
+    fn record_prices_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
         let secs = retry_after_secs
             .unwrap_or(DEFAULT_RATE_LIMIT_COOLDOWN_SECS)
-            .clamp(5, 30);
+            .clamp(3, 15);
         let mut guard = self
             .throttle
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.cooldown_until = Some(Instant::now() + Duration::from_secs(secs));
+        guard.prices_cooldown_until = Some(Instant::now() + Duration::from_secs(secs));
         secs
     }
 
-    async fn wait_for_request_spacing(&self) {
-        let wait_duration = {
-            let mut guard = self
-                .throttle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let now = Instant::now();
-            let sleep_for = guard.last_live_call.and_then(|prev| {
-                let next_allowed = prev + MIN_LIVE_REQUEST_SPACING;
-                if next_allowed > now {
-                    Some(next_allowed - now)
-                } else {
-                    None
-                }
-            });
-            guard.last_live_call = Some(now + sleep_for.unwrap_or_default());
-            sleep_for
-        };
-
-        if let Some(dur) = wait_duration {
-            tokio::time::sleep(dur).await;
-        }
+    fn record_history_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
+        let secs = retry_after_secs
+            .unwrap_or(DEFAULT_RATE_LIMIT_COOLDOWN_SECS)
+            .clamp(3, 15);
+        let mut guard = self
+            .throttle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.history_cooldown_until = Some(Instant::now() + Duration::from_secs(secs));
+        secs
     }
 
     pub async fn fetch_multi_city_prices(
@@ -369,11 +379,12 @@ impl AodpClient {
         let locations = req.locations;
         let quality = req.quality;
         let force_refresh = req.force_refresh;
+        let cache_only = req.cache_only;
         let ttl_secs = req.ttl_secs;
 
         let mut normalized_ids: Vec<String> = Vec::new();
         for raw in item_ids {
-            let norm = raw.trim().to_ascii_uppercase();
+            let norm = sanitize_market_item_id(raw);
             if !norm.is_empty() && !normalized_ids.contains(&norm) {
                 normalized_ids.push(norm);
             }
@@ -395,7 +406,7 @@ impl AodpClient {
             .map(|id| (id.clone(), effective_quality_for_item(id, quality)))
             .collect();
 
-        // Always serve fresh SQLite cache first before touching AODP.
+        // Always serve SQLite cache first before touching AODP.
         let cached_all = db.get_cached_prices(server, &normalized_ids)?;
         let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
         for entry in cached_all {
@@ -412,18 +423,24 @@ impl AodpClient {
         }
 
         let mut missing_by_quality: BTreeMap<u8, Vec<String>> = BTreeMap::new();
-        for id in &normalized_ids {
-            let eq = effective_qualities.get(id).copied().unwrap_or(1);
-            if force_refresh {
-                missing_by_quality.entry(eq).or_default().push(id.clone());
-                continue;
-            }
-            let entries = cache_by_item.get(id);
-            let is_fresh_enough = entries.is_some_and(|list| {
-                !list.is_empty() && list.iter().all(|e| now - e.fetched_at <= ttl)
-            });
-            if !is_fresh_enough {
-                missing_by_quality.entry(eq).or_default().push(id.clone());
+        if !cache_only {
+            for id in &normalized_ids {
+                let eq = effective_qualities.get(id).copied().unwrap_or(1);
+                if force_refresh {
+                    missing_by_quality.entry(eq).or_default().push(id.clone());
+                    continue;
+                }
+                let entries = cache_by_item.get(id);
+                // Treat item as fresh if its most recently fetched city row is within TTL.
+                let is_fresh_enough = entries.is_some_and(|list| {
+                    list.iter()
+                        .map(|e| e.fetched_at)
+                        .max()
+                        .is_some_and(|latest| now - latest <= ttl)
+                });
+                if !is_fresh_enough {
+                    missing_by_quality.entry(eq).or_default().push(id.clone());
+                }
             }
         }
 
@@ -433,20 +450,18 @@ impl AodpClient {
         let mut cooldown_secs = 0u64;
 
         if !missing_by_quality.is_empty() {
-            if let Some(rem) = self.remaining_cooldown_secs() {
+            if let Some(rem) = self.remaining_prices_cooldown_secs() {
                 rate_limited = true;
                 cooldown_secs = rem;
             } else {
                 let joined_locations = target_cities.join(",");
                 'outer: for (eq, ids_for_q) in missing_by_quality {
                     for chunk in ids_for_q.chunks(MAX_ITEMS_PER_AODP_BATCH) {
-                        if let Some(rem) = self.remaining_cooldown_secs() {
+                        if let Some(rem) = self.remaining_prices_cooldown_secs() {
                             rate_limited = true;
                             cooldown_secs = rem;
                             break 'outer;
                         }
-
-                        self.wait_for_request_spacing().await;
 
                         let joined_items = chunk.join(",");
                         let url = format!(
@@ -467,7 +482,7 @@ impl AodpClient {
                         {
                             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
                                 let retry = parse_retry_after_secs(&resp);
-                                cooldown_secs = self.record_rate_limit(retry);
+                                cooldown_secs = self.record_prices_rate_limit(retry);
                                 rate_limited = true;
                                 break 'outer;
                             }
@@ -533,6 +548,7 @@ impl AodpClient {
         for id in &normalized_ids {
             let effective_q = effective_qualities.get(id).copied().unwrap_or(1);
             let supports_q = item_supports_quality(id);
+            let supports_ench = item_supports_enchantment(id);
             let entries = cache_by_item.get(id).cloned().unwrap_or_default();
             let mut quotes_by_city: BTreeMap<String, CityPriceQuote> = BTreeMap::new();
             for entry in entries {
@@ -620,6 +636,7 @@ impl AodpClient {
                 display_name_es,
                 quality: effective_q,
                 supports_quality: supports_q,
+                supports_enchantment: supports_ench,
                 quotes: ordered_quotes,
                 cheapest_sell_city,
                 cheapest_sell_price,
@@ -646,7 +663,7 @@ impl AodpClient {
         &self,
         req: &MarketHistoryRequest<'_>,
     ) -> Result<MarketHistoryResponse, AodpError> {
-        let item_id = req.item_id.trim().to_ascii_uppercase();
+        let item_id = sanitize_market_item_id(req.item_id);
         if item_id.is_empty() {
             return Err(AodpError::EmptyItemList);
         }
@@ -688,8 +705,8 @@ impl AodpClient {
             }
         }
 
-        // Respect active 429 cooldown gracefully without hammering AODP.
-        if self.remaining_cooldown_secs().is_some() {
+        // Respect active history 429 cooldown gracefully without blocking prices.
+        if self.remaining_history_cooldown_secs().is_some() {
             let (series, aggregated) = cached_entry
                 .map(|c| (c.series, c.aggregated))
                 .unwrap_or_default();
@@ -704,8 +721,6 @@ impl AodpClient {
                 rate_limited: true,
             });
         }
-
-        self.wait_for_request_spacing().await;
 
         let url = format!(
             "{}/api/v2/stats/history/{}.json",
@@ -727,7 +742,7 @@ impl AodpClient {
         {
             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
                 let retry = parse_retry_after_secs(&resp);
-                let _ = self.record_rate_limit(retry);
+                let _ = self.record_history_rate_limit(retry);
                 let (series, aggregated) = cached_entry
                     .map(|c| (c.series, c.aggregated))
                     .unwrap_or_default();
@@ -947,6 +962,7 @@ mod tests {
             locations: &[],
             quality: 4, // User had Excellent selected; must coerce to 1 for ORE
             force_refresh: false,
+            cache_only: false,
             ttl_secs: 900,
         };
         let resp = aodp
@@ -968,7 +984,7 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory db");
         let catalog = ItemCatalog::default();
         let aodp = AodpClient::new();
-        let _ = aodp.record_rate_limit(Some(10));
+        let _ = aodp.record_prices_rate_limit(Some(10));
 
         let items = vec!["T8_BAG".to_string()];
         let req = MarketPriceRequest {
@@ -977,6 +993,7 @@ mod tests {
             locations: &[],
             quality: 2,
             force_refresh: true,
+            cache_only: false,
             ttl_secs: 900,
         };
         let resp = aodp
@@ -988,5 +1005,54 @@ mod tests {
         assert!(resp.cooldown_secs > 0);
         assert!(resp.from_cache_only);
         assert!(resp.warning.is_none());
+    }
+
+    #[tokio::test]
+    async fn history_429_does_not_block_prices_and_cache_only_serves_immediately() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let old_ts = Utc::now().timestamp() - 7200;
+
+        db.upsert_cached_prices(&[PriceCacheEntry {
+            server: AlbionServer::Americas,
+            item_id: "T8_MOUNT_DIREBOAR".to_string(),
+            city: "Caerleon".to_string(),
+            quality: 1,
+            sell_price_min: 750_000,
+            sell_price_min_date: "2026-03-14T10:00:00".to_string(),
+            buy_price_max: 700_000,
+            buy_price_max_date: "2026-03-14T10:00:00".to_string(),
+            fetched_at: old_ts,
+        }])
+        .expect("seed stale cache");
+
+        // History 429 must NOT trigger prices cooldown
+        let _ = aodp.record_history_rate_limit(Some(10));
+        assert!(aodp.remaining_prices_cooldown_secs().is_none());
+        assert!(aodp.remaining_history_cooldown_secs().is_some());
+
+        // cache_only serves SQLite cache immediately even when stale and strips invalid mount enchant
+        let items = vec!["T8_MOUNT_DIREBOAR@3".to_string()];
+        let req = MarketPriceRequest {
+            server: AlbionServer::Americas,
+            item_ids: &items,
+            locations: &[],
+            quality: 1,
+            force_refresh: false,
+            cache_only: true,
+            ttl_secs: 900,
+        };
+        let resp = aodp
+            .fetch_multi_city_prices(&db, &catalog, &req)
+            .await
+            .expect("cache_only should succeed immediately");
+
+        assert!(resp.from_cache_only);
+        assert!(!resp.rate_limited);
+        assert_eq!(resp.items[0].item_id, "T8_MOUNT_DIREBOAR");
+        assert!(!resp.items[0].supports_enchantment);
+        assert!(resp.items[0].supports_quality);
+        assert_eq!(resp.items[0].cheapest_sell_price, 750_000);
     }
 }

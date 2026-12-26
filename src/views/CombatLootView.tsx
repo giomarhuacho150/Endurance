@@ -180,6 +180,19 @@ interface UnifiedPlayerRow {
   hasIssue: boolean;
 }
 
+function currentUtcHourStamp(): string {
+  const hh = String(new Date().getUTCHours()).padStart(2, "0");
+  return `${hh}:00 UTC`;
+}
+
+function buildDefaultSessionTitle(
+  act: ActivityProfile,
+  lang: Language,
+  utcHourStamp: string,
+): string {
+  return `${activityLabel(act, lang)} · ${utcHourStamp}`;
+}
+
 export function CombatLootView({
   language,
   activeProfile,
@@ -189,9 +202,15 @@ export function CombatLootView({
   const t = TEXT[language];
   const isEs = language === "es";
 
-  const [contentTitle, setContentTitle] = useState("WB 20:00 UTC");
-  const [activity, setActivity] = useState<ActivityProfile>(
-    activeProfile?.economy.default_activity ?? "world_boss",
+  const initialActivity: ActivityProfile =
+    activeProfile?.economy.default_activity ?? "world_boss";
+  const [activity, setActivity] = useState<ActivityProfile>(initialActivity);
+  const [sessionTimeStamp, setSessionTimeStamp] = useState<string>(() =>
+    currentUtcHourStamp(),
+  );
+  const [hasCustomTitle, setHasCustomTitle] = useState(false);
+  const [contentTitle, setContentTitle] = useState<string>(() =>
+    buildDefaultSessionTitle(initialActivity, language, currentUtcHourStamp()),
   );
   const [timePreset, setTimePreset] = useState<TimePreset>("4h");
   const [manualSinceUtc, setManualSinceUtc] = useState("18:00");
@@ -232,6 +251,35 @@ export function CombatLootView({
   const [viewingPing, setViewingPing] = useState<PingSplitRecord | null>(null);
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
   const [copiedCardModal, setCopiedCardModal] = useState(false);
+
+  // Keep auto-generated title synced when language or activity changes (unless user typed a custom title)
+  useEffect(() => {
+    if (!hasCustomTitle) {
+      setContentTitle(
+        buildDefaultSessionTitle(activity, language, sessionTimeStamp),
+      );
+    }
+  }, [activity, language, sessionTimeStamp, hasCustomTitle]);
+
+  function handleActivityChange(nextAct: ActivityProfile) {
+    setActivity(nextAct);
+    if (!hasCustomTitle) {
+      setContentTitle(
+        buildDefaultSessionTitle(nextAct, language, sessionTimeStamp),
+      );
+    }
+  }
+
+  function handleTitleInputChange(nextTitle: string) {
+    setContentTitle(nextTitle);
+    const defaultForCurrent = buildDefaultSessionTitle(
+      activity,
+      language,
+      sessionTimeStamp,
+    );
+    const trimmed = nextTitle.trim();
+    setHasCustomTitle(trimmed.length > 0 && trimmed !== defaultForCurrent);
+  }
 
   // Load persisted ping history from SQLite
   useEffect(() => {
@@ -493,8 +541,10 @@ export function CombatLootView({
         kill_event_id: 984210,
       },
     ];
-    setContentTitle("World Boss · 20:00 UTC");
+    setSessionTimeStamp("20:00 UTC");
+    setHasCustomTitle(false);
     setActivity("world_boss");
+    setContentTitle(buildDefaultSessionTitle("world_boss", language, "20:00 UTC"));
     setRawChestLog(DEMO_CHEST_LOG);
     setLootBatches(demoBatches);
     setDeathLosses(demoDeaths);
@@ -512,6 +562,10 @@ export function CombatLootView({
   }
 
   function handleClearContent() {
+    const freshStamp = currentUtcHourStamp();
+    setSessionTimeStamp(freshStamp);
+    setHasCustomTitle(false);
+    setContentTitle(buildDefaultSessionTitle(activity, language, freshStamp));
     setRawChestLog("");
     setChestPreview(null);
     setLootBatches([{ id: "l1", name: isEs ? "Lista 1" : "List 1", raw: "" }]);
@@ -780,7 +834,9 @@ export function CombatLootView({
             <div className="flex flex-wrap items-center gap-2.5">
               <select
                 value={activity}
-                onChange={(e) => setActivity(e.target.value as ActivityProfile)}
+                onChange={(e) =>
+                  handleActivityChange(e.target.value as ActivityProfile)
+                }
                 className="wl-input rounded-xl px-3 py-2 text-[13px] font-semibold text-[#E2B866]"
               >
                 {ACTIVITIES.map((act) => (
@@ -792,7 +848,7 @@ export function CombatLootView({
 
               <input
                 value={contentTitle}
-                onChange={(e) => setContentTitle(e.target.value)}
+                onChange={(e) => handleTitleInputChange(e.target.value)}
                 placeholder={isEs ? "Nombre del contenido" : "Content title"}
                 className="wl-input w-48 rounded-xl px-3.5 py-2 text-[14px] font-semibold text-[#FAFAFA] sm:w-56"
               />

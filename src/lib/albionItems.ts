@@ -1,0 +1,276 @@
+const ENCHANTABLE_RESOURCE_STEMS = new Set([
+  "ORE",
+  "WOOD",
+  "FIBER",
+  "HIDE",
+  "PLANKS",
+  "METALBAR",
+  "CLOTH",
+  "LEATHER",
+]);
+
+const NON_QUALITY_RESOURCE_STEMS = [
+  "ORE",
+  "WOOD",
+  "FIBER",
+  "HIDE",
+  "ROCK",
+  "PLANKS",
+  "METALBAR",
+  "CLOTH",
+  "LEATHER",
+  "STONEBLOCK",
+];
+
+const NON_QUALITY_PREFIXES = [
+  "RUNE",
+  "SOUL",
+  "RELIC",
+  "SHARD_",
+  "POTION_",
+  "MEAL_",
+  "SKILLBOOK_",
+  "TOME_",
+  "BOOK_",
+  "TOKEN_",
+  "ARTEFACT_",
+  "ARTIFACT_",
+  "JOURNAL_",
+  "FARM_",
+  "FISH_",
+  "FISHINGBAIT_",
+  "ESSENCE",
+  "TREASURE_",
+  "SILVERBAG_",
+  "TRASH",
+  "CREST_",
+  "FACTION_",
+  "QUESTITEM_",
+  "ALCHEMY_",
+  "HERB_",
+  "LOOTCHEST_",
+  "RANDOM_DUNGEON_",
+  "DUNGEON_TOKEN",
+  "ROYAL_SIGIL",
+  "SIGIL_",
+  "HEART_",
+  "FURNITUREITEM_",
+  "VANITY_",
+  "SKIN_",
+  "UNIQUE_GVGTOKEN_",
+  "CARROT",
+  "BEAN",
+  "WHEAT",
+  "TURNIP",
+  "CABBAGE",
+  "POTATO",
+  "CORN",
+  "PUMPKIN",
+  "MILK",
+  "EGG",
+  "BUTTER",
+  "FLOUR",
+  "BREAD",
+  "MEAT",
+  "AGARIC",
+  "COMFREY",
+  "BURDOCK",
+  "TEASEL",
+  "FOXGLOVE",
+  "MULLEIN",
+  "YARROW",
+];
+
+const NON_ENCHANT_PREFIXES = [
+  "RUNE",
+  "SOUL",
+  "RELIC",
+  "SHARD_",
+  "SKILLBOOK_",
+  "TOME_",
+  "BOOK_",
+  "TOKEN_",
+  "ARTEFACT_",
+  "ARTIFACT_",
+  "JOURNAL_",
+  "FARM_",
+  "FISH_",
+  "FISHINGBAIT_",
+  "ESSENCE",
+  "TREASURE_",
+  "SILVERBAG_",
+  "TRASH",
+  "CREST_",
+  "FACTION_",
+  "QUESTITEM_",
+  "ALCHEMY_",
+  "HERB_",
+  "LOOTCHEST_",
+  "RANDOM_DUNGEON_",
+  "DUNGEON_TOKEN",
+  "ROYAL_SIGIL",
+  "SIGIL_",
+  "HEART_",
+  "FURNITUREITEM_",
+  "VANITY_",
+  "SKIN_",
+  "UNIQUE_GVGTOKEN_",
+  "ROCK",
+  "STONEBLOCK",
+  "CARROT",
+  "BEAN",
+  "WHEAT",
+  "TURNIP",
+  "CABBAGE",
+  "POTATO",
+  "CORN",
+  "PUMPKIN",
+  "MILK",
+  "EGG",
+  "BUTTER",
+  "FLOUR",
+  "BREAD",
+  "MEAT",
+  "AGARIC",
+  "COMFREY",
+  "BURDOCK",
+  "TEASEL",
+  "FOXGLOVE",
+  "MULLEIN",
+  "YARROW",
+];
+
+export function parseItemTier(itemId: string): number {
+  const m = itemId.trim().toUpperCase().match(/^T([1-8])_/);
+  return m ? Number(m[1]) : 0;
+}
+
+export function stripTierPrefix(baseId: string): string {
+  const upper = baseId.trim().toUpperCase().split("@")[0];
+  return /^T[1-8]_/.test(upper) ? upper.slice(3) : upper;
+}
+
+/**
+ * Returns false for non-enchantable Albion items:
+ * mounts (MOUNT), repair/tracking kits & tools (TOOL_), journals, books, tomes,
+ * artifacts, stone (ROCK/STONEBLOCK), runes/souls/relics, tokens, farmables, T1-T3 gear/resources.
+ */
+export function itemSupportsEnchantment(itemId: string): boolean {
+  const tier = parseItemTier(itemId);
+  const rest = stripTierPrefix(itemId);
+  if (!rest) return false;
+
+  if (NON_ENCHANT_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
+    return false;
+  }
+
+  if (
+    rest === "MOUNT" ||
+    rest.includes("MOUNT_") ||
+    rest.includes("_MOUNT") ||
+    rest.includes("TOOL_") ||
+    rest.includes("_TOOL") ||
+    rest.includes("REPAIRKIT") ||
+    rest.includes("TRACKING") ||
+    rest.includes("_TOKEN") ||
+    rest.includes("TOKEN_") ||
+    rest.includes("_ARTEFACT") ||
+    rest.includes("_ARTIFACT") ||
+    rest.includes("_JOURNAL") ||
+    rest.includes("_SEED") ||
+    rest.includes("_BABY") ||
+    rest.includes("_ESSENCE") ||
+    rest.includes("SKILLBOOK") ||
+    rest.includes("_BOOK") ||
+    rest.includes("_TOME") ||
+    rest.includes("TOME_")
+  ) {
+    return false;
+  }
+
+  if (tier >= 1 && tier <= 3 && !rest.startsWith("MEAL_")) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Returns false for non-quality Albion items:
+ * resources, refined materials, consumables, kits/tools, runes/souls/relics,
+ * artifacts, journals, books/tomes, tokens, farmables.
+ */
+export function itemSupportsQuality(itemId: string): boolean {
+  const rest = stripTierPrefix(itemId);
+  if (!rest) return false;
+
+  for (const stem of NON_QUALITY_RESOURCE_STEMS) {
+    if (
+      rest === stem ||
+      rest.startsWith(`${stem}_LEVEL`) ||
+      rest.startsWith(`${stem}_`)
+    ) {
+      return false;
+    }
+  }
+
+  if (NON_QUALITY_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
+    return false;
+  }
+
+  if (
+    rest.includes("TOOL_") ||
+    rest.includes("_TOOL") ||
+    rest.includes("REPAIRKIT") ||
+    rest.includes("TRACKING") ||
+    rest.includes("_TOKEN") ||
+    rest.includes("TOKEN_") ||
+    rest.includes("_ARTEFACT") ||
+    rest.includes("_ARTIFACT") ||
+    rest.includes("_JOURNAL") ||
+    rest.includes("_SEED") ||
+    rest.includes("_BABY") ||
+    rest.includes("_ESSENCE") ||
+    rest.includes("SKILLBOOK") ||
+    rest.includes("_BOOK") ||
+    rest.includes("_TOME") ||
+    rest.includes("TOME_")
+  ) {
+    return false;
+  }
+
+  return true;
+}
+
+/**
+ * Builds the canonical Albion item ID for a base ID + enchantment level.
+ * Automatically forces `.0` (base ID) for non-enchantable items and uses `_LEVELn@n` for enchantable resources.
+ */
+export function buildEnchantedItemId(
+  baseId: string,
+  enchantment: number,
+): string {
+  const clean = baseId.trim().toUpperCase();
+  if (!clean) return "";
+
+  if (!itemSupportsEnchantment(clean)) {
+    return clean.split("@")[0].replace(/_LEVEL[1-4]$/, "");
+  }
+
+  if (enchantment <= 0 || clean.includes("@") || clean.includes("_LEVEL")) {
+    return clean;
+  }
+
+  const rest = stripTierPrefix(clean);
+  if (ENCHANTABLE_RESOURCE_STEMS.has(rest)) {
+    return `${clean}_LEVEL${enchantment}@${enchantment}`;
+  }
+  return `${clean}@${enchantment}`;
+}
+
+/**
+ * Detects whether a display label looks like a raw internal Albion ID (e.g. T8_2H_CLEAVER_HELL).
+ */
+export function isRawAlbionItemId(value: string): boolean {
+  return /^T[1-8]_[A-Z0-9_]+(@[1-4])?$/.test(value.trim());
+}

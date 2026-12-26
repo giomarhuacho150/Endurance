@@ -20,6 +20,10 @@ fn default_supports_quality() -> bool {
     true
 }
 
+fn default_supports_enchantment() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub item_id: String,
@@ -29,6 +33,8 @@ pub struct CatalogItem {
     pub tier: u8,
     #[serde(default = "default_supports_quality")]
     pub supports_quality: bool,
+    #[serde(default = "default_supports_enchantment")]
+    pub supports_enchantment: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,6 +105,7 @@ impl CatalogInner {
                 continue;
             }
             item.supports_quality = item_supports_quality(&item.item_id);
+            item.supports_enchantment = item_supports_enchantment(&item.item_id);
             let idx = entries.len();
             let norm_id = normalize_key(&item.item_id);
             let norm_en = normalize_key(&item.name_en);
@@ -250,7 +257,7 @@ impl ItemCatalog {
         }
     }
 
-    /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4`).
+    /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4` and `_LEVEL1@1`).
     pub fn resolve_display_names(&self, item_id: &str) -> (String, String) {
         let upper = item_id.trim().to_ascii_uppercase();
         let guard = self
@@ -264,16 +271,32 @@ impl ItemCatalog {
         }
 
         if let Some((base, ench)) = upper.split_once('@') {
+            let allow_ench = item_supports_enchantment(base);
             if let Some(&idx) = guard.by_id.get(base) {
                 let item = &guard.entries[idx].item;
-                return (
-                    format!("{} .{ench}", item.name_en),
-                    format!("{} .{ench}", item.name_es),
-                );
+                return if allow_ench {
+                    (
+                        format!("{} .{ench}", item.name_en),
+                        format!("{} .{ench}", item.name_es),
+                    )
+                } else {
+                    (item.name_en.clone(), item.name_es.clone())
+                };
+            }
+            // Handle enchanted resource IDs like T8_ORE_LEVEL2@2 -> look up T8_ORE.
+            if let Some(root) = strip_resource_level_suffix(base) {
+                if let Some(&idx) = guard.by_id.get(root) {
+                    let item = &guard.entries[idx].item;
+                    return (
+                        format!("{} .{ench}", item.name_en),
+                        format!("{} .{ench}", item.name_es),
+                    );
+                }
             }
         }
 
-        (upper.clone(), upper)
+        let fallback = humanize_item_id(&upper);
+        (fallback.clone(), fallback)
     }
 
     /// Searches the catalog by Spanish/English name, Item ID, or category, with optional tier filter.
@@ -369,12 +392,12 @@ impl ItemCatalog {
             .collect();
 
         // If the user explicitly typed an enchantment suffix like T8_2H_CLEAVER_HELL@2,
-        // promote an entry with that exact enchanted ID at the top.
+        // promote an entry with that exact enchanted ID at the top (only for enchantable items).
         if let Some((ref base_id, ref ench)) = explicit_ench {
-            let full_id = format!("{base_id}@{ench}");
             let parsed_tier = parse_tier_from_item_id(base_id);
             let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
-            if tier_ok {
+            if tier_ok && item_supports_enchantment(base_id) {
+                let full_id = format!("{base_id}@{ench}");
                 if let Some(&idx) = guard.by_id.get(base_id) {
                     let base_item = &guard.entries[idx].item;
                     results.retain(|m| m.item_id != full_id && m.item_id != *base_id);
@@ -387,6 +410,7 @@ impl ItemCatalog {
                             category: base_item.category.clone(),
                             tier: base_item.tier,
                             supports_quality: item_supports_quality(&full_id),
+                            supports_enchantment: true,
                         },
                     );
                     results.truncate(limit);
@@ -401,18 +425,21 @@ impl ItemCatalog {
             && !raw_upper.contains(' ')
             && !results.iter().any(|m| m.item_id == raw_upper)
         {
-            let parsed_tier = parse_tier_from_item_id(&raw_upper);
+            let sanitized_id = sanitize_market_item_id(&raw_upper);
+            let parsed_tier = parse_tier_from_item_id(&sanitized_id);
             let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
-            if tier_ok {
+            if tier_ok && !results.iter().any(|m| m.item_id == sanitized_id) {
+                let pretty = humanize_item_id(&sanitized_id);
                 results.insert(
                     0,
                     CatalogItem {
-                        item_id: raw_upper.clone(),
-                        name_en: raw_upper.clone(),
-                        name_es: raw_upper.clone(),
-                        category: infer_category(&raw_upper).to_string(),
+                        item_id: sanitized_id.clone(),
+                        name_en: pretty.clone(),
+                        name_es: pretty,
+                        category: infer_category(&sanitized_id).to_string(),
                         tier: parsed_tier,
-                        supports_quality: item_supports_quality(&raw_upper),
+                        supports_quality: item_supports_quality(&sanitized_id),
+                        supports_enchantment: item_supports_enchantment(&sanitized_id),
                     },
                 );
                 results.truncate(limit);
@@ -481,50 +508,160 @@ pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
     0
 }
 
-/// Returns `false` for resources, refined materials, consumables, tokens, artifacts,
-/// journals, farmables, runes/souls/relics, and other Albion items that only exist at quality 1.
-pub fn item_supports_quality(item_id: &str) -> bool {
+fn strip_resource_level_suffix(base: &str) -> Option<&str> {
+    for lvl in ["_LEVEL1", "_LEVEL2", "_LEVEL3", "_LEVEL4"] {
+        if let Some(root) = base.strip_suffix(lvl) {
+            return Some(root);
+        }
+    }
+    None
+}
+
+fn split_tier_and_rest(item_id: &str) -> (u8, String) {
     let upper = item_id.trim().to_ascii_uppercase();
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
-    let rest = if base.len() >= 3
-        && base.as_bytes()[0] == b'T'
-        && (b'1'..=b'8').contains(&base.as_bytes()[1])
-        && base.as_bytes()[2] == b'_'
-    {
+    let tier = parse_tier_from_item_id(base);
+    let rest = if tier > 0 && base.len() >= 3 {
         &base[3..]
     } else {
         base
     };
+    (tier, rest.to_string())
+}
 
-    const RESOURCE_STEMS: &[&str] = &[
-        "ORE",
-        "WOOD",
-        "FIBER",
-        "HIDE",
-        "ROCK",
-        "PLANKS",
-        "METALBAR",
-        "CLOTH",
-        "LEATHER",
-        "STONEBLOCK",
-    ];
-    for stem in RESOURCE_STEMS {
-        if rest == *stem
-            || rest.starts_with(&format!("{stem}_LEVEL"))
-            || rest.starts_with(&format!("{stem}_"))
-        {
-            return false;
+fn humanize_item_id(item_id: &str) -> String {
+    let upper = item_id.trim().to_ascii_uppercase();
+    let (base, ench) = match upper.split_once('@') {
+        Some((b, e)) => (b, Some(e)),
+        None => (upper.as_str(), None),
+    };
+    let clean_base = strip_resource_level_suffix(base).unwrap_or(base);
+    let tier = parse_tier_from_item_id(clean_base);
+    let body = if tier > 0 && clean_base.len() >= 3 {
+        &clean_base[3..]
+    } else {
+        clean_base
+    };
+
+    let words: Vec<String> = body
+        .split('_')
+        .filter(|tok| {
+            !tok.is_empty()
+                && !matches!(
+                    *tok,
+                    "2H" | "MAIN" | "OFF" | "1H" | "SET1" | "SET2" | "SET3" | "SET4" | "ITEM"
+                )
+        })
+        .map(|tok| {
+            let mut chars = tok.chars();
+            match chars.next() {
+                Some(first) => format!(
+                    "{}{}",
+                    first.to_ascii_uppercase(),
+                    chars.as_str().to_ascii_lowercase()
+                ),
+                None => String::new(),
+            }
+        })
+        .collect();
+
+    let mut label = if words.is_empty() {
+        clean_base.to_string()
+    } else if tier > 0 {
+        format!("T{tier} {}", words.join(" "))
+    } else {
+        words.join(" ")
+    };
+
+    if let Some(e) = ench {
+        if item_supports_enchantment(clean_base) {
+            label.push_str(&format!(" .{e}"));
         }
     }
+    label
+}
 
-    const NON_QUALITY_PREFIXES: &[&str] = &[
+const NON_QUALITY_RESOURCE_STEMS: &[&str] = &[
+    "ORE",
+    "WOOD",
+    "FIBER",
+    "HIDE",
+    "ROCK",
+    "PLANKS",
+    "METALBAR",
+    "CLOTH",
+    "LEATHER",
+    "STONEBLOCK",
+];
+
+const NON_QUALITY_PREFIXES: &[&str] = &[
+    "RUNE",
+    "SOUL",
+    "RELIC",
+    "SHARD_",
+    "POTION_",
+    "MEAL_",
+    "SKILLBOOK_",
+    "TOME_",
+    "BOOK_",
+    "TOKEN_",
+    "ARTEFACT_",
+    "ARTIFACT_",
+    "JOURNAL_",
+    "FARM_",
+    "FISH_",
+    "FISHINGBAIT_",
+    "ESSENCE",
+    "TREASURE_",
+    "SILVERBAG_",
+    "TRASH",
+    "CREST_",
+    "FACTION_",
+    "QUESTITEM_",
+    "ALCHEMY_",
+    "HERB_",
+    "LOOTCHEST_",
+    "RANDOM_DUNGEON_",
+    "DUNGEON_TOKEN",
+    "ROYAL_SIGIL",
+    "SIGIL_",
+    "HEART_",
+    "FURNITUREITEM_",
+    "VANITY_",
+    "SKIN_",
+    "UNIQUE_GVGTOKEN_",
+    "CARROT",
+    "BEAN",
+    "WHEAT",
+    "TURNIP",
+    "CABBAGE",
+    "POTATO",
+    "CORN",
+    "PUMPKIN",
+    "MILK",
+    "EGG",
+    "BUTTER",
+    "FLOUR",
+    "BREAD",
+    "MEAT",
+    "AGARIC",
+    "COMFREY",
+    "BURDOCK",
+    "TEASEL",
+    "FOXGLOVE",
+    "MULLEIN",
+    "YARROW",
+];
+
+fn is_non_enchantable_misc(rest: &str) -> bool {
+    const NON_ENCHANT_PREFIXES: &[&str] = &[
         "RUNE",
         "SOUL",
         "RELIC",
         "SHARD_",
-        "POTION_",
-        "MEAL_",
         "SKILLBOOK_",
+        "TOME_",
+        "BOOK_",
         "TOKEN_",
         "ARTEFACT_",
         "ARTIFACT_",
@@ -547,6 +684,12 @@ pub fn item_supports_quality(item_id: &str) -> bool {
         "ROYAL_SIGIL",
         "SIGIL_",
         "HEART_",
+        "FURNITUREITEM_",
+        "VANITY_",
+        "SKIN_",
+        "UNIQUE_GVGTOKEN_",
+        "ROCK",
+        "STONEBLOCK",
         "CARROT",
         "BEAN",
         "WHEAT",
@@ -569,11 +712,18 @@ pub fn item_supports_quality(item_id: &str) -> bool {
         "MULLEIN",
         "YARROW",
     ];
-    if NON_QUALITY_PREFIXES.iter().any(|p| rest.starts_with(p)) {
-        return false;
+    if NON_ENCHANT_PREFIXES.iter().any(|p| rest.starts_with(p)) {
+        return true;
     }
 
-    if rest.contains("_TOKEN")
+    rest.contains("MOUNT_")
+        || rest.contains("_MOUNT")
+        || rest == "MOUNT"
+        || rest.contains("TOOL_")
+        || rest.contains("_TOOL")
+        || rest.contains("REPAIRKIT")
+        || rest.contains("TRACKING")
+        || rest.contains("_TOKEN")
         || rest.contains("TOKEN_")
         || rest.contains("_ARTEFACT")
         || rest.contains("_ARTIFACT")
@@ -581,6 +731,79 @@ pub fn item_supports_quality(item_id: &str) -> bool {
         || rest.contains("_SEED")
         || rest.contains("_BABY")
         || rest.contains("_ESSENCE")
+        || rest.contains("SKILLBOOK")
+        || rest.contains("_BOOK")
+        || rest.contains("_TOME")
+        || rest.contains("TOME_")
+}
+
+/// Returns `false` for mounts, repair/tracking kits (`TOOL_`), journals, books, tomes,
+/// artifacts, stone (`ROCK`/`STONEBLOCK`), runes/souls/relics, and other non-enchantable Albion items.
+pub fn item_supports_enchantment(item_id: &str) -> bool {
+    let (tier, rest) = split_tier_and_rest(item_id);
+    if rest.is_empty() {
+        return false;
+    }
+    if is_non_enchantable_misc(&rest) {
+        return false;
+    }
+    // T1-T3 gear/resources/potions cannot be enchanted in Albion (only meals T1+ can use fish sauce).
+    if (1..=3).contains(&tier) && !rest.starts_with("MEAL_") {
+        return false;
+    }
+    true
+}
+
+/// Strips enchantment suffixes (`@1..@4`, `_LEVEL1..4`) when an item cannot be enchanted in Albion.
+pub fn sanitize_market_item_id(item_id: &str) -> String {
+    let upper = item_id.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return upper;
+    }
+    if item_supports_enchantment(&upper) {
+        return upper;
+    }
+    let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
+    strip_resource_level_suffix(base).unwrap_or(base).to_string()
+}
+
+/// Returns `false` for resources, refined materials, consumables, kits/tools, tokens, artifacts,
+/// journals, books/tomes, farmables, runes/souls/relics, and other Albion items that only exist at quality 1.
+pub fn item_supports_quality(item_id: &str) -> bool {
+    let (_, rest) = split_tier_and_rest(item_id);
+    if rest.is_empty() {
+        return false;
+    }
+
+    for stem in NON_QUALITY_RESOURCE_STEMS {
+        if rest == *stem
+            || rest.starts_with(&format!("{stem}_LEVEL"))
+            || rest.starts_with(&format!("{stem}_"))
+        {
+            return false;
+        }
+    }
+
+    if NON_QUALITY_PREFIXES.iter().any(|p| rest.starts_with(p)) {
+        return false;
+    }
+
+    if rest.contains("TOOL_")
+        || rest.contains("_TOOL")
+        || rest.contains("REPAIRKIT")
+        || rest.contains("TRACKING")
+        || rest.contains("_TOKEN")
+        || rest.contains("TOKEN_")
+        || rest.contains("_ARTEFACT")
+        || rest.contains("_ARTIFACT")
+        || rest.contains("_JOURNAL")
+        || rest.contains("_SEED")
+        || rest.contains("_BABY")
+        || rest.contains("_ESSENCE")
+        || rest.contains("SKILLBOOK")
+        || rest.contains("_BOOK")
+        || rest.contains("_TOME")
+        || rest.contains("TOME_")
     {
         return false;
     }
@@ -692,6 +915,7 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
         let tier = parse_tier_from_item_id(&item_id);
         let category = infer_category(&item_id).to_string();
         let supports_quality = item_supports_quality(&item_id);
+        let supports_enchantment = item_supports_enchantment(&item_id);
 
         items.push(CatalogItem {
             item_id,
@@ -700,6 +924,7 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
             category,
             tier,
             supports_quality,
+            supports_enchantment,
         });
     }
 
@@ -823,6 +1048,9 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T4_STONEBLOCK", "Travertine Block", "Bloque de travertino", "Resource", 4),
         ("T6_STONEBLOCK", "Slate Block", "Bloque de pizarra", "Resource", 6),
         ("T8_STONEBLOCK", "Marble Block", "Bloque de mármol", "Resource", 8),
+        ("T4_2H_TOOL_TRACKING", "Adept's Tracking Toolkit", "Kit de rastreo del adepto", "Tool", 4),
+        ("T6_2H_TOOL_TRACKING", "Master's Tracking Toolkit", "Kit de rastreo del maestro", "Tool", 6),
+        ("T8_2H_TOOL_TRACKING", "Elder's Tracking Toolkit", "Kit de rastreo del anciano", "Tool", 8),
     ];
 
     items
@@ -834,6 +1062,7 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
             category: cat.to_string(),
             tier,
             supports_quality: item_supports_quality(id),
+            supports_enchantment: item_supports_enchantment(id),
         })
         .collect()
 }
@@ -1047,5 +1276,58 @@ mod tests {
         let es_mineral = fallback.search("mineral", None, 10);
         assert!(!es_mineral.is_empty());
         assert!(es_mineral.iter().all(|i| !i.supports_quality));
+    }
+
+    #[test]
+    fn enforces_real_albion_enchantment_and_kit_quality_rules() {
+        // Non-enchantable items
+        assert!(!item_supports_enchantment("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_enchantment("T8_MOUNT_MAMMOTH_TRANSPORT"));
+        assert!(!item_supports_enchantment("T8_2H_TOOL_TRACKING"));
+        assert!(!item_supports_enchantment("T6_TOOL_REPAIRKIT"));
+        assert!(!item_supports_enchantment("T8_JOURNAL_WARRIOR_EMPTY"));
+        assert!(!item_supports_enchantment("T4_SKILLBOOK_STANDARD"));
+        assert!(!item_supports_enchantment("T8_ARTEFACT_2H_CLEAVER_HELL"));
+        assert!(!item_supports_enchantment("T8_ROCK"));
+        assert!(!item_supports_enchantment("T8_STONEBLOCK"));
+        assert!(!item_supports_enchantment("T8_RUNE"));
+        assert!(!item_supports_enchantment("T8_SOUL"));
+        assert!(!item_supports_enchantment("T8_RELIC"));
+
+        // Kits/tools also do not support quality
+        assert!(!item_supports_quality("T8_2H_TOOL_TRACKING"));
+        assert!(!item_supports_quality("T6_TOOL_REPAIRKIT"));
+        assert!(!item_supports_quality("T8_JOURNAL_WARRIOR_EMPTY"));
+
+        // Mounts still support quality even though non-enchantable
+        assert!(item_supports_quality("T8_MOUNT_DIREBOAR"));
+
+        // Enchantable gear and resources
+        assert!(item_supports_enchantment("T8_2H_CLEAVER_HELL"));
+        assert!(item_supports_enchantment("T8_BAG"));
+        assert!(item_supports_enchantment("T8_ORE"));
+        assert!(item_supports_enchantment("T8_METALBAR"));
+        assert!(item_supports_enchantment("T8_POTION_REVIVE"));
+        assert!(item_supports_enchantment("T8_MEAL_STEW"));
+
+        // Sanitizer strips invalid enchantment from mounts and kits
+        assert_eq!(
+            sanitize_market_item_id("T8_MOUNT_DIREBOAR@2"),
+            "T8_MOUNT_DIREBOAR"
+        );
+        assert_eq!(
+            sanitize_market_item_id("T8_2H_TOOL_TRACKING@3"),
+            "T8_2H_TOOL_TRACKING"
+        );
+        assert_eq!(
+            sanitize_market_item_id("T8_2H_CLEAVER_HELL@2"),
+            "T8_2H_CLEAVER_HELL@2"
+        );
+
+        // Resource level display name resolves cleanly against fallback catalog
+        let fallback = ItemCatalog::default();
+        let (en, es) = fallback.resolve_display_names("T8_ORE_LEVEL2@2");
+        assert_eq!(en, "Adamantium Ore .2");
+        assert_eq!(es, "Mineral de adamantio .2");
     }
 }

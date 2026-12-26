@@ -1,15 +1,15 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Camera,
   Clock,
   Home,
   Settings,
   ShieldCheck,
+  Skull,
   Swords,
   TrendingUp,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
-import { playerInitials, processAvatarFile } from "../lib/avatar";
+import { playerInitials, resolvePlayerAvatar } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import type {
   AlbionServer,
@@ -21,6 +21,7 @@ import type {
 export type ActiveTab =
   | "home"
   | "combatloot"
+  | "pvp"
   | "market"
   | "regears"
   | "settings";
@@ -33,8 +34,6 @@ interface SidebarProps {
   onChangeServer: (server: AlbionServer) => void;
   config: AppConfig;
   playerSnapshot: PlayerProfileSnapshot | null;
-  onUploadAvatar: (dataUrl: string) => Promise<void>;
-  onNotify: (msg: string) => void;
 }
 
 interface NavItem {
@@ -56,27 +55,28 @@ export function PandoraShieldMark({ size = 34 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-gradient-to-br from-white/[0.12] to-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]"
+      className="flex shrink-0 items-center justify-center rounded-xl border border-[#E2B866]/45 bg-gradient-to-br from-[#16161C] via-[#0B0B0F] to-[#050507] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_14px_rgba(0,0,0,0.45)]"
     >
       <svg
-        width={Math.round(size * 0.54)}
-        height={Math.round(size * 0.54)}
+        width={Math.round(size * 0.62)}
+        height={Math.round(size * 0.62)}
         viewBox="0 0 24 24"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
       >
         <path
-          d="M12 2.75L4.5 5.75V11.6C4.5 16.45 7.68 20.52 12 21.75C16.32 20.52 19.5 16.45 19.5 11.6V5.75L12 2.75Z"
-          stroke="#FAFAFA"
-          strokeWidth="1.8"
+          d="M12 2.25L4.5 5.1V11.5C4.5 16.35 7.7 20.4 12 21.75C16.3 20.4 19.5 16.35 19.5 11.5V5.1L12 2.25Z"
+          stroke="#E2B866"
+          strokeOpacity="0.32"
+          strokeWidth="1.2"
           strokeLinejoin="round"
         />
         <path
-          d="M9 9.5H15M9 13H13.2"
-          stroke="#E2B866"
-          strokeWidth="1.75"
-          strokeLinecap="round"
+          fill="#E2B866"
+          fillRule="evenodd"
+          clipRule="evenodd"
+          d="M8.4 6.2H13.3C15.7 6.2 17.3 7.7 17.3 10C17.3 12.3 15.7 13.8 13.3 13.8H10.9V17.4C10.9 17.85 10.55 18.2 10.1 18.2H8.8C8.35 18.2 8 17.85 8 17.4V6.6C8 6.38 8.18 6.2 8.4 6.2ZM10.9 8.5V11.5H13.1C14.05 11.5 14.65 10.95 14.65 10C14.65 9.05 14.05 8.5 13.1 8.5H10.9Z"
         />
       </svg>
     </div>
@@ -91,11 +91,8 @@ export function Sidebar({
   onChangeServer,
   config,
   playerSnapshot,
-  onUploadAvatar,
-  onNotify,
 }: SidebarProps) {
   const t = TEXT[language];
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const [utcTime, setUtcTime] = useState(() => formatUtcClock(new Date()));
 
   useEffect(() => {
@@ -107,6 +104,7 @@ export function Sidebar({
   const navItems: NavItem[] = [
     { id: "home", label: t.navHome, icon: Home },
     { id: "combatloot", label: t.navCombatLoot, icon: Swords },
+    { id: "pvp", label: t.navPvpHistory, icon: Skull },
     { id: "market", label: t.navMarket, icon: TrendingUp },
     { id: "regears", label: t.navRegears, icon: ShieldCheck },
   ];
@@ -120,22 +118,7 @@ export function Sidebar({
     null;
   const mainWeaponQuality =
     playerSnapshot?.latest_equipment.MainHand?.Quality ?? 1;
-  const avatarUrl = config.player_avatar ?? null;
-
-  async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const dataUrl = await processAvatarFile(file);
-      await onUploadAvatar(dataUrl);
-      onNotify(
-        language === "es" ? "Foto guardada." : "Photo saved.",
-      );
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err));
-    }
-  }
+  const avatarUrl = resolvePlayerAvatar(config, playerName);
 
   function renderNavButton(item: NavItem) {
     const Icon = item.icon;
@@ -178,7 +161,7 @@ export function Sidebar({
 
   return (
     <aside className="relative z-10 flex h-screen w-[244px] shrink-0 flex-col border-r border-white/[0.08] bg-[#050506]/78 text-[#FAFAFA] backdrop-blur-md">
-      {/* Header: Shield + Brand + Live UTC Clock + Quick Server Selector */}
+      {/* Header: Shield + Brand + Live UTC Clock + Single Global Server Selector */}
       <div className="space-y-3 border-b border-white/[0.08] px-4 py-4">
         <div className="flex items-center gap-3">
           <PandoraShieldMark size={34} />
@@ -193,7 +176,7 @@ export function Sidebar({
           </div>
         </div>
 
-        {/* Quick Server Selector */}
+        {/* Global Region Selector (shared across all views) */}
         <div
           role="radiogroup"
           aria-label={language === "es" ? "Servidor" : "Server"}
@@ -221,12 +204,12 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Main Navigation: Exactly 4 Sections */}
+      {/* Main Navigation: 5 Clean Sections */}
       <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
         {navItems.map(renderNavButton)}
       </nav>
 
-      {/* Fixed Footer: Ajustes + Compact Player Card */}
+      {/* Fixed Footer: Ajustes + Compact Player Card (read-only avatar; managed in Ajustes) */}
       <div className="space-y-2.5 border-t border-white/[0.08] p-3">
         {renderNavButton({
           id: "settings",
@@ -234,33 +217,24 @@ export function Sidebar({
           icon: Settings,
         })}
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="hidden"
-          onChange={(e) => void handleFileChange(e)}
-        />
-
-        <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#111113]/75 p-2 backdrop-blur-md transition-all duration-150 hover:border-white/[0.16] hover:bg-[#17171A]/85">
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            title={language === "es" ? "Cambiar foto" : "Change photo"}
-            className="group/avatar relative h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#17171A]"
-          >
+        <button
+          type="button"
+          onClick={() => onSelectTab("home")}
+          className="flex w-full items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#111113]/75 p-2 text-left backdrop-blur-md transition-all duration-150 hover:border-white/[0.16] hover:bg-[#17171A]/85"
+        >
+          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#17171A]">
             {avatarUrl ? (
               <img
                 src={avatarUrl}
                 alt={playerName ?? "Player"}
-                className="h-full w-full object-cover transition-transform duration-200 group-hover/avatar:scale-105"
+                className="h-full w-full object-cover"
               />
             ) : mainWeaponId ? (
               <AlbionItemIcon
                 itemId={mainWeaponId}
                 quality={mainWeaponQuality}
                 size={36}
-                alt={playerName ?? mainWeaponId}
+                alt={playerName ?? "Player"}
                 className="!rounded-none !border-0 !bg-transparent"
               />
             ) : (
@@ -268,16 +242,9 @@ export function Sidebar({
                 {playerInitials(playerName)}
               </span>
             )}
-            <span className="absolute inset-0 flex items-center justify-center bg-black/65 opacity-0 transition-opacity group-hover/avatar:opacity-100">
-              <Camera className="h-3.5 w-3.5 text-[#FAFAFA]" />
-            </span>
-          </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => onSelectTab("home")}
-            className="min-w-0 flex-1 text-left"
-          >
+          <div className="min-w-0 flex-1">
             <div className="truncate text-[13px] font-semibold leading-tight text-[#FAFAFA]">
               {playerName ??
                 (language === "es" ? "Tu personaje" : "Your character")}
@@ -285,8 +252,8 @@ export function Sidebar({
             <div className="mt-0.5 truncate text-[11.5px] text-[#98989F]">
               {guildLine}
             </div>
-          </button>
-        </div>
+          </div>
+        </button>
       </div>
     </aside>
   );

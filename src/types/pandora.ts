@@ -31,6 +31,7 @@ export interface AppConfig {
   player_id?: string | null;
   player_main_weapon?: string | null;
   player_avatar?: string | null;
+  player_avatars?: Record<string, string>;
 }
 
 export interface ActivityPreset {
@@ -405,6 +406,7 @@ export interface CatalogItem {
   category: string;
   tier: number;
   supports_quality: boolean;
+  supports_enchantment?: boolean;
 }
 
 export type CatalogSource = "live" | "cached" | "fallback";
@@ -433,6 +435,7 @@ export interface ItemMarketComparison {
   display_name_es: string;
   quality: number;
   supports_quality: boolean;
+  supports_enchantment?: boolean;
   quotes: CityPriceQuote[];
   cheapest_sell_city: string | null;
   cheapest_sell_price: number;
@@ -503,6 +506,8 @@ export interface PlayerCombatEntry {
   fame: number;
   participants_count: number;
   player_equipment: KillboardEquipment;
+  opponent_equipment?: KillboardEquipment;
+  estimated_gear_value?: number;
 }
 
 export interface PlayerProfileSnapshot {

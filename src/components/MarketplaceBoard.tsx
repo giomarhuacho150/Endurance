@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
 import {
   Check,
   Copy,
+  Lock,
   MapPin,
   Plus,
   Search,
@@ -11,7 +20,13 @@ import {
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
+import { SilverInput } from "./SilverInput";
 import { Panel } from "./ui";
+import {
+  buildEnchantedItemId,
+  itemSupportsEnchantment,
+  itemSupportsQuality,
+} from "../lib/albionItems";
 import { formatSilver, qualityLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api, copyToClipboard } from "../lib/tauri";
 import type { AlbionServer, CatalogItem, Language } from "../types/pandora";
@@ -41,6 +56,12 @@ interface P2PListing {
   sellerName: string;
   note: string;
   createdAtUtc: string;
+}
+
+interface DropdownRect {
+  top: number;
+  left: number;
+  width: number;
 }
 
 const STORAGE_KEY = "pandora_marketplace_listings_v1";
@@ -76,15 +97,6 @@ function saveListings(listings: P2PListing[]): void {
   }
 }
 
-function buildItemIdWithEnchant(baseId: string, enchantment: number): string {
-  const clean = baseId.trim().toUpperCase();
-  if (!clean) return "";
-  if (enchantment <= 0 || clean.includes("@") || clean.includes("_LEVEL")) {
-    return clean;
-  }
-  return `${clean}@${enchantment}`;
-}
-
 export function MarketplaceBoard({
   language,
   server,
@@ -106,6 +118,8 @@ export function MarketplaceBoard({
   const [draftSearch, setDraftSearch] = useState("");
   const [draftMatches, setDraftMatches] = useState<CatalogItem[]>([]);
   const [draftDropdown, setDraftDropdown] = useState(false);
+  const [draftDropdownRect, setDraftDropdownRect] =
+    useState<DropdownRect | null>(null);
   const [selectedCatalogItem, setSelectedCatalogItem] =
     useState<CatalogItem | null>(null);
   const [draftEnchant, setDraftEnchant] = useState<number>(0);
@@ -116,6 +130,27 @@ export function MarketplaceBoard({
   const [draftNote, setDraftNote] = useState("");
 
   const searchRef = useRef<HTMLDivElement>(null);
+  const draftInputWrapRef = useRef<HTMLDivElement>(null);
+  const draftPortalRef = useRef<HTMLDivElement>(null);
+
+  const draftSupportsEnchant = useMemo(() => {
+    if (!selectedCatalogItem) return true;
+    return (
+      selectedCatalogItem.supports_enchantment !== false &&
+      itemSupportsEnchantment(selectedCatalogItem.item_id)
+    );
+  }, [selectedCatalogItem]);
+
+  const draftSupportsQuality = useMemo(() => {
+    if (!selectedCatalogItem) return true;
+    return (
+      selectedCatalogItem.supports_quality !== false &&
+      itemSupportsQuality(selectedCatalogItem.item_id)
+    );
+  }, [selectedCatalogItem]);
+
+  const effectiveDraftEnchant = draftSupportsEnchant ? draftEnchant : 0;
+  const effectiveDraftQuality = draftSupportsQuality ? draftQuality : 1;
 
   useEffect(() => {
     if (!createOpen) return;
@@ -133,16 +168,47 @@ export function MarketplaceBoard({
         .catch(() => {
           if (active) setDraftMatches([]);
         });
-    }, 100);
+    }, 90);
     return () => {
       active = false;
       clearTimeout(timer);
     };
   }, [draftSearch, createOpen]);
 
+  const showDraftPortal =
+    createOpen &&
+    !selectedCatalogItem &&
+    draftDropdown &&
+    draftMatches.length > 0;
+
+  const updateDraftDropdownRect = useCallback(() => {
+    const anchor = draftInputWrapRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    setDraftDropdownRect({
+      top: rect.bottom + 6,
+      left: rect.left,
+      width: rect.width,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!showDraftPortal) return;
+    updateDraftDropdownRect();
+    window.addEventListener("resize", updateDraftDropdownRect);
+    window.addEventListener("scroll", updateDraftDropdownRect, true);
+    return () => {
+      window.removeEventListener("resize", updateDraftDropdownRect);
+      window.removeEventListener("scroll", updateDraftDropdownRect, true);
+    };
+  }, [showDraftPortal, updateDraftDropdownRect]);
+
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
-      if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const inSearch = searchRef.current?.contains(target);
+      const inPortal = draftPortalRef.current?.contains(target);
+      if (!inSearch && !inPortal) {
         setDraftDropdown(false);
       }
     }
@@ -180,6 +246,22 @@ export function MarketplaceBoard({
     [serverListings],
   );
 
+  function selectDraftItem(item: CatalogItem) {
+    setSelectedCatalogItem(item);
+    setDraftDropdown(false);
+    const canEnch =
+      item.supports_enchantment !== false &&
+      itemSupportsEnchantment(item.item_id);
+    const canQual =
+      item.supports_quality !== false && itemSupportsQuality(item.item_id);
+    if (!canEnch) {
+      setDraftEnchant(0);
+    }
+    if (!canQual) {
+      setDraftQuality(1);
+    }
+  }
+
   function resetDraft() {
     setDraftKind("sell");
     setDraftSearch("");
@@ -197,9 +279,9 @@ export function MarketplaceBoard({
     e.preventDefault();
     if (!selectedCatalogItem || draftPrice <= 0) return;
 
-    const effectiveId = buildItemIdWithEnchant(
+    const effectiveId = buildEnchantedItemId(
       selectedCatalogItem.item_id,
-      draftEnchant,
+      effectiveDraftEnchant,
     );
     const listing: P2PListing = {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -208,9 +290,9 @@ export function MarketplaceBoard({
       itemId: effectiveId,
       itemNameEs: selectedCatalogItem.name_es,
       itemNameEn: selectedCatalogItem.name_en,
-      enchantment: draftEnchant,
-      quality: selectedCatalogItem.supports_quality ? draftQuality : 1,
-      supportsQuality: selectedCatalogItem.supports_quality,
+      enchantment: effectiveDraftEnchant,
+      quality: effectiveDraftQuality,
+      supportsQuality: draftSupportsQuality,
       quantity: Math.max(1, Math.trunc(draftQty || 1)),
       priceSilver: Math.max(1, Math.trunc(draftPrice)),
       city: draftCity,
@@ -249,6 +331,52 @@ export function MarketplaceBoard({
     }
   }
 
+  const draftDropdownPortal =
+    showDraftPortal && draftDropdownRect
+      ? createPortal(
+          <div
+            ref={draftPortalRef}
+            style={{
+              position: "fixed",
+              top: draftDropdownRect.top,
+              left: draftDropdownRect.left,
+              width: draftDropdownRect.width,
+            }}
+            className="z-[90] max-h-56 overflow-y-auto rounded-xl border border-white/[0.14] bg-[#111113] p-1 shadow-[0_24px_64px_rgba(0,0,0,0.9)]"
+          >
+            {draftMatches.map((item) => {
+              const label = isEs ? item.name_es : item.name_en;
+              return (
+                <button
+                  key={item.item_id}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectDraftItem(item);
+                  }}
+                  className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-[#FAFAFA] hover:bg-white/[0.06]"
+                >
+                  <AlbionItemIcon
+                    itemId={item.item_id}
+                    size={28}
+                    alt={label}
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium">
+                    {label}
+                  </span>
+                  {item.tier > 0 && (
+                    <span className="tabular-nums rounded border border-white/[0.08] bg-[#08080A] px-1.5 py-0.5 text-[11px] text-[#98989F]">
+                      T{item.tier}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>,
+          document.body,
+        )
+      : null;
+
   return (
     <div className="space-y-5">
       {/* Top Filter & Publish Bar */}
@@ -259,7 +387,12 @@ export function MarketplaceBoard({
             <div className="inline-flex rounded-xl border border-white/[0.08] bg-[#08080A]/80 p-1">
               {(
                 [
-                  ["all", isEs ? `Todos (${serverListings.length})` : `All (${serverListings.length})`],
+                  [
+                    "all",
+                    isEs
+                      ? `Todos (${serverListings.length})`
+                      : `All (${serverListings.length})`,
+                  ],
                   ["sell", isEs ? `Vendo (${sellCount})` : `Selling (${sellCount})`],
                   ["buy", isEs ? `Compro (${buyCount})` : `Buying (${buyCount})`],
                 ] as const
@@ -428,7 +561,9 @@ export function MarketplaceBoard({
                         {listing.supportsQuality && (
                           <>
                             <span>·</span>
-                            <span>{qualityLabel(listing.quality, language)}</span>
+                            <span>
+                              {qualityLabel(listing.quality, language)}
+                            </span>
                           </>
                         )}
                         <span>·</span>
@@ -555,13 +690,11 @@ export function MarketplaceBoard({
                   <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.12] bg-[#141418] p-2.5">
                     <div className="flex min-w-0 items-center gap-3">
                       <AlbionItemIcon
-                        itemId={buildItemIdWithEnchant(
+                        itemId={buildEnchantedItemId(
                           selectedCatalogItem.item_id,
-                          draftEnchant,
+                          effectiveDraftEnchant,
                         )}
-                        quality={
-                          selectedCatalogItem.supports_quality ? draftQuality : 1
-                        }
+                        quality={effectiveDraftQuality}
                         size={36}
                         alt={
                           isEs
@@ -580,6 +713,8 @@ export function MarketplaceBoard({
                       onClick={() => {
                         setSelectedCatalogItem(null);
                         setDraftSearch("");
+                        setDraftEnchant(0);
+                        setDraftQuality(1);
                       }}
                       className="rounded-lg p-1 text-[#8E8E93] hover:text-[#FAFAFA]"
                     >
@@ -588,11 +723,14 @@ export function MarketplaceBoard({
                   </div>
                 ) : (
                   <>
-                    <div className="relative">
+                    <div ref={draftInputWrapRef} className="relative">
                       <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8E8E93]" />
                       <input
                         value={draftSearch}
-                        onFocus={() => setDraftDropdown(true)}
+                        onFocus={() => {
+                          setDraftDropdown(true);
+                          updateDraftDropdownRect();
+                        }}
                         onChange={(e) => {
                           setDraftSearch(e.target.value);
                           setDraftDropdown(true);
@@ -601,81 +739,66 @@ export function MarketplaceBoard({
                         className="wl-input w-full rounded-xl py-2 pr-3 pl-9 text-[13.5px]"
                       />
                     </div>
-                    {draftDropdown && draftMatches.length > 0 && (
-                      <div className="absolute right-0 left-0 z-30 mt-1.5 max-h-56 overflow-y-auto rounded-xl border border-white/[0.12] bg-[#111113] p-1 shadow-2xl">
-                        {draftMatches.map((item) => {
-                          const label = isEs ? item.name_es : item.name_en;
-                          return (
-                            <button
-                              key={item.item_id}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                setSelectedCatalogItem(item);
-                                setDraftDropdown(false);
-                              }}
-                              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-[#FAFAFA] hover:bg-white/[0.06]"
-                            >
-                              <AlbionItemIcon
-                                itemId={item.item_id}
-                                size={28}
-                                alt={label}
-                              />
-                              <span className="min-w-0 flex-1 truncate font-medium">
-                                {label}
-                              </span>
-                              {item.tier > 0 && (
-                                <span className="tabular-nums rounded border border-white/[0.08] bg-[#08080A] px-1.5 py-0.5 text-[11px] text-[#98989F]">
-                                  T{item.tier}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
+                    {draftDropdownPortal}
                   </>
                 )}
               </div>
 
-              {/* Enchant, Quality, Qty, City */}
+              {/* Enchant, Quality, Qty, City (enforcing real Albion item rules) */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
-                    {t.enchantLabel}
+                  <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#98989F]">
+                    <span>{t.enchantLabel}</span>
+                    {!draftSupportsEnchant && (
+                      <Lock className="h-3 w-3 text-[#71717A]" />
+                    )}
                   </label>
                   <select
-                    value={draftEnchant}
+                    value={effectiveDraftEnchant}
+                    disabled={!draftSupportsEnchant}
                     onChange={(e) => setDraftEnchant(Number(e.target.value))}
+                    title={
+                      !draftSupportsEnchant ? t.enchantLockedNote : undefined
+                    }
                     className="wl-input tabular-nums w-full rounded-xl px-2.5 py-2 text-[13px]"
                   >
-                    {[0, 1, 2, 3, 4].map((lvl) => (
-                      <option key={lvl} value={lvl}>
-                        .{lvl}
-                      </option>
-                    ))}
+                    {draftSupportsEnchant ? (
+                      [0, 1, 2, 3, 4].map((lvl) => (
+                        <option key={lvl} value={lvl}>
+                          .{lvl}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={0}>.0</option>
+                    )}
                   </select>
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
-                    {t.qualityLabel}
+                  <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#98989F]">
+                    <span>{t.qualityLabel}</span>
+                    {!draftSupportsQuality && (
+                      <Lock className="h-3 w-3 text-[#71717A]" />
+                    )}
                   </label>
                   <select
-                    value={draftQuality}
-                    disabled={
-                      selectedCatalogItem
-                        ? !selectedCatalogItem.supports_quality
-                        : false
-                    }
+                    value={effectiveDraftQuality}
+                    disabled={!draftSupportsQuality}
                     onChange={(e) => setDraftQuality(Number(e.target.value))}
+                    title={
+                      !draftSupportsQuality ? t.qualityFixedNote : undefined
+                    }
                     className="wl-input w-full rounded-xl px-2.5 py-2 text-[13px]"
                   >
-                    {QUALITIES.map((q) => (
-                      <option key={q} value={q}>
-                        {qualityLabel(q, language)}
-                      </option>
-                    ))}
+                    {draftSupportsQuality ? (
+                      QUALITIES.map((q) => (
+                        <option key={q} value={q}>
+                          {qualityLabel(q, language)}
+                        </option>
+                      ))
+                    ) : (
+                      <option value={1}>{qualityLabel(1, language)}</option>
+                    )}
                   </select>
                 </div>
 
@@ -714,24 +837,21 @@ export function MarketplaceBoard({
                 </div>
               </div>
 
-              {/* Price + Optional Note */}
+              {/* Price (SilverInput with live separators, zero step validation errors) + Optional Note */}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
                     {isEs ? "Precio (silver)" : "Price (silver)"}
                   </label>
-                  <input
-                    type="number"
-                    min={1}
-                    step={10000}
-                    value={draftPrice || ""}
-                    onChange={(e) =>
-                      setDraftPrice(
-                        Math.max(0, Math.trunc(Number(e.target.value) || 0)),
-                      )
-                    }
-                    placeholder="1500000"
-                    className="wl-input tabular-nums w-full rounded-xl px-3 py-2 text-[14px] font-bold text-[#E2B866]"
+                  <SilverInput
+                    value={draftPrice}
+                    onChange={setDraftPrice}
+                    language={language}
+                    placeholder={isEs ? "1.500.000" : "1,500,000"}
+                    suffixLabel="silver"
+                    suffixClassName="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] font-semibold uppercase tracking-wider text-[#98989F]"
+                    className="wl-input tabular-nums w-full rounded-xl py-2 pr-14 pl-3 text-[14px] font-bold text-[#E2B866]"
+                    ariaLabel={isEs ? "Precio (silver)" : "Price (silver)"}
                   />
                 </div>
 

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
+use crate::api::catalog::parse_tier_from_item_id;
 use crate::core::config::AlbionServer;
 use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, RegearReviewRecord, StorageError};
@@ -92,6 +93,10 @@ pub struct PlayerCombatEntry {
     pub fame: i64,
     pub participants_count: u32,
     pub player_equipment: KillboardEquipment,
+    #[serde(default)]
+    pub opponent_equipment: KillboardEquipment,
+    #[serde(default)]
+    pub estimated_gear_value: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -157,6 +162,8 @@ pub struct KillboardActor {
     pub guild_name: String,
     #[serde(rename = "AllianceName", default)]
     pub alliance_name: String,
+    #[serde(rename = "AllianceTag", default)]
+    pub alliance_tag: String,
     #[serde(rename = "AverageItemPower", default)]
     pub average_item_power: f64,
     #[serde(rename = "Equipment", default)]
@@ -512,6 +519,46 @@ impl KillboardClient {
         Self { http }
     }
 
+    async fn get_with_retry(
+        &self,
+        url: &str,
+        query: &[(&str, &str)],
+    ) -> Result<reqwest::Response, KillboardError> {
+        let mut last_status: Option<u16> = None;
+        let mut last_err: Option<reqwest::Error> = None;
+
+        for attempt in 0..2 {
+            let mut req = self.http.get(url);
+            if !query.is_empty() {
+                req = req.query(query);
+            }
+            match req.send().await {
+                Ok(resp) if resp.status().is_success() => return Ok(resp),
+                Ok(resp) => {
+                    let code = resp.status().as_u16();
+                    let retryable = code == 429 || code >= 500;
+                    last_status = Some(code);
+                    if !retryable || attempt == 1 {
+                        return Err(KillboardError::HttpStatus(code));
+                    }
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    if attempt == 1 {
+                        break;
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(450)).await;
+        }
+
+        if let Some(err) = last_err {
+            Err(KillboardError::Http(err))
+        } else {
+            Err(KillboardError::HttpStatus(last_status.unwrap_or(503)))
+        }
+    }
+
     pub async fn search_guilds(
         &self,
         server: AlbionServer,
@@ -522,10 +569,7 @@ impl KillboardClient {
             return Ok(Vec::new());
         }
         let url = format!("{}/search", server.killboard_base_url());
-        let resp = self.http.get(&url).query(&[("q", q)]).send().await?;
-        if !resp.status().is_success() {
-            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
-        }
+        let resp = self.get_with_retry(&url, &[("q", q)]).await?;
         let parsed: SearchApiResponse = resp.json().await?;
         Ok(parsed
             .guilds
@@ -710,10 +754,7 @@ impl KillboardClient {
             return Ok(Vec::new());
         }
         let url = format!("{}/search", server.killboard_base_url());
-        let resp = self.http.get(&url).query(&[("q", q)]).send().await?;
-        if !resp.status().is_success() {
-            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
-        }
+        let resp = self.get_with_retry(&url, &[("q", q)]).await?;
         let parsed: SearchApiResponse = resp.json().await?;
         Ok(parsed
             .players
@@ -757,15 +798,12 @@ impl KillboardClient {
         let deaths_url = format!("{base}/players/{player_id}/deaths");
 
         let (detail_res, kills_res, deaths_res) = tokio::join!(
-            self.http.get(&detail_url).send(),
-            self.http.get(&kills_url).send(),
-            self.http.get(&deaths_url).send(),
+            self.get_with_retry(&detail_url, &[]),
+            self.get_with_retry(&kills_url, &[]),
+            self.get_with_retry(&deaths_url, &[]),
         );
 
         let detail_resp = detail_res?;
-        if !detail_resp.status().is_success() {
-            return Err(KillboardError::HttpStatus(detail_resp.status().as_u16()));
-        }
         let mut detail: PlayerDetailRaw = detail_resp.json().await?;
         if detail.name.trim().is_empty() {
             if let Some(official) = matched_official_name {
@@ -774,12 +812,12 @@ impl KillboardClient {
         }
 
         let kills: Vec<KillboardEventRaw> = match kills_res {
-            Ok(resp) if resp.status().is_success() => resp.json().await.unwrap_or_default(),
-            _ => Vec::new(),
+            Ok(resp) => resp.json().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
         };
         let deaths: Vec<KillboardEventRaw> = match deaths_res {
-            Ok(resp) if resp.status().is_success() => resp.json().await.unwrap_or_default(),
-            _ => Vec::new(),
+            Ok(resp) => resp.json().await.unwrap_or_default(),
+            Err(_) => Vec::new(),
         };
 
         Ok(build_player_snapshot(
@@ -834,6 +872,234 @@ fn find_exact_player_hit<'a>(
         .find(|h| h.name.trim().to_lowercase() == target)
 }
 
+fn actor_alliance_label(actor: &KillboardActor) -> String {
+    let tag = actor.alliance_tag.trim();
+    if !tag.is_empty() {
+        return tag.to_string();
+    }
+    actor.alliance_name.trim().to_string()
+}
+
+fn equipment_slots(eq: &KillboardEquipment) -> Vec<&EquipmentSlot> {
+    [
+        eq.main_hand.as_ref(),
+        eq.off_hand.as_ref(),
+        eq.head.as_ref(),
+        eq.armor.as_ref(),
+        eq.shoes.as_ref(),
+        eq.cape.as_ref(),
+        eq.bag.as_ref(),
+        eq.mount.as_ref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|slot| !slot.item_type.trim().is_empty())
+    .collect()
+}
+
+fn quality_value_multiplier(quality: u8) -> f64 {
+    match quality {
+        2 => 1.04,
+        3 => 1.12,
+        4 => 1.28,
+        5 => 1.85,
+        _ => 1.0,
+    }
+}
+
+/// Deterministic fallback silver valuation for an equipped Albion item when SQLite
+/// market prices are not yet cached for that specific item.
+pub fn estimate_item_silver_fallback(item_id: &str, quality: u8) -> i64 {
+    let upper = item_id.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return 0;
+    }
+
+    if upper.contains("MAMMOTH_TRANSPORT") || upper.contains("MAMMOTH_BATTLE") || upper.contains("COMMAND_MAMMOTH") {
+        return 140_000_000;
+    }
+    if upper.contains("MOUNT_BATTLE")
+        || upper.contains("BEHEMOTH")
+        || upper.contains("CHARIOT")
+        || upper.contains("BASILISK")
+        || upper.contains("BALLISTA")
+    {
+        return 12_000_000;
+    }
+
+    let (base, ench) = match upper.split_once('@') {
+        Some((b, e)) => (b, e.parse::<u8>().unwrap_or(0)),
+        None => (upper.as_str(), 0),
+    };
+    let tier = parse_tier_from_item_id(base);
+
+    let tier_mult = match tier {
+        1..=3 => 0.35,
+        4 => 1.0,
+        5 => 2.4,
+        6 => 6.0,
+        7 => 16.0,
+        8 => 44.0,
+        _ => 1.0,
+    };
+
+    let ench_mult = match ench {
+        1 => 2.1,
+        2 => 4.8,
+        3 => 12.5,
+        4 => 34.0,
+        _ => 1.0,
+    };
+
+    let slot_base = if base.contains("_MOUNT_") {
+        if base.contains("COUGAR")
+            || base.contains("DIREBOAR")
+            || base.contains("DIREWOLF")
+            || base.contains("SWAMPDRAGON")
+            || base.contains("MOOSE")
+            || base.contains("PANTHER")
+        {
+            65_000.0
+        } else {
+            18_000.0
+        }
+    } else if base.contains("_2H_") {
+        12_000.0
+    } else if base.contains("_MAIN_") {
+        9_500.0
+    } else if base.contains("_ARMOR_") {
+        8_000.0
+    } else if base.contains("_CAPE") {
+        7_000.0
+    } else if base.contains("_BAG") {
+        6_500.0
+    } else if base.contains("_OFF_") {
+        5_000.0
+    } else if base.contains("_HEAD_") || base.contains("_SHOES_") {
+        4_500.0
+    } else {
+        4_000.0
+    };
+
+    let artifact_mult = if base.contains("_AVALON") || base.contains("_CRYSTAL") {
+        4.2
+    } else if base.contains("CAPEITEM_FW_")
+        || base.contains("CAPEITEM_HERETIC")
+        || base.contains("CAPEITEM_UNDEAD")
+        || base.contains("CAPEITEM_MORGANA")
+        || base.contains("CAPEITEM_KEEPER")
+        || base.contains("CAPEITEM_DEMON")
+    {
+        3.2
+    } else if base.contains("_HELL")
+        || base.contains("_MORGANA")
+        || base.contains("_UNDEAD")
+        || base.contains("_KEEPER")
+        || base.contains("_ROYAL")
+    {
+        2.1
+    } else {
+        1.0
+    };
+
+    let effective_tier_mult = if base.contains("_MOUNT_") {
+        // Mounts scale more gently across tiers than craftable artifact gear.
+        match tier {
+            1..=3 => 0.6,
+            4 => 1.0,
+            5 => 2.0,
+            6 => 4.2,
+            7 => 9.0,
+            8 => 18.0,
+            _ => 1.0,
+        }
+    } else {
+        tier_mult
+    };
+
+    let raw = slot_base * effective_tier_mult * ench_mult * artifact_mult * quality_value_multiplier(quality);
+    ((raw / 1_000.0).round() as i64).max(1) * 1_000
+}
+
+/// Estimates the total silver value of a full Killboard equipment loadout, preferring
+/// cached SQLite AODP market prices when available and falling back to tier/enchant heuristics.
+pub fn estimate_equipment_silver(
+    eq: &KillboardEquipment,
+    cached_prices: Option<&HashMap<(String, u8), i64>>,
+) -> i64 {
+    let mut total: i64 = 0;
+    for slot in equipment_slots(eq) {
+        let id = slot.item_type.trim().to_ascii_uppercase();
+        let q = slot.quality.clamp(1, 5);
+        let qty = slot.count.max(1);
+        let unit = cached_prices
+            .and_then(|map| {
+                map.get(&(id.clone(), q))
+                    .copied()
+                    .filter(|&p| p > 0)
+                    .or_else(|| {
+                        map.get(&(id.clone(), 1))
+                            .copied()
+                            .filter(|&p| p > 0)
+                            .map(|base_p| (base_p as f64 * quality_value_multiplier(q)).round() as i64)
+                    })
+            })
+            .unwrap_or_else(|| estimate_item_silver_fallback(&id, q));
+        total = total.saturating_add(unit.saturating_mul(qty));
+    }
+    total
+}
+
+/// Refines each combat's `estimated_gear_value` using any real cached AODP market quotes in SQLite.
+pub fn enrich_snapshot_gear_values(snapshot: &mut PlayerProfileSnapshot, db: &Database) {
+    let mut item_ids: HashSet<String> = HashSet::new();
+    for combat in &snapshot.combats {
+        let victim_eq = if combat.outcome == "kill" {
+            &combat.opponent_equipment
+        } else {
+            &combat.player_equipment
+        };
+        for slot in equipment_slots(victim_eq) {
+            item_ids.insert(slot.item_type.trim().to_ascii_uppercase());
+        }
+    }
+
+    if item_ids.is_empty() {
+        return;
+    }
+
+    let id_list: Vec<String> = item_ids.into_iter().collect();
+    let cached_entries = match db.get_cached_prices(snapshot.server, &id_list) {
+        Ok(rows) => rows,
+        Err(_) => return,
+    };
+
+    let mut best_by_key: HashMap<(String, u8), i64> = HashMap::new();
+    for entry in cached_entries {
+        if entry.city.eq_ignore_ascii_case("Black Market") || entry.sell_price_min <= 0 {
+            continue;
+        }
+        let key = (entry.item_id.to_ascii_uppercase(), entry.quality.clamp(1, 5));
+        best_by_key
+            .entry(key)
+            .and_modify(|cur| {
+                if entry.sell_price_min < *cur {
+                    *cur = entry.sell_price_min;
+                }
+            })
+            .or_insert(entry.sell_price_min);
+    }
+
+    for combat in &mut snapshot.combats {
+        let victim_eq = if combat.outcome == "kill" {
+            &combat.opponent_equipment
+        } else {
+            &combat.player_equipment
+        };
+        combat.estimated_gear_value = estimate_equipment_silver(victim_eq, Some(&best_by_key));
+    }
+}
+
 fn equipment_has_gear(eq: &KillboardEquipment) -> bool {
     eq.main_hand.is_some()
         || eq.head.is_some()
@@ -877,13 +1143,14 @@ fn build_player_snapshot(
             .number_of_participants
             .max(ev.participants.len() as u32)
             .max(1);
+        let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
         combats.push(PlayerCombatEntry {
             event_id: ev.event_id,
             timestamp: ev.timestamp.clone(),
             outcome: "kill".to_string(),
             opponent_name: ev.victim.name.clone(),
             opponent_guild: ev.victim.guild_name.clone(),
-            opponent_alliance: ev.victim.alliance_name.clone(),
+            opponent_alliance: actor_alliance_label(&ev.victim),
             player_weapon,
             player_weapon_quality,
             opponent_weapon,
@@ -893,6 +1160,8 @@ fn build_player_snapshot(
             fame: ev.total_victim_kill_fame,
             participants_count,
             player_equipment: ev.killer.equipment.clone(),
+            opponent_equipment: ev.victim.equipment.clone(),
+            estimated_gear_value,
         });
     }
 
@@ -920,13 +1189,14 @@ fn build_player_snapshot(
             .number_of_participants
             .max(ev.participants.len() as u32)
             .max(1);
+        let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
         combats.push(PlayerCombatEntry {
             event_id: ev.event_id,
             timestamp: ev.timestamp.clone(),
             outcome: "death".to_string(),
             opponent_name: ev.killer.name.clone(),
             opponent_guild: ev.killer.guild_name.clone(),
-            opponent_alliance: ev.killer.alliance_name.clone(),
+            opponent_alliance: actor_alliance_label(&ev.killer),
             player_weapon,
             player_weapon_quality,
             opponent_weapon,
@@ -936,6 +1206,8 @@ fn build_player_snapshot(
             fame: ev.total_victim_kill_fame,
             participants_count,
             player_equipment: ev.victim.equipment.clone(),
+            opponent_equipment: ev.killer.equipment.clone(),
+            estimated_gear_value,
         });
     }
 
@@ -1244,5 +1516,77 @@ mod tests {
         assert_eq!(snap.kill_fame, 15_200_000);
         assert_eq!(snap.pve_fame, 340_500_000);
         assert!((snap.fame_ratio - 3.8).abs() < 0.001);
+    }
+
+    #[test]
+    fn estimates_gear_value_with_sqlite_price_cache_and_fallback() {
+        use crate::storage::db::PriceCacheEntry;
+
+        let db = Database::open_in_memory().expect("in-memory db");
+        let now = Utc::now().timestamp();
+        db.upsert_cached_prices(&[PriceCacheEntry {
+            server: AlbionServer::Americas,
+            item_id: "T8_2H_BOW_KEEPER".to_string(),
+            city: "Caerleon".to_string(),
+            quality: 2,
+            sell_price_min: 1_500_000,
+            sell_price_min_date: "2026-03-14T12:00:00".to_string(),
+            buy_price_max: 1_300_000,
+            buy_price_max_date: "2026-03-14T12:00:00".to_string(),
+            fetched_at: now,
+        }])
+        .expect("seed cache");
+
+        let detail = PlayerDetailRaw {
+            id: "p-1".to_string(),
+            name: "Kaelen".to_string(),
+            guild_id: None,
+            guild_name: None,
+            alliance_name: None,
+            alliance_tag: None,
+            kill_fame: 1000,
+            death_fame: 100,
+            fame_ratio: 10.0,
+            lifetime_statistics: LifetimeStatisticsRaw::default(),
+        };
+        let kill_ev = KillboardEventRaw {
+            event_id: 3001,
+            timestamp: "2026-03-14T21:10:00Z".to_string(),
+            battle_id: 1,
+            total_victim_kill_fame: 200_000,
+            number_of_participants: 1,
+            group_member_count: 1,
+            killer: KillboardActor {
+                id: "p-1".to_string(),
+                name: "Kaelen".to_string(),
+                average_item_power: 1400.0,
+                equipment: eq_with("T8_2H_CLEAVER_HELL", "T8_ARMOR_LEATHER_SET3", None),
+                ..Default::default()
+            },
+            victim: KillboardActor {
+                name: "Archer".to_string(),
+                guild_name: "BowGuild".to_string(),
+                alliance_tag: "BOW".to_string(),
+                average_item_power: 1390.0,
+                equipment: eq_with("T8_2H_BOW_KEEPER", "T8_ARMOR_CLOTH_SET2", None),
+                ..Default::default()
+            },
+            participants: vec![],
+        };
+
+        let mut snap = build_player_snapshot(
+            AlbionServer::Americas,
+            detail,
+            &[kill_ev],
+            &[],
+            "2026-03-14T22:00:00Z".to_string(),
+        );
+        assert!(snap.combats[0].estimated_gear_value > 0);
+        assert_eq!(snap.combats[0].opponent_alliance, "BOW");
+        assert!(snap.combats[0].opponent_equipment.main_hand.is_some());
+
+        enrich_snapshot_gear_values(&mut snap, &db);
+        // Should include the exact 1,500,000 cached bow price plus fallback armor estimate
+        assert!(snap.combats[0].estimated_gear_value > 1_500_000);
     }
 }

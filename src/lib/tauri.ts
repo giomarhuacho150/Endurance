@@ -128,6 +128,7 @@ export const api = {
     locations: string[];
     quality: number;
     force_refresh: boolean;
+    cache_only?: boolean;
   }) => invoke<MarketQueryResponse>("cmd_fetch_market_prices", { payload }),
 
   fetchMarketHistory: (payload: {

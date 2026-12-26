@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   AlertTriangle,
   CheckCircle2,
   Clock,
@@ -9,6 +10,7 @@ import {
   Shield,
   X,
 } from "lucide-react";
+import { SilverInput } from "../components/SilverInput";
 import { KpiCard, PageHeader, Panel } from "../components/ui";
 import { formatSilver, roleLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -17,6 +19,7 @@ import type {
   GuildProfile,
   GuildSearchHit,
   Language,
+  PlayerProfileSnapshot,
   RegearReviewRecord,
   RegearStatus,
 } from "../types/pandora";
@@ -24,7 +27,8 @@ import type {
 interface RegearsViewProps {
   language: Language;
   activeProfile: GuildProfile | null;
-  defaultServer: AlbionServer;
+  playerSnapshot: PlayerProfileSnapshot | null;
+  server: AlbionServer;
   onNotify: (msg: string) => void;
 }
 
@@ -48,31 +52,106 @@ const UTC_PRESETS: { key: UtcPresetKey; hours: number }[] = [
   { key: "7d", hours: 24 * 7 },
 ];
 
+const MS_PER_MINUTE = 60_000;
+const MS_PER_HOUR = 60 * MS_PER_MINUTE;
+
+function formatUtcInputValue(epochMs: number): string {
+  const d = new Date(epochMs);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const min = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
+}
+
+/**
+ * Computes a strict UTC window where `end - start === hours * 3600s` (exact integer minutes,
+ * immune to local timezone offsets and DST shifts).
+ */
 function computeUtcWindow(hours: number): { start: string; end: string } {
-  const now = Date.now();
-  const end = new Date(now).toISOString().slice(0, 16);
-  const start = new Date(now - hours * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 16);
-  return { start, end };
+  const endMs = Math.floor(Date.now() / MS_PER_MINUTE) * MS_PER_MINUTE;
+  const startMs = endMs - hours * MS_PER_HOUR;
+  return {
+    start: formatUtcInputValue(startMs),
+    end: formatUtcInputValue(endMs),
+  };
+}
+
+function parseUtcInputMs(value: string): number | null {
+  const trimmed = value.trim();
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) return null;
+  const ms = Date.parse(`${trimmed}:00Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function formatUtcDurationLabel(
+  startUtc: string,
+  endUtc: string,
+): string | null {
+  const startMs = parseUtcInputMs(startUtc);
+  const endMs = parseUtcInputMs(endUtc);
+  if (startMs === null || endMs === null || endMs <= startMs) return null;
+  const totalMins = Math.round((endMs - startMs) / MS_PER_MINUTE);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (mins === 0) return `${hours}h`;
+  return `${hours}h ${mins}m`;
+}
+
+function defaultGuildForServer(
+  server: AlbionServer,
+  playerSnapshot: PlayerProfileSnapshot | null,
+  activeProfile: GuildProfile | null,
+): { id: string; name: string } {
+  if (
+    playerSnapshot &&
+    playerSnapshot.server === server &&
+    playerSnapshot.guild_id?.trim()
+  ) {
+    return {
+      id: playerSnapshot.guild_id.trim(),
+      name: playerSnapshot.guild_name?.trim() || "",
+    };
+  }
+  if (
+    activeProfile &&
+    activeProfile.server === server &&
+    activeProfile.guild_id?.trim()
+  ) {
+    return {
+      id: activeProfile.guild_id.trim(),
+      name: activeProfile.name.trim(),
+    };
+  }
+  return { id: "", name: "" };
 }
 
 export function RegearsView({
   language,
   activeProfile,
-  defaultServer,
+  playerSnapshot,
+  server,
   onNotify,
 }: RegearsViewProps) {
   const t = TEXT[language];
-  const [server, setServer] = useState<AlbionServer>(defaultServer);
-  const [guildId, setGuildId] = useState(activeProfile?.guild_id ?? "");
-  const [guildName, setGuildName] = useState(
-    activeProfile?.guild_id ? activeProfile.name : "",
+  const isEs = language === "es";
+
+  const initialGuild = useMemo(
+    () => defaultGuildForServer(server, playerSnapshot, activeProfile),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+
+  const [guildId, setGuildId] = useState(initialGuild.id);
+  const [guildName, setGuildName] = useState(initialGuild.name);
+  const manualOverrideServerRef = useRef<AlbionServer | null>(null);
+
   const [guildSearchQuery, setGuildSearchQuery] = useState("");
   const [guildSearchHits, setGuildSearchHits] = useState<GuildSearchHit[]>([]);
   const [guildSearching, setGuildSearching] = useState(false);
   const [guildSearchDone, setGuildSearchDone] = useState(false);
+  const [guildSearchError, setGuildSearchError] = useState<string | null>(null);
 
   const initialWindow = useMemo(() => computeUtcWindow(6), []);
   const [activePreset, setActivePreset] = useState<UtcPresetKey | null>("6h");
@@ -87,18 +166,40 @@ export function RegearsView({
   const [statusFilter, setStatusFilter] = useState<"all" | RegearStatus>("all");
   const [loading, setLoading] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [showOfflineImport, setShowOfflineImport] = useState(false);
   const [offlineJson, setOfflineJson] = useState("");
 
+  // Reset search state and auto-populate player's own guild whenever global region changes
+  // or verified player snapshot loads for the first time.
   useEffect(() => {
-    setServer(defaultServer);
+    setGuildSearchHits([]);
+    setGuildSearchDone(false);
+    setGuildSearchError(null);
+    setFetchError(null);
+    setWarning(null);
+
+    if (manualOverrideServerRef.current !== server) {
+      manualOverrideServerRef.current = null;
+      const autoGuild = defaultGuildForServer(
+        server,
+        playerSnapshot,
+        activeProfile,
+      );
+      setGuildId(autoGuild.id);
+      setGuildName(autoGuild.name);
+    }
+
     if (activeProfile) {
-      const validId = activeProfile.guild_id?.trim() ?? "";
-      setGuildId(validId);
-      setGuildName(validId ? activeProfile.name : "");
       setAssistThreshold(activeProfile.regear.cta_min_assists);
     }
-  }, [defaultServer, activeProfile]);
+  }, [
+    server,
+    playerSnapshot?.guild_id,
+    playerSnapshot?.guild_name,
+    playerSnapshot?.server,
+    activeProfile,
+  ]);
 
   useEffect(() => {
     api
@@ -114,43 +215,73 @@ export function RegearsView({
     setActivePreset(preset.key);
   }
 
-  async function handleSearchGuilds() {
+  const handleSearchGuilds = useCallback(async () => {
     const q = guildSearchQuery.trim();
     if (!q) return;
     setGuildSearching(true);
     setGuildSearchDone(false);
+    setGuildSearchError(null);
     try {
       const hits = await api.searchKillboardGuilds(server, q);
       setGuildSearchHits(hits);
       setGuildSearchDone(true);
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
       setGuildSearchHits([]);
+      setGuildSearchError(
+        isEs
+          ? `No pudimos conectar con la Killboard de ${serverLabel(server, language)} para buscar "${q}". El servidor oficial puede estar saturado.`
+          : `Couldn't reach the ${serverLabel(server, language)} Killboard to search "${q}". The official server may be busy.`,
+      );
     } finally {
       setGuildSearching(false);
     }
-  }
+  }, [guildSearchQuery, server, isEs, language]);
 
   function selectGuildHit(hit: GuildSearchHit) {
+    manualOverrideServerRef.current = server;
     setGuildId(hit.id);
     setGuildName(hit.name);
     setGuildSearchQuery("");
     setGuildSearchHits([]);
     setGuildSearchDone(false);
+    setGuildSearchError(null);
     setWarning(null);
+    setFetchError(null);
     onNotify(
-      language === "es"
+      isEs
         ? `Gremio seleccionado: ${hit.name}`
         : `Guild selected: ${hit.name}`,
     );
   }
 
+  function selectOwnGuild() {
+    if (!playerSnapshot?.guild_id) return;
+    manualOverrideServerRef.current = null;
+    setGuildId(playerSnapshot.guild_id);
+    setGuildName(playerSnapshot.guild_name ?? "");
+    setGuildSearchHits([]);
+    setGuildSearchDone(false);
+    setGuildSearchError(null);
+    setFetchError(null);
+  }
+
   function clearSelectedGuild() {
+    manualOverrideServerRef.current = server;
     setGuildId("");
     setGuildName("");
   }
 
   const hasValidGuildId = guildId.trim().length > 0;
+  const ownGuildAvailableOnServer = Boolean(
+    playerSnapshot?.guild_id?.trim() &&
+      playerSnapshot.server === server &&
+      playerSnapshot.guild_id.trim() !== guildId.trim(),
+  );
+
+  const utcSpanLabel = useMemo(
+    () => formatUtcDurationLabel(startUtc, endUtc),
+    [startUtc, endUtc],
+  );
 
   async function handleFetchKillboard() {
     if (!hasValidGuildId) {
@@ -159,6 +290,7 @@ export function RegearsView({
     }
     setLoading(true);
     setWarning(null);
+    setFetchError(null);
     try {
       const resp = await api.fetchCtaRegears({
         server,
@@ -170,13 +302,19 @@ export function RegearsView({
       });
       setReviews(resp.reviews);
       setWarning(resp.warning);
-      onNotify(
-        language === "es"
-          ? `${resp.matched_deaths} bajas cargadas.`
-          : `${resp.matched_deaths} deaths loaded.`,
+      if (!resp.warning) {
+        onNotify(
+          isEs
+            ? `${resp.matched_deaths} bajas cargadas.`
+            : `${resp.matched_deaths} deaths loaded.`,
+        );
+      }
+    } catch {
+      setFetchError(
+        isEs
+          ? "No se pudieron cargar las bajas desde la Killboard oficial. Inténtalo de nuevo."
+          : "Couldn't load deaths from Albion's official Killboard. Please try again.",
       );
-    } catch (err) {
-      onNotify(String(err));
     } finally {
       setLoading(false);
     }
@@ -198,7 +336,7 @@ export function RegearsView({
       setShowOfflineImport(false);
       setOfflineJson("");
       onNotify(
-        language === "es"
+        isEs
           ? `Importadas ${resp.matched_deaths} muertes.`
           : `Imported ${resp.matched_deaths} deaths.`,
       );
@@ -279,6 +417,7 @@ export function RegearsView({
     <div className="space-y-6">
       <PageHeader
         title={t.regearsTitle}
+        subtitle={serverLabel(server, language)}
         actions={
           <button
             type="button"
@@ -291,31 +430,18 @@ export function RegearsView({
         }
       />
 
-      {/* Guild Search & UTC Query Panel */}
+      {/* Guild Search & UTC Query Panel (server follows global Sidebar selector) */}
       <Panel className="space-y-4 p-5">
         <div className="space-y-3 border-b border-white/[0.07] pb-4">
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={server}
-              onChange={(e) => {
-                setServer(e.target.value as AlbionServer);
-                setGuildSearchHits([]);
-                setGuildSearchDone(false);
-              }}
-              className="wl-input rounded-lg px-3 py-2 text-[13.5px]"
-            >
-              {(["americas", "europe", "asia"] as AlbionServer[]).map((srv) => (
-                <option key={srv} value={srv}>
-                  {serverLabel(srv, language)}
-                </option>
-              ))}
-            </select>
-
             <div className="relative min-w-60 flex-1">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8E8E93]" />
               <input
                 value={guildSearchQuery}
-                onChange={(e) => setGuildSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setGuildSearchQuery(e.target.value);
+                  if (guildSearchError) setGuildSearchError(null);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
                     e.preventDefault();
@@ -348,13 +474,51 @@ export function RegearsView({
                 <button
                   type="button"
                   onClick={clearSelectedGuild}
+                  aria-label={isEs ? "Quitar gremio" : "Clear guild"}
                   className="opacity-75 hover:opacity-100"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
+
+            {ownGuildAvailableOnServer && playerSnapshot?.guild_name && (
+              <button
+                type="button"
+                onClick={selectOwnGuild}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#E2B866]/30 bg-[#E2B866]/10 px-3 py-1.5 text-[12px] font-semibold text-[#E2B866] transition-colors hover:bg-[#E2B866]/18"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                <span>
+                  {isEs ? "Mi gremio:" : "My guild:"}{" "}
+                  {playerSnapshot.guild_name}
+                </span>
+              </button>
+            )}
           </div>
+
+          {guildSearchError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F87171]/30 bg-[#F87171]/10 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]"
+            >
+              <div className="flex items-center gap-2">
+                <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+                <span>{guildSearchError}</span>
+              </div>
+              <button
+                type="button"
+                disabled={guildSearching}
+                onClick={() => void handleSearchGuilds()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#F87171]/40 bg-[#F87171]/15 px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] transition-colors hover:bg-[#F87171]/25"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${guildSearching ? "animate-spin" : ""}`}
+                />
+                <span>{isEs ? "Reintentar" : "Retry"}</span>
+              </button>
+            </div>
+          )}
 
           {guildSearchHits.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
@@ -385,13 +549,15 @@ export function RegearsView({
             </div>
           )}
 
-          {guildSearchDone && guildSearchHits.length === 0 && (
-            <div className="text-[13px] text-[#8E8E93]">
-              {language === "es"
-                ? `No se encontraron gremios en ${serverLabel(server, language)}.`
-                : `No guilds found on ${serverLabel(server, language)}.`}
-            </div>
-          )}
+          {guildSearchDone &&
+            !guildSearchError &&
+            guildSearchHits.length === 0 && (
+              <div className="text-[13px] text-[#8E8E93]">
+                {isEs
+                  ? `No se encontraron gremios en ${serverLabel(server, language)}.`
+                  : `No guilds found on ${serverLabel(server, language)}.`}
+              </div>
+            )}
         </div>
 
         {/* UTC Window & Query */}
@@ -408,13 +574,18 @@ export function RegearsView({
                 onClick={() => applyUtcPreset(preset)}
                 className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   activePreset === preset.key
-                    ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
+                    ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
                     : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
                 }`}
               >
                 {preset.key}
               </button>
             ))}
+            {utcSpanLabel && (
+              <span className="tabular-nums ml-1 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11.5px] text-[#98989F]">
+                {utcSpanLabel}
+              </span>
+            )}
           </div>
 
           <button
@@ -474,9 +645,28 @@ export function RegearsView({
           </div>
         </div>
 
-        {warning && (
-          <div className="rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3.5 py-2 text-[13px] text-[#F87171]">
-            {warning}
+        {(fetchError || warning) && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#F87171]/30 bg-[#F87171]/10 px-3.5 py-2.5 text-[13px] text-[#FCA5A5]"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="h-4 w-4 shrink-0 text-[#F87171]" />
+              <span>{fetchError ?? warning}</span>
+            </div>
+            {hasValidGuildId && (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleFetchKillboard()}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#F87171]/40 bg-[#F87171]/15 px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] transition-colors hover:bg-[#F87171]/25"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
+                />
+                <span>{isEs ? "Reintentar" : "Retry"}</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -487,7 +677,7 @@ export function RegearsView({
               onChange={(e) => setOfflineJson(e.target.value)}
               rows={4}
               placeholder={
-                language === "es"
+                isEs
                   ? "Pega aquí los datos de bajas..."
                   : "Paste death records here..."
               }
@@ -498,7 +688,7 @@ export function RegearsView({
               onClick={() => void handleOfflineImport()}
               className="wl-btn-primary rounded-lg px-4 py-1.5 text-[13px]"
             >
-              {language === "es" ? "Importar muertes" : "Import deaths"}
+              {isEs ? "Importar muertes" : "Import deaths"}
             </button>
           </div>
         )}
@@ -509,7 +699,7 @@ export function RegearsView({
         <div className="space-y-5">
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
             <KpiCard
-              label={language === "es" ? "Muertes totales" : "Total deaths"}
+              label={isEs ? "Muertes totales" : "Total deaths"}
               value={String(reviews.length)}
               sub={`${kpis.pending} ${t.statusPending.toLowerCase()}`}
             />
@@ -522,7 +712,7 @@ export function RegearsView({
             <KpiCard
               label={t.gankAlertTag}
               value={String(kpis.gankAlerts)}
-              sub={`< ${assistThreshold} ${language === "es" ? "ayudas" : "assists"}`}
+              sub={`< ${assistThreshold} ${isEs ? "ayudas" : "assists"}`}
               tone={kpis.gankAlerts > 0 ? "rose" : "neutral"}
             />
             <KpiCard
@@ -549,7 +739,7 @@ export function RegearsView({
                     onClick={() => setRoleFilter(r)}
                     className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       roleFilter === r
-                        ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
+                        ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
                         : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
                     }`}
                   >
@@ -579,20 +769,18 @@ export function RegearsView({
                   <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
                     <th className="py-2.5 pr-4">UTC</th>
                     <th className="py-2.5 pr-4">
-                      {language === "es" ? "Víctima" : "Victim"}
+                      {isEs ? "Víctima" : "Victim"}
                     </th>
                     <th className="py-2.5 pr-4">
-                      {language === "es" ? "Ayudas / Tipo" : "Assists / Type"}
+                      {isEs ? "Ayudas / Tipo" : "Assists / Type"}
                     </th>
-                    <th className="py-2.5 pr-4">
-                      {language === "es" ? "Rol" : "Role"}
-                    </th>
+                    <th className="py-2.5 pr-4">{isEs ? "Rol" : "Role"}</th>
                     <th className="py-2.5 pr-4 text-right">IP</th>
                     <th className="py-2.5 pr-4 text-right">Regear</th>
-                    <th className="py-2.5 pr-4">Estado</th>
-                    <th className="py-2.5">
-                      {language === "es" ? "Notas" : "Notes"}
+                    <th className="py-2.5 pr-4">
+                      {isEs ? "Estado" : "Status"}
                     </th>
+                    <th className="py-2.5">{isEs ? "Notas" : "Notes"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-white/[0.06]">
@@ -602,7 +790,7 @@ export function RegearsView({
                         colSpan={8}
                         className="py-6 text-center text-[13px] text-[#8E8E93]"
                       >
-                        {language === "es"
+                        {isEs
                           ? "Sin muertes para los filtros seleccionados."
                           : "No deaths match the selected filters."}
                       </td>
@@ -646,20 +834,16 @@ export function RegearsView({
                           {rec.item_power}
                         </td>
                         <td className="py-2.5 pr-4 text-right">
-                          <input
-                            type="number"
-                            min={0}
-                            step={50000}
+                          <SilverInput
                             value={rec.estimated_regear_silver}
-                            onChange={(e) =>
+                            onChange={(next) =>
                               void updateReview(rec, {
-                                estimated_regear_silver: Math.max(
-                                  0,
-                                  Math.trunc(Number(e.target.value) || 0),
-                                ),
+                                estimated_regear_silver: next,
                               })
                             }
-                            className="wl-input tabular-nums w-28 rounded-lg px-2.5 py-1 text-right text-[13px] font-medium text-[#E2B866]"
+                            language={language}
+                            className="wl-input tabular-nums w-32 rounded-lg px-2.5 py-1 text-right text-[13px] font-medium text-[#E2B866]"
+                            ariaLabel="Regear"
                           />
                         </td>
                         <td className="py-2.5 pr-4">

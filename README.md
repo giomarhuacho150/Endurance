@@ -1,24 +1,17 @@
-# WhiteLedger
+# Pandora
 
-Companion open source (`GPL-3.0`), multiplataforma (Windows, Linux y macOS) y **Offline-First** para **Albion Online**, construido con **Rust + Tauri v2 + React + TypeScript + Tailwind CSS + SQLite (`rusqlite` bundled)**.
+Aplicación de escritorio gratuita, de código abierto (`GPL-3.0`) y multiplataforma (Windows, Linux y macOS) para jugadores y gremios de **Albion Online**.
 
-Consulta la especificación maestra completa en [SPEC.md](SPEC.md).
+Repositorio oficial: [https://github.com/giomarhuacho150/Pandora](https://github.com/giomarhuacho150/Pandora)
 
-## Alcance de Fase 1 (v0.1)
+## Los 4 pilares de Pandora
 
-- **Auditor & Splits**:
-  - Pegado directo (`Ctrl+V`) de Chest Logs de Albion (formatos ES y EN) e importación puente de logs externos (AO Loot Logger / CSV) con fusión multi-caller.
-  - Motor **Anti-Ratas** con estados `deposited`, `lost_on_death`, `resolved`, `missing` y detección de retiros netos sospechosos.
-  - Calculadora determinista de splits en enteros `i64` (perfiles WB, Ava, Gankeo, Rastreo, Estática, ZvZ; descuento `-20%` o precio cerrado manual; gastos previos; impuesto de gremio; scouts con pago fijo; reparto proporcional por minutos jugados; multas individuales hacia Fondo de Gremio o redistribución al grupo).
-  - Plantillas copiables para Discord y exportación CSV/JSON.
-- **Mercado Multi-Ciudad**:
-  - Cliente async para **Albion Online Data Project (AODP)** en América, Europa y Asia + Black Market con caché local en SQLite y respaldo offline.
-- **Regears (CTA)**:
-  - Cliente async para la API pública de **Killboard** con filtro por gremio, ventana horaria UTC, umbral de ayudas para alertar gankeo vs. CTA, clasificación automática de rol y checklist local en SQLite.
-- **Ajustes & Perfil de Gremio**:
-  - Gestión de perfiles de gremio importables/exportables en JSON e interfaz bilingüe ES/EN.
+- **Inicio**: Perfil verificado de tu personaje en América, Europa o Asia, estadísticas de fama PvP/PvE, armas más usadas y seguimiento de sesión en vivo (mazmorras, cofres, bolsas de botín y objetos destacados).
+- **CombatLoot**: Pantalla unificada de contenido para revisar al instante quién looteó, qué depositó en el cofre y qué falta por devolver (con filtro automático por hora UTC para ignorar registros de días anteriores), junto con el asistente paso a paso **Repartir Loot** y tarjeta lista para capturar y enviar a Discord.
+- **Mercado**: **Buscador** de precios en tiempo real entre ciudades reales y Mercado Negro con comparación de márgenes e histórico, además de **Marketplace** para anuncios de compra y venta directa entre jugadores.
+- **Regears**: Revisión rápida de muertes de gremio en ventanas horarias UTC, detección automática de rol, alerta de posibles gankeos frente a CTA y control de estado de cada regear.
 
-> **Cumplimiento estricto Anti-Ban SBI y Anti-RMT**: WhiteLedger v0.1 no usa overlays, no lee memoria del juego, no automatiza inputs y no contiene código de captura de red.
+> **Juego limpio y cumplimiento con Albion Online**: Pandora no usa overlays sobre el juego, no lee memoria, no automatiza acciones y funciona únicamente con registros públicos y copiados manualmente por el usuario.
 
 ## Desarrollo local
 
@@ -30,8 +23,12 @@ pnpm tauri dev
 ### Verificación
 
 ```bash
-cargo test --manifest-path src-tauri/Cargo.toml
-cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 pnpm exec tsc --noEmit
 pnpm run build
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
+
+## Licencia
+
+Distribuido bajo licencia **GNU General Public License v3.0 (GPL-3.0)**. Consulta el archivo [LICENSE](LICENSE) para más detalles.

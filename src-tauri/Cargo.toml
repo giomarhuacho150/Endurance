@@ -1,15 +1,15 @@
 [package]
-name = "whiteledger"
+name = "pandora"
 version = "0.1.0"
 description = "Cross-platform open-source Albion Online companion (Offline-First SQLite)"
-authors = ["WhiteLedger Contributors"]
+authors = ["Pandora Contributors"]
 license = "GPL-3.0"
-repository = "https://github.com/giomarhuacho150/WhiteLedger"
+repository = "https://github.com/giomarhuacho150/Pandora"
 edition = "2021"
 rust-version = "1.87"
 
 [lib]
-name = "whiteledger_lib"
+name = "pandora_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

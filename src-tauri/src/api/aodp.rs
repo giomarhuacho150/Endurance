@@ -1,14 +1,20 @@
 use std::collections::{BTreeMap, HashMap};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use reqwest::Client;
+use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::api::catalog::ItemCatalog;
+use crate::api::catalog::{item_supports_quality, ItemCatalog};
 use crate::core::config::AlbionServer;
 use crate::storage::db::{Database, PriceCacheEntry, StorageError};
+
+const MIN_LIVE_REQUEST_SPACING: Duration = Duration::from_millis(550);
+const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 12;
+const HISTORY_CACHE_TTL_SECS: i64 = 900;
+const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
 
 pub const MARKET_CITIES: &[&str] = &[
     "Caerleon",
@@ -91,6 +97,8 @@ pub struct MarketHistoryResponse {
     pub series: Vec<CityPriceHistory>,
     pub aggregated: Vec<PriceHistoryPoint>,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub rate_limited: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -208,6 +216,7 @@ pub struct ItemMarketComparison {
     pub display_name_en: String,
     pub display_name_es: String,
     pub quality: u8,
+    pub supports_quality: bool,
     pub quotes: Vec<CityPriceQuote>,
     pub cheapest_sell_city: Option<String>,
     pub cheapest_sell_price: i64,
@@ -225,16 +234,54 @@ pub struct MarketQueryResponse {
     pub from_cache_only: bool,
     pub fetched_live_count: usize,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub rate_limited: bool,
+    #[serde(default)]
+    pub cooldown_secs: u64,
+}
+
+#[derive(Debug, Default)]
+struct ThrottleState {
+    last_live_call: Option<Instant>,
+    cooldown_until: Option<Instant>,
+}
+
+type HistoryCacheKey = (AlbionServer, String, u8, usize);
+
+#[derive(Debug, Clone)]
+struct CachedHistoryEntry {
+    fetched_at: i64,
+    series: Vec<CityPriceHistory>,
+    aggregated: Vec<PriceHistoryPoint>,
 }
 
 pub struct AodpClient {
     http: Client,
+    throttle: Mutex<ThrottleState>,
+    history_cache: Mutex<HashMap<HistoryCacheKey, CachedHistoryEntry>>,
 }
 
 impl Default for AodpClient {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// Computes the effective AODP quality for a given item ID.
+/// Resources, refined materials, consumables, and tokens only exist at quality 1.
+pub fn effective_quality_for_item(item_id: &str, requested_quality: u8) -> u8 {
+    if item_supports_quality(item_id) {
+        requested_quality.clamp(1, 5)
+    } else {
+        1
+    }
+}
+
+fn parse_retry_after_secs(resp: &reqwest::Response) -> Option<u64> {
+    resp.headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok())
 }
 
 #[derive(Debug, Clone)]
@@ -250,11 +297,65 @@ pub struct MarketPriceRequest<'a> {
 impl AodpClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("WhiteLedger/0.1.0 (+https://github.com/giomarhuacho150/WhiteLedger)")
+            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(15))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { http }
+        Self {
+            http,
+            throttle: Mutex::new(ThrottleState::default()),
+            history_cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn remaining_cooldown_secs(&self) -> Option<u64> {
+        let guard = self
+            .throttle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let until = guard.cooldown_until?;
+        let now = Instant::now();
+        if until > now {
+            Some((until - now).as_secs().max(1))
+        } else {
+            None
+        }
+    }
+
+    fn record_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
+        let secs = retry_after_secs
+            .unwrap_or(DEFAULT_RATE_LIMIT_COOLDOWN_SECS)
+            .clamp(5, 30);
+        let mut guard = self
+            .throttle
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.cooldown_until = Some(Instant::now() + Duration::from_secs(secs));
+        secs
+    }
+
+    async fn wait_for_request_spacing(&self) {
+        let wait_duration = {
+            let mut guard = self
+                .throttle
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let now = Instant::now();
+            let sleep_for = guard.last_live_call.and_then(|prev| {
+                let next_allowed = prev + MIN_LIVE_REQUEST_SPACING;
+                if next_allowed > now {
+                    Some(next_allowed - now)
+                } else {
+                    None
+                }
+            });
+            guard.last_live_call = Some(now + sleep_for.unwrap_or_default());
+            sleep_for
+        };
+
+        if let Some(dur) = wait_duration {
+            tokio::time::sleep(dur).await;
+        }
     }
 
     pub async fn fetch_multi_city_prices(
@@ -269,11 +370,14 @@ impl AodpClient {
         let quality = req.quality;
         let force_refresh = req.force_refresh;
         let ttl_secs = req.ttl_secs;
-        let normalized_ids: Vec<String> = item_ids
-            .iter()
-            .map(|s| s.trim().to_ascii_uppercase())
-            .filter(|s| !s.is_empty())
-            .collect();
+
+        let mut normalized_ids: Vec<String> = Vec::new();
+        for raw in item_ids {
+            let norm = raw.trim().to_ascii_uppercase();
+            if !norm.is_empty() && !normalized_ids.contains(&norm) {
+                normalized_ids.push(norm);
+            }
+        }
         if normalized_ids.is_empty() {
             return Err(AodpError::EmptyItemList);
         }
@@ -283,14 +387,23 @@ impl AodpClient {
         } else {
             locations.to_vec()
         };
-        let target_quality = quality.clamp(1, 5);
         let now = Utc::now().timestamp();
         let ttl = ttl_secs.max(60);
 
+        let effective_qualities: HashMap<String, u8> = normalized_ids
+            .iter()
+            .map(|id| (id.clone(), effective_quality_for_item(id, quality)))
+            .collect();
+
+        // Always serve fresh SQLite cache first before touching AODP.
         let cached_all = db.get_cached_prices(server, &normalized_ids)?;
         let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
         for entry in cached_all {
-            if entry.quality == target_quality {
+            let expected_q = effective_qualities
+                .get(&entry.item_id)
+                .copied()
+                .unwrap_or(1);
+            if entry.quality == expected_q {
                 cache_by_item
                     .entry(entry.item_id.clone())
                     .or_default()
@@ -298,10 +411,11 @@ impl AodpClient {
             }
         }
 
-        let mut missing_or_stale: Vec<String> = Vec::new();
+        let mut missing_by_quality: BTreeMap<u8, Vec<String>> = BTreeMap::new();
         for id in &normalized_ids {
+            let eq = effective_qualities.get(id).copied().unwrap_or(1);
             if force_refresh {
-                missing_or_stale.push(id.clone());
+                missing_by_quality.entry(eq).or_default().push(id.clone());
                 continue;
             }
             let entries = cache_by_item.get(id);
@@ -309,86 +423,116 @@ impl AodpClient {
                 !list.is_empty() && list.iter().all(|e| now - e.fetched_at <= ttl)
             });
             if !is_fresh_enough {
-                missing_or_stale.push(id.clone());
+                missing_by_quality.entry(eq).or_default().push(id.clone());
             }
         }
 
         let mut fetched_live_count = 0usize;
         let mut warning: Option<String> = None;
+        let mut rate_limited = false;
+        let mut cooldown_secs = 0u64;
 
-        if !missing_or_stale.is_empty() {
-            let joined_items = missing_or_stale.join(",");
-            let joined_locations = target_cities.join(",");
-            let url = format!(
-                "{}/api/v2/stats/prices/{}.json",
-                server.aodp_base_url(),
-                joined_items
-            );
+        if !missing_by_quality.is_empty() {
+            if let Some(rem) = self.remaining_cooldown_secs() {
+                rate_limited = true;
+                cooldown_secs = rem;
+            } else {
+                let joined_locations = target_cities.join(",");
+                'outer: for (eq, ids_for_q) in missing_by_quality {
+                    for chunk in ids_for_q.chunks(MAX_ITEMS_PER_AODP_BATCH) {
+                        if let Some(rem) = self.remaining_cooldown_secs() {
+                            rate_limited = true;
+                            cooldown_secs = rem;
+                            break 'outer;
+                        }
 
-            match self
-                .http
-                .get(&url)
-                .query(&[
-                    ("locations", joined_locations.as_str()),
-                    ("qualities", &target_quality.to_string()),
-                ])
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => match resp.json::<Vec<AodpRawPrice>>().await {
-                    Ok(raw_prices) => {
-                        let new_entries: Vec<PriceCacheEntry> = raw_prices
-                            .into_iter()
-                            .map(|raw| PriceCacheEntry {
-                                server,
-                                item_id: raw.item_id.to_ascii_uppercase(),
-                                city: raw.city,
-                                quality: raw.quality,
-                                sell_price_min: raw.sell_price_min.max(0),
-                                sell_price_min_date: raw.sell_price_min_date,
-                                buy_price_max: raw.buy_price_max.max(0),
-                                buy_price_max_date: raw.buy_price_max_date,
-                                fetched_at: now,
-                            })
-                            .collect();
+                        self.wait_for_request_spacing().await;
 
-                        fetched_live_count = new_entries.len();
-                        db.upsert_cached_prices(&new_entries)?;
+                        let joined_items = chunk.join(",");
+                        let url = format!(
+                            "{}/api/v2/stats/prices/{}.json",
+                            server.aodp_base_url(),
+                            joined_items
+                        );
 
-                        for entry in new_entries {
-                            let list = cache_by_item.entry(entry.item_id.clone()).or_default();
-                            if let Some(existing) = list
-                                .iter_mut()
-                                .find(|e| e.city == entry.city && e.quality == entry.quality)
-                            {
-                                *existing = entry;
-                            } else {
-                                list.push(entry);
+                        match self
+                            .http
+                            .get(&url)
+                            .query(&[
+                                ("locations", joined_locations.as_str()),
+                                ("qualities", &eq.to_string()),
+                            ])
+                            .send()
+                            .await
+                        {
+                            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
+                                let retry = parse_retry_after_secs(&resp);
+                                cooldown_secs = self.record_rate_limit(retry);
+                                rate_limited = true;
+                                break 'outer;
+                            }
+                            Ok(resp) if resp.status().is_success() => {
+                                match resp.json::<Vec<AodpRawPrice>>().await {
+                                    Ok(raw_prices) => {
+                                        let new_entries: Vec<PriceCacheEntry> = raw_prices
+                                            .into_iter()
+                                            .map(|raw| PriceCacheEntry {
+                                                server,
+                                                item_id: raw.item_id.to_ascii_uppercase(),
+                                                city: raw.city,
+                                                quality: raw.quality,
+                                                sell_price_min: raw.sell_price_min.max(0),
+                                                sell_price_min_date: raw.sell_price_min_date,
+                                                buy_price_max: raw.buy_price_max.max(0),
+                                                buy_price_max_date: raw.buy_price_max_date,
+                                                fetched_at: now,
+                                            })
+                                            .collect();
+
+                                        fetched_live_count += new_entries.len();
+                                        db.upsert_cached_prices(&new_entries)?;
+
+                                        for entry in new_entries {
+                                            let list = cache_by_item
+                                                .entry(entry.item_id.clone())
+                                                .or_default();
+                                            if let Some(existing) = list.iter_mut().find(|e| {
+                                                e.city == entry.city && e.quality == entry.quality
+                                            }) {
+                                                *existing = entry;
+                                            } else {
+                                                list.push(entry);
+                                            }
+                                        }
+                                    }
+                                    Err(e) => {
+                                        warning = Some(format!(
+                                            "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
+                                        ));
+                                    }
+                                }
+                            }
+                            Ok(resp) => {
+                                warning = Some(format!(
+                                    "El servidor de precios devolvió HTTP {}. Mostrando caché local.",
+                                    resp.status()
+                                ));
+                            }
+                            Err(e) => {
+                                warning = Some(format!(
+                                    "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
+                                ));
                             }
                         }
                     }
-                    Err(e) => {
-                        warning = Some(format!(
-                            "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
-                        ));
-                    }
-                },
-                Ok(resp) => {
-                    warning = Some(format!(
-                        "El servidor de precios devolvió HTTP {}. Mostrando caché local.",
-                        resp.status()
-                    ));
-                }
-                Err(e) => {
-                    warning = Some(format!(
-                        "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
-                    ));
                 }
             }
         }
 
         let mut comparisons = Vec::with_capacity(normalized_ids.len());
         for id in &normalized_ids {
+            let effective_q = effective_qualities.get(id).copied().unwrap_or(1);
+            let supports_q = item_supports_quality(id);
             let entries = cache_by_item.get(id).cloned().unwrap_or_default();
             let mut quotes_by_city: BTreeMap<String, CityPriceQuote> = BTreeMap::new();
             for entry in entries {
@@ -418,7 +562,7 @@ impl AodpClient {
                 } else {
                     ordered_quotes.push(CityPriceQuote {
                         city: city.clone(),
-                        quality: target_quality,
+                        quality: effective_q,
                         sell_price_min: 0,
                         sell_price_min_date: String::new(),
                         buy_price_max: 0,
@@ -474,7 +618,8 @@ impl AodpClient {
                 item_id: id.clone(),
                 display_name_en,
                 display_name_es,
-                quality: target_quality,
+                quality: effective_q,
+                supports_quality: supports_q,
                 quotes: ordered_quotes,
                 cheapest_sell_city,
                 cheapest_sell_price,
@@ -492,6 +637,8 @@ impl AodpClient {
             from_cache_only: fetched_live_count == 0,
             fetched_live_count,
             warning,
+            rate_limited,
+            cooldown_secs,
         })
     }
 
@@ -513,8 +660,52 @@ impl AodpClient {
         } else {
             req.locations.to_vec()
         };
-        let target_quality = req.quality.clamp(1, 5);
+        let target_quality = effective_quality_for_item(&item_id, req.quality);
         let days = req.days.clamp(1, 90);
+        let now = Utc::now().timestamp();
+        let cache_key: HistoryCacheKey = (req.server, item_id.clone(), target_quality, days);
+
+        // Serve fresh in-memory history cache first so item switches don't trigger extra AODP calls.
+        let cached_entry = {
+            let guard = self
+                .history_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.get(&cache_key).cloned()
+        };
+        if let Some(ref cached) = cached_entry {
+            if now - cached.fetched_at <= HISTORY_CACHE_TTL_SECS {
+                return Ok(MarketHistoryResponse {
+                    server: req.server,
+                    item_id,
+                    quality: target_quality,
+                    days,
+                    series: cached.series.clone(),
+                    aggregated: cached.aggregated.clone(),
+                    warning: None,
+                    rate_limited: false,
+                });
+            }
+        }
+
+        // Respect active 429 cooldown gracefully without hammering AODP.
+        if self.remaining_cooldown_secs().is_some() {
+            let (series, aggregated) = cached_entry
+                .map(|c| (c.series, c.aggregated))
+                .unwrap_or_default();
+            return Ok(MarketHistoryResponse {
+                server: req.server,
+                item_id,
+                quality: target_quality,
+                days,
+                series,
+                aggregated,
+                warning: None,
+                rate_limited: true,
+            });
+        }
+
+        self.wait_for_request_spacing().await;
 
         let url = format!(
             "{}/api/v2/stats/history/{}.json",
@@ -534,10 +725,41 @@ impl AodpClient {
             .send()
             .await
         {
+            Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
+                let retry = parse_retry_after_secs(&resp);
+                let _ = self.record_rate_limit(retry);
+                let (series, aggregated) = cached_entry
+                    .map(|c| (c.series, c.aggregated))
+                    .unwrap_or_default();
+                Ok(MarketHistoryResponse {
+                    server: req.server,
+                    item_id,
+                    quality: target_quality,
+                    days,
+                    series,
+                    aggregated,
+                    warning: None,
+                    rate_limited: true,
+                })
+            }
             Ok(resp) if resp.status().is_success() => match resp.text().await {
                 Ok(body) => match parse_aodp_history_json(&body, days) {
                     Ok(series) => {
                         let aggregated = aggregate_history_points(&series, days);
+                        {
+                            let mut guard = self
+                                .history_cache
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            guard.insert(
+                                cache_key,
+                                CachedHistoryEntry {
+                                    fetched_at: now,
+                                    series: series.clone(),
+                                    aggregated: aggregated.clone(),
+                                },
+                            );
+                        }
                         let warning = if aggregated.is_empty() {
                             Some(
                                 "Sin registros históricos recientes para este objeto en el servidor seleccionado."
@@ -554,6 +776,7 @@ impl AodpClient {
                             series,
                             aggregated,
                             warning,
+                            rate_limited: false,
                         })
                     }
                     Err(e) => Ok(MarketHistoryResponse {
@@ -566,6 +789,7 @@ impl AodpClient {
                         warning: Some(format!(
                             "No se pudo interpretar el historial de precios ({e})."
                         )),
+                        rate_limited: false,
                     }),
                 },
                 Err(e) => Ok(MarketHistoryResponse {
@@ -576,6 +800,7 @@ impl AodpClient {
                     series: Vec::new(),
                     aggregated: Vec::new(),
                     warning: Some(format!("Error leyendo respuesta histórica ({e}).")),
+                    rate_limited: false,
                 }),
             },
             Ok(resp) => Ok(MarketHistoryResponse {
@@ -589,6 +814,7 @@ impl AodpClient {
                     "El servidor de historial devolvió HTTP {}.",
                     resp.status()
                 )),
+                rate_limited: false,
             }),
             Err(e) => Ok(MarketHistoryResponse {
                 server: req.server,
@@ -600,6 +826,7 @@ impl AodpClient {
                 warning: Some(format!(
                     "Sin conexión para obtener tendencia histórica ({e})."
                 )),
+                rate_limited: false,
             }),
         }
     }
@@ -681,5 +908,85 @@ mod tests {
         assert_eq!(clamped[0].points.len(), 2);
         assert_eq!(clamped[0].points[0].timestamp, "2026-03-03T00:00:00");
         assert_eq!(clamped[0].points[1].timestamp, "2026-03-04T00:00:00");
+    }
+
+    #[test]
+    fn coerces_non_quality_items_to_quality_one() {
+        assert_eq!(effective_quality_for_item("T4_ORE", 4), 1);
+        assert_eq!(effective_quality_for_item("T8_METALBAR", 5), 1);
+        assert_eq!(effective_quality_for_item("T6_PLANKS_LEVEL1@1", 3), 1);
+        assert_eq!(effective_quality_for_item("T8_POTION_REVIVE", 4), 1);
+        assert_eq!(effective_quality_for_item("T8_2H_CLEAVER_HELL", 4), 4);
+        assert_eq!(effective_quality_for_item("T8_ARMOR_CLOTH_SET2", 3), 3);
+    }
+
+    #[tokio::test]
+    async fn serves_fresh_sqlite_cache_for_ore_even_when_high_quality_requested() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let now = Utc::now().timestamp();
+
+        db.upsert_cached_prices(&[PriceCacheEntry {
+            server: AlbionServer::Americas,
+            item_id: "T4_ORE".to_string(),
+            city: "Fort Sterling".to_string(),
+            quality: 1,
+            sell_price_min: 145,
+            sell_price_min_date: "2026-03-14T12:00:00".to_string(),
+            buy_price_max: 132,
+            buy_price_max_date: "2026-03-14T12:00:00".to_string(),
+            fetched_at: now,
+        }])
+        .expect("seed cache");
+
+        let items = vec!["T4_ORE".to_string()];
+        let req = MarketPriceRequest {
+            server: AlbionServer::Americas,
+            item_ids: &items,
+            locations: &[],
+            quality: 4, // User had Excellent selected; must coerce to 1 for ORE
+            force_refresh: false,
+            ttl_secs: 900,
+        };
+        let resp = aodp
+            .fetch_multi_city_prices(&db, &catalog, &req)
+            .await
+            .expect("should return cached ore prices");
+
+        assert!(resp.from_cache_only);
+        assert!(!resp.rate_limited);
+        assert_eq!(resp.items.len(), 1);
+        assert_eq!(resp.items[0].quality, 1);
+        assert!(!resp.items[0].supports_quality);
+        assert_eq!(resp.items[0].cheapest_sell_city.as_deref(), Some("Fort Sterling"));
+        assert_eq!(resp.items[0].cheapest_sell_price, 145);
+    }
+
+    #[tokio::test]
+    async fn respects_rate_limit_cooldown_without_hitting_network() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let _ = aodp.record_rate_limit(Some(10));
+
+        let items = vec!["T8_BAG".to_string()];
+        let req = MarketPriceRequest {
+            server: AlbionServer::Europe,
+            item_ids: &items,
+            locations: &[],
+            quality: 2,
+            force_refresh: true,
+            ttl_secs: 900,
+        };
+        let resp = aodp
+            .fetch_multi_city_prices(&db, &catalog, &req)
+            .await
+            .expect("should short-circuit during cooldown");
+
+        assert!(resp.rate_limited);
+        assert!(resp.cooldown_secs > 0);
+        assert!(resp.from_cache_only);
+        assert!(resp.warning.is_none());
     }
 }

@@ -1,5 +1,5 @@
 {
-  "name": "whiteledger",
+  "name": "pandora",
   "private": true,
   "version": "0.1.0",
   "description": "Cross-platform open-source Albion Online companion (Rust + Tauri v2 + React)",

@@ -232,7 +232,7 @@ impl GuildProfile {
         Self {
             schema_version: GUILD_PROFILE_SCHEMA_VERSION,
             id: "default-guild".to_string(),
-            name: "WhiteLedger Guild".to_string(),
+            name: "Pandora Guild".to_string(),
             guild_id: None,
             alliance_tag: None,
             server: AlbionServer::Americas,

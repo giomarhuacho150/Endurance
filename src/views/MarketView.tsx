@@ -1,41 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  BookOpen,
-  Database as CacheIcon,
-  Plus,
+  Clock,
+  Filter,
+  Pin,
+  PinOff,
   RefreshCw,
   Search,
-  Wifi,
+  Sparkles,
+  Store,
   X,
 } from "lucide-react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import {
-  CHART_COLORS,
-  ChartCard,
-  DarkChartTooltip,
-  EmptyChartState,
-  KpiCard,
-  PageHeader,
-  Panel,
-} from "../components/ui";
-import {
-  formatCompactSilver,
-  formatSilver,
-  qualityLabel,
-  serverLabel,
-  TEXT,
-} from "../lib/i18n";
+import { MarketplaceBoard } from "../components/MarketplaceBoard";
+import { KpiCard, PageHeader, Panel, SubTabBar } from "../components/ui";
+import { formatSilver, qualityLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type {
   AlbionServer,
@@ -44,62 +22,216 @@ import type {
   Language,
   MarketHistoryResponse,
   MarketQueryResponse,
-} from "../types/whiteledger";
+} from "../types/pandora";
 
 interface MarketViewProps {
   language: Language;
   defaultServer: AlbionServer;
+  playerName?: string | null;
   onNotify: (msg: string) => void;
+}
+
+type MarketSubTab = "search" | "marketplace";
+
+interface FocusedItemRef {
+  baseId: string;
+  nameEn: string;
+  nameEs: string;
+  supportsQuality: boolean;
+}
+
+interface PinnedItem {
+  itemId: string;
+  baseId: string;
+  enchantment: number;
+  nameEn: string;
+  nameEs: string;
+  supportsQuality: boolean;
 }
 
 const SERVERS: AlbionServer[] = ["americas", "europe", "asia"];
 const TIERS = [4, 5, 6, 7, 8] as const;
 const QUALITIES = [1, 2, 3, 4, 5] as const;
+const MAX_PINNED_ITEMS = 4;
+const QUERY_DEBOUNCE_MS = 450;
+
+const ENCHANTABLE_RESOURCE_STEMS = new Set([
+  "ORE",
+  "WOOD",
+  "FIBER",
+  "HIDE",
+  "PLANKS",
+  "METALBAR",
+  "CLOTH",
+  "LEATHER",
+]);
+
+const RESOURCE_STEMS = [
+  "ORE",
+  "WOOD",
+  "FIBER",
+  "HIDE",
+  "ROCK",
+  "PLANKS",
+  "METALBAR",
+  "CLOTH",
+  "LEATHER",
+  "STONEBLOCK",
+];
+
+const NON_QUALITY_PREFIXES = [
+  "RUNE",
+  "SOUL",
+  "RELIC",
+  "SHARD_",
+  "POTION_",
+  "MEAL_",
+  "SKILLBOOK_",
+  "TOKEN_",
+  "ARTEFACT_",
+  "ARTIFACT_",
+  "JOURNAL_",
+  "FARM_",
+  "FISH_",
+  "FISHINGBAIT_",
+  "ESSENCE",
+  "TREASURE_",
+  "SILVERBAG_",
+  "TRASH",
+  "CREST_",
+  "FACTION_",
+  "QUESTITEM_",
+  "ALCHEMY_",
+  "HERB_",
+  "LOOTCHEST_",
+  "RANDOM_DUNGEON_",
+  "DUNGEON_TOKEN",
+  "ROYAL_SIGIL",
+  "SIGIL_",
+  "HEART_",
+  "CARROT",
+  "BEAN",
+  "WHEAT",
+  "TURNIP",
+  "CABBAGE",
+  "POTATO",
+  "CORN",
+  "PUMPKIN",
+  "MILK",
+  "EGG",
+  "BUTTER",
+  "FLOUR",
+  "BREAD",
+  "MEAT",
+  "AGARIC",
+  "COMFREY",
+  "BURDOCK",
+  "TEASEL",
+  "FOXGLOVE",
+  "MULLEIN",
+  "YARROW",
+];
+
+function stripTierPrefix(baseId: string): string {
+  const upper = baseId.trim().toUpperCase().split("@")[0];
+  return /^T[1-8]_/.test(upper) ? upper.slice(3) : upper;
+}
+
+function itemSupportsQuality(itemId: string): boolean {
+  const rest = stripTierPrefix(itemId);
+  for (const stem of RESOURCE_STEMS) {
+    if (
+      rest === stem ||
+      rest.startsWith(`${stem}_LEVEL`) ||
+      rest.startsWith(`${stem}_`)
+    ) {
+      return false;
+    }
+  }
+  if (NON_QUALITY_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
+    return false;
+  }
+  if (
+    rest.includes("_TOKEN") ||
+    rest.includes("TOKEN_") ||
+    rest.includes("_ARTEFACT") ||
+    rest.includes("_ARTIFACT") ||
+    rest.includes("_JOURNAL") ||
+    rest.includes("_SEED") ||
+    rest.includes("_BABY") ||
+    rest.includes("_ESSENCE")
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function buildEnchantedItemId(baseId: string, enchantment: number): string {
+  const clean = baseId.trim().toUpperCase();
+  if (!clean) return "";
+  if (enchantment <= 0 || clean.includes("@") || clean.includes("_LEVEL")) {
+    return clean;
+  }
+  const rest = stripTierPrefix(clean);
+  if (ENCHANTABLE_RESOURCE_STEMS.has(rest)) {
+    return `${clean}_LEVEL${enchantment}@${enchantment}`;
+  }
+  if (rest === "ROCK" || rest === "STONEBLOCK") {
+    return clean;
+  }
+  return `${clean}@${enchantment}`;
+}
+
+const DEFAULT_FOCUSED_ITEM: FocusedItemRef = {
+  baseId: "T8_2H_CLEAVER_HELL",
+  nameEn: "Elder's Carving Sword",
+  nameEs: "Espada tallada del anciano",
+  supportsQuality: true,
+};
 
 export function MarketView({
   language,
   defaultServer,
+  playerName = null,
   onNotify,
 }: MarketViewProps) {
   const t = TEXT[language];
+  const [marketTab, setMarketTab] = useState<MarketSubTab>("search");
   const [server, setServer] = useState<AlbionServer>(defaultServer);
   const [searchQuery, setSearchQuery] = useState("");
   const [tierFilter, setTierFilter] = useState<number | null>(null);
   const [enchantment, setEnchantment] = useState<number>(0);
   const [quality, setQuality] = useState<number>(1);
   const [catalogMatches, setCatalogMatches] = useState<CatalogItem[]>([]);
-  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
+    null,
+  );
   const [catalogSyncing, setCatalogSyncing] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [highlightIdx, setHighlightIdx] = useState(0);
-  const [selectedIds, setSelectedIds] = useState<string[]>([
-    "T8_2H_CLEAVER_HELL",
-    "T8_BAG",
-    "T8_CAPEITEM_FW_MARTLOCK",
-  ]);
-  const [focusedItemId, setFocusedItemId] = useState<string>("T8_2H_CLEAVER_HELL");
-  const [knownNames, setKnownNames] = useState<
-    Record<string, { en: string; es: string }>
-  >({});
-  const [forceRefresh, setForceRefresh] = useState(false);
+
+  const [focusedItem, setFocusedItem] = useState<FocusedItemRef | null>(
+    DEFAULT_FOCUSED_ITEM,
+  );
+  const [pinnedItems, setPinnedItems] = useState<PinnedItem[]>([]);
+
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<MarketQueryResponse | null>(null);
 
-  // History chart state
   const [historyDays, setHistoryDays] = useState<7 | 30>(7);
   const [historyCity, setHistoryCity] = useState<string>("avg");
-  const [historyLoading, setHistoryLoading] = useState(false);
   const [historyData, setHistoryData] = useState<MarketHistoryResponse | null>(
     null,
   );
 
   const searchBoxRef = useRef<HTMLDivElement>(null);
+  const requestSeqRef = useRef(0);
+  const lastHistoryKeyRef = useRef<string>("");
 
   useEffect(() => {
     setServer(defaultServer);
   }, [defaultServer]);
 
-  // Ensure the full ES/EN catalog is cached locally.
   useEffect(() => {
     let active = true;
     setCatalogSyncing(true);
@@ -127,34 +259,26 @@ export function MarketView({
     };
   }, []);
 
-  // Autocomplete search
   useEffect(() => {
     let active = true;
-    api
-      .searchMarketCatalog(searchQuery, tierFilter, 12)
-      .then((matches) => {
-        if (!active) return;
-        setCatalogMatches(matches);
-        setHighlightIdx(0);
-        if (matches.length > 0) {
-          setKnownNames((prev) => {
-            const next = { ...prev };
-            for (const m of matches) {
-              next[m.item_id] = { en: m.name_en, es: m.name_es };
-            }
-            return next;
-          });
-        }
-      })
-      .catch(() => {
-        if (active) setCatalogMatches([]);
-      });
+    const timer = setTimeout(() => {
+      api
+        .searchMarketCatalog(searchQuery, tierFilter, 12)
+        .then((matches) => {
+          if (!active) return;
+          setCatalogMatches(matches);
+          setHighlightIdx(0);
+        })
+        .catch(() => {
+          if (active) setCatalogMatches([]);
+        });
+    }, 90);
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [searchQuery, tierFilter, catalogStatus?.total_items]);
 
-  // Close dropdown on outside click
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
       if (
@@ -168,113 +292,108 @@ export function MarketView({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  const fetchHistory = useCallback(
-    async (itemId: string, days: 7 | 30) => {
-      if (!itemId) {
-        setHistoryData(null);
-        return;
-      }
-      setHistoryLoading(true);
-      try {
-        const res = await api.fetchMarketHistory({
-          server,
-          item_id: itemId,
-          locations: [],
-          quality,
-          days,
-        });
-        setHistoryData(res);
-        setHistoryCity("avg");
-      } catch {
-        setHistoryData(null);
-      } finally {
-        setHistoryLoading(false);
-      }
-    },
-    [server, quality],
-  );
+  const effectiveItemId = useMemo(() => {
+    if (!focusedItem) return "";
+    return buildEnchantedItemId(focusedItem.baseId, enchantment);
+  }, [focusedItem, enchantment]);
 
-  const fetchPrices = useCallback(
-    async (overrideIds?: string[], focusOverride?: string) => {
-      const targetIds = overrideIds ?? selectedIds;
-      if (targetIds.length === 0) {
+  const supportsQuality = useMemo(() => {
+    if (!effectiveItemId) return true;
+    return itemSupportsQuality(effectiveItemId);
+  }, [effectiveItemId]);
+
+  const effectiveQuality = supportsQuality ? quality : 1;
+
+  const queryFocusedItem = useCallback(
+    async (
+      itemId: string,
+      targetServer: AlbionServer,
+      targetQuality: number,
+      days: 7 | 30,
+      forceLive: boolean,
+    ) => {
+      if (!itemId) {
         setResponse(null);
         setHistoryData(null);
         return;
       }
-      const nextFocus =
-        focusOverride ??
-        (targetIds.includes(focusedItemId) ? focusedItemId : targetIds[0]);
-      setFocusedItemId(nextFocus);
+
+      const seq = ++requestSeqRef.current;
       setLoading(true);
       try {
         const data = await api.fetchMarketPrices({
-          server,
-          item_ids: targetIds,
+          server: targetServer,
+          item_ids: [itemId],
           locations: [],
-          quality,
-          force_refresh: forceRefresh,
+          quality: targetQuality,
+          force_refresh: forceLive,
         });
+        if (seq !== requestSeqRef.current) return;
         setResponse(data);
-        setKnownNames((prev) => {
-          const next = { ...prev };
-          for (const item of data.items) {
-            next[item.item_id] = {
-              en: item.display_name_en,
-              es: item.display_name_es,
-            };
+
+        const histKey = `${targetServer}|${itemId}|${targetQuality}|${days}`;
+        if (forceLive || lastHistoryKeyRef.current !== histKey) {
+          try {
+            const hist = await api.fetchMarketHistory({
+              server: targetServer,
+              item_id: itemId,
+              locations: [],
+              quality: targetQuality,
+              days,
+            });
+            if (seq !== requestSeqRef.current) return;
+            setHistoryData(hist);
+            setHistoryCity("avg");
+            lastHistoryKeyRef.current = histKey;
+          } catch {
+            if (seq === requestSeqRef.current) setHistoryData(null);
           }
-          return next;
-        });
-        void fetchHistory(nextFocus, historyDays);
+        }
       } catch (err) {
-        onNotify(String(err));
+        if (seq === requestSeqRef.current) onNotify(String(err));
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current) setLoading(false);
       }
     },
-    [
-      selectedIds,
-      focusedItemId,
-      server,
-      quality,
-      forceRefresh,
-      historyDays,
-      fetchHistory,
-      onNotify,
-    ],
+    [onNotify],
   );
 
-  function formatWithEnchant(baseId: string): string {
-    const clean = baseId.trim().toUpperCase();
-    if (!clean) return "";
-    return enchantment > 0 && !clean.includes("@")
-      ? `${clean}@${enchantment}`
-      : clean;
-  }
+  useEffect(() => {
+    if (!effectiveItemId) return;
+    const timer = setTimeout(() => {
+      void queryFocusedItem(
+        effectiveItemId,
+        server,
+        effectiveQuality,
+        historyDays,
+        false,
+      );
+    }, QUERY_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [
+    effectiveItemId,
+    server,
+    effectiveQuality,
+    historyDays,
+    queryFocusedItem,
+  ]);
 
-  function selectAndQueryItem(item: CatalogItem) {
-    const finalId = formatWithEnchant(item.item_id);
-    if (!finalId) return;
-
-    const enchSuffix =
-      enchantment > 0 && !item.item_id.includes("@") ? ` .${enchantment}` : "";
-    setKnownNames((prev) => ({
-      ...prev,
-      [finalId]: {
-        en: `${item.name_en}${enchSuffix}`,
-        es: `${item.name_es}${enchSuffix}`,
-      },
-    }));
-
-    const nextIds = selectedIds.includes(finalId)
-      ? selectedIds
-      : [...selectedIds, finalId];
-    setSelectedIds(nextIds);
-    setFocusedItemId(finalId);
+  function selectCatalogItem(item: CatalogItem) {
+    const supportsQ =
+      item.supports_quality !== undefined
+        ? item.supports_quality
+        : itemSupportsQuality(item.item_id);
+    setFocusedItem({
+      baseId: item.item_id,
+      nameEn: item.name_en,
+      nameEs: item.name_es,
+      supportsQuality: supportsQ,
+    });
+    if (item.item_id.includes("@") || item.item_id.includes("_LEVEL")) {
+      setEnchantment(0);
+    }
     setSearchQuery("");
     setDropdownOpen(false);
-    void fetchPrices(nextIds, finalId);
   }
 
   function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -304,41 +423,84 @@ export function MarketView({
       e.preventDefault();
       const trimmed = searchQuery.trim();
       if (!trimmed) {
-        if (selectedIds.length > 0) void fetchPrices();
+        if (effectiveItemId) {
+          void queryFocusedItem(
+            effectiveItemId,
+            server,
+            effectiveQuality,
+            historyDays,
+            false,
+          );
+        }
         return;
       }
       const chosen = catalogMatches[highlightIdx] ?? catalogMatches[0];
       if (chosen) {
-        selectAndQueryItem(chosen);
+        selectCatalogItem(chosen);
         return;
       }
       const rawUpper = trimmed.toUpperCase();
       if (/^T[1-8]_[A-Z0-9_]+(@[1-4])?$/.test(rawUpper)) {
-        selectAndQueryItem({
+        selectCatalogItem({
           item_id: rawUpper,
           name_en: rawUpper,
           name_es: rawUpper,
           category: "Item",
           tier: Number(rawUpper[1]) || 0,
+          supports_quality: itemSupportsQuality(rawUpper),
         });
       }
     }
   }
 
-  function removeItemId(id: string) {
-    const nextIds = selectedIds.filter((item) => item !== id);
-    setSelectedIds(nextIds);
-    setResponse((prev) => {
-      if (!prev) return null;
-      const remaining = prev.items.filter((item) => item.item_id !== id);
-      return remaining.length > 0 ? { ...prev, items: remaining } : null;
-    });
-    if (focusedItemId === id) {
-      const fallback = nextIds[0] ?? "";
-      setFocusedItemId(fallback);
-      if (fallback) void fetchHistory(fallback, historyDays);
-      else setHistoryData(null);
+  const isCurrentPinned = useMemo(
+    () => pinnedItems.some((p) => p.itemId === effectiveItemId),
+    [pinnedItems, effectiveItemId],
+  );
+
+  function togglePinCurrent() {
+    if (!focusedItem || !effectiveItemId) return;
+    if (isCurrentPinned) {
+      setPinnedItems((prev) => prev.filter((p) => p.itemId !== effectiveItemId));
+      return;
     }
+    if (pinnedItems.length >= MAX_PINNED_ITEMS) {
+      onNotify(
+        language === "es"
+          ? `Máximo ${MAX_PINNED_ITEMS} objetos fijados.`
+          : `Maximum ${MAX_PINNED_ITEMS} pinned items.`,
+      );
+      return;
+    }
+    const enchSuffix =
+      enchantment > 0 && !focusedItem.baseId.includes("@")
+        ? ` .${enchantment}`
+        : "";
+    setPinnedItems((prev) => [
+      ...prev,
+      {
+        itemId: effectiveItemId,
+        baseId: focusedItem.baseId,
+        enchantment,
+        nameEn: `${focusedItem.nameEn}${enchSuffix}`,
+        nameEs: `${focusedItem.nameEs}${enchSuffix}`,
+        supportsQuality,
+      },
+    ]);
+  }
+
+  function focusPinnedItem(pinned: PinnedItem) {
+    setFocusedItem({
+      baseId: pinned.baseId,
+      nameEn: pinned.nameEn.replace(/\s+\.[1-4]$/, ""),
+      nameEs: pinned.nameEs.replace(/\s+\.[1-4]$/, ""),
+      supportsQuality: pinned.supportsQuality,
+    });
+    setEnchantment(pinned.enchantment);
+  }
+
+  function removePinnedItem(itemId: string) {
+    setPinnedItems((prev) => prev.filter((p) => p.itemId !== itemId));
   }
 
   async function handleRefreshCatalog() {
@@ -349,8 +511,8 @@ export function MarketView({
       onNotify(
         st.warning ??
           (language === "es"
-            ? `Catálogo actualizado: ${formatSilver(st.total_items, language)} objetos.`
-            : `Catalog updated: ${formatSilver(st.total_items, language)} items.`),
+            ? `Catálogo actualizado (${formatSilver(st.total_items, language)}).`
+            : `Catalog updated (${formatSilver(st.total_items, language)}).`),
       );
     } catch (err) {
       onNotify(String(err));
@@ -359,115 +521,150 @@ export function MarketView({
     }
   }
 
-  function chipLabel(id: string): string {
-    const known = knownNames[id];
-    if (known) return language === "es" ? known.es : known.en;
-    return id;
-  }
-
   const activeItem = useMemo(() => {
     if (!response || response.items.length === 0) return null;
     return (
-      response.items.find((i) => i.item_id === focusedItemId) ??
+      response.items.find((i) => i.item_id === effectiveItemId) ??
       response.items[0]
     );
-  }, [response, focusedItemId]);
+  }, [response, effectiveItemId]);
 
-  const cityComparisonData = useMemo(() => {
-    if (!activeItem) return [];
-    return activeItem.quotes
-      .filter((q) => q.sell_price_min > 0 || q.buy_price_max > 0)
-      .map((q) => ({
-        city: q.city === "Fort Sterling" ? "Ft. Sterling" : q.city === "Black Market" ? "Black Mkt" : q.city,
-        sell: q.sell_price_min,
-        buy: q.buy_price_max,
-      }));
-  }, [activeItem]);
-
-  const historyChartPoints = useMemo(() => {
+  const historyRows = useMemo(() => {
     if (!historyData) return [];
     const pts =
       historyCity === "avg"
         ? historyData.aggregated
         : historyData.series.find((s) => s.city === historyCity)?.points ?? [];
-    return pts.map((pt) => ({
-      date: pt.timestamp.slice(5, 10),
-      avg_price: pt.avg_price,
-      item_count: pt.item_count,
-    }));
+    return [...pts]
+      .reverse()
+      .slice(0, 10)
+      .map((pt) => ({
+        date: pt.timestamp.slice(5, 10),
+        avg_price: pt.avg_price,
+        item_count: pt.item_count,
+      }));
   }, [historyData, historyCity]);
+
+  const isRateLimited = Boolean(
+    response?.rate_limited || historyData?.rate_limited,
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
         title={t.marketTitle}
-        subtitle={t.marketSubtitle}
         actions={
-          <>
-            {catalogStatus && (
-              <span className="num-mono inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111318] px-2.5 py-1.5 text-[11px] text-zinc-400">
-                <BookOpen className="h-3.5 w-3.5 text-zinc-400" />
-                <span>
-                  {formatSilver(catalogStatus.total_items, language)}{" "}
-                  {language === "es" ? "objetos" : "items"}
-                </span>
-              </span>
-            )}
+          marketTab === "search" ? (
             <button
               type="button"
               disabled={catalogSyncing}
               onClick={() => void handleRefreshCatalog()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#111318] px-2.5 py-1.5 text-xs text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-zinc-100 disabled:opacity-50"
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${catalogSyncing ? "animate-spin" : ""}`}
               />
-              <span>{language === "es" ? "Catálogo" : "Catalog"}</span>
+              <span>{t.refreshCatalogBtn}</span>
             </button>
-          </>
+          ) : undefined
         }
       />
 
-      {/* Search & Filter Controls */}
-      <Panel className="space-y-3.5 p-4">
+      <SubTabBar<MarketSubTab>
+        tabs={[
+          {
+            id: "search",
+            label: t.marketTabSearch,
+            icon: Search,
+          },
+          {
+            id: "marketplace",
+            label: t.marketTabMarketplace,
+            icon: Store,
+          },
+        ]}
+        activeTab={marketTab}
+        onChange={setMarketTab}
+      />
+
+      {marketTab === "marketplace" ? (
+        <MarketplaceBoard
+          language={language}
+          server={server}
+          playerName={playerName}
+          onNotify={onNotify}
+        />
+      ) : (
+        <>
+      {/* Search & Filters */}
+      <Panel className="space-y-4 p-5">
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
-          <div ref={searchBoxRef} className="relative lg:col-span-4">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-500" />
-            <input
-              value={searchQuery}
-              onFocus={() => setDropdownOpen(true)}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setDropdownOpen(true);
-              }}
-              onKeyDown={handleSearchKeyDown}
-              placeholder={t.searchItemPlaceholder}
-              className="wl-input w-full rounded-md py-2 pr-8 pl-9 text-xs placeholder:text-zinc-600"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSearchQuery("");
-                  setDropdownOpen(false);
+          <div ref={searchBoxRef} className="relative lg:col-span-5">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
+              {language === "es"
+                ? "Buscar objeto o recurso"
+                : "Search item or resource"}
+            </label>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8E8E93]" />
+              <input
+                value={searchQuery}
+                onFocus={() => setDropdownOpen(true)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setDropdownOpen(true);
                 }}
-                className="absolute top-2.5 right-2.5 text-zinc-500 hover:text-zinc-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
+                onKeyDown={handleSearchKeyDown}
+                placeholder={t.searchItemPlaceholder}
+                className="wl-input w-full rounded-lg py-2 pr-8 pl-9 text-[13.5px]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDropdownOpen(false);
+                  }}
+                  className="absolute top-2.5 right-2.5 text-[#8E8E93] hover:text-[#FAFAFA]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
 
             {dropdownOpen && searchQuery.trim().length > 0 && (
-              <div className="absolute right-0 left-0 z-30 mt-1.5 max-h-80 overflow-y-auto rounded-lg border border-white/[0.12] bg-[#0D0F14] p-1 shadow-2xl">
+              <div className="absolute right-0 left-0 z-30 mt-2 max-h-80 overflow-y-auto rounded-xl border border-white/[0.12] bg-[#111113] p-1.5 shadow-2xl">
                 {catalogMatches.length === 0 ? (
-                  <div className="px-3 py-3 text-xs text-zinc-500">
-                    {language === "es"
-                      ? "Sin coincidencias. Pulsa Enter con un código exacto (ej. T8_BAG)."
-                      : "No matches. Press Enter with an exact item code (e.g. T8_BAG)."}
+                  <div className="space-y-2.5 px-3 py-3 text-[13px] text-[#8E8E93]">
+                    <p>
+                      {tierFilter !== null
+                        ? language === "es"
+                          ? `Sin resultados en T${tierFilter}.`
+                          : `No matches in T${tierFilter}.`
+                        : language === "es"
+                          ? "Sin resultados."
+                          : "No matches."}
+                    </p>
+                    {tierFilter !== null && (
+                      <button
+                        type="button"
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          setTierFilter(null);
+                        }}
+                        className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>{t.searchAllTiersHint}</span>
+                      </button>
+                    )}
                   </div>
                 ) : (
                   catalogMatches.map((item, idx) => {
-                    const previewId = formatWithEnchant(item.item_id);
+                    const previewId = buildEnchantedItemId(
+                      item.item_id,
+                      enchantment,
+                    );
                     const primary =
                       language === "es" ? item.name_es : item.name_en;
                     const secondary =
@@ -480,42 +677,33 @@ export function MarketView({
                         onMouseEnter={() => setHighlightIdx(idx)}
                         onMouseDown={(e) => {
                           e.preventDefault();
-                          selectAndQueryItem(item);
+                          selectCatalogItem(item);
                         }}
-                        className={`flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors ${
+                        className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
                           active
-                            ? "bg-white/[0.08] text-zinc-100"
-                            : "text-zinc-300 hover:bg-white/[0.04]"
+                            ? "bg-[#17171A] text-[#FAFAFA]"
+                            : "text-[#FAFAFA] hover:bg-[#17171A]/70"
                         }`}
                       >
                         <AlbionItemIcon
                           itemId={previewId}
-                          quality={quality}
-                          size={32}
+                          quality={item.supports_quality ? effectiveQuality : 1}
+                          size={34}
                           alt={primary}
                         />
                         <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate text-xs font-medium">
-                              {primary}
-                            </span>
-                            {enchantment > 0 && !item.item_id.includes("@") && (
-                              <span className="num-mono rounded border border-white/[0.1] bg-[#111318] px-1 text-[10px] text-zinc-300">
-                                .{enchantment}
-                              </span>
-                            )}
+                          <div className="truncate text-[13.5px] font-medium">
+                            {primary}
                           </div>
-                          <div className="flex items-center gap-2 truncate text-[10px] text-zinc-500">
+                          <div className="mt-0.5 flex items-center gap-2 truncate text-[11.5px] text-[#8E8E93]">
                             {secondary !== primary && (
                               <span className="truncate">{secondary}</span>
                             )}
-                            <span className="num-mono text-zinc-600">
-                              {item.item_id}
-                            </span>
+                            <span className="code-mono">{item.item_id}</span>
                           </div>
                         </div>
                         {item.tier > 0 && (
-                          <span className="num-mono shrink-0 rounded border border-white/[0.08] bg-[#111318] px-1.5 py-0.5 text-[10px] text-zinc-300">
+                          <span className="tabular-nums shrink-0 rounded border border-white/[0.08] bg-[#08080A] px-1.5 py-0.5 text-[11px] font-semibold text-[#FAFAFA]">
                             T{item.tier}
                           </span>
                         )}
@@ -528,10 +716,13 @@ export function MarketView({
           </div>
 
           <div className="lg:col-span-2">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
+              {language === "es" ? "Servidor" : "Server"}
+            </label>
             <select
               value={server}
               onChange={(e) => setServer(e.target.value as AlbionServer)}
-              className="wl-input w-full rounded-md px-3 py-2 text-xs"
+              className="wl-input w-full rounded-lg px-3 py-2 text-[13.5px]"
             >
               {SERVERS.map((srv) => (
                 <option key={srv} value={srv}>
@@ -541,8 +732,10 @@ export function MarketView({
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 lg:col-span-2">
-            <label className="text-[11px] text-zinc-500">{t.tierLabel}</label>
+          <div className="lg:col-span-2">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
+              {t.tierLabel}
+            </label>
             <select
               value={tierFilter ?? "all"}
               onChange={(e) =>
@@ -550,25 +743,25 @@ export function MarketView({
                   e.target.value === "all" ? null : Number(e.target.value),
                 )
               }
-              className="wl-input flex-1 rounded-md px-2 py-2 text-xs"
+              className="wl-input w-full rounded-lg px-3 py-2 text-[13.5px]"
             >
               <option value="all">{t.tierAll}</option>
               {TIERS.map((tier) => (
                 <option key={tier} value={tier}>
-                  T{tier}
+                  Tier {tier}
                 </option>
               ))}
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 lg:col-span-1">
-            <label className="text-[11px] text-zinc-500">
+          <div className="lg:col-span-1">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
               {t.enchantLabel}
             </label>
             <select
               value={enchantment}
               onChange={(e) => setEnchantment(Number(e.target.value))}
-              className="wl-input num-mono flex-1 rounded-md px-2 py-2 text-xs"
+              className="wl-input tabular-nums w-full rounded-lg px-2.5 py-2 text-[13.5px]"
             >
               {[0, 1, 2, 3, 4].map((lvl) => (
                 <option key={lvl} value={lvl}>
@@ -578,141 +771,148 @@ export function MarketView({
             </select>
           </div>
 
-          <div className="flex items-center gap-1.5 lg:col-span-3">
-            <label className="text-[11px] text-zinc-500">
+          <div className="lg:col-span-2">
+            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
               {t.qualityLabel}
             </label>
             <select
-              value={quality}
+              value={effectiveQuality}
+              disabled={!supportsQuality}
               onChange={(e) => setQuality(Number(e.target.value))}
-              className="wl-input flex-1 rounded-md px-2 py-2 text-xs"
+              className="wl-input w-full rounded-lg px-3 py-2 text-[13.5px]"
+              title={!supportsQuality ? t.qualityFixedNote : undefined}
             >
               {QUALITIES.map((q) => (
                 <option key={q} value={q}>
-                  {q} - {qualityLabel(q, language)}
+                  {q} · {qualityLabel(q, language)}
                 </option>
               ))}
             </select>
           </div>
         </div>
 
-        {/* Quick Catalog Suggestions */}
-        {!searchQuery.trim() && catalogMatches.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
-            {catalogMatches.slice(0, 7).map((item) => {
-              const previewId = formatWithEnchant(item.item_id);
-              const label = language === "es" ? item.name_es : item.name_en;
-              return (
-                <button
-                  key={item.item_id}
-                  type="button"
-                  onClick={() => selectAndQueryItem(item)}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.07] bg-[#090A0D] py-1 pr-2.5 pl-1.5 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.16] hover:text-zinc-100"
-                >
-                  <AlbionItemIcon
-                    itemId={previewId}
-                    quality={quality}
-                    size={20}
-                    alt={label}
-                  />
-                  <Plus className="h-3 w-3 text-zinc-500" />
-                  <span>{label}</span>
-                  {item.tier > 0 && (
-                    <span className="num-mono text-[10px] text-zinc-500">
-                      T{item.tier}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Selected Items + Fetch Controls */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {selectedIds.length === 0 ? (
-              <span className="text-xs text-zinc-500">
-                {language === "es"
-                  ? "Busca y selecciona un objeto para consultar precios."
-                  : "Search and select an item to query prices."}
+        {/* Actions Row */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.07] pt-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {tierFilter !== null && (
+              <button
+                type="button"
+                onClick={() => setTierFilter(null)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#17171A] px-2.5 py-1 text-[12px] font-medium text-[#FAFAFA]"
+              >
+                <Filter className="h-3 w-3 text-[#8E8E93]" />
+                <span>
+                  {t.tierNarrowingPrefix} T{tierFilter}
+                </span>
+                <X className="h-3 w-3 text-[#8E8E93]" />
+              </button>
+            )}
+            {!supportsQuality && focusedItem && (
+              <span className="text-[12px] text-[#8E8E93]">
+                {t.qualityFixedNote}
               </span>
-            ) : (
-              selectedIds.map((id) => {
-                const isFocused = id === focusedItemId;
-                return (
-                  <div
-                    key={id}
-                    className={`inline-flex items-center gap-1.5 rounded-md border py-0.5 pr-1.5 pl-1 text-xs transition-colors ${
-                      isFocused
-                        ? "border-white/[0.22] bg-[#161922] text-zinc-100"
-                        : "border-white/[0.08] bg-[#090A0D] text-zinc-400 hover:border-white/[0.16]"
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFocusedItemId(id);
-                        void fetchHistory(id, historyDays);
-                      }}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <AlbionItemIcon
-                        itemId={id}
-                        quality={quality}
-                        size={20}
-                        alt={chipLabel(id)}
-                      />
-                      <span className="max-w-44 truncate">{chipLabel(id)}</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Remove ${id}`}
-                      onClick={() => removeItemId(id)}
-                      className="text-zinc-500 hover:text-zinc-200"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })
             )}
           </div>
 
-          <div className="flex items-center gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-zinc-400">
-              <input
-                type="checkbox"
-                checked={forceRefresh}
-                onChange={(e) => setForceRefresh(e.target.checked)}
-                className="rounded border-white/20 bg-[#090A0D] accent-zinc-200"
-              />
-              {t.forceRefresh}
-            </label>
+          <div className="flex flex-wrap items-center gap-2">
+            {focusedItem && (
+              <button
+                type="button"
+                onClick={togglePinCurrent}
+                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]"
+              >
+                {isCurrentPinned ? (
+                  <>
+                    <PinOff className="h-3.5 w-3.5" />
+                    <span>{t.unpinItemBtn}</span>
+                  </>
+                ) : (
+                  <>
+                    <Pin className="h-3.5 w-3.5" />
+                    <span>{t.pinItemBtn}</span>
+                  </>
+                )}
+              </button>
+            )}
+
             <button
               type="button"
-              disabled={loading || selectedIds.length === 0}
-              onClick={() => void fetchPrices()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-white disabled:opacity-50"
+              disabled={loading || !effectiveItemId}
+              onClick={() =>
+                void queryFocusedItem(
+                  effectiveItemId,
+                  server,
+                  effectiveQuality,
+                  historyDays,
+                  true,
+                )
+              }
+              className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`}
               />
-              {t.fetchPricesBtn}
+              <span>{t.forceRefresh}</span>
             </button>
           </div>
         </div>
+
+        {/* Pinned Items Strip */}
+        {pinnedItems.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
+            <span className="tabular-nums text-[12px] text-[#8E8E93]">
+              {t.pinnedStripLabel} ({pinnedItems.length}/{MAX_PINNED_ITEMS}):
+            </span>
+            {pinnedItems.map((item) => {
+              const isFocused = item.itemId === effectiveItemId;
+              const label = language === "es" ? item.nameEs : item.nameEn;
+              return (
+                <div
+                  key={item.itemId}
+                  className={`inline-flex items-center gap-2 rounded-lg border py-1 pr-2 pl-1.5 text-[12px] font-medium transition-colors ${
+                    isFocused
+                      ? "border-white/[0.2] bg-[#17171A] text-[#FAFAFA]"
+                      : "border-white/[0.07] bg-[#08080A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => focusPinnedItem(item)}
+                    className="inline-flex items-center gap-2"
+                  >
+                    <AlbionItemIcon
+                      itemId={item.itemId}
+                      quality={item.supportsQuality ? effectiveQuality : 1}
+                      size={20}
+                      alt={label}
+                    />
+                    <span className="max-w-44 truncate">{label}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Unpin ${item.itemId}`}
+                    onClick={() => removePinnedItem(item.itemId)}
+                    className="text-[#8E8E93] hover:text-[#FAFAFA]"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </Panel>
 
-      {/* Active Item Comparison + Visualizations */}
-      {response && activeItem && (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
+      {/* Active Item Results */}
+      {activeItem ? (
+        <div className="space-y-5">
+          {/* Item Header */}
+          <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
+            <div className="flex items-center gap-3.5">
               <AlbionItemIcon
                 itemId={activeItem.item_id}
                 quality={activeItem.quality}
-                size={38}
+                size={46}
                 alt={
                   language === "es"
                     ? activeItem.display_name_es
@@ -720,37 +920,33 @@ export function MarketView({
                 }
               />
               <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-zinc-100">
-                    {language === "es"
-                      ? activeItem.display_name_es
-                      : activeItem.display_name_en}
-                  </h3>
-                  {response.from_cache_only ? (
-                    <span className="inline-flex items-center gap-1 rounded border border-[#10B981]/30 bg-[#10B981]/10 px-1.5 py-0.5 text-[10px] font-medium text-[#10B981]">
-                      <CacheIcon className="h-2.5 w-2.5" />
-                      {t.cacheMode}
-                    </span>
-                  ) : (
-                    <span className="inline-flex items-center gap-1 rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
-                      <Wifi className="h-2.5 w-2.5" />
-                      {t.liveMode} ({response.fetched_live_count})
-                    </span>
-                  )}
-                </div>
-                <div className="num-mono mt-0.5 text-[11px] text-zinc-500">
-                  {activeItem.item_id} · {qualityLabel(activeItem.quality, language)}{" "}
-                  · {serverLabel(response.server, language)}
+                <h3 className="text-[17px] font-semibold tracking-tight text-[#FAFAFA]">
+                  {language === "es"
+                    ? activeItem.display_name_es
+                    : activeItem.display_name_en}
+                </h3>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-[12px] text-[#8E8E93]">
+                  <span className="code-mono">{activeItem.item_id}</span>
+                  <span>·</span>
+                  <span>{qualityLabel(activeItem.quality, language)}</span>
+                  <span>·</span>
+                  <span>{serverLabel(response!.server, language)}</span>
                 </div>
               </div>
             </div>
 
-            {response.warning && (
-              <div className="rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-1.5 text-xs text-[#F59E0B]">
-                {response.warning}
-              </div>
+            {isRateLimited && (
+              <span className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[#F87171]/30 bg-[#F87171]/10 px-2.5 py-1 text-[12px] font-medium text-[#F87171]">
+                <Clock className="h-3.5 w-3.5" />
+                <span>
+                  {t.rateLimitedPill}
+                  {response && response.cooldown_secs > 0
+                    ? ` (${response.cooldown_secs}s)`
+                    : ""}
+                </span>
+              </span>
             )}
-          </div>
+          </Panel>
 
           {/* KPI Strip */}
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -762,7 +958,7 @@ export function MarketView({
                   : "—"
               }
               sub={activeItem.cheapest_sell_city ?? "—"}
-              tone="emerald"
+              tone="gold"
             />
             <KpiCard
               label={t.bestBuyOrder}
@@ -772,6 +968,7 @@ export function MarketView({
                   : "—"
               }
               sub={activeItem.highest_buy_city ?? "—"}
+              tone="gold"
             />
             <KpiCard
               label={t.blackMarket}
@@ -781,7 +978,7 @@ export function MarketView({
                   : "—"
               }
               sub="Buy Max"
-              tone="amber"
+              tone="gold"
             />
             <KpiCard
               label={t.arbitrageEst}
@@ -802,280 +999,164 @@ export function MarketView({
             />
           </div>
 
-          {/* Visualizations: Multi-City Comparison + 7D/30D Price Trend */}
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-            <ChartCard
-              title={t.chartCityComparison}
-              subtitle={
-                language === "es"
-                  ? "Venta mín. (blanco) vs. Compra máx. (verde)"
-                  : "Sell Min (neutral) vs. Buy Max (emerald)"
-              }
-              className="lg:col-span-6"
+          {/* Quotes Table + Optional Compact Price History Table */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            <Panel
+              className={`p-5 ${
+                historyRows.length > 0 ? "lg:col-span-8" : "lg:col-span-12"
+              }`}
             >
-              {cityComparisonData.length === 0 ? (
-                <EmptyChartState
-                  message={
-                    language === "es"
-                      ? "Sin cotizaciones activas en ciudades para este objeto."
-                      : "No active city quotes available for this item."
-                  }
-                />
-              ) : (
-                <div className="h-52 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart
-                      data={cityComparisonData}
-                      margin={{ top: 8, right: 8, left: 0, bottom: 4 }}
-                    >
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke={CHART_COLORS.grid}
-                      />
-                      <XAxis
-                        dataKey="city"
-                        axisLine={false}
-                        tickLine={false}
-                        interval={0}
-                        tick={{ fontSize: 10 }}
-                      />
-                      <YAxis
-                        tickFormatter={formatCompactSilver}
-                        axisLine={false}
-                        tickLine={false}
-                        width={48}
-                      />
-                      <Tooltip
-                        cursor={{ fill: "rgba(255,255,255,0.03)" }}
-                        content={
-                          <DarkChartTooltip
-                            valueFormatter={(v) =>
-                              `${formatSilver(v, language)} silver`
-                            }
-                          />
-                        }
-                      />
-                      <Bar
-                        dataKey="sell"
-                        name="Sell Min"
-                        fill={CHART_COLORS.white}
-                        radius={[3, 3, 0, 0]}
-                        maxBarSize={18}
-                      />
-                      <Bar
-                        dataKey="buy"
-                        name="Buy Max"
-                        fill={CHART_COLORS.emerald}
-                        radius={[3, 3, 0, 0]}
-                        maxBarSize={18}
-                      />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </ChartCard>
+              <div className="mb-3.5 flex items-center justify-between">
+                <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+                  {language === "es"
+                    ? "Cotizaciones por ciudad"
+                    : "Quotes by city"}
+                </h3>
+                <span className="text-[12px] text-[#8E8E93]">
+                  {language === "es" ? "Silver (UTC)" : "Silver (UTC)"}
+                </span>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                      <th className="py-2.5 pr-4">
+                        {language === "es" ? "Ciudad" : "City"}
+                      </th>
+                      <th className="py-2.5 pr-4 text-right">Sell Min</th>
+                      <th className="py-2.5 pr-4 text-right">Buy Max</th>
+                      <th className="py-2.5 text-right">
+                        {language === "es" ? "Actualizado" : "Updated"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {activeItem.quotes.map((q) => {
+                      const isBestSell =
+                        q.sell_price_min > 0 &&
+                        q.city === activeItem.cheapest_sell_city;
+                      const isBM = q.city === "Black Market";
+                      return (
+                        <tr
+                          key={q.city}
+                          className="transition-colors hover:bg-[#17171A]"
+                        >
+                          <td className="py-2.5 pr-4 font-medium text-[#FAFAFA]">
+                            {q.city}
+                          </td>
+                          <td
+                            className={`tabular-nums py-2.5 pr-4 text-right ${
+                              isBestSell
+                                ? "font-semibold text-[#34D399]"
+                                : "text-[#FAFAFA]"
+                            }`}
+                          >
+                            {q.sell_price_min > 0
+                              ? formatSilver(q.sell_price_min, language)
+                              : "—"}
+                          </td>
+                          <td
+                            className={`tabular-nums py-2.5 pr-4 text-right ${
+                              isBM && q.buy_price_max > 0
+                                ? "font-semibold text-[#E2B866]"
+                                : "text-[#FAFAFA]"
+                            }`}
+                          >
+                            {q.buy_price_max > 0
+                              ? formatSilver(q.buy_price_max, language)
+                              : "—"}
+                          </td>
+                          <td className="tabular-nums py-2.5 text-right text-[12px] text-[#8E8E93]">
+                            {q.sell_price_min_date &&
+                            !q.sell_price_min_date.startsWith("0001")
+                              ? q.sell_price_min_date
+                                  .replace("T", " ")
+                                  .slice(5, 16)
+                              : "—"}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
 
-            <ChartCard
-              title={t.chartPriceHistory}
-              subtitle={
-                historyData?.warning ??
-                (language === "es"
-                  ? "Precio promedio diario (escala 24h)"
-                  : "Daily average price (24h scale)")
-              }
-              right={
-                <div className="flex items-center gap-1.5">
-                  {historyData && historyData.series.length > 0 && (
-                    <select
-                      value={historyCity}
-                      onChange={(e) => setHistoryCity(e.target.value)}
-                      className="wl-input rounded px-2 py-1 text-[11px]"
-                    >
-                      <option value="avg">
-                        {language === "es" ? "Promedio" : "Average"}
-                      </option>
-                      {historyData.series.map((s) => (
-                        <option key={s.city} value={s.city}>
-                          {s.city}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <div className="flex rounded-md border border-white/[0.08] bg-[#090A0D] p-0.5">
-                    {([7, 30] as const).map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => {
-                          setHistoryDays(d);
-                          if (activeItem) void fetchHistory(activeItem.item_id, d);
-                        }}
-                        className={`num-mono rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                          historyDays === d
-                            ? "bg-zinc-100 text-[#090A0D]"
-                            : "text-zinc-500 hover:text-zinc-200"
-                        }`}
+            {historyRows.length > 0 && (
+              <Panel className="p-5 lg:col-span-4">
+                <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+                    {language === "es" ? "Histórico" : "History"}
+                  </h3>
+                  <div className="flex items-center gap-1.5">
+                    {historyData && historyData.series.length > 0 && (
+                      <select
+                        value={historyCity}
+                        onChange={(e) => setHistoryCity(e.target.value)}
+                        className="wl-input rounded-md px-2 py-1 text-[11.5px]"
                       >
-                        {d}D
-                      </button>
-                    ))}
+                        <option value="avg">
+                          {language === "es" ? "Media" : "Avg"}
+                        </option>
+                        {historyData.series.map((s) => (
+                          <option key={s.city} value={s.city}>
+                            {s.city}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <div className="flex rounded-md border border-white/[0.07] bg-[#08080A] p-0.5">
+                      {([7, 30] as const).map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => setHistoryDays(d)}
+                          className={`tabular-nums rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                            historyDays === d
+                              ? "bg-[#FAFAFA] text-[#08080A]"
+                              : "text-[#8E8E93] hover:text-[#FAFAFA]"
+                          }`}
+                        >
+                          {d}D
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
-              }
-              className="lg:col-span-6"
-            >
-              {historyLoading ? (
-                <div className="flex h-52 items-center justify-center text-xs text-zinc-500">
-                  <RefreshCw className="mr-2 h-3.5 w-3.5 animate-spin" />
-                  {language === "es"
-                    ? "Cargando historial..."
-                    : "Loading history..."}
-                </div>
-              ) : historyChartPoints.length === 0 ? (
-                <EmptyChartState message={t.historyNoData} />
-              ) : (
-                <div className="h-52 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart
-                      data={historyChartPoints}
-                      margin={{ top: 8, right: 8, left: 0, bottom: 4 }}
-                    >
-                      <defs>
-                        <linearGradient
-                          id="wlHistoryFill"
-                          x1="0"
-                          y1="0"
-                          x2="0"
-                          y2="1"
-                        >
-                          <stop
-                            offset="0%"
-                            stopColor={CHART_COLORS.emerald}
-                            stopOpacity={0.22}
-                          />
-                          <stop
-                            offset="100%"
-                            stopColor={CHART_COLORS.emerald}
-                            stopOpacity={0}
-                          />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid
-                        strokeDasharray="3 3"
-                        vertical={false}
-                        stroke={CHART_COLORS.grid}
-                      />
-                      <XAxis
-                        dataKey="date"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fontSize: 10 }}
-                      />
-                      <YAxis
-                        tickFormatter={formatCompactSilver}
-                        axisLine={false}
-                        tickLine={false}
-                        width={48}
-                      />
-                      <Tooltip
-                        content={
-                          <DarkChartTooltip
-                            valueFormatter={(v) =>
-                              `${formatSilver(v, language)} silver`
-                            }
-                          />
-                        }
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="avg_price"
-                        name={language === "es" ? "Precio medio" : "Avg price"}
-                        stroke={CHART_COLORS.emerald}
-                        strokeWidth={1.75}
-                        fill="url(#wlHistoryFill)"
-                        dot={false}
-                        activeDot={{ r: 3.5, fill: CHART_COLORS.emerald }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              )}
-            </ChartCard>
-          </div>
 
-          {/* Multi-City Quote Table */}
-          <Panel className="p-4">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-white/[0.07] text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                    <th className="py-2 pr-3">
-                      {language === "es" ? "Ciudad" : "City"}
-                    </th>
-                    <th className="py-2 pr-3 text-right">Sell Min</th>
-                    <th className="py-2 pr-3 text-right">Buy Max</th>
-                    <th className="py-2 text-right">
-                      {language === "es" ? "Actualizado (UTC)" : "Updated (UTC)"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.05]">
-                  {activeItem.quotes.map((q) => {
-                    const isBestSell =
-                      q.sell_price_min > 0 &&
-                      q.city === activeItem.cheapest_sell_city;
-                    const isBM = q.city === "Black Market";
-                    return (
-                      <tr
-                        key={q.city}
-                        className={
-                          isBM
-                            ? "bg-[#F59E0B]/[0.04]"
-                            : "transition-colors hover:bg-white/[0.02]"
-                        }
-                      >
-                        <td className="py-2.5 pr-3 font-medium text-zinc-200">
-                          {q.city}
-                        </td>
-                        <td
-                          className={`num-mono py-2.5 pr-3 text-right ${
-                            isBestSell
-                              ? "font-semibold text-[#10B981]"
-                              : "text-zinc-300"
-                          }`}
-                        >
-                          {q.sell_price_min > 0
-                            ? formatSilver(q.sell_price_min, language)
-                            : "—"}
-                        </td>
-                        <td
-                          className={`num-mono py-2.5 pr-3 text-right ${
-                            isBM && q.buy_price_max > 0
-                              ? "font-semibold text-[#F59E0B]"
-                              : "text-zinc-300"
-                          }`}
-                        >
-                          {q.buy_price_max > 0
-                            ? formatSilver(q.buy_price_max, language)
-                            : "—"}
-                        </td>
-                        <td className="num-mono py-2.5 text-right text-[11px] text-zinc-500">
-                          {q.sell_price_min_date &&
-                          !q.sell_price_min_date.startsWith("0001")
-                            ? q.sell_price_min_date
-                                .replace("T", " ")
-                                .slice(0, 16)
-                            : "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          </Panel>
+                <div className="divide-y divide-white/[0.06]">
+                  {historyRows.map((row) => (
+                    <div
+                      key={row.date}
+                      className="flex items-center justify-between py-2 text-[12.5px]"
+                    >
+                      <span className="tabular-nums text-[#8E8E93]">
+                        {row.date}
+                      </span>
+                      <div className="tabular-nums flex items-center gap-3">
+                        <span className="text-[11.5px] text-[#8E8E93]">
+                          ×{row.item_count}
+                        </span>
+                        <span className="font-semibold text-[#E2B866]">
+                          {formatSilver(row.avg_price, language)}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
+            )}
+          </div>
         </div>
+      ) : (
+        <Panel className="flex items-center justify-center py-10 text-[13.5px] text-[#8E8E93]">
+          <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#FAFAFA]" />
+          {language === "es"
+            ? "Consultando precios..."
+            : "Fetching market prices..."}
+        </Panel>
+      )}
+        </>
       )}
     </div>
   );

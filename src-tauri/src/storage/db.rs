@@ -184,6 +184,30 @@ impl Database {
         Ok(())
     }
 
+    /// Reads a raw JSON value from the generic `app_settings` key/value table.
+    pub fn get_setting_raw(&self, key: &str) -> Result<Option<String>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        Ok(conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = ?1",
+                params![key],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Upserts a raw JSON value into the generic `app_settings` key/value table.
+    pub fn set_setting_raw(&self, key: &str, value: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, Utc::now().to_rfc3339()],
+        )?;
+        Ok(())
+    }
+
     pub fn list_guild_profiles(&self) -> Result<Vec<GuildProfile>, StorageError> {
         let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let mut stmt = conn.prepare(
@@ -666,7 +690,7 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory sqlite should open");
         let profiles = db.list_guild_profiles().expect("list profiles");
         assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].name, "WhiteLedger Guild");
+        assert_eq!(profiles[0].name, "Pandora Guild");
 
         let entry = PriceCacheEntry {
             server: AlbionServer::Europe,

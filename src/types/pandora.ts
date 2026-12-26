@@ -27,6 +27,10 @@ export interface AppConfig {
   price_cache_ttl_secs: number;
   cta_min_assists: number;
   dedupe_window_secs: number;
+  player_name?: string | null;
+  player_id?: string | null;
+  player_main_weapon?: string | null;
+  player_avatar?: string | null;
 }
 
 export interface ActivityPreset {
@@ -72,6 +76,21 @@ export interface BootstrapPayload {
   active_profile: GuildProfile;
   profiles: GuildProfile[];
   default_presets: ActivityPreset[];
+  player_snapshot: PlayerProfileSnapshot | null;
+}
+
+export type ChestTimeFilter =
+  | { mode: "all" }
+  | { mode: "last_hours"; hours: number }
+  | { mode: "since_utc"; time: string };
+
+export interface ChestTimeFilterSummary {
+  total_entries: number;
+  kept_entries: number;
+  discarded_entries: number;
+  undated_entries: number;
+  window_start_utc: string | null;
+  latest_entry_utc: string | null;
 }
 
 export interface ChestLogEntry {
@@ -91,6 +110,7 @@ export interface ChestParseResult {
   total_deposits: number;
   total_withdrawals: number;
   warnings: string[];
+  time_filter?: ChestTimeFilterSummary | null;
 }
 
 export interface GuildMemberEntry {
@@ -341,6 +361,7 @@ export interface CatalogItem {
   name_es: string;
   category: string;
   tier: number;
+  supports_quality: boolean;
 }
 
 export type CatalogSource = "live" | "cached" | "fallback";
@@ -368,6 +389,7 @@ export interface ItemMarketComparison {
   display_name_en: string;
   display_name_es: string;
   quality: number;
+  supports_quality: boolean;
   quotes: CityPriceQuote[];
   cheapest_sell_city: string | null;
   cheapest_sell_price: number;
@@ -384,6 +406,8 @@ export interface MarketQueryResponse {
   from_cache_only: boolean;
   fetched_live_count: number;
   warning: string | null;
+  rate_limited: boolean;
+  cooldown_secs: number;
 }
 
 export interface GuildSearchHit {
@@ -391,6 +415,70 @@ export interface GuildSearchHit {
   name: string;
   alliance_name: string | null;
   kill_fame: number;
+}
+
+export interface EquipmentSlot {
+  Type: string;
+  Quality: number;
+  Count: number;
+}
+
+export interface KillboardEquipment {
+  MainHand: EquipmentSlot | null;
+  OffHand: EquipmentSlot | null;
+  Head: EquipmentSlot | null;
+  Armor: EquipmentSlot | null;
+  Shoes: EquipmentSlot | null;
+  Cape: EquipmentSlot | null;
+  Bag: EquipmentSlot | null;
+  Mount: EquipmentSlot | null;
+}
+
+export interface PlayerSearchHit {
+  id: string;
+  name: string;
+  guild_id: string | null;
+  guild_name: string | null;
+  alliance_name: string | null;
+  kill_fame: number;
+  death_fame: number;
+}
+
+export interface PlayerCombatEntry {
+  event_id: number;
+  timestamp: string;
+  outcome: "kill" | "death";
+  opponent_name: string;
+  opponent_guild: string;
+  opponent_alliance: string;
+  player_weapon: string | null;
+  player_weapon_quality: number;
+  opponent_weapon: string | null;
+  opponent_weapon_quality: number;
+  player_item_power: number;
+  opponent_item_power: number;
+  fame: number;
+  participants_count: number;
+  player_equipment: KillboardEquipment;
+}
+
+export interface PlayerProfileSnapshot {
+  server: AlbionServer;
+  player_id: string;
+  name: string;
+  guild_id: string | null;
+  guild_name: string | null;
+  alliance_name: string | null;
+  kill_fame: number;
+  death_fame: number;
+  pve_fame: number;
+  fame_ratio: number;
+  recent_kills: number;
+  recent_deaths: number;
+  latest_item_power: number;
+  latest_equipment: KillboardEquipment;
+  combats: PlayerCombatEntry[];
+  synced_at_utc: string;
 }
 
 export interface RegearReviewRecord {
@@ -452,6 +540,7 @@ export interface MarketHistoryResponse {
   series: CityPriceHistory[];
   aggregated: PriceHistoryPoint[];
   warning: string | null;
+  rate_limited: boolean;
 }
 
 export interface CacheStats {

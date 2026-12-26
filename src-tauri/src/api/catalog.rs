@@ -16,6 +16,10 @@ const CATALOG_CACHE_FILENAME: &str = "item_catalog_v1.json";
 const CATALOG_CACHE_VERSION: u32 = 1;
 const CATALOG_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
+fn default_supports_quality() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub item_id: String,
@@ -23,6 +27,8 @@ pub struct CatalogItem {
     pub name_es: String,
     pub category: String,
     pub tier: u8,
+    #[serde(default = "default_supports_quality")]
+    pub supports_quality: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -87,11 +93,12 @@ impl CatalogInner {
     ) -> Self {
         let mut by_id = HashMap::with_capacity(items.len());
         let mut entries = Vec::with_capacity(items.len());
-        for item in items {
+        for mut item in items {
             let key = item.item_id.to_ascii_uppercase();
             if by_id.contains_key(&key) {
                 continue;
             }
+            item.supports_quality = item_supports_quality(&item.item_id);
             let idx = entries.len();
             let norm_id = normalize_key(&item.item_id);
             let norm_en = normalize_key(&item.name_en);
@@ -131,7 +138,7 @@ impl ItemCatalog {
     pub fn open(app_data_dir: &Path) -> Self {
         let cache_path = app_data_dir.join(CATALOG_CACHE_FILENAME);
         let http = Client::builder()
-            .user_agent("WhiteLedger/0.1.0 (+https://github.com/giomarhuacho150/WhiteLedger)")
+            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -156,7 +163,7 @@ impl ItemCatalog {
 
     pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
         let http = Client::builder()
-            .user_agent("WhiteLedger/0.1.0")
+            .user_agent("Pandora/0.1.0")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -374,11 +381,12 @@ impl ItemCatalog {
                     results.insert(
                         0,
                         CatalogItem {
-                            item_id: full_id,
+                            item_id: full_id.clone(),
                             name_en: format!("{} .{ench}", base_item.name_en),
                             name_es: format!("{} .{ench}", base_item.name_es),
                             category: base_item.category.clone(),
                             tier: base_item.tier,
+                            supports_quality: item_supports_quality(&full_id),
                         },
                     );
                     results.truncate(limit);
@@ -401,9 +409,10 @@ impl ItemCatalog {
                     CatalogItem {
                         item_id: raw_upper.clone(),
                         name_en: raw_upper.clone(),
-                        name_es: raw_upper,
-                        category: "Custom ID".to_string(),
+                        name_es: raw_upper.clone(),
+                        category: infer_category(&raw_upper).to_string(),
                         tier: parsed_tier,
+                        supports_quality: item_supports_quality(&raw_upper),
                     },
                 );
                 results.truncate(limit);
@@ -470,6 +479,113 @@ pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
         return bytes[1] - b'0';
     }
     0
+}
+
+/// Returns `false` for resources, refined materials, consumables, tokens, artifacts,
+/// journals, farmables, runes/souls/relics, and other Albion items that only exist at quality 1.
+pub fn item_supports_quality(item_id: &str) -> bool {
+    let upper = item_id.trim().to_ascii_uppercase();
+    let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
+    let rest = if base.len() >= 3
+        && base.as_bytes()[0] == b'T'
+        && (b'1'..=b'8').contains(&base.as_bytes()[1])
+        && base.as_bytes()[2] == b'_'
+    {
+        &base[3..]
+    } else {
+        base
+    };
+
+    const RESOURCE_STEMS: &[&str] = &[
+        "ORE",
+        "WOOD",
+        "FIBER",
+        "HIDE",
+        "ROCK",
+        "PLANKS",
+        "METALBAR",
+        "CLOTH",
+        "LEATHER",
+        "STONEBLOCK",
+    ];
+    for stem in RESOURCE_STEMS {
+        if rest == *stem
+            || rest.starts_with(&format!("{stem}_LEVEL"))
+            || rest.starts_with(&format!("{stem}_"))
+        {
+            return false;
+        }
+    }
+
+    const NON_QUALITY_PREFIXES: &[&str] = &[
+        "RUNE",
+        "SOUL",
+        "RELIC",
+        "SHARD_",
+        "POTION_",
+        "MEAL_",
+        "SKILLBOOK_",
+        "TOKEN_",
+        "ARTEFACT_",
+        "ARTIFACT_",
+        "JOURNAL_",
+        "FARM_",
+        "FISH_",
+        "FISHINGBAIT_",
+        "ESSENCE",
+        "TREASURE_",
+        "SILVERBAG_",
+        "TRASH",
+        "CREST_",
+        "FACTION_",
+        "QUESTITEM_",
+        "ALCHEMY_",
+        "HERB_",
+        "LOOTCHEST_",
+        "RANDOM_DUNGEON_",
+        "DUNGEON_TOKEN",
+        "ROYAL_SIGIL",
+        "SIGIL_",
+        "HEART_",
+        "CARROT",
+        "BEAN",
+        "WHEAT",
+        "TURNIP",
+        "CABBAGE",
+        "POTATO",
+        "CORN",
+        "PUMPKIN",
+        "MILK",
+        "EGG",
+        "BUTTER",
+        "FLOUR",
+        "BREAD",
+        "MEAT",
+        "AGARIC",
+        "COMFREY",
+        "BURDOCK",
+        "TEASEL",
+        "FOXGLOVE",
+        "MULLEIN",
+        "YARROW",
+    ];
+    if NON_QUALITY_PREFIXES.iter().any(|p| rest.starts_with(p)) {
+        return false;
+    }
+
+    if rest.contains("_TOKEN")
+        || rest.contains("TOKEN_")
+        || rest.contains("_ARTEFACT")
+        || rest.contains("_ARTIFACT")
+        || rest.contains("_JOURNAL")
+        || rest.contains("_SEED")
+        || rest.contains("_BABY")
+        || rest.contains("_ESSENCE")
+    {
+        return false;
+    }
+
+    true
 }
 
 pub fn infer_category(item_id: &str) -> &'static str {
@@ -575,6 +691,7 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
 
         let tier = parse_tier_from_item_id(&item_id);
         let category = infer_category(&item_id).to_string();
+        let supports_quality = item_supports_quality(&item_id);
 
         items.push(CatalogItem {
             item_id,
@@ -582,6 +699,7 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
             name_es,
             category,
             tier,
+            supports_quality,
         });
     }
 
@@ -668,6 +786,43 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_RUNE", "Elder's Rune", "Runa del anciano", "Resource", 8),
         ("T8_SOUL", "Elder's Soul", "Alma del anciano", "Resource", 8),
         ("T8_RELIC", "Elder's Relic", "Reliquia del anciano", "Resource", 8),
+        // Core raw & refined resources (T4–T8) so offline searches for "mineral" / "ore" / "wood" / etc. work immediately
+        ("T4_ORE", "Iron Ore", "Mineral de hierro", "Resource", 4),
+        ("T5_ORE", "Titanium Ore", "Mineral de titanio", "Resource", 5),
+        ("T6_ORE", "Runite Ore", "Mineral de runita", "Resource", 6),
+        ("T7_ORE", "Meteorite Ore", "Mineral de meteorito", "Resource", 7),
+        ("T8_ORE", "Adamantium Ore", "Mineral de adamantio", "Resource", 8),
+        ("T4_METALBAR", "Steel Bar", "Lingote de acero", "Resource", 4),
+        ("T5_METALBAR", "Titanium Steel Bar", "Lingote de acero de titanio", "Resource", 5),
+        ("T6_METALBAR", "Runite Steel Bar", "Lingote de acero de runita", "Resource", 6),
+        ("T7_METALBAR", "Meteorite Steel Bar", "Lingote de acero de meteorito", "Resource", 7),
+        ("T8_METALBAR", "Adamantium Steel Bar", "Lingote de acero de adamantio", "Resource", 8),
+        ("T4_WOOD", "Pine Logs", "Troncos de pino", "Resource", 4),
+        ("T5_WOOD", "Cedar Logs", "Troncos de cedro", "Resource", 5),
+        ("T6_WOOD", "Bloodoak Logs", "Troncos de roble sangriento", "Resource", 6),
+        ("T7_WOOD", "Ashenbark Logs", "Troncos de corteza cenicienta", "Resource", 7),
+        ("T8_WOOD", "Whitewood Logs", "Troncos de madera blanca", "Resource", 8),
+        ("T4_PLANKS", "Pine Planks", "Tablones de pino", "Resource", 4),
+        ("T6_PLANKS", "Bloodoak Planks", "Tablones de roble sangriento", "Resource", 6),
+        ("T8_PLANKS", "Whitewood Planks", "Tablones de madera blanca", "Resource", 8),
+        ("T4_FIBER", "Hemp", "Cáñamo", "Resource", 4),
+        ("T6_FIBER", "Amberleaf Cotton", "Algodón hoja ámbar", "Resource", 6),
+        ("T8_FIBER", "Ghost Hemp", "Cáñamo fantasma", "Resource", 8),
+        ("T4_CLOTH", "Fine Cloth", "Tela fina", "Resource", 4),
+        ("T6_CLOTH", "Lavish Cloth", "Tela lujosa", "Resource", 6),
+        ("T8_CLOTH", "Baroque Cloth", "Tela barroca", "Resource", 8),
+        ("T4_HIDE", "Medium Hide", "Piel mediana", "Resource", 4),
+        ("T6_HIDE", "Robust Hide", "Piel robusta", "Resource", 6),
+        ("T8_HIDE", "Resilient Hide", "Piel resistente", "Resource", 8),
+        ("T4_LEATHER", "Worked Leather", "Cuero trabajado", "Resource", 4),
+        ("T6_LEATHER", "Reinforced Leather", "Cuero reforzado", "Resource", 6),
+        ("T8_LEATHER", "Fortified Leather", "Cuero fortificado", "Resource", 8),
+        ("T4_ROCK", "Travertine", "Travertino", "Resource", 4),
+        ("T6_ROCK", "Slate", "Pizarra", "Resource", 6),
+        ("T8_ROCK", "Marble", "Mármol", "Resource", 8),
+        ("T4_STONEBLOCK", "Travertine Block", "Bloque de travertino", "Resource", 4),
+        ("T6_STONEBLOCK", "Slate Block", "Bloque de pizarra", "Resource", 6),
+        ("T8_STONEBLOCK", "Marble Block", "Bloque de mármol", "Resource", 8),
     ];
 
     items
@@ -678,6 +833,7 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
             name_es: es.to_string(),
             category: cat.to_string(),
             tier,
+            supports_quality: item_supports_quality(id),
         })
         .collect()
 }
@@ -850,7 +1006,46 @@ mod tests {
         let hits = reopened.search("titanio", Some(8), 5);
         assert_eq!(hits.len(), 1);
         assert_eq!(hits[0].item_id, "T8_ORE_LEVEL1@1");
+        assert!(!hits[0].supports_quality);
 
         let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn detects_non_quality_resources_and_preserves_equipment_quality() {
+        // Resources & refined materials do not have quality 2-5
+        assert!(!item_supports_quality("T4_ORE"));
+        assert!(!item_supports_quality("T8_ORE_LEVEL1@1"));
+        assert!(!item_supports_quality("T6_METALBAR"));
+        assert!(!item_supports_quality("T5_WOOD"));
+        assert!(!item_supports_quality("T7_PLANKS_LEVEL2@2"));
+        assert!(!item_supports_quality("T4_FIBER"));
+        assert!(!item_supports_quality("T6_CLOTH"));
+        assert!(!item_supports_quality("T8_HIDE"));
+        assert!(!item_supports_quality("T8_LEATHER"));
+        assert!(!item_supports_quality("T4_ROCK"));
+        assert!(!item_supports_quality("T8_STONEBLOCK"));
+        assert!(!item_supports_quality("T8_POTION_REVIVE"));
+        assert!(!item_supports_quality("T8_MEAL_STEW"));
+        assert!(!item_supports_quality("T4_SKILLBOOK_STANDARD"));
+        assert!(!item_supports_quality("T8_RUNE"));
+        assert!(!item_supports_quality("T4_FACTION_FOREST_TOKEN_1"));
+        assert!(!item_supports_quality("T8_ARTEFACT_2H_CLEAVER_HELL"));
+
+        // Equipment (including cloth/leather/gatherer armor) DOES support quality
+        assert!(item_supports_quality("T8_2H_CLEAVER_HELL"));
+        assert!(item_supports_quality("T8_2H_CLEAVER_HELL@2"));
+        assert!(item_supports_quality("T8_BAG"));
+        assert!(item_supports_quality("T8_ARMOR_CLOTH_SET2"));
+        assert!(item_supports_quality("T8_ARMOR_LEATHER_MORGANA"));
+        assert!(item_supports_quality("T8_ARMOR_GATHERER_ORE"));
+        assert!(item_supports_quality("T8_CAPEITEM_FW_MARTLOCK"));
+        assert!(item_supports_quality("T8_MOUNT_DIREBOAR"));
+
+        // Fallback catalog includes minerals/ores for immediate ES/EN search
+        let fallback = ItemCatalog::default();
+        let es_mineral = fallback.search("mineral", None, 10);
+        assert!(!es_mineral.is_empty());
+        assert!(es_mineral.iter().all(|i| !i.supports_quality));
     }
 }

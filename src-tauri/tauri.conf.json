@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "WhiteLedger",
+  "productName": "Pandora",
   "version": "0.1.0",
-  "identifier": "dev.whiteledger.app",
+  "identifier": "com.giomarhuacho.pandora",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "WhiteLedger",
+        "title": "Pandora",
         "width": 1320,
         "height": 840,
         "minWidth": 1024,
@@ -37,6 +37,6 @@
     ],
     "license": "GPL-3.0",
     "shortDescription": "Open-source Albion Online guild economy & regear companion",
-    "longDescription": "WhiteLedger is an offline-first, cross-platform companion for Albion Online guilds featuring chest log auditing (Anti-Rats), deterministic i64 loot splits, multi-city market comparison, and CTA regear verification."
+    "longDescription": "Pandora is an offline-first, cross-platform companion for Albion Online guilds featuring chest log auditing, deterministic i64 loot splits, multi-city market comparison, and CTA regear verification."
   }
 }

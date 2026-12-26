@@ -1,18 +1,25 @@
-import { useCallback, useEffect, useState } from "react";
-import { Sidebar, type ActiveTab } from "./components/Sidebar";
+import { useCallback, useEffect, useRef, useState } from "react";
+import albionBg from "./assets/albion-bg.jpg";
+import {
+  Sidebar,
+  PandoraShieldMark,
+  type ActiveTab,
+} from "./components/Sidebar";
+import { WelcomeGate } from "./components/WelcomeGate";
+import { sanitizeUserMessage } from "./lib/i18n";
 import { api } from "./lib/tauri";
 import type {
+  AlbionServer,
   AppConfig,
   GuildProfile,
   Language,
-  SplitTransferPayload,
-} from "./types/whiteledger";
-import { AuditView } from "./views/AuditView";
-import { GuildHubView } from "./views/GuildHubView";
+  PlayerProfileSnapshot,
+} from "./types/pandora";
+import { CombatLootView } from "./views/CombatLootView";
+import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
 import { RegearsView } from "./views/RegearsView";
 import { SettingsView } from "./views/SettingsView";
-import { SplitsView } from "./views/SplitsView";
 
 const FALLBACK_CONFIG: AppConfig = {
   language: "es",
@@ -21,24 +28,40 @@ const FALLBACK_CONFIG: AppConfig = {
   price_cache_ttl_secs: 900,
   cta_min_assists: 5,
   dedupe_window_secs: 5,
+  player_name: null,
+  player_id: null,
+  player_main_weapon: null,
+  player_avatar: null,
 };
 
+export interface SyncPlayerResult {
+  ok: boolean;
+  error?: string;
+}
+
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("audit");
+  const [bootstrapping, setBootstrapping] = useState(true);
+  const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
   const [profiles, setProfiles] = useState<GuildProfile[]>([]);
-  const [pendingSplitTransfer, setPendingSplitTransfer] =
-    useState<SplitTransferPayload | null>(null);
+  const [playerSnapshot, setPlayerSnapshot] =
+    useState<PlayerProfileSnapshot | null>(null);
+  const [syncingPlayer, setSyncingPlayer] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const autoRefreshedRef = useRef(false);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
-  }, []);
+  const notify = useCallback(
+    (msg: string) => {
+      const clean = sanitizeUserMessage(msg, config.language);
+      if (clean) setToast(clean);
+    },
+    [config.language],
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3500);
+    const timer = setTimeout(() => setToast(null), 3200);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -48,8 +71,11 @@ export default function App() {
       setConfig(payload.config);
       setActiveProfile(payload.active_profile);
       setProfiles(payload.profiles);
+      setPlayerSnapshot(payload.player_snapshot ?? null);
     } catch {
-      /* gracefully allow browser preview without Tauri runtime */
+      /* gracefully allow preview outside Tauri runtime */
+    } finally {
+      setBootstrapping(false);
     }
   }, []);
 
@@ -57,17 +83,114 @@ export default function App() {
     void reloadBootstrap();
   }, [reloadBootstrap]);
 
+  const hasVerifiedPlayer = Boolean(
+    config.player_name?.trim() && config.player_id?.trim(),
+  );
+
+  // Silently refresh cached player profile once if an older cache lacks PvE fame or snapshot.
+  useEffect(() => {
+    if (bootstrapping || !hasVerifiedPlayer || autoRefreshedRef.current) return;
+    const needsRefresh =
+      !playerSnapshot ||
+      playerSnapshot.player_id !== config.player_id ||
+      typeof playerSnapshot.pve_fame !== "number" ||
+      (playerSnapshot.pve_fame === 0 && playerSnapshot.kill_fame > 0);
+    if (!needsRefresh) return;
+
+    autoRefreshedRef.current = true;
+    const server = playerSnapshot?.server ?? config.active_server;
+    const nick = config.player_name ?? "";
+    const pid = config.player_id ?? null;
+
+    api
+      .syncPlayerProfile(server, nick, pid)
+      .then((snap) => {
+        setPlayerSnapshot(snap);
+        setConfig((prev) => ({
+          ...prev,
+          player_name: snap.name,
+          player_id: snap.player_id,
+          player_main_weapon:
+            snap.latest_equipment.MainHand?.Type ?? prev.player_main_weapon,
+        }));
+      })
+      .catch(() => {
+        /* stay quiet when offline */
+      });
+  }, [bootstrapping, hasVerifiedPlayer, playerSnapshot, config]);
+
   async function handleSaveConfig(nextConfig: AppConfig) {
     setConfig(nextConfig);
     try {
-      await api.saveAppConfig(nextConfig);
-    } catch {
-      /* ignore outside Tauri */
+      const saved = await api.saveAppConfig(nextConfig);
+      setConfig(saved);
+    } catch (err) {
+      if (String(err).trim()) {
+        notify(String(err));
+      }
     }
   }
 
   function handleChangeLanguage(lang: Language) {
     void handleSaveConfig({ ...config, language: lang });
+  }
+
+  function handleChangeServer(server: AlbionServer) {
+    if (server === config.active_server) return;
+    void handleSaveConfig({ ...config, active_server: server });
+  }
+
+  async function handleUploadAvatar(dataUrl: string) {
+    await handleSaveConfig({ ...config, player_avatar: dataUrl });
+  }
+
+  async function handleSyncPlayer(
+    server: AlbionServer,
+    nick: string,
+    playerId?: string | null,
+    options?: { silentErrorToast?: boolean },
+  ): Promise<SyncPlayerResult> {
+    setSyncingPlayer(true);
+    try {
+      const snap = await api.syncPlayerProfile(server, nick, playerId);
+      setPlayerSnapshot(snap);
+      setConfig((prev) => {
+        const switched = prev.player_id !== snap.player_id;
+        return {
+          ...prev,
+          active_server: server,
+          player_name: snap.name,
+          player_id: snap.player_id,
+          player_main_weapon:
+            snap.latest_equipment.MainHand?.Type ??
+            (switched ? null : prev.player_main_weapon),
+        };
+      });
+      if (!hasVerifiedPlayer) {
+        setActiveTab("home");
+      }
+      notify(
+        config.language === "es"
+          ? `${snap.name} listo.`
+          : `${snap.name} ready.`,
+      );
+      return { ok: true };
+    } catch (err) {
+      const clean = sanitizeUserMessage(String(err), config.language);
+      if (!options?.silentErrorToast && clean) {
+        setToast(clean);
+      }
+      return { ok: false, error: clean };
+    } finally {
+      setSyncingPlayer(false);
+    }
+  }
+
+  async function handleVerifyWelcomePlayer(
+    server: AlbionServer,
+    nick: string,
+  ): Promise<SyncPlayerResult> {
+    return handleSyncPlayer(server, nick, null, { silentErrorToast: true });
   }
 
   async function handleProfileSaved(saved: GuildProfile) {
@@ -90,96 +213,119 @@ export default function App() {
     }
   }
 
-  const handleSendToSplits = useCallback(
-    (payload: SplitTransferPayload) => {
-      setPendingSplitTransfer(payload);
-      setActiveTab("splits");
-      notify(
-        config.language === "es"
-          ? "Datos de auditoría enviados a Splits."
-          : "Audit data sent to Splits.",
-      );
-    },
-    [config.language, notify],
-  );
-
-  const handleConsumeTransfer = useCallback(() => {
-    setPendingSplitTransfer(null);
-  }, []);
-
-  const activeServer = activeProfile?.server ?? config.active_server;
+  const activeServer = config.active_server;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#090A0D] text-[#F4F4F5]">
-      <Sidebar
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        language={config.language}
-        onChangeLanguage={handleChangeLanguage}
-        activeServer={activeServer}
-        activeProfile={activeProfile}
-      />
+    <div className="relative flex h-screen w-screen overflow-hidden bg-[#050506] text-[#FAFAFA]">
+      {/* Global Klementine-style Living Backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      >
+        <img
+          src={albionBg}
+          alt=""
+          className="h-full w-full scale-105 object-cover object-center blur-[7px] saturate-[1.1]"
+        />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#050506]/86 via-[#08080A]/82 to-[#050506]/88" />
+        <div
+          className="absolute inset-0"
+          style={{
+            background:
+              "radial-gradient(ellipse 80% 60% at 62% 20%, rgba(226, 184, 102, 0.06), transparent 70%)",
+          }}
+        />
+      </div>
 
-      <main className="relative flex-1 overflow-y-auto bg-[#090A0D] px-6 py-6 lg:px-8">
-        <div className="mx-auto max-w-[1320px]">
-          {activeTab === "audit" && (
-            <AuditView
-              language={config.language}
-              activeProfile={activeProfile}
-              onSendToSplits={handleSendToSplits}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "splits" && (
-            <SplitsView
-              language={config.language}
-              activeProfile={activeProfile}
-              incomingTransfer={pendingSplitTransfer}
-              onConsumeTransfer={handleConsumeTransfer}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "market" && (
-            <MarketView
-              language={config.language}
-              defaultServer={activeServer}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "guild" && (
-            <GuildHubView
-              language={config.language}
-              profiles={profiles}
-              activeProfile={activeProfile}
-              onProfileSaved={handleProfileSaved}
-              onSelectProfile={handleSelectProfile}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "regears" && (
-            <RegearsView
-              language={config.language}
-              activeProfile={activeProfile}
-              defaultServer={activeServer}
-              onNotify={notify}
-            />
-          )}
-          {activeTab === "settings" && (
-            <SettingsView
-              config={config}
-              onChangeLanguage={handleChangeLanguage}
-              onSaveConfig={handleSaveConfig}
-              onNotify={notify}
-            />
-          )}
-        </div>
-
-        {toast && (
-          <div className="fixed right-6 bottom-6 z-50 rounded-md border border-white/[0.15] bg-[#111318]/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
-            {toast}
+      {bootstrapping ? (
+        <div className="relative z-10 flex h-full w-full items-center justify-center">
+          <div className="animate-pulse">
+            <PandoraShieldMark size={52} />
           </div>
-        )}
-      </main>
+        </div>
+      ) : !hasVerifiedPlayer ? (
+        <WelcomeGate
+          language={config.language}
+          initialServer={activeServer}
+          initialNick={config.player_name}
+          verifying={syncingPlayer}
+          onChangeLanguage={handleChangeLanguage}
+          onVerifyPlayer={handleVerifyWelcomePlayer}
+        />
+      ) : (
+        <>
+          <Sidebar
+            activeTab={activeTab}
+            onSelectTab={setActiveTab}
+            language={config.language}
+            activeServer={activeServer}
+            onChangeServer={handleChangeServer}
+            config={config}
+            playerSnapshot={playerSnapshot}
+            onUploadAvatar={handleUploadAvatar}
+            onNotify={notify}
+          />
+
+          <main className="relative z-10 flex-1 overflow-y-auto bg-transparent px-6 py-7 lg:px-10">
+            <div className="mx-auto max-w-[1220px]">
+              {activeTab === "home" && (
+                <HomeView
+                  language={config.language}
+                  config={config}
+                  activeServer={activeServer}
+                  playerSnapshot={playerSnapshot}
+                  syncingPlayer={syncingPlayer}
+                  onSyncPlayer={handleSyncPlayer}
+                  onUploadAvatar={handleUploadAvatar}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === "combatloot" && (
+                <CombatLootView
+                  language={config.language}
+                  activeProfile={activeProfile}
+                  playerSnapshot={playerSnapshot}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === "market" && (
+                <MarketView
+                  language={config.language}
+                  defaultServer={activeServer}
+                  playerName={playerSnapshot?.name ?? config.player_name ?? null}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === "regears" && (
+                <RegearsView
+                  language={config.language}
+                  activeProfile={activeProfile}
+                  defaultServer={activeServer}
+                  onNotify={notify}
+                />
+              )}
+              {activeTab === "settings" && (
+                <SettingsView
+                  config={config}
+                  profiles={profiles}
+                  activeProfile={activeProfile}
+                  onChangeLanguage={handleChangeLanguage}
+                  onSaveConfig={handleSaveConfig}
+                  onProfileSaved={handleProfileSaved}
+                  onSelectProfile={handleSelectProfile}
+                  onNotify={notify}
+                />
+              )}
+            </div>
+          </main>
+        </>
+      )}
+
+      {toast && (
+        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-xl border border-white/[0.14] bg-[#111113]/90 px-4 py-2.5 text-[13.5px] font-medium text-[#FAFAFA] shadow-2xl backdrop-blur-md">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

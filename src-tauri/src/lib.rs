@@ -16,15 +16,16 @@ use crate::api::aodp::{
 };
 use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
 use crate::api::killboard::{
-    GuildSearchHit, KillboardClient, RegearFetchResponse, RegearFilterCriteria,
+    GuildSearchHit, KillboardClient, PlayerProfileSnapshot, PlayerSearchHit, RegearFetchResponse,
+    RegearFilterCriteria,
 };
 use crate::core::config::{AlbionServer, AppConfig};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
 use crate::core::i18n::Language;
 use crate::economy::audit_engine::{run_audit, AuditInput, AuditReport};
 use crate::economy::chest_parser::{
-    parse_chest_log, parse_external_loot_log, parse_guild_members, ChestParseResult,
-    ExternalLootParseResult, GuildMemberEntry,
+    parse_chest_log, parse_chest_log_filtered, parse_external_loot_log, parse_guild_members,
+    ChestParseResult, ChestTimeFilter, ExternalLootParseResult, GuildMemberEntry,
 };
 use crate::economy::discord_fmt::{
     export_audit_csv, export_audit_json, export_split_csv, export_split_json,
@@ -42,12 +43,15 @@ pub struct AppState {
     pub killboard: KillboardClient,
 }
 
+const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
+
 #[derive(Debug, Serialize)]
 pub struct BootstrapPayload {
     pub config: AppConfig,
     pub active_profile: GuildProfile,
     pub profiles: Vec<GuildProfile>,
     pub default_presets: Vec<ActivityPreset>,
+    pub player_snapshot: Option<PlayerProfileSnapshot>,
 }
 
 #[derive(Debug, Serialize)]
@@ -143,18 +147,26 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         .get_active_guild_profile()
         .map_err(|e| e.to_string())?;
     let profiles = state.db.list_guild_profiles().map_err(|e| e.to_string())?;
+    let player_snapshot = state
+        .db
+        .get_setting_raw(PLAYER_PROFILE_CACHE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok());
     Ok(BootstrapPayload {
         config,
         active_profile,
         profiles,
         default_presets: ActivityPreset::all_defaults(),
+        player_snapshot,
     })
 }
 
 #[tauri::command]
 fn save_app_config(state: State<'_, AppState>, config: AppConfig) -> Result<AppConfig, String> {
-    state.db.save_app_config(&config).map_err(|e| e.to_string())?;
-    Ok(config)
+    let clean = config.sanitized()?;
+    state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    Ok(clean)
 }
 
 #[tauri::command]
@@ -221,8 +233,11 @@ fn import_guild_profile_json(
 }
 
 #[tauri::command]
-fn cmd_parse_chest_log(raw: String) -> ChestParseResult {
-    parse_chest_log(&raw)
+fn cmd_parse_chest_log(raw: String, time_filter: Option<ChestTimeFilter>) -> ChestParseResult {
+    match time_filter {
+        Some(filter) => parse_chest_log_filtered(&raw, &filter),
+        None => parse_chest_log(&raw),
+    }
 }
 
 #[tauri::command]
@@ -493,6 +508,57 @@ async fn cmd_search_killboard_guilds(
 }
 
 #[tauri::command]
+async fn cmd_search_killboard_players(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    query: String,
+) -> Result<Vec<PlayerSearchHit>, String> {
+    state
+        .killboard
+        .search_players(server, &query)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn cmd_sync_player_profile(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    nick: String,
+    player_id: Option<String>,
+) -> Result<PlayerProfileSnapshot, String> {
+    let snapshot = state
+        .killboard
+        .sync_player_profile(server, &nick, player_id.as_deref())
+        .await
+        .map_err(|e| e.to_string())?;
+
+    if let Ok(json) = serde_json::to_string(&snapshot) {
+        let _ = state.db.set_setting_raw(PLAYER_PROFILE_CACHE_KEY, &json);
+    }
+
+    if let Ok(mut cfg) = state.db.get_app_config() {
+        let switched_player = cfg.player_id.as_deref() != Some(snapshot.player_id.as_str());
+        cfg.active_server = server;
+        cfg.player_name = Some(snapshot.name.clone());
+        cfg.player_id = Some(snapshot.player_id.clone());
+        if let Some(weapon) = snapshot
+            .latest_equipment
+            .main_hand
+            .as_ref()
+            .map(|s| s.item_type.clone())
+        {
+            cfg.player_main_weapon = Some(weapon);
+        } else if switched_player {
+            cfg.player_main_weapon = None;
+        }
+        let _ = state.db.save_app_config(&cfg);
+    }
+
+    Ok(snapshot)
+}
+
+#[tauri::command]
 async fn cmd_fetch_killboard_guild_members(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -590,7 +656,7 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .unwrap_or_else(|_| std::path::PathBuf::from("."));
-            let db_path = app_data_dir.join("whiteledger.sqlite");
+            let db_path = app_data_dir.join("pandora.sqlite");
             let db = Database::open(&db_path).map_err(|e| -> Box<dyn std::error::Error> {
                 Box::new(e)
             })?;
@@ -633,6 +699,8 @@ pub fn run() {
             cmd_get_cache_stats,
             cmd_clear_price_cache,
             cmd_search_killboard_guilds,
+            cmd_search_killboard_players,
+            cmd_sync_player_profile,
             cmd_fetch_killboard_guild_members,
             cmd_fetch_cta_regears,
             cmd_import_regears_json,
@@ -640,5 +708,5 @@ pub fn run() {
             cmd_update_regear_review,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running WhiteLedger application");
+        .expect("error while running Pandora application");
 }

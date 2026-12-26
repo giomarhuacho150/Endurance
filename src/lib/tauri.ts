@@ -11,6 +11,7 @@ import type {
   CatalogItem,
   CatalogStatus,
   ChestParseResult,
+  ChestTimeFilter,
   ExternalLootParseResult,
   GuildMemberEntry,
   GuildProfile,
@@ -18,12 +19,14 @@ import type {
   Language,
   MarketHistoryResponse,
   MarketQueryResponse,
+  PlayerProfileSnapshot,
+  PlayerSearchHit,
   RegearFetchResponse,
   RegearReviewRecord,
   SplitComputationResponse,
   SplitDbRecord,
   SplitInput,
-} from "../types/whiteledger";
+} from "../types/pandora";
 
 export const api = {
   bootstrapApp: () => invoke<BootstrapPayload>("bootstrap_app"),
@@ -43,8 +46,11 @@ export const api = {
   importGuildProfileJson: (rawJson: string, setActive: boolean) =>
     invoke<GuildProfile>("import_guild_profile_json", { rawJson, setActive }),
 
-  parseChestLog: (raw: string) =>
-    invoke<ChestParseResult>("cmd_parse_chest_log", { raw }),
+  parseChestLog: (raw: string, timeFilter?: ChestTimeFilter | null) =>
+    invoke<ChestParseResult>("cmd_parse_chest_log", {
+      raw,
+      timeFilter: timeFilter ?? null,
+    }),
 
   parseExternalLootLog: (raw: string, callerSource: string) =>
     invoke<ExternalLootParseResult>("cmd_parse_external_loot_log", {
@@ -120,6 +126,23 @@ export const api = {
 
   searchKillboardGuilds: (server: AlbionServer, query: string) =>
     invoke<GuildSearchHit[]>("cmd_search_killboard_guilds", { server, query }),
+
+  searchKillboardPlayers: (server: AlbionServer, query: string) =>
+    invoke<PlayerSearchHit[]>("cmd_search_killboard_players", {
+      server,
+      query,
+    }),
+
+  syncPlayerProfile: (
+    server: AlbionServer,
+    nick: string,
+    playerId?: string | null,
+  ) =>
+    invoke<PlayerProfileSnapshot>("cmd_sync_player_profile", {
+      server,
+      nick,
+      playerId: playerId ?? null,
+    }),
 
   fetchKillboardGuildMembers: (server: AlbionServer, guildId: string) =>
     invoke<string[]>("cmd_fetch_killboard_guild_members", { server, guildId }),

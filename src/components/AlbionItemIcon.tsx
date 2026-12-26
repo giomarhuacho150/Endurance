@@ -36,12 +36,12 @@ export function AlbionItemIcon({
     return (
       <div
         style={{ width: size, height: size }}
-        className={`flex shrink-0 flex-col items-center justify-center rounded-md border border-white/[0.08] bg-[#090A0D] text-zinc-500 ${className}`}
+        className={`flex shrink-0 flex-col items-center justify-center rounded-lg border border-white/[0.07] bg-[#17171A] text-[#8E8E93] ${className}`}
         title={alt ?? itemId}
       >
         <Package className="h-1/2 w-1/2" />
-        {tierBadge && size >= 36 && (
-          <span className="num-mono mt-0.5 text-[9px] font-semibold leading-none text-zinc-400">
+        {tierBadge && size >= 40 && (
+          <span className="tabular-nums mt-0.5 text-[10px] font-semibold leading-none text-[#8E8E93]">
             {tierBadge}
           </span>
         )}
@@ -59,7 +59,7 @@ export function AlbionItemIcon({
       decoding="async"
       onError={() => setFailed(true)}
       style={{ width: size, height: size }}
-      className={`shrink-0 rounded-md border border-white/[0.08] bg-[#090A0D] object-contain ${className}`}
+      className={`shrink-0 rounded-lg border border-white/[0.07] bg-[#17171A] object-contain ${className}`}
     />
   );
 }

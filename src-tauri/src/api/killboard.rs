@@ -25,6 +25,8 @@ pub enum KillboardError {
     InvalidUtcTimestamp(String),
     #[error("Selecciona primero un gremio válido en la Killboard para obtener su Guild ID")]
     MissingGuildFilter,
+    #[error("No se encontró el jugador '{0}' en la Killboard de ese servidor")]
+    PlayerNotFound(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -59,6 +61,58 @@ pub struct GuildSearchHit {
     pub name: String,
     pub alliance_name: Option<String>,
     pub kill_fame: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerSearchHit {
+    pub id: String,
+    pub name: String,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    pub alliance_name: Option<String>,
+    pub kill_fame: i64,
+    pub death_fame: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerCombatEntry {
+    pub event_id: i64,
+    pub timestamp: String,
+    /// `"kill"` or `"death"`
+    pub outcome: String,
+    pub opponent_name: String,
+    pub opponent_guild: String,
+    pub opponent_alliance: String,
+    pub player_weapon: Option<String>,
+    pub player_weapon_quality: u8,
+    pub opponent_weapon: Option<String>,
+    pub opponent_weapon_quality: u8,
+    pub player_item_power: i64,
+    pub opponent_item_power: i64,
+    pub fame: i64,
+    pub participants_count: u32,
+    pub player_equipment: KillboardEquipment,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlayerProfileSnapshot {
+    pub server: AlbionServer,
+    pub player_id: String,
+    pub name: String,
+    pub guild_id: Option<String>,
+    pub guild_name: Option<String>,
+    pub alliance_name: Option<String>,
+    pub kill_fame: i64,
+    pub death_fame: i64,
+    #[serde(default)]
+    pub pve_fame: i64,
+    pub fame_ratio: f64,
+    pub recent_kills: usize,
+    pub recent_deaths: usize,
+    pub latest_item_power: i64,
+    pub latest_equipment: KillboardEquipment,
+    pub combats: Vec<PlayerCombatEntry>,
+    pub synced_at_utc: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -117,6 +171,8 @@ pub struct KillboardEventRaw {
     pub timestamp: String,
     #[serde(rename = "BattleId", default)]
     pub battle_id: i64,
+    #[serde(rename = "TotalVictimKillFame", default)]
+    pub total_victim_kill_fame: i64,
     #[serde(rename = "numberOfParticipants", default)]
     pub number_of_participants: u32,
     #[serde(rename = "groupMemberCount", default)]
@@ -133,6 +189,62 @@ pub struct KillboardEventRaw {
 struct SearchApiResponse {
     #[serde(default)]
     guilds: Vec<SearchGuildRaw>,
+    #[serde(default)]
+    players: Vec<SearchPlayerRaw>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct SearchPlayerRaw {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "Name")]
+    name: String,
+    #[serde(rename = "GuildId", default)]
+    guild_id: Option<String>,
+    #[serde(rename = "GuildName", default)]
+    guild_name: Option<String>,
+    #[serde(rename = "AllianceName", default)]
+    alliance_name: Option<String>,
+    #[serde(rename = "KillFame", default)]
+    kill_fame: i64,
+    #[serde(rename = "DeathFame", default)]
+    death_fame: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct PveStatisticsRaw {
+    #[serde(rename = "Total", default)]
+    total: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct LifetimeStatisticsRaw {
+    #[serde(rename = "PvE", default)]
+    pve: PveStatisticsRaw,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct PlayerDetailRaw {
+    #[serde(rename = "Id")]
+    id: String,
+    #[serde(rename = "Name")]
+    name: String,
+    #[serde(rename = "GuildId", default)]
+    guild_id: Option<String>,
+    #[serde(rename = "GuildName", default)]
+    guild_name: Option<String>,
+    #[serde(rename = "AllianceName", default)]
+    alliance_name: Option<String>,
+    #[serde(rename = "AllianceTag", default)]
+    alliance_tag: Option<String>,
+    #[serde(rename = "KillFame", default)]
+    kill_fame: i64,
+    #[serde(rename = "DeathFame", default)]
+    death_fame: i64,
+    #[serde(rename = "FameRatio", default)]
+    fame_ratio: f64,
+    #[serde(rename = "LifetimeStatistics", default)]
+    lifetime_statistics: LifetimeStatisticsRaw,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -393,7 +505,7 @@ impl Default for KillboardClient {
 impl KillboardClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("WhiteLedger/0.1.0 (+https://github.com/giomarhuacho150/WhiteLedger)")
+            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -455,7 +567,11 @@ impl KillboardClient {
         let clean_gname = criteria
             .guild_name
             .map(str::trim)
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("WhiteLedger Guild"));
+            .filter(|s| {
+                !s.is_empty()
+                    && !s.eq_ignore_ascii_case("Pandora Guild")
+                    && !s.eq_ignore_ascii_case("WhiteLedger Guild")
+            });
         if clean_gid.is_none() && clean_gname.is_none() {
             return Err(KillboardError::MissingGuildFilter);
         }
@@ -584,6 +700,97 @@ impl KillboardClient {
         })
     }
 
+    pub async fn search_players(
+        &self,
+        server: AlbionServer,
+        query: &str,
+    ) -> Result<Vec<PlayerSearchHit>, KillboardError> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        let url = format!("{}/search", server.killboard_base_url());
+        let resp = self.http.get(&url).query(&[("q", q)]).send().await?;
+        if !resp.status().is_success() {
+            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
+        }
+        let parsed: SearchApiResponse = resp.json().await?;
+        Ok(parsed
+            .players
+            .into_iter()
+            .map(|p| PlayerSearchHit {
+                id: p.id,
+                name: p.name,
+                guild_id: p.guild_id.filter(|s| !s.trim().is_empty()),
+                guild_name: p.guild_name.filter(|s| !s.trim().is_empty()),
+                alliance_name: p.alliance_name.filter(|s| !s.trim().is_empty()),
+                kill_fame: p.kill_fame,
+                death_fame: p.death_fame,
+            })
+            .collect())
+    }
+
+    pub async fn sync_player_profile(
+        &self,
+        server: AlbionServer,
+        nick: &str,
+        known_player_id: Option<&str>,
+    ) -> Result<PlayerProfileSnapshot, KillboardError> {
+        let clean_nick = nick.trim();
+        if clean_nick.is_empty() && known_player_id.is_none_or(|s| s.trim().is_empty()) {
+            return Err(KillboardError::PlayerNotFound(String::new()));
+        }
+
+        let (player_id, matched_official_name) =
+            if let Some(pid) = known_player_id.map(str::trim).filter(|s| !s.is_empty()) {
+                (pid.to_string(), None)
+            } else {
+                let hits = self.search_players(server, clean_nick).await?;
+                let exact = find_exact_player_hit(&hits, clean_nick)
+                    .ok_or_else(|| KillboardError::PlayerNotFound(clean_nick.to_string()))?;
+                (exact.id.clone(), Some(exact.name.clone()))
+            };
+
+        let base = server.killboard_base_url();
+        let detail_url = format!("{base}/players/{player_id}");
+        let kills_url = format!("{base}/players/{player_id}/kills");
+        let deaths_url = format!("{base}/players/{player_id}/deaths");
+
+        let (detail_res, kills_res, deaths_res) = tokio::join!(
+            self.http.get(&detail_url).send(),
+            self.http.get(&kills_url).send(),
+            self.http.get(&deaths_url).send(),
+        );
+
+        let detail_resp = detail_res?;
+        if !detail_resp.status().is_success() {
+            return Err(KillboardError::HttpStatus(detail_resp.status().as_u16()));
+        }
+        let mut detail: PlayerDetailRaw = detail_resp.json().await?;
+        if detail.name.trim().is_empty() {
+            if let Some(official) = matched_official_name {
+                detail.name = official;
+            }
+        }
+
+        let kills: Vec<KillboardEventRaw> = match kills_res {
+            Ok(resp) if resp.status().is_success() => resp.json().await.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        let deaths: Vec<KillboardEventRaw> = match deaths_res {
+            Ok(resp) if resp.status().is_success() => resp.json().await.unwrap_or_default(),
+            _ => Vec::new(),
+        };
+
+        Ok(build_player_snapshot(
+            server,
+            detail,
+            &kills,
+            &deaths,
+            Utc::now().to_rfc3339(),
+        ))
+    }
+
     pub fn import_offline_events_json(
         db: &Database,
         raw_json: &str,
@@ -612,6 +819,184 @@ impl KillboardClient {
             matched_deaths,
             warning: None,
         })
+    }
+}
+
+fn find_exact_player_hit<'a>(
+    hits: &'a [PlayerSearchHit],
+    nick: &str,
+) -> Option<&'a PlayerSearchHit> {
+    let target = nick.trim().to_lowercase();
+    if target.is_empty() {
+        return None;
+    }
+    hits.iter()
+        .find(|h| h.name.trim().to_lowercase() == target)
+}
+
+fn equipment_has_gear(eq: &KillboardEquipment) -> bool {
+    eq.main_hand.is_some()
+        || eq.head.is_some()
+        || eq.armor.is_some()
+        || eq.shoes.is_some()
+        || eq.cape.is_some()
+        || eq.off_hand.is_some()
+}
+
+fn build_player_snapshot(
+    server: AlbionServer,
+    detail: PlayerDetailRaw,
+    kills: &[KillboardEventRaw],
+    deaths: &[KillboardEventRaw],
+    synced_at_utc: String,
+) -> PlayerProfileSnapshot {
+    let mut seen_ids = HashSet::new();
+    let mut combats: Vec<PlayerCombatEntry> = Vec::with_capacity(kills.len() + deaths.len());
+
+    for ev in kills {
+        if !seen_ids.insert(ev.event_id) {
+            continue;
+        }
+        let player_weapon = ev.killer.equipment.main_hand.as_ref().map(|s| s.item_type.clone());
+        let player_weapon_quality = ev
+            .killer
+            .equipment
+            .main_hand
+            .as_ref()
+            .map(|s| s.quality.clamp(1, 5))
+            .unwrap_or(1);
+        let opponent_weapon = ev.victim.equipment.main_hand.as_ref().map(|s| s.item_type.clone());
+        let opponent_weapon_quality = ev
+            .victim
+            .equipment
+            .main_hand
+            .as_ref()
+            .map(|s| s.quality.clamp(1, 5))
+            .unwrap_or(1);
+        let participants_count = ev
+            .number_of_participants
+            .max(ev.participants.len() as u32)
+            .max(1);
+        combats.push(PlayerCombatEntry {
+            event_id: ev.event_id,
+            timestamp: ev.timestamp.clone(),
+            outcome: "kill".to_string(),
+            opponent_name: ev.victim.name.clone(),
+            opponent_guild: ev.victim.guild_name.clone(),
+            opponent_alliance: ev.victim.alliance_name.clone(),
+            player_weapon,
+            player_weapon_quality,
+            opponent_weapon,
+            opponent_weapon_quality,
+            player_item_power: ev.killer.average_item_power.round() as i64,
+            opponent_item_power: ev.victim.average_item_power.round() as i64,
+            fame: ev.total_victim_kill_fame,
+            participants_count,
+            player_equipment: ev.killer.equipment.clone(),
+        });
+    }
+
+    for ev in deaths {
+        if !seen_ids.insert(ev.event_id) {
+            continue;
+        }
+        let player_weapon = ev.victim.equipment.main_hand.as_ref().map(|s| s.item_type.clone());
+        let player_weapon_quality = ev
+            .victim
+            .equipment
+            .main_hand
+            .as_ref()
+            .map(|s| s.quality.clamp(1, 5))
+            .unwrap_or(1);
+        let opponent_weapon = ev.killer.equipment.main_hand.as_ref().map(|s| s.item_type.clone());
+        let opponent_weapon_quality = ev
+            .killer
+            .equipment
+            .main_hand
+            .as_ref()
+            .map(|s| s.quality.clamp(1, 5))
+            .unwrap_or(1);
+        let participants_count = ev
+            .number_of_participants
+            .max(ev.participants.len() as u32)
+            .max(1);
+        combats.push(PlayerCombatEntry {
+            event_id: ev.event_id,
+            timestamp: ev.timestamp.clone(),
+            outcome: "death".to_string(),
+            opponent_name: ev.killer.name.clone(),
+            opponent_guild: ev.killer.guild_name.clone(),
+            opponent_alliance: ev.killer.alliance_name.clone(),
+            player_weapon,
+            player_weapon_quality,
+            opponent_weapon,
+            opponent_weapon_quality,
+            player_item_power: ev.victim.average_item_power.round() as i64,
+            opponent_item_power: ev.killer.average_item_power.round() as i64,
+            fame: ev.total_victim_kill_fame,
+            participants_count,
+            player_equipment: ev.victim.equipment.clone(),
+        });
+    }
+
+    // Sort newest-first by ISO-8601 UTC timestamp (fallback to event_id).
+    combats.sort_by(|a, b| {
+        b.timestamp
+            .cmp(&a.timestamp)
+            .then_with(|| b.event_id.cmp(&a.event_id))
+    });
+
+    let recent_kills = combats.iter().filter(|c| c.outcome == "kill").count();
+    let recent_deaths = combats.iter().filter(|c| c.outcome == "death").count();
+
+    let (latest_equipment, latest_item_power) = combats
+        .iter()
+        .find(|c| equipment_has_gear(&c.player_equipment))
+        .map(|c| (c.player_equipment.clone(), c.player_item_power))
+        .unwrap_or_else(|| {
+            let ip = combats.first().map(|c| c.player_item_power).unwrap_or(0);
+            (KillboardEquipment::default(), ip)
+        });
+
+    let computed_ratio = if detail.fame_ratio > 0.0 {
+        detail.fame_ratio
+    } else if detail.death_fame > 0 {
+        detail.kill_fame as f64 / detail.death_fame as f64
+    } else {
+        0.0
+    };
+
+    let alliance_name = detail
+        .alliance_name
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            detail
+                .alliance_tag
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+        });
+
+    PlayerProfileSnapshot {
+        server,
+        player_id: detail.id,
+        name: detail.name.trim().to_string(),
+        guild_id: detail.guild_id.filter(|s| !s.trim().is_empty()),
+        guild_name: detail
+            .guild_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
+        alliance_name,
+        kill_fame: detail.kill_fame.max(0),
+        death_fame: detail.death_fame.max(0),
+        pve_fame: detail.lifetime_statistics.pve.total.max(0),
+        fame_ratio: computed_ratio,
+        recent_kills,
+        recent_deaths,
+        latest_item_power,
+        latest_equipment,
+        combats,
+        synced_at_utc,
     }
 }
 
@@ -685,6 +1070,7 @@ mod tests {
             event_id: 1001,
             timestamp: "2026-03-14T20:10:00Z".to_string(),
             battle_id: 50,
+            total_victim_kill_fame: 150_000,
             number_of_participants: 2,
             group_member_count: 2,
             killer: KillboardActor::default(),
@@ -710,5 +1096,153 @@ mod tests {
         assert_eq!(review.detected_role, "tank");
         assert_eq!(review.estimated_regear_silver, 1_200_000);
         assert_eq!(review.item_power, 1421);
+    }
+
+    #[test]
+    fn builds_player_snapshot_sorted_newest_first_with_latest_equipment() {
+        let detail = PlayerDetailRaw {
+            id: "p-1".to_string(),
+            name: "Kaelen".to_string(),
+            guild_id: Some("g-1".to_string()),
+            guild_name: Some("IronVanguard".to_string()),
+            alliance_name: Some("VNG".to_string()),
+            alliance_tag: None,
+            kill_fame: 42_500_000,
+            death_fame: 8_500_000,
+            fame_ratio: 5.0,
+            lifetime_statistics: LifetimeStatisticsRaw {
+                pve: PveStatisticsRaw { total: 128_400_000 },
+            },
+        };
+        let kill_ev = KillboardEventRaw {
+            event_id: 2002,
+            timestamp: "2026-03-14T21:10:00Z".to_string(),
+            battle_id: 99,
+            total_victim_kill_fame: 480_000,
+            number_of_participants: 3,
+            group_member_count: 3,
+            killer: KillboardActor {
+                id: "p-1".to_string(),
+                name: "Kaelen".to_string(),
+                average_item_power: 1412.4,
+                equipment: eq_with("T8_2H_CLEAVER_HELL@2", "T8_ARMOR_LEATHER_SET3", None),
+                ..Default::default()
+            },
+            victim: KillboardActor {
+                name: "RivalOne".to_string(),
+                guild_name: "RivalGuild".to_string(),
+                average_item_power: 1380.0,
+                equipment: eq_with("T8_2H_BOW_KEEPER", "T8_ARMOR_CLOTH_SET2", None),
+                ..Default::default()
+            },
+            participants: vec![],
+        };
+        let death_ev = KillboardEventRaw {
+            event_id: 2001,
+            timestamp: "2026-03-14T19:00:00Z".to_string(),
+            battle_id: 88,
+            total_victim_kill_fame: 310_000,
+            number_of_participants: 6,
+            group_member_count: 6,
+            killer: KillboardActor {
+                name: "GankerPro".to_string(),
+                guild_name: "RedSquad".to_string(),
+                average_item_power: 1450.0,
+                ..Default::default()
+            },
+            victim: KillboardActor {
+                id: "p-1".to_string(),
+                name: "Kaelen".to_string(),
+                average_item_power: 1340.0,
+                equipment: eq_with("T7_2H_AXE_AVALON", "T7_ARMOR_LEATHER_MORGANA", None),
+                ..Default::default()
+            },
+            participants: vec![],
+        };
+
+        let snap = build_player_snapshot(
+            AlbionServer::Americas,
+            detail,
+            &[kill_ev],
+            &[death_ev],
+            "2026-03-14T22:00:00Z".to_string(),
+        );
+        assert_eq!(snap.pve_fame, 128_400_000);
+        assert_eq!(snap.recent_kills, 1);
+        assert_eq!(snap.recent_deaths, 1);
+        assert_eq!(snap.combats.len(), 2);
+        assert_eq!(snap.combats[0].outcome, "kill");
+        assert_eq!(snap.combats[0].fame, 480_000);
+        assert_eq!(snap.combats[1].outcome, "death");
+        assert_eq!(snap.latest_item_power, 1412);
+        assert_eq!(
+            snap.latest_equipment
+                .main_hand
+                .as_ref()
+                .map(|s| s.item_type.as_str()),
+            Some("T8_2H_CLEAVER_HELL@2")
+        );
+    }
+
+    #[test]
+    fn exact_player_match_is_case_insensitive_and_rejects_partial_hits() {
+        let hits = vec![
+            PlayerSearchHit {
+                id: "id-partial".to_string(),
+                name: "KaelenPro".to_string(),
+                guild_id: None,
+                guild_name: None,
+                alliance_name: None,
+                kill_fame: 100,
+                death_fame: 50,
+            },
+            PlayerSearchHit {
+                id: "id-exact".to_string(),
+                name: "KaeLen".to_string(),
+                guild_id: None,
+                guild_name: None,
+                alliance_name: None,
+                kill_fame: 500,
+                death_fame: 100,
+            },
+        ];
+
+        let matched = find_exact_player_hit(&hits, "  kAeLeN ").unwrap();
+        assert_eq!(matched.id, "id-exact");
+        assert_eq!(matched.name, "KaeLen");
+
+        assert!(find_exact_player_hit(&hits, "Kael").is_none());
+        assert!(find_exact_player_hit(&hits, "").is_none());
+    }
+
+    #[test]
+    fn parses_pve_fame_and_alliance_tag_from_albion_player_json() {
+        let raw = r#"{
+            "Id": "p-99",
+            "Name": "ShadowBlade",
+            "GuildId": "g-99",
+            "GuildName": "NightWatch",
+            "AllianceName": "",
+            "AllianceTag": "NW",
+            "KillFame": 15200000,
+            "DeathFame": 4000000,
+            "FameRatio": 3.8,
+            "LifetimeStatistics": {
+                "PvE": { "Total": 340500000 }
+            }
+        }"#;
+        let detail: PlayerDetailRaw = serde_json::from_str(raw).unwrap();
+        let snap = build_player_snapshot(
+            AlbionServer::Europe,
+            detail,
+            &[],
+            &[],
+            "2026-03-14T22:00:00Z".to_string(),
+        );
+        assert_eq!(snap.name, "ShadowBlade");
+        assert_eq!(snap.alliance_name.as_deref(), Some("NW"));
+        assert_eq!(snap.kill_fame, 15_200_000);
+        assert_eq!(snap.pve_fame, 340_500_000);
+        assert!((snap.fame_ratio - 3.8).abs() < 0.001);
     }
 }

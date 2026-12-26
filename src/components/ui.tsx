@@ -1,17 +1,4 @@
-import type { ReactNode } from "react";
-import { BarChart3 } from "lucide-react";
-
-export const CHART_COLORS = {
-  emerald: "#10B981",
-  rose: "#EF4444",
-  amber: "#F59E0B",
-  slate: "#94A3B8",
-  slateMuted: "#475569",
-  white: "#E4E4E7",
-  indigo: "#6366F1",
-  sky: "#38BDF8",
-  grid: "rgba(255,255,255,0.06)",
-} as const;
+import type { ComponentType, ReactNode } from "react";
 
 export function PageHeader({
   title,
@@ -19,18 +6,97 @@ export function PageHeader({
   actions,
 }: {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.07] pb-5">
+    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-4">
       <div className="min-w-0">
-        <h2 className="text-lg font-semibold tracking-tight text-zinc-100">
+        <h2 className="text-[20px] font-semibold leading-tight tracking-tight text-[#FAFAFA]">
           {title}
         </h2>
-        <p className="mt-1 text-xs leading-relaxed text-zinc-400">{subtitle}</p>
+        {subtitle && (
+          <p className="mt-1 text-[13px] leading-relaxed text-[#98989F]">
+            {subtitle}
+          </p>
+        )}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && (
+        <div className="flex flex-wrap items-center gap-2">{actions}</div>
+      )}
+    </div>
+  );
+}
+
+export interface SubTabOption<T extends string> {
+  id: T;
+  label: string;
+  icon?: ComponentType<{ className?: string }>;
+  badge?: string | number;
+  badgeTone?: "neutral" | "gold" | "emerald" | "rose";
+}
+
+export function SubTabBar<T extends string>({
+  tabs,
+  activeTab,
+  onChange,
+  right,
+}: {
+  tabs: SubTabOption<T>[];
+  activeTab: T;
+  onChange: (id: T) => void;
+  right?: ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
+      <div className="flex flex-wrap items-center gap-1" role="tablist">
+        {tabs.map((tab) => {
+          const active = tab.id === activeTab;
+          const Icon = tab.icon;
+          const badgeCls =
+            tab.badgeTone === "rose"
+              ? "bg-[#F87171]/15 text-[#F87171] border-[#F87171]/25"
+              : tab.badgeTone === "emerald"
+                ? "bg-[#34D399]/15 text-[#34D399] border-[#34D399]/25"
+                : tab.badgeTone === "gold"
+                  ? "bg-[#E2B866]/15 text-[#E2B866] border-[#E2B866]/25"
+                  : "bg-white/[0.06] text-[#98989F] border-white/[0.08]";
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => onChange(tab.id)}
+              className={`group relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13.5px] font-medium transition-colors ${
+                active
+                  ? "text-[#FAFAFA]"
+                  : "text-[#8E8E93] hover:text-[#FAFAFA]"
+              }`}
+            >
+              {Icon && (
+                <Icon
+                  className={`h-4 w-4 transition-transform duration-150 group-hover:scale-110 ${
+                    active ? "text-[#FAFAFA]" : "text-[#8E8E93] group-hover:text-[#FAFAFA]"
+                  }`}
+                />
+              )}
+              <span>{tab.label}</span>
+              {tab.badge !== undefined && tab.badge !== "" && (
+                <span
+                  className={`tabular-nums rounded-md border px-1.5 py-0.5 text-[11px] font-medium leading-none ${badgeCls}`}
+                >
+                  {tab.badge}
+                </span>
+              )}
+              {active && (
+                <span className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-[#FAFAFA]" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+      {right && <div className="pb-2">{right}</div>}
     </div>
   );
 }
@@ -44,7 +110,7 @@ export function Panel({
 }) {
   return (
     <section
-      className={`rounded-lg border border-white/[0.07] bg-[#111318] ${className}`}
+      className={`wl-animate-card rounded-2xl border border-white/[0.08] bg-[#111113]/76 shadow-[0_8px_30px_rgba(0,0,0,0.28)] backdrop-blur-md ${className}`}
     >
       {children}
     </section>
@@ -55,148 +121,55 @@ export function KpiCard({
   label,
   value,
   sub,
+  icon: Icon,
   tone = "neutral",
 }: {
   label: string;
   value: string;
   sub?: string;
-  tone?: "neutral" | "emerald" | "rose" | "amber";
+  icon?: ComponentType<{ className?: string }>;
+  tone?: "neutral" | "gold" | "emerald" | "rose";
 }) {
   const valueColor =
-    tone === "emerald"
-      ? "text-[#10B981]"
-      : tone === "rose"
-        ? "text-[#EF4444]"
-        : tone === "amber"
-          ? "text-[#F59E0B]"
-          : "text-zinc-100";
+    tone === "gold"
+      ? "text-[#E2B866]"
+      : tone === "emerald"
+        ? "text-[#34D399]"
+        : tone === "rose"
+          ? "text-[#F87171]"
+          : "text-[#FAFAFA]";
 
-  const dotColor =
-    tone === "emerald"
-      ? "bg-[#10B981]"
-      : tone === "rose"
-        ? "bg-[#EF4444]"
-        : tone === "amber"
-          ? "bg-[#F59E0B]"
-          : "bg-zinc-500";
+  const iconColor =
+    tone === "gold"
+      ? "text-[#E2B866]"
+      : tone === "emerald"
+        ? "text-[#34D399]"
+        : tone === "rose"
+          ? "text-[#F87171]"
+          : "text-[#A1A1AA]";
 
   return (
-    <div className="rounded-lg border border-white/[0.07] bg-[#111318] px-4 py-3.5 transition-colors hover:border-white/[0.15]">
-      <div className="flex items-center gap-1.5">
-        <span className={`h-1.5 w-1.5 rounded-full ${dotColor}`} />
-        <span className="text-[11px] font-medium tracking-wide text-zinc-400">
+    <div className="wl-animate-card group rounded-2xl border border-white/[0.08] bg-[#111113]/76 px-4 py-3.5 shadow-[0_6px_24px_rgba(0,0,0,0.24)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-white/[0.16] hover:bg-[#17171A]/82">
+      <div className="flex items-center justify-between gap-2">
+        <div className="truncate text-[12px] font-medium text-[#98989F]">
           {label}
-        </span>
+        </div>
+        {Icon && (
+          <Icon
+            className={`h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-110 ${iconColor}`}
+          />
+        )}
       </div>
-      <div className={`num-mono mt-1.5 text-lg font-semibold tracking-tight ${valueColor}`}>
+      <div
+        className={`tabular-nums mt-1.5 truncate text-[22px] font-semibold leading-tight tracking-tight ${valueColor}`}
+      >
         {value}
       </div>
       {sub && (
-        <div className="num-mono mt-0.5 truncate text-[11px] text-zinc-500">
+        <div className="tabular-nums mt-1 truncate text-[12px] text-[#98989F]">
           {sub}
         </div>
       )}
-    </div>
-  );
-}
-
-export function ChartCard({
-  title,
-  subtitle,
-  right,
-  children,
-  className = "",
-}: {
-  title: string;
-  subtitle?: string;
-  right?: ReactNode;
-  children: ReactNode;
-  className?: string;
-}) {
-  return (
-    <div
-      className={`flex flex-col rounded-lg border border-white/[0.07] bg-[#111318] p-4 ${className}`}
-    >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-xs font-medium tracking-wide text-zinc-200">
-            {title}
-          </h3>
-          {subtitle && (
-            <p className="mt-0.5 text-[11px] text-zinc-500">{subtitle}</p>
-          )}
-        </div>
-        {right}
-      </div>
-      <div className="min-h-0 flex-1">{children}</div>
-    </div>
-  );
-}
-
-export function EmptyChartState({ message }: { message: string }) {
-  return (
-    <div className="flex h-44 flex-col items-center justify-center gap-2 rounded-md border border-dashed border-white/[0.07] bg-[#090A0D]/60 px-4 text-center">
-      <BarChart3 className="h-4 w-4 text-zinc-600" />
-      <p className="max-w-xs text-[11px] leading-relaxed text-zinc-500">
-        {message}
-      </p>
-    </div>
-  );
-}
-
-interface TooltipPayloadEntry {
-  name?: string | number;
-  value?: number | string;
-  color?: string;
-  dataKey?: string | number;
-}
-
-export function DarkChartTooltip({
-  active,
-  payload,
-  label,
-  valueFormatter,
-}: {
-  active?: boolean;
-  payload?: readonly TooltipPayloadEntry[];
-  label?: string | number;
-  valueFormatter?: (value: number, name: string) => string;
-}) {
-  if (!active || !payload || payload.length === 0) return null;
-
-  return (
-    <div className="rounded-md border border-white/[0.14] bg-[#0D0F14]/95 px-3 py-2 shadow-xl backdrop-blur-sm">
-      {label !== undefined && label !== "" && (
-        <div className="num-mono mb-1.5 border-b border-white/[0.07] pb-1 text-[11px] font-medium text-zinc-300">
-          {String(label)}
-        </div>
-      )}
-      <div className="space-y-1">
-        {payload.map((entry, idx) => {
-          const name = String(entry.name ?? entry.dataKey ?? "");
-          const rawVal = Number(entry.value ?? 0);
-          const formatted = valueFormatter
-            ? valueFormatter(rawVal, name)
-            : rawVal.toLocaleString();
-          return (
-            <div
-              key={`${name}-${idx}`}
-              className="flex items-center justify-between gap-4 text-[11px]"
-            >
-              <span className="flex items-center gap-1.5 text-zinc-400">
-                <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: entry.color ?? "#94A3B8" }}
-                />
-                {name}
-              </span>
-              <span className="num-mono font-medium text-zinc-100">
-                {formatted}
-              </span>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }

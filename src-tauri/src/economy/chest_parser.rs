@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, NaiveDateTime};
+use chrono::{DateTime, Duration, NaiveDateTime, NaiveTime};
 use serde::{Deserialize, Serialize};
 
 use crate::core::i18n::Language;
@@ -32,6 +32,43 @@ pub struct ChestParseResult {
     pub total_deposits: i64,
     pub total_withdrawals: i64,
     pub warnings: Vec<String>,
+    /// Present only when a UTC time filter was applied to the pasted log.
+    #[serde(default)]
+    pub time_filter: Option<ChestTimeFilterSummary>,
+}
+
+/// UTC date/time window applied to a pasted Chest Log so stale movements
+/// (e.g. yesterday's deposits) are discarded automatically.
+///
+/// Relative presets (`LastHours`) are anchored to the most recent dated movement
+/// in the pasted log, so the result is deterministic and independent of the
+/// local clock or of how long after the content the log was copied.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum ChestTimeFilter {
+    #[default]
+    All,
+    LastHours {
+        hours: u32,
+    },
+    /// Absolute UTC start: `HH:MM` (latest occurrence at or before the newest
+    /// movement) or a full `YYYY-MM-DD HH:MM[:SS]` / `YYYY-MM-DDTHH:MM` datetime.
+    SinceUtc {
+        time: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChestTimeFilterSummary {
+    pub total_entries: usize,
+    pub kept_entries: usize,
+    pub discarded_entries: usize,
+    /// Movements whose timestamp could not be parsed; they are always kept.
+    pub undated_entries: usize,
+    /// Inclusive UTC window start (`YYYY-MM-DD HH:MM`), when a window applies.
+    pub window_start_utc: Option<String>,
+    /// Newest dated movement found in the log (`YYYY-MM-DD HH:MM`).
+    pub latest_entry_utc: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,24 +148,148 @@ pub fn parse_timestamp_epoch(raw: &str) -> Option<i64> {
     if let Ok(dt) = DateTime::parse_from_rfc3339(cleaned) {
         return Some(dt.timestamp());
     }
-    let formats = [
+    parse_naive_utc(cleaned).map(|ndt| ndt.and_utc().timestamp())
+}
+
+/// Parses the timestamp layouts produced by the Albion client (ES/EN, 24h and
+/// 12h AM/PM) and common CSV exports. Values are interpreted as UTC.
+fn parse_naive_utc(cleaned: &str) -> Option<NaiveDateTime> {
+    const FORMATS: [&str; 19] = [
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%d %H:%M:%S%.f",
         "%Y-%m-%dT%H:%M:%S%.f",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M",
         "%Y/%m/%d %H:%M:%S",
         "%d/%m/%Y %H:%M:%S",
         "%m/%d/%Y %H:%M:%S",
+        "%d/%m/%Y %H:%M",
+        "%m/%d/%Y %H:%M",
+        "%m/%d/%Y %I:%M:%S %p",
+        "%d/%m/%Y %I:%M:%S %p",
+        "%m/%d/%Y %I:%M %p",
         "%d.%m.%Y %H:%M:%S",
+        "%d.%m.%Y %H:%M",
         "%d-%m-%Y %H:%M:%S",
+        "%Y.%m.%d %H:%M:%S",
+        "%Y.%m.%d %H:%M",
     ];
-    for fmt in formats {
-        if let Ok(ndt) = NaiveDateTime::parse_from_str(cleaned, fmt) {
-            return Some(ndt.and_utc().timestamp());
+    if let Ok(dt) = DateTime::parse_from_rfc3339(cleaned) {
+        return Some(dt.naive_utc());
+    }
+    FORMATS
+        .iter()
+        .find_map(|fmt| NaiveDateTime::parse_from_str(cleaned, fmt).ok())
+}
+
+fn format_utc_minute(ndt: NaiveDateTime) -> String {
+    ndt.format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// Resolves the inclusive UTC start of the filter window, anchored to the newest
+/// dated movement. Returns `Ok(None)` when no window applies.
+pub fn resolve_chest_window_start(
+    filter: &ChestTimeFilter,
+    latest: Option<NaiveDateTime>,
+) -> Result<Option<NaiveDateTime>, String> {
+    match filter {
+        ChestTimeFilter::All => Ok(None),
+        ChestTimeFilter::LastHours { hours } => {
+            if *hours == 0 {
+                return Ok(None);
+            }
+            Ok(latest.map(|anchor| anchor - Duration::hours(i64::from(*hours))))
+        }
+        ChestTimeFilter::SinceUtc { time } => {
+            let raw = time.trim();
+            if raw.is_empty() {
+                return Ok(None);
+            }
+            if let Some(full) = parse_naive_utc(raw) {
+                return Ok(Some(full));
+            }
+            let clock = ["%H:%M", "%H:%M:%S", "%H.%M", "%Hh%M"]
+                .iter()
+                .find_map(|fmt| NaiveTime::parse_from_str(raw, fmt).ok())
+                .ok_or_else(|| format!("Hora UTC inválida '{raw}' (usa HH:MM)"))?;
+            let Some(anchor) = latest else {
+                return Ok(None);
+            };
+            let same_day = anchor.date().and_time(clock);
+            let start = if same_day > anchor {
+                same_day - Duration::days(1)
+            } else {
+                same_day
+            };
+            Ok(Some(start))
         }
     }
-    None
 }
+
+/// Applies a UTC time window to a parsed Chest Log, discarding movements older
+/// than the window start and recomputing deposit/withdrawal totals.
+/// Movements with an unparseable timestamp are kept and counted separately.
+pub fn apply_chest_time_filter(
+    mut result: ChestParseResult,
+    filter: &ChestTimeFilter,
+) -> ChestParseResult {
+    let stamped: Vec<(ChestLogEntry, Option<NaiveDateTime>)> = std::mem::take(&mut result.entries)
+        .into_iter()
+        .map(|entry| {
+            let ts = parse_naive_utc(entry.timestamp.trim().trim_matches('"'));
+            (entry, ts)
+        })
+        .collect();
+
+    let total_entries = stamped.len();
+    let undated_entries = stamped.iter().filter(|(_, ts)| ts.is_none()).count();
+    let latest = stamped.iter().filter_map(|(_, ts)| *ts).max();
+
+    let window_start = match resolve_chest_window_start(filter, latest) {
+        Ok(start) => start,
+        Err(msg) => {
+            result.warnings.push(msg);
+            None
+        }
+    };
+
+    let kept: Vec<ChestLogEntry> = stamped
+        .into_iter()
+        .filter(|(_, ts)| match (window_start, ts) {
+            (Some(start), Some(ts)) => *ts >= start,
+            _ => true,
+        })
+        .map(|(entry, _)| entry)
+        .collect();
+
+    result.total_deposits = kept
+        .iter()
+        .filter(|e| e.amount > 0)
+        .map(|e| e.amount)
+        .sum();
+    result.total_withdrawals = kept
+        .iter()
+        .filter(|e| e.amount < 0)
+        .map(|e| e.amount.abs())
+        .sum();
+    result.time_filter = Some(ChestTimeFilterSummary {
+        total_entries,
+        kept_entries: kept.len(),
+        discarded_entries: total_entries - kept.len(),
+        undated_entries,
+        window_start_utc: window_start.map(format_utc_minute),
+        latest_entry_utc: latest.map(format_utc_minute),
+    });
+    result.entries = kept;
+    result
+}
+
+/// Parses a Chest Log and applies the optional UTC time window in one step.
+pub fn parse_chest_log_filtered(raw: &str, filter: &ChestTimeFilter) -> ChestParseResult {
+    apply_chest_time_filter(parse_chest_log(raw), filter)
+}
+
 
 fn detect_delimiter(sample_lines: &[&str]) -> char {
     let candidates = ['\t', ';', ','];
@@ -319,6 +480,7 @@ pub fn parse_chest_log(raw: &str) -> ChestParseResult {
             total_deposits: 0,
             total_withdrawals: 0,
             warnings: Vec::new(),
+            time_filter: None,
         };
     }
 
@@ -439,6 +601,7 @@ pub fn parse_chest_log(raw: &str) -> ChestParseResult {
         total_deposits,
         total_withdrawals,
         warnings,
+        time_filter: None,
     }
 }
 
@@ -839,6 +1002,153 @@ timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_
         assert!(res.events[0].epoch_secs.is_some());
         assert_eq!(res.events[1].quantity, 2);
         assert_eq!(res.events[1].looted_from.as_deref(), Some("EnemyPlayer"));
+    }
+
+    /// Chest log spanning yesterday evening and today's session (UTC).
+    const MULTI_DAY_LOG: &str = "\
+Date\tPlayer\tItem\tEnchantment\tQuality\tAmount
+2026-03-13 21:30:00\tOldTimer\tGrandmaster's Bag\t0\t1\t5
+2026-03-13 23:55:00\tOldTimer\tGrandmaster's Bag\t0\t1\t-2
+2026-03-14 17:10:00\tEarlyBird\tElder's Carving Sword\t1\t2\t1
+2026-03-14 19:05:00\tKaelen\tElder's Carving Sword\t2\t3\t1
+2026-03-14 20:15:00\tMira\tGrandmaster's Bag\t1\t2\t3
+2026-03-14 20:47:00\tMira\tGrandmaster's Bag\t1\t2\t-1
+";
+
+    #[test]
+    fn chest_filter_all_keeps_every_movement_and_reports_latest() {
+        let res = parse_chest_log_filtered(MULTI_DAY_LOG, &ChestTimeFilter::All);
+        assert_eq!(res.entries.len(), 6);
+        assert_eq!(res.total_deposits, 10);
+        assert_eq!(res.total_withdrawals, 3);
+        let summary = res.time_filter.expect("summary present");
+        assert_eq!(summary.total_entries, 6);
+        assert_eq!(summary.kept_entries, 6);
+        assert_eq!(summary.discarded_entries, 0);
+        assert_eq!(summary.window_start_utc, None);
+        assert_eq!(summary.latest_entry_utc.as_deref(), Some("2026-03-14 20:47"));
+    }
+
+    #[test]
+    fn chest_filter_last_hours_is_anchored_to_newest_movement() {
+        let res = parse_chest_log_filtered(MULTI_DAY_LOG, &ChestTimeFilter::LastHours { hours: 2 });
+        // Window 18:47 → 20:47 UTC keeps Kaelen + both Mira rows.
+        assert_eq!(res.entries.len(), 3);
+        assert!(res.entries.iter().all(|e| e.player != "OldTimer" && e.player != "EarlyBird"));
+        assert_eq!(res.total_deposits, 4);
+        assert_eq!(res.total_withdrawals, 1);
+        let summary = res.time_filter.expect("summary present");
+        assert_eq!(summary.discarded_entries, 3);
+        assert_eq!(summary.window_start_utc.as_deref(), Some("2026-03-14 18:47"));
+
+        let wide = parse_chest_log_filtered(MULTI_DAY_LOG, &ChestTimeFilter::LastHours { hours: 8 });
+        // 12:47 → 20:47 drops only yesterday's movements.
+        assert_eq!(wide.entries.len(), 4);
+        assert_eq!(wide.time_filter.unwrap().discarded_entries, 2);
+    }
+
+    #[test]
+    fn chest_filter_window_start_is_inclusive() {
+        let res = parse_chest_log_filtered(MULTI_DAY_LOG, &ChestTimeFilter::SinceUtc {
+            time: "19:05".to_string(),
+        });
+        assert_eq!(res.entries.len(), 3);
+        assert_eq!(res.entries[0].player, "Kaelen");
+    }
+
+    #[test]
+    fn chest_filter_since_hhmm_rolls_back_to_previous_day_when_needed() {
+        // 23:00 is later than the newest movement (20:47) → resolves to 2026-03-13 23:00.
+        let res = parse_chest_log_filtered(MULTI_DAY_LOG, &ChestTimeFilter::SinceUtc {
+            time: "23:00".to_string(),
+        });
+        let summary = res.time_filter.clone().unwrap();
+        assert_eq!(summary.window_start_utc.as_deref(), Some("2026-03-13 23:00"));
+        assert_eq!(res.entries.len(), 5);
+        assert_eq!(res.entries[0].amount, -2);
+    }
+
+    #[test]
+    fn chest_filter_since_full_datetime_and_spanish_dates() {
+        let es_log = "\
+Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad
+13/03/2026 22:00:00\tAyer\tBolsa\t0\t1\t1
+14/03/2026 20:00:00\tHoy\tBolsa\t0\t1\t2
+";
+        let res = parse_chest_log_filtered(es_log, &ChestTimeFilter::SinceUtc {
+            time: "2026-03-14 00:00".to_string(),
+        });
+        assert_eq!(res.entries.len(), 1);
+        assert_eq!(res.entries[0].player, "Hoy");
+        assert_eq!(res.total_deposits, 2);
+    }
+
+    #[test]
+    fn chest_filter_parses_english_12h_client_timestamps() {
+        let en_log = "\
+Date\tPlayer\tItem\tEnchantment\tQuality\tAmount
+3/13/2026 11:40:00 PM\tLate\tBag\t0\t1\t1
+3/14/2026 8:15:02 PM\tNow\tBag\t0\t1\t1
+";
+        let res = parse_chest_log_filtered(en_log, &ChestTimeFilter::LastHours { hours: 4 });
+        assert_eq!(res.entries.len(), 1);
+        assert_eq!(res.entries[0].player, "Now");
+        assert_eq!(
+            res.time_filter.unwrap().latest_entry_utc.as_deref(),
+            Some("2026-03-14 20:15")
+        );
+    }
+
+    #[test]
+    fn chest_filter_keeps_undated_rows_and_warns_on_invalid_time() {
+        let log = "\
+2026-03-14 20:00:00\tA\tBag\t0\t1\t1
+sin-fecha\tB\tBag\t0\t1\t1
+2026-03-13 08:00:00\tC\tBag\t0\t1\t1
+";
+        let res = parse_chest_log_filtered(log, &ChestTimeFilter::LastHours { hours: 2 });
+        let players: Vec<&str> = res.entries.iter().map(|e| e.player.as_str()).collect();
+        assert_eq!(players, vec!["A", "B"]);
+        assert_eq!(res.time_filter.as_ref().unwrap().undated_entries, 1);
+
+        let invalid = parse_chest_log_filtered(log, &ChestTimeFilter::SinceUtc {
+            time: "25:99".to_string(),
+        });
+        assert_eq!(invalid.entries.len(), 3);
+        assert!(invalid.warnings.iter().any(|w| w.contains("25:99")));
+        assert_eq!(invalid.time_filter.unwrap().window_start_utc, None);
+    }
+
+    #[test]
+    fn chest_filter_resolution_handles_missing_anchor_and_zero_hours() {
+        assert_eq!(
+            resolve_chest_window_start(&ChestTimeFilter::LastHours { hours: 4 }, None),
+            Ok(None)
+        );
+        let anchor = NaiveDateTime::parse_from_str("2026-03-14 20:00:00", "%Y-%m-%d %H:%M:%S")
+            .unwrap();
+        assert_eq!(
+            resolve_chest_window_start(&ChestTimeFilter::LastHours { hours: 0 }, Some(anchor)),
+            Ok(None)
+        );
+        assert_eq!(
+            resolve_chest_window_start(
+                &ChestTimeFilter::SinceUtc { time: "20:00".to_string() },
+                Some(anchor)
+            ),
+            Ok(Some(anchor))
+        );
+    }
+
+    #[test]
+    fn chest_time_filter_deserializes_from_frontend_payloads() {
+        let last: ChestTimeFilter = serde_json::from_str(r#"{"mode":"last_hours","hours":4}"#).unwrap();
+        assert_eq!(last, ChestTimeFilter::LastHours { hours: 4 });
+        let since: ChestTimeFilter =
+            serde_json::from_str(r#"{"mode":"since_utc","time":"18:30"}"#).unwrap();
+        assert_eq!(since, ChestTimeFilter::SinceUtc { time: "18:30".to_string() });
+        let all: ChestTimeFilter = serde_json::from_str(r#"{"mode":"all"}"#).unwrap();
+        assert_eq!(all, ChestTimeFilter::All);
     }
 
     #[test]

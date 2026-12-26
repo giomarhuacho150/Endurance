@@ -3,7 +3,10 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCopy,
+  Clock,
   Download,
   FileSpreadsheet,
   Play,
@@ -15,33 +18,8 @@ import {
   Trash2,
   Upload,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  CHART_COLORS,
-  ChartCard,
-  DarkChartTooltip,
-  EmptyChartState,
-  KpiCard,
-  PageHeader,
-  Panel,
-} from "../components/ui";
-import {
-  activityLabel,
-  formatCompactSilver,
-  formatSilver,
-  TEXT,
-} from "../lib/i18n";
+import { KpiCard, PageHeader, Panel, SubTabBar } from "../components/ui";
+import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
 import { api, copyToClipboard, downloadTextFile } from "../lib/tauri";
 import type {
   ActivityProfile,
@@ -49,12 +27,13 @@ import type {
   AuditItemStatus,
   AuditReport,
   ChestParseResult,
+  ChestTimeFilter,
   DeathLossEntry,
   GuildProfile,
   Language,
   ManualResolution,
   SplitTransferPayload,
-} from "../types/whiteledger";
+} from "../types/pandora";
 
 interface CallerSlot {
   id: string;
@@ -69,6 +48,9 @@ interface AuditViewProps {
   onNotify: (msg: string) => void;
 }
 
+type AuditSubTab = "import" | "results";
+type TimePreset = "2h" | "4h" | "8h" | "all" | "manual";
+
 const ACTIVITIES: ActivityProfile[] = [
   "world_boss",
   "avalonian",
@@ -79,19 +61,20 @@ const ACTIVITIES: ActivityProfile[] = [
 ];
 
 const DEMO_CHEST_LOG = `Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad
+2026-03-13 21:40:00\tJugadorAyer\tBolsa del anciano\t0\t1\t3
 2026-03-14 20:45:00\tCallerRex\tEspada tallada del anciano\t2\t3\t1
 2026-03-14 20:46:12\tTankIron\tBolsa del anciano\t1\t2\t2
 2026-03-14 20:47:05\tDpsZed\tArco largo del anciano\t3\t2\t1
 2026-03-14 20:47:40\tDpsZed\tArco largo del anciano\t3\t2\t-1`;
 
 const DEMO_CALLER_1 = `timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_name;quantity;looted_from__alliance;looted_from__guild;looted_from__name;estimated_value
-2026-03-14T20:15:00Z;WL;WhiteLedger;CallerRex;T8_2H_CLEAVER_HELL@2;Espada tallada del anciano;1;;;WorldBoss;2450000
-2026-03-14T20:16:00Z;WL;WhiteLedger;TankIron;T8_BAG@1;Bolsa del anciano;2;;;WorldBoss;380000
-2026-03-14T20:18:00Z;WL;WhiteLedger;HealLuna;T8_MAIN_CURSEDSTAFF_AVALON@1;Invocador de sombras del anciano;1;;;WorldBoss;1850000
-2026-03-14T20:20:00Z;WL;WhiteLedger;DpsZed;T8_2H_LONGBOW@3;Arco largo del anciano;1;;;WorldBoss;3200000`;
+2026-03-14T20:15:00Z;P;Guild;CallerRex;T8_2H_CLEAVER_HELL@2;Espada tallada del anciano;1;;;WorldBoss;2450000
+2026-03-14T20:16:00Z;P;Guild;TankIron;T8_BAG@1;Bolsa del anciano;2;;;WorldBoss;380000
+2026-03-14T20:18:00Z;P;Guild;HealLuna;T8_MAIN_CURSEDSTAFF_AVALON@1;Invocador de sombras del anciano;1;;;WorldBoss;1850000
+2026-03-14T20:20:00Z;P;Guild;DpsZed;T8_2H_LONGBOW@3;Arco largo del anciano;1;;;WorldBoss;3200000`;
 
 const DEMO_CALLER_2 = `timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_name;quantity;looted_from__alliance;looted_from__guild;looted_from__name;estimated_value
-2026-03-14T20:15:02Z;WL;WhiteLedger;CallerRex;T8_2H_CLEAVER_HELL@2;Espada tallada del anciano;1;;;WorldBoss;2450000`;
+2026-03-14T20:15:02Z;P;Guild;CallerRex;T8_2H_CLEAVER_HELL@2;Espada tallada del anciano;1;;;WorldBoss;2450000`;
 
 export function AuditView({
   language,
@@ -100,14 +83,20 @@ export function AuditView({
   onNotify,
 }: AuditViewProps) {
   const t = TEXT[language];
+  const [subTab, setSubTab] = useState<AuditSubTab>("import");
   const [sessionTitle, setSessionTitle] = useState("WB 20:00 UTC");
   const [activity, setActivity] = useState<ActivityProfile>(
     activeProfile?.economy.default_activity ?? "world_boss",
   );
   const [rawChestLog, setRawChestLog] = useState("");
-  const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(null);
+  const [timePreset, setTimePreset] = useState<TimePreset>("4h");
+  const [manualSinceUtc, setManualSinceUtc] = useState("18:00");
+  const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(
+    null,
+  );
+  const [showExternalLogs, setShowExternalLogs] = useState(false);
   const [callers, setCallers] = useState<CallerSlot[]>([
-    { id: "c1", name: "Caller-1", raw: "" },
+    { id: "c1", name: "Lista 1", raw: "" },
   ]);
   const [deathLosses, setDeathLosses] = useState<DeathLossEntry[]>([]);
   const [resolutions, setResolutions] = useState<ManualResolution[]>([]);
@@ -118,7 +107,21 @@ export function AuditView({
   >("all");
   const [auditBusy, setAuditBusy] = useState(false);
 
-  // Live preview of Ctrl+V chest log
+  const activeTimeFilter = useMemo<ChestTimeFilter>(() => {
+    switch (timePreset) {
+      case "2h":
+        return { mode: "last_hours", hours: 2 };
+      case "4h":
+        return { mode: "last_hours", hours: 4 };
+      case "8h":
+        return { mode: "last_hours", hours: 8 };
+      case "manual":
+        return { mode: "since_utc", time: manualSinceUtc.trim() };
+      case "all":
+        return { mode: "all" };
+    }
+  }, [timePreset, manualSinceUtc]);
+
   useEffect(() => {
     if (!rawChestLog.trim()) {
       setChestPreview(null);
@@ -126,12 +129,12 @@ export function AuditView({
     }
     const timer = setTimeout(() => {
       api
-        .parseChestLog(rawChestLog)
+        .parseChestLog(rawChestLog, activeTimeFilter)
         .then(setChestPreview)
         .catch(() => setChestPreview(null));
-    }, 180);
+    }, 150);
     return () => clearTimeout(timer);
-  }, [rawChestLog]);
+  }, [rawChestLog, activeTimeFilter]);
 
   const computedDepositedSilver = useMemo(() => {
     if (!auditReport) return 0;
@@ -141,74 +144,18 @@ export function AuditView({
     );
   }, [auditReport]);
 
-  const statusChartData = useMemo(() => {
-    if (!auditReport) return [];
-    const c = auditReport.counts_by_status;
-    return [
-      {
-        key: "deposited",
-        name: t.statusDeposited,
-        value: c.deposited,
-        color: CHART_COLORS.emerald,
-      },
-      {
-        key: "lost_on_death",
-        name: t.statusLostOnDeath,
-        value: c.lost_on_death,
-        color: CHART_COLORS.slate,
-      },
-      {
-        key: "missing",
-        name: t.statusMissing,
-        value: c.missing,
-        color: CHART_COLORS.rose,
-      },
-      {
-        key: "resolved",
-        name: t.statusResolved,
-        value: c.resolved,
-        color: CHART_COLORS.amber,
-      },
-    ].filter((d) => d.value > 0);
-  }, [auditReport, t]);
-
-  const playerSilverChartData = useMemo(() => {
-    if (!auditReport) return [];
-    const byPlayer = new Map<
-      string,
-      { player: string; deposited: number; missing: number; total: number }
-    >();
-    for (const item of auditReport.items) {
-      const entry = byPlayer.get(item.player_name) ?? {
-        player: item.player_name,
-        deposited: 0,
-        missing: 0,
-        total: 0,
-      };
-      const depVal = item.quantity_deposited * item.estimated_unit_value;
-      const missVal = item.estimated_missing_value;
-      entry.deposited += depVal;
-      entry.missing += missVal;
-      entry.total += depVal + missVal;
-      byPlayer.set(item.player_name, entry);
-    }
-    return Array.from(byPlayer.values())
-      .filter((r) => r.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .slice(0, 10);
-  }, [auditReport]);
-
   async function executeAudit(
     overrideResolutions?: ManualResolution[],
     overrideDeaths?: DeathLossEntry[],
     overrideChest?: string,
     overrideCallers?: CallerSlot[],
+    switchToResults = true,
   ) {
     setAuditBusy(true);
     try {
       const chestSource = overrideChest ?? rawChestLog;
       const callerList = overrideCallers ?? callers;
-      const chestRes = await api.parseChestLog(chestSource);
+      const chestRes = await api.parseChestLog(chestSource, activeTimeFilter);
       setChestPreview(chestRes);
 
       const batches = [];
@@ -238,6 +185,9 @@ export function AuditView({
       if (depSum > 0) {
         setDepositedValueInput(String(depSum));
       }
+      if (switchToResults) {
+        setSubTab("results");
+      }
     } catch (err) {
       onNotify(String(err));
     } finally {
@@ -247,8 +197,8 @@ export function AuditView({
 
   async function loadWbDemo() {
     const nextCallers: CallerSlot[] = [
-      { id: "c1", name: "Caller-Alpha", raw: DEMO_CALLER_1 },
-      { id: "c2", name: "Caller-Beta", raw: DEMO_CALLER_2 },
+      { id: "c1", name: "Caller 1", raw: DEMO_CALLER_1 },
+      { id: "c2", name: "Caller 2", raw: DEMO_CALLER_2 },
     ];
     const nextDeaths: DeathLossEntry[] = [
       {
@@ -262,23 +212,24 @@ export function AuditView({
     ];
     setRawChestLog(DEMO_CHEST_LOG);
     setCallers(nextCallers);
+    setShowExternalLogs(true);
     setDeathLosses(nextDeaths);
     setResolutions([]);
     setSessionTitle("WB Lymhurst 20:00 UTC");
     setActivity("world_boss");
-    await executeAudit([], nextDeaths, DEMO_CHEST_LOG, nextCallers);
+    await executeAudit([], nextDeaths, DEMO_CHEST_LOG, nextCallers, true);
     onNotify(
       language === "es"
-        ? "Demo de World Boss cargada y auditada."
-        : "World Boss demo loaded and audited.",
+        ? "Demo cargada."
+        : "Demo loaded.",
     );
   }
 
   async function markItemResolved(item: AuditItemRecord) {
     const note =
       language === "es"
-        ? "Resuelto manualmente por oficial"
-        : "Manually resolved by officer";
+        ? "Resuelto manualmente"
+        : "Manually resolved";
     const next: ManualResolution[] = [
       ...resolutions,
       {
@@ -289,7 +240,7 @@ export function AuditView({
       },
     ];
     setResolutions(next);
-    await executeAudit(next, deathLosses);
+    await executeAudit(next, deathLosses, undefined, undefined, false);
   }
 
   async function markItemLostOnDeath(item: AuditItemRecord) {
@@ -305,7 +256,7 @@ export function AuditView({
       },
     ];
     setDeathLosses(next);
-    await executeAudit(resolutions, next);
+    await executeAudit(resolutions, next, undefined, undefined, false);
   }
 
   async function handleExportAudit(kind: "discord" | "csv" | "json") {
@@ -316,9 +267,9 @@ export function AuditView({
         await copyToClipboard(exp.discord_markdown);
         onNotify(t.copied);
       } else if (kind === "csv") {
-        downloadTextFile(exp.csv, "whiteledger-audit.csv", "text/csv");
+        downloadTextFile(exp.csv, "pandora-audit.csv", "text/csv");
       } else {
-        downloadTextFile(exp.json, "whiteledger-audit.json", "application/json");
+        downloadTextFile(exp.json, "pandora-audit.json", "application/json");
       }
     } catch (err) {
       onNotify(String(err));
@@ -337,7 +288,7 @@ export function AuditView({
       });
       onNotify(
         language === "es"
-          ? "Sesión de auditoría guardada."
+          ? "Sesión guardada."
           : "Audit session saved.",
       );
     } catch (err) {
@@ -381,49 +332,55 @@ export function AuditView({
     return auditReport.items.filter((i) => i.status === auditStatusFilter);
   }, [auditReport, auditStatusFilter]);
 
+  const filledCallersCount = useMemo(
+    () => callers.filter((c) => c.raw.trim().length > 0).length,
+    [callers],
+  );
+
   function statusBadge(status: AuditItemStatus) {
     switch (status) {
       case "missing":
         return (
-          <span className="inline-flex items-center gap-1 rounded border border-[#EF4444]/30 bg-[#EF4444]/10 px-2 py-0.5 text-[11px] font-medium text-[#EF4444]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-[#F87171]/30 bg-[#F87171]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#F87171]">
             <AlertTriangle className="h-3 w-3" />
             {t.statusMissing}
           </span>
         );
       case "deposited":
         return (
-          <span className="inline-flex items-center gap-1 rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[11px] font-medium text-[#10B981]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#34D399]">
             <CheckCircle2 className="h-3 w-3" />
             {t.statusDeposited}
           </span>
         );
       case "lost_on_death":
         return (
-          <span className="inline-flex items-center gap-1 rounded border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-            <Skull className="h-3 w-3 text-zinc-400" />
+          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#8E8E93]">
+            <Skull className="h-3 w-3" />
             {t.statusLostOnDeath}
           </span>
         );
       case "resolved":
         return (
-          <span className="inline-flex items-center gap-1 rounded border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-0.5 text-[11px] font-medium text-[#F59E0B]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.14] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
             {t.statusResolved}
           </span>
         );
     }
   }
 
+  const filterSummary = chestPreview?.time_filter ?? null;
+
   return (
     <div className="space-y-6">
       <PageHeader
         title={t.auditTitle}
-        subtitle={t.auditSubtitle}
         actions={
           <>
             <select
               value={activity}
               onChange={(e) => setActivity(e.target.value as ActivityProfile)}
-              className="wl-input rounded-md px-2.5 py-1.5 text-xs"
+              className="wl-input rounded-lg px-3 py-2 text-[13.5px]"
             >
               {ACTIVITIES.map((act) => (
                 <option key={act} value={act}>
@@ -435,617 +392,580 @@ export function AuditView({
               value={sessionTitle}
               onChange={(e) => setSessionTitle(e.target.value)}
               placeholder={t.sessionTitleLabel}
-              className="wl-input w-44 rounded-md px-2.5 py-1.5 text-xs"
+              className="wl-input w-44 rounded-lg px-3 py-2 text-[13.5px]"
             />
             <button
               type="button"
               onClick={() => void loadWbDemo()}
-              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] hover:bg-[#161922]"
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[13px]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-zinc-300" />
+              <Sparkles className="h-3.5 w-3.5 text-[#8E8E93]" />
               {t.loadWbDemo}
             </button>
           </>
         }
       />
 
-      {/* Top KPI Strip */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiCard
-          label={language === "es" ? "Registros auditados" : "Audited items"}
-          value={String(auditReport?.items.length ?? chestPreview?.entries.length ?? 0)}
-          sub={
-            auditReport
-              ? `${auditReport.players.length} ${language === "es" ? "jugadores" : "players"}`
-              : chestPreview
-                ? `+${chestPreview.total_deposits} / -${chestPreview.total_withdrawals}`
-                : "—"
-          }
-        />
-        <KpiCard
-          label={language === "es" ? "Valor depositado" : "Deposited value"}
-          value={
-            computedDepositedSilver > 0
-              ? formatSilver(computedDepositedSilver, language)
-              : "0"
-          }
-          sub={
-            auditReport
-              ? `${auditReport.counts_by_status.deposited} ${t.statusDeposited.toLowerCase()}`
-              : "silver"
-          }
-          tone="emerald"
-        />
-        <KpiCard
-          label={t.missingSilverEst}
-          value={
-            auditReport
-              ? formatSilver(auditReport.total_estimated_missing_silver, language)
-              : "0"
-          }
-          sub={
-            auditReport
-              ? `${auditReport.counts_by_status.missing} ${t.statusMissing.toLowerCase()}`
-              : "silver"
-          }
-          tone={
-            auditReport && auditReport.counts_by_status.missing > 0
-              ? "rose"
-              : "neutral"
-          }
-        />
-        <KpiCard
-          label={language === "es" ? "Retiros sospechosos" : "Suspicious withdrawals"}
-          value={String(auditReport?.suspicious_withdrawals.length ?? 0)}
-          sub={
-            auditReport && auditReport.merge_summary.callers.length > 0
-              ? `${auditReport.merge_summary.merged_events_count} ${language === "es" ? "eventos únicos" : "unique events"}`
-              : language === "es"
-                ? "Control de cofre"
-                : "Chest integrity"
-          }
-          tone={
-            auditReport && auditReport.suspicious_withdrawals.length > 0
-              ? "rose"
-              : auditReport
-                ? "emerald"
-                : "neutral"
-          }
-        />
-      </div>
+      <SubTabBar
+        tabs={[
+          {
+            id: "import",
+            label: t.auditTabImport,
+            badge:
+              chestPreview && chestPreview.entries.length > 0
+                ? chestPreview.entries.length
+                : undefined,
+            badgeTone: "neutral",
+          },
+          {
+            id: "results",
+            label: t.auditTabResults,
+            badge: auditReport
+              ? auditReport.counts_by_status.missing > 0
+                ? `${auditReport.counts_by_status.missing} ${t.statusMissing.toLowerCase()}`
+                : `${auditReport.items.length}`
+              : undefined,
+            badgeTone:
+              auditReport && auditReport.counts_by_status.missing > 0
+                ? "rose"
+                : "emerald",
+          },
+        ]}
+        activeTab={subTab}
+        onChange={setSubTab}
+      />
 
-      {/* Data Visualizations Row */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <ChartCard
-          title={t.chartChestStatus}
-          subtitle={
-            auditReport
-              ? `${auditReport.items.length} ${language === "es" ? "ítems clasificados" : "classified items"}`
-              : undefined
-          }
-          className="lg:col-span-5"
-        >
-          {statusChartData.length === 0 ? (
-            <EmptyChartState
-              message={
-                language === "es"
-                  ? "Ejecuta una auditoría o carga la demo WB para ver el estado del cofre."
-                  : "Run an audit or load the WB demo to view chest status breakdown."
-              }
-            />
-          ) : (
-            <div className="flex flex-col items-center gap-4 sm:flex-row">
-              <div className="h-44 w-44 shrink-0">
-                <ResponsiveContainer width="100%" height="100%">
-                  <PieChart>
-                    <Pie
-                      data={statusChartData}
-                      dataKey="value"
-                      nameKey="name"
-                      cx="50%"
-                      cy="50%"
-                      innerRadius={44}
-                      outerRadius={68}
-                      paddingAngle={2}
-                      stroke="none"
-                    >
-                      {statusChartData.map((entry) => (
-                        <Cell key={entry.key} fill={entry.color} />
-                      ))}
-                    </Pie>
-                    <Tooltip
-                      content={
-                        <DarkChartTooltip
-                          valueFormatter={(v) =>
-                            `${v} ${language === "es" ? "ítems" : "items"}`
-                          }
-                        />
-                      }
-                    />
-                  </PieChart>
-                </ResponsiveContainer>
-              </div>
-              <div className="w-full flex-1 space-y-2">
-                {statusChartData.map((entry) => {
-                  const total = auditReport?.items.length || 1;
-                  const pct = Math.round((entry.value / total) * 100);
-                  return (
-                    <div
-                      key={entry.key}
-                      className="flex items-center justify-between text-xs"
-                    >
-                      <span className="flex items-center gap-2 text-zinc-300">
-                        <span
-                          className="h-2 w-2 rounded-full"
-                          style={{ backgroundColor: entry.color }}
-                        />
-                        {entry.name}
-                      </span>
-                      <span className="num-mono text-zinc-400">
-                        <strong className="text-zinc-100">{entry.value}</strong>{" "}
-                        ({pct}%)
-                      </span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </ChartCard>
+      {/* TAB 1: Pegar registro */}
+      {subTab === "import" && (
+        <div className="space-y-4">
+          <Panel className="space-y-4 p-5 sm:p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="text-[15px] font-semibold text-[#FAFAFA]">
+                {t.chestLogLabel}
+              </label>
 
-        <ChartCard
-          title={t.chartSilverByPlayer}
-          subtitle={
-            language === "es"
-              ? "Depositado (verde) vs. Faltante (rojo)"
-              : "Deposited (emerald) vs. Missing (rose)"
-          }
-          className="lg:col-span-7"
-        >
-          {playerSilverChartData.length === 0 ? (
-            <EmptyChartState
-              message={
-                language === "es"
-                  ? "Incluye logs de botín con valoración para visualizar silver por jugador."
-                  : "Include loot logs with silver valuation to chart value per player."
-              }
-            />
-          ) : (
-            <div className="h-44 w-full">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={playerSilverChartData}
-                  layout="vertical"
-                  margin={{ top: 4, right: 16, left: 4, bottom: 4 }}
-                >
-                  <CartesianGrid
-                    strokeDasharray="3 3"
-                    horizontal={false}
-                    stroke={CHART_COLORS.grid}
-                  />
-                  <XAxis
-                    type="number"
-                    tickFormatter={formatCompactSilver}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <YAxis
-                    type="category"
-                    dataKey="player"
-                    width={92}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    cursor={{ fill: "rgba(255,255,255,0.03)" }}
-                    content={
-                      <DarkChartTooltip
-                        valueFormatter={(v) =>
-                          `${formatSilver(v, language)} silver`
-                        }
-                      />
-                    }
-                  />
-                  <Bar
-                    dataKey="deposited"
-                    name={t.statusDeposited}
-                    stackId="val"
-                    fill={CHART_COLORS.emerald}
-                    radius={[0, 3, 3, 0]}
-                    barSize={14}
-                  />
-                  <Bar
-                    dataKey="missing"
-                    name={t.statusMissing}
-                    stackId="val"
-                    fill={CHART_COLORS.rose}
-                    radius={[0, 3, 3, 0]}
-                    barSize={14}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
-            </div>
-          )}
-        </ChartCard>
-      </div>
-
-      {/* Input Section: Ctrl+V Chest Log + Multi-Caller External Logs */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <Panel className="flex flex-col p-4">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <label className="text-xs font-medium text-zinc-200">
-              {t.chestLogLabel}
-            </label>
-            {chestPreview && (
-              <div className="num-mono flex items-center gap-1.5 text-[11px]">
-                <span className="rounded border border-[#10B981]/30 bg-[#10B981]/10 px-1.5 py-0.5 text-[#10B981]">
-                  +{chestPreview.total_deposits}
-                </span>
-                <span className="rounded border border-[#EF4444]/30 bg-[#EF4444]/10 px-1.5 py-0.5 text-[#EF4444]">
-                  -{chestPreview.total_withdrawals}
-                </span>
-                {chestPreview.detected_language && (
-                  <span className="rounded border border-white/[0.08] bg-[#090A0D] px-1.5 py-0.5 uppercase text-zinc-400">
-                    {chestPreview.detected_language}
+              {chestPreview && (
+                <div className="tabular-nums flex flex-wrap items-center gap-2 text-[12px] font-medium">
+                  <span className="rounded-md border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 text-[#34D399]">
+                    +{chestPreview.total_deposits}{" "}
+                    {language === "es" ? "depósitos" : "deposits"}
                   </span>
+                  <span className="rounded-md border border-[#F87171]/25 bg-[#F87171]/10 px-2 py-0.5 text-[#F87171]">
+                    -{chestPreview.total_withdrawals}{" "}
+                    {language === "es" ? "retiros" : "withdrawals"}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Automatic UTC Time Window Presets */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#08080A] px-3.5 py-2.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#8E8E93]">
+                  <Clock className="h-3.5 w-3.5" />
+                  {language === "es" ? "Rango UTC" : "UTC range"}
+                </span>
+                {(
+                  [
+                    ["2h", language === "es" ? "Últimas 2h" : "Last 2h"],
+                    ["4h", language === "es" ? "Últimas 4h" : "Last 4h"],
+                    ["8h", language === "es" ? "Últimas 8h" : "Last 8h"],
+                    ["all", language === "es" ? "Todo" : "All"],
+                    ["manual", language === "es" ? "Desde hora UTC" : "Since UTC"],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTimePreset(key)}
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                      timePreset === key
+                        ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
+                        : "text-[#8E8E93] hover:bg-[#17171A] hover:text-[#FAFAFA]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+                {timePreset === "manual" && (
+                  <input
+                    value={manualSinceUtc}
+                    onChange={(e) => setManualSinceUtc(e.target.value)}
+                    placeholder="18:00"
+                    className="wl-input tabular-nums ml-1 w-24 rounded-md px-2.5 py-1 text-[12px]"
+                  />
                 )}
               </div>
-            )}
-          </div>
-          <textarea
-            value={rawChestLog}
-            onChange={(e) => setRawChestLog(e.target.value)}
-            placeholder={t.chestLogPlaceholder}
-            rows={7}
-            className="wl-input num-mono w-full flex-1 resize-y rounded-md p-3 text-xs placeholder:text-zinc-600"
-          />
-          {chestPreview && chestPreview.warnings.length > 0 && (
-            <div className="mt-2 rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-1.5 text-[11px] text-[#F59E0B]">
-              {chestPreview.warnings[0]} ({chestPreview.warnings.length})
-            </div>
-          )}
-        </Panel>
 
-        <Panel className="flex flex-col p-4">
-          <div className="mb-2.5 flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-zinc-200">
-              {t.multiCallerTitle}
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                setCallers((prev) => [
-                  ...prev,
-                  {
-                    id: `c-${Date.now()}`,
-                    name: `Caller-${prev.length + 1}`,
-                    raw: "",
-                  },
-                ])
-              }
-              className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#090A0D] px-2.5 py-1 text-[11px] font-medium text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-zinc-100"
-            >
-              <Plus className="h-3 w-3" />
-              {t.addCaller}
-            </button>
-          </div>
-
-          <div className="flex-1 space-y-2.5">
-            {callers.map((slot, idx) => (
-              <div
-                key={slot.id}
-                className="rounded-md border border-white/[0.07] bg-[#090A0D] p-2.5"
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2">
-                  <input
-                    value={slot.name}
-                    onChange={(e) =>
-                      setCallers((prev) =>
-                        prev.map((c) =>
-                          c.id === slot.id ? { ...c, name: e.target.value } : c,
-                        ),
-                      )
-                    }
-                    className="wl-input w-36 rounded px-2 py-1 text-xs"
-                  />
-                  <div className="flex items-center gap-2">
-                    <label className="inline-flex cursor-pointer items-center gap-1 rounded border border-white/[0.08] bg-[#111318] px-2 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.18]">
-                      <Upload className="h-3 w-3" />
-                      {t.importCsvFile}
-                      <input
-                        type="file"
-                        accept=".csv,.txt,.tsv"
-                        className="hidden"
-                        onChange={(e) =>
-                          handleCsvUpload(slot.id, e.target.files?.[0] ?? null)
-                        }
-                      />
-                    </label>
-                    {idx > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setCallers((prev) =>
-                            prev.filter((c) => c.id !== slot.id),
-                          )
-                        }
-                        className="text-zinc-500 transition-colors hover:text-[#EF4444]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <textarea
-                  value={slot.raw}
-                  onChange={(e) =>
-                    setCallers((prev) =>
-                      prev.map((c) =>
-                        c.id === slot.id ? { ...c, raw: e.target.value } : c,
-                      ),
-                    )
-                  }
-                  placeholder="timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_name;quantity;..."
-                  rows={callers.length > 1 ? 2 : 4}
-                  className="wl-input num-mono w-full resize-y rounded p-2 text-[11px] placeholder:text-zinc-600"
-                />
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-3 flex flex-wrap items-center gap-2 pt-1">
-            <button
-              type="button"
-              disabled={auditBusy}
-              onClick={() => void executeAudit()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-white disabled:opacity-50"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {t.runAuditBtn}
-            </button>
-            {auditReport && (
-              <button
-                type="button"
-                onClick={() => void handleSaveAuditSession()}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#090A0D] px-3 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2]"
-              >
-                <Save className="h-3.5 w-3.5" />
-                {t.saveAuditBtn}
-              </button>
-            )}
-          </div>
-        </Panel>
-      </div>
-
-      {/* Results + 1-Click Send to Splits */}
-      {auditReport && (
-        <Panel className="p-4">
-          {/* Action Bridge Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#10B981]/25 bg-[#10B981]/[0.05] px-3.5 py-2.5">
-            <div className="flex flex-wrap items-center gap-3">
-              <label className="text-xs font-medium text-zinc-200">
-                {t.depositedValueLabel}
-              </label>
-              <input
-                type="number"
-                min={0}
-                step={100000}
-                value={depositedValueInput}
-                onChange={(e) => setDepositedValueInput(e.target.value)}
-                placeholder={
-                  computedDepositedSilver > 0
-                    ? String(computedDepositedSilver)
-                    : "0"
-                }
-                className="wl-input num-mono w-40 rounded-md px-2.5 py-1.5 text-xs font-medium text-[#10B981]"
-              />
-              {computedDepositedSilver > 0 && (
-                <span className="num-mono text-[11px] text-zinc-400">
-                  {language === "es" ? "Detectado:" : "Detected:"}{" "}
-                  <strong className="text-[#10B981]">
-                    {formatSilver(computedDepositedSilver, language)}
-                  </strong>
+              {filterSummary && filterSummary.discarded_entries > 0 && (
+                <span className="tabular-nums text-[12px] text-[#8E8E93]">
+                  {language === "es"
+                    ? `${filterSummary.discarded_entries} antiguos descartados`
+                    : `${filterSummary.discarded_entries} older discarded`}
+                  {filterSummary.window_start_utc
+                    ? ` (< ${filterSummary.window_start_utc.slice(11, 16)} UTC)`
+                    : ""}
                 </span>
               )}
             </div>
 
+            <textarea
+              value={rawChestLog}
+              onChange={(e) => setRawChestLog(e.target.value)}
+              placeholder={t.chestLogPlaceholder}
+              rows={9}
+              className="wl-input code-mono w-full resize-y rounded-lg p-4 text-[13px] leading-relaxed"
+            />
+
+            {chestPreview && chestPreview.warnings.length > 0 && (
+              <div className="rounded-lg border border-[#F87171]/30 bg-[#F87171]/10 px-3.5 py-2 text-[12.5px] text-[#F87171]">
+                {chestPreview.warnings[0]} ({chestPreview.warnings.length})
+              </div>
+            )}
+          </Panel>
+
+          {/* Optional External Loot Logs (collapsible) */}
+          <Panel className="p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setShowExternalLogs((v) => !v)}
+                className="flex items-center gap-2 text-left"
+              >
+                <span className="text-[14.5px] font-semibold text-[#FAFAFA]">
+                  {t.multiCallerTitle}
+                </span>
+                {filledCallersCount > 0 && (
+                  <span className="tabular-nums rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
+                    {filledCallersCount}
+                  </span>
+                )}
+                {showExternalLogs ? (
+                  <ChevronUp className="h-4 w-4 text-[#8E8E93]" />
+                ) : (
+                  <ChevronDown className="h-4 w-4 text-[#8E8E93]" />
+                )}
+              </button>
+
+              {showExternalLogs && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCallers((prev) => [
+                      ...prev,
+                      {
+                        id: `c-${Date.now()}`,
+                        name: `Lista ${prev.length + 1}`,
+                        raw: "",
+                      },
+                    ])
+                  }
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  {t.addCaller}
+                </button>
+              )}
+            </div>
+
+            {showExternalLogs && (
+              <div className="mt-4 space-y-3">
+                {callers.map((slot, idx) => (
+                  <div
+                    key={slot.id}
+                    className="rounded-lg border border-white/[0.07] bg-[#08080A] p-3.5"
+                  >
+                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <input
+                        value={slot.name}
+                        onChange={(e) =>
+                          setCallers((prev) =>
+                            prev.map((c) =>
+                              c.id === slot.id
+                                ? { ...c, name: e.target.value }
+                                : c,
+                            ),
+                          )
+                        }
+                        className="wl-input w-40 rounded-lg px-2.5 py-1.5 text-[13px]"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="wl-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]">
+                          <Upload className="h-3.5 w-3.5" />
+                          {t.importCsvFile}
+                          <input
+                            type="file"
+                            accept=".csv,.txt,.tsv"
+                            className="hidden"
+                            onChange={(e) =>
+                              handleCsvUpload(
+                                slot.id,
+                                e.target.files?.[0] ?? null,
+                              )
+                            }
+                          />
+                        </label>
+                        {idx > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setCallers((prev) =>
+                                prev.filter((c) => c.id !== slot.id),
+                              )
+                            }
+                            className="p-1 text-[#8E8E93] transition-colors hover:text-[#F87171]"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <textarea
+                      value={slot.raw}
+                      onChange={(e) =>
+                        setCallers((prev) =>
+                          prev.map((c) =>
+                            c.id === slot.id ? { ...c, raw: e.target.value } : c,
+                          ),
+                        )
+                      }
+                      placeholder={
+                        language === "es"
+                          ? "Pega aquí la lista de botín..."
+                          : "Paste loot list here..."
+                      }
+                      rows={3}
+                      className="wl-input code-mono w-full resize-y rounded-lg p-3 text-[12px]"
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </Panel>
+
+          {/* Action Bar */}
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {auditReport && (
+              <button
+                type="button"
+                onClick={() => setSubTab("results")}
+                className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+              >
+                <span>{t.auditTabResults}</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleSendToSplits}
-              className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-1.5 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-white"
+              disabled={auditBusy}
+              onClick={() => void executeAudit()}
+              className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-5 py-2 text-[13.5px]"
             >
-              <span>{t.sendToSplitsBtn}</span>
-              <ArrowRight className="h-3.5 w-3.5" />
+              <Play className="h-3.5 w-3.5" />
+              {t.runAuditBtn}
             </button>
           </div>
+        </div>
+      )}
 
-          {/* Suspicious Withdrawals */}
-          {auditReport.suspicious_withdrawals.length > 0 && (
-            <div className="mt-3 rounded-md border border-[#EF4444]/30 bg-[#EF4444]/[0.06] p-3">
-              <div className="flex items-center gap-2 text-xs font-medium text-[#EF4444]">
-                <ShieldAlert className="h-4 w-4" />
-                {t.suspiciousWithdrawalsTitle}
-              </div>
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {auditReport.suspicious_withdrawals.map((w, idx) => (
-                  <span
-                    key={`${w.player_name}-${w.item_name}-${idx}`}
-                    className="num-mono rounded border border-[#EF4444]/25 bg-[#090A0D]/70 px-2 py-0.5 text-[11px] text-zinc-200"
+      {/* TAB 2: Resultados */}
+      {subTab === "results" &&
+        (!auditReport ? (
+          <Panel className="flex flex-wrap items-center justify-between gap-4 px-5 py-5">
+            <span className="text-[13.5px] text-[#8E8E93]">
+              {language === "es"
+                ? "Sin resultados todavía."
+                : "No results yet."}
+            </span>
+            <button
+              type="button"
+              onClick={() => setSubTab("import")}
+              className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
+            >
+              {t.auditTabImport}
+            </button>
+          </Panel>
+        ) : (
+          <div className="space-y-5">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <KpiCard
+                label={
+                  language === "es" ? "Registros auditados" : "Audited items"
+                }
+                value={String(auditReport.items.length)}
+                sub={`${auditReport.players.length} ${language === "es" ? "jugadores" : "players"}`}
+              />
+              <KpiCard
+                label={
+                  language === "es" ? "Valor depositado" : "Deposited value"
+                }
+                value={formatSilver(computedDepositedSilver, language)}
+                sub={`${auditReport.counts_by_status.deposited} ${t.statusDeposited.toLowerCase()}`}
+                tone="gold"
+              />
+              <KpiCard
+                label={t.missingSilverEst}
+                value={formatSilver(
+                  auditReport.total_estimated_missing_silver,
+                  language,
+                )}
+                sub={`${auditReport.counts_by_status.missing} ${t.statusMissing.toLowerCase()}`}
+                tone={
+                  auditReport.counts_by_status.missing > 0 ? "rose" : "neutral"
+                }
+              />
+              <KpiCard
+                label={
+                  language === "es"
+                    ? "Retiros sospechosos"
+                    : "Suspicious withdrawals"
+                }
+                value={String(auditReport.suspicious_withdrawals.length)}
+                sub={
+                  auditReport.merge_summary.callers.length > 0
+                    ? `${auditReport.merge_summary.merged_events_count} ${language === "es" ? "eventos únicos" : "unique events"}`
+                    : language === "es"
+                      ? "Control de cofre"
+                      : "Chest integrity"
+                }
+                tone={
+                  auditReport.suspicious_withdrawals.length > 0
+                    ? "rose"
+                    : "emerald"
+                }
+              />
+            </div>
+
+            {/* Send to Loot Split Bar */}
+            <Panel className="p-4 sm:p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="text-[13.5px] font-medium text-[#FAFAFA]">
+                    {t.depositedValueLabel}
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    step={100000}
+                    value={depositedValueInput}
+                    onChange={(e) => setDepositedValueInput(e.target.value)}
+                    placeholder={
+                      computedDepositedSilver > 0
+                        ? String(computedDepositedSilver)
+                        : "0"
+                    }
+                    className="wl-input tabular-nums w-44 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-[#E2B866]"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveAuditSession()}
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
                   >
-                    <strong className="text-[#EF4444]">{w.player_name}</strong>:{" "}
-                    {w.item_name} .{w.enchantment} (-{w.net_withdrawn})
-                  </span>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Filter Pills + Export Toolbar */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3">
-            <div className="flex flex-wrap items-center gap-1.5">
-              {(
-                [
-                  ["all", `${t.statusAll} (${auditReport.items.length})`],
-                  [
-                    "missing",
-                    `${t.statusMissing} (${auditReport.counts_by_status.missing})`,
-                  ],
-                  [
-                    "deposited",
-                    `${t.statusDeposited} (${auditReport.counts_by_status.deposited})`,
-                  ],
-                  [
-                    "lost_on_death",
-                    `${t.statusLostOnDeath} (${auditReport.counts_by_status.lost_on_death})`,
-                  ],
-                  [
-                    "resolved",
-                    `${t.statusResolved} (${auditReport.counts_by_status.resolved})`,
-                  ],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setAuditStatusFilter(val)}
-                  className={`num-mono rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                    auditStatusFilter === val
-                      ? "bg-zinc-100 text-[#090A0D]"
-                      : "border border-white/[0.07] bg-[#090A0D] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => void handleExportAudit("discord")}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#090A0D] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-zinc-100"
-              >
-                <ClipboardCopy className="h-3 w-3" />
-                {t.copyDiscord}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportAudit("csv")}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#090A0D] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-zinc-100"
-              >
-                <FileSpreadsheet className="h-3 w-3" />
-                {t.exportCsv}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleExportAudit("json")}
-                className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#090A0D] px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.2] hover:text-zinc-100"
-              >
-                <Download className="h-3 w-3" />
-                {t.exportJson}
-              </button>
-            </div>
-          </div>
-
-          {/* Items Table */}
-          <div className="mt-2 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-white/[0.07] text-[10px] font-medium uppercase tracking-wider text-zinc-500">
-                  <th className="py-2.5 pr-3">
-                    {language === "es" ? "Jugador" : "Player"}
-                  </th>
-                  <th className="py-2.5 pr-3">
-                    {language === "es" ? "Objeto" : "Item"}
-                  </th>
-                  <th className="py-2.5 pr-3 text-right">Loot</th>
-                  <th className="py-2.5 pr-3 text-right">Dep.</th>
-                  <th className="py-2.5 pr-3 text-right">Ret.</th>
-                  <th className="py-2.5 pr-3 text-right">
-                    {language === "es" ? "Falta" : "Miss"}
-                  </th>
-                  <th className="py-2.5 pr-3">
-                    {language === "es" ? "Estado" : "Status"}
-                  </th>
-                  <th className="py-2.5 pr-3">Callers</th>
-                  <th className="py-2.5 text-right">
-                    {language === "es" ? "Acciones" : "Actions"}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-white/[0.05]">
-                {filteredAuditItems.map((item) => (
-                  <tr
-                    key={`${item.player_name}-${item.item_key}`}
-                    className="transition-colors hover:bg-white/[0.02]"
+                    <Save className="h-3.5 w-3.5" />
+                    {t.saveAuditBtn}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleSendToSplits}
+                    className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                   >
-                    <td className="py-2.5 pr-3 font-medium text-zinc-100">
-                      {item.player_name}
-                    </td>
-                    <td className="py-2.5 pr-3 text-zinc-300">
-                      <span>{item.item_name}</span>
-                      {item.enchantment > 0 && (
-                        <span className="num-mono ml-1.5 rounded border border-white/[0.08] bg-[#090A0D] px-1 text-[10px] text-zinc-300">
-                          .{item.enchantment}
-                        </span>
-                      )}
-                      {item.notes && (
-                        <div className="text-[10px] text-zinc-500">
-                          {item.notes}
-                        </div>
-                      )}
-                    </td>
-                    <td className="num-mono py-2.5 pr-3 text-right text-zinc-300">
-                      {item.quantity_looted}
-                    </td>
-                    <td className="num-mono py-2.5 pr-3 text-right text-[#10B981]">
-                      {item.quantity_deposited}
-                    </td>
-                    <td className="num-mono py-2.5 pr-3 text-right text-zinc-400">
-                      {item.quantity_withdrawn}
-                    </td>
-                    <td
-                      className={`num-mono py-2.5 pr-3 text-right font-semibold ${
-                        item.quantity_missing > 0
-                          ? "text-[#EF4444]"
-                          : "text-zinc-600"
+                    <span>{t.sendToSplitsBtn}</span>
+                    <ArrowRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            </Panel>
+
+            {/* Anti-Rats Table */}
+            <Panel className="p-5">
+              {auditReport.suspicious_withdrawals.length > 0 && (
+                <div className="mb-4 rounded-lg border border-[#F87171]/30 bg-[#F87171]/[0.07] p-3.5">
+                  <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[#F87171]">
+                    <ShieldAlert className="h-4 w-4" />
+                    {t.suspiciousWithdrawalsTitle}
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {auditReport.suspicious_withdrawals.map((w, idx) => (
+                      <span
+                        key={`${w.player_name}-${w.item_name}-${idx}`}
+                        className="tabular-nums rounded-md border border-[#F87171]/25 bg-[#08080A] px-2.5 py-1 text-[12px] text-[#FAFAFA]"
+                      >
+                        <strong className="text-[#F87171]">
+                          {w.player_name}
+                        </strong>
+                        : {w.item_name} .{w.enchantment} (-{w.net_withdrawn})
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      ["all", `${t.statusAll} (${auditReport.items.length})`],
+                      [
+                        "missing",
+                        `${t.statusMissing} (${auditReport.counts_by_status.missing})`,
+                      ],
+                      [
+                        "deposited",
+                        `${t.statusDeposited} (${auditReport.counts_by_status.deposited})`,
+                      ],
+                      [
+                        "lost_on_death",
+                        `${t.statusLostOnDeath} (${auditReport.counts_by_status.lost_on_death})`,
+                      ],
+                      [
+                        "resolved",
+                        `${t.statusResolved} (${auditReport.counts_by_status.resolved})`,
+                      ],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setAuditStatusFilter(val)}
+                      className={`tabular-nums rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                        auditStatusFilter === val
+                          ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
+                          : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
                       }`}
                     >
-                      {item.quantity_missing}
-                    </td>
-                    <td className="py-2.5 pr-3">{statusBadge(item.status)}</td>
-                    <td className="py-2.5 pr-3 text-[11px] text-zinc-500">
-                      {item.caller_sources.join(", ") || "—"}
-                    </td>
-                    <td className="py-2.5 text-right">
-                      {item.status === "missing" ? (
-                        <div className="inline-flex gap-1">
-                          <button
-                            type="button"
-                            onClick={() => void markItemResolved(item)}
-                            className="rounded border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-2 py-0.5 text-[11px] text-[#F59E0B] transition-colors hover:bg-[#F59E0B]/20"
-                          >
-                            {t.markResolved}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void markItemLostOnDeath(item)}
-                            className="rounded border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.22]"
-                          >
-                            {t.markLostDeath}
-                          </button>
-                        </div>
-                      ) : (
-                        <span className="text-zinc-600">—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit("discord")}
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]"
+                  >
+                    <ClipboardCopy className="h-3.5 w-3.5" />
+                    {t.copyDiscord}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit("csv")}
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    {t.exportCsv}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit("json")}
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {t.exportJson}
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-2 overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                      <th className="py-2.5 pr-4">
+                        {language === "es" ? "Jugador" : "Player"}
+                      </th>
+                      <th className="py-2.5 pr-4">
+                        {language === "es" ? "Objeto" : "Item"}
+                      </th>
+                      <th className="py-2.5 pr-3 text-right">Loot</th>
+                      <th className="py-2.5 pr-3 text-right">Dep.</th>
+                      <th className="py-2.5 pr-3 text-right">Ret.</th>
+                      <th className="py-2.5 pr-3 text-right">
+                        {language === "es" ? "Falta" : "Miss"}
+                      </th>
+                      <th className="py-2.5 pr-4">
+                        {language === "es" ? "Estado" : "Status"}
+                      </th>
+                      <th className="py-2.5 text-right">
+                        {language === "es" ? "Acciones" : "Actions"}
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.06]">
+                    {filteredAuditItems.map((item) => (
+                      <tr
+                        key={`${item.player_name}-${item.item_key}`}
+                        className="transition-colors hover:bg-[#17171A]"
+                      >
+                        <td className="py-2.5 pr-4 font-semibold text-[#FAFAFA]">
+                          {item.player_name}
+                        </td>
+                        <td className="py-2.5 pr-4 text-[#FAFAFA]">
+                          <span>{item.item_name}</span>
+                          {item.enchantment > 0 && (
+                            <span className="tabular-nums ml-1.5 rounded border border-white/[0.08] bg-[#17171A] px-1.5 py-0.5 text-[11px] text-[#8E8E93]">
+                              .{item.enchantment}
+                            </span>
+                          )}
+                          {item.notes && (
+                            <div className="mt-0.5 text-[11.5px] text-[#8E8E93]">
+                              {item.notes}
+                            </div>
+                          )}
+                        </td>
+                        <td className="tabular-nums py-2.5 pr-3 text-right text-[#FAFAFA]">
+                          {item.quantity_looted}
+                        </td>
+                        <td className="tabular-nums py-2.5 pr-3 text-right font-medium text-[#34D399]">
+                          {item.quantity_deposited}
+                        </td>
+                        <td className="tabular-nums py-2.5 pr-3 text-right text-[#8E8E93]">
+                          {item.quantity_withdrawn}
+                        </td>
+                        <td
+                          className={`tabular-nums py-2.5 pr-3 text-right font-semibold ${
+                            item.quantity_missing > 0
+                              ? "text-[#F87171]"
+                              : "text-[#8E8E93]"
+                          }`}
+                        >
+                          {item.quantity_missing}
+                        </td>
+                        <td className="py-2.5 pr-4">
+                          {statusBadge(item.status)}
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {item.status === "missing" ? (
+                            <div className="inline-flex gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void markItemResolved(item)}
+                                className="rounded-md border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-1 text-[11.5px] font-medium text-[#34D399] transition-colors hover:bg-[#34D399]/20"
+                              >
+                                {t.markResolved}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void markItemLostOnDeath(item)}
+                                className="rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-1 text-[11.5px] font-medium text-[#FAFAFA] transition-colors hover:border-white/[0.2]"
+                              >
+                                {t.markLostDeath}
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[#8E8E93]">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Panel>
           </div>
-        </Panel>
-      )}
+        ))}
     </div>
   );
 }

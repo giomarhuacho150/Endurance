@@ -39,31 +39,45 @@ export function roleLabel(role: string, lang: Language): string {
   return map[role]?.[lang] ?? role;
 }
 
+export function qualityLabel(quality: number, lang: Language): string {
+  const map: Record<number, { es: string; en: string }> = {
+    1: { es: "Normal", en: "Normal" },
+    2: { es: "Bueno", en: "Good" },
+    3: { es: "Sobresaliente", en: "Outstanding" },
+    4: { es: "Excelente", en: "Excellent" },
+    5: { es: "Obra maestra", en: "Masterpiece" },
+  };
+  return map[quality]?.[lang] ?? String(quality);
+}
+
 export const TEXT = {
   es: {
-    appTagline: "Offline-First • Anti-Ban SBI • GPL-3.0",
+    appTagline: "Guardado local • Seguro para Albion • GPL-3.0",
     navAuditor: "Auditor & Splits",
     navMarket: "Mercado Multi-Ciudad",
     navRegears: "Regears (CTA)",
     navSettings: "Ajustes & Gremio",
     activeProfile: "Perfil activo",
-    offlineSqlBadge: "SQLite Local • Sin overlays",
+    offlineSqlBadge: "Datos locales • Sin overlays",
     copied: "Copiado al portapapeles",
 
     // Auditor & Splits
     auditorTitle: "Auditor de Cofres & Calculadora de Splits",
     auditorSubtitle:
-      "Flujo continuo: pega el Chest Log (Ctrl+V), fusiona logs multi-caller, audita Anti-Ratas y calcula el split en enteros i64.",
+      "Paso 1: audita el cofre contra ratas. Paso 2: envía el valor depositado y calcula el reparto exacto.",
+    stepAuditTab: "1. Auditar Cofre",
+    stepSplitTab: "2. Calculadora de Split",
     loadWbDemo: "Cargar Demo WB",
     chestLogLabel: "Registro de Cofre (Ctrl+V directo — ES / EN)",
     chestLogPlaceholder:
       "Pega aquí el registro copiado del cofre de Albion (Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad)...",
-    multiCallerTitle: "Logs Externos Multi-Caller (AO Loot Logger / CSV)",
+    multiCallerTitle: "Logs Externos Multi-Caller (Opcional — AO Loot Logger / CSV)",
     addCaller: "Añadir Caller",
     importCsvFile: "Importar CSV",
     runAuditBtn: "Ejecutar Auditoría Anti-Ratas",
-    saveAuditBtn: "Guardar Sesión SQLite",
-    pushToSplitBtn: "Enviar jugadores al Split →",
+    saveAuditBtn: "Guardar Sesión",
+    sendDepositedToSplitBtn: "Enviar valor depositado al Split →",
+    depositedValueLabel: "Valor depositado del cofre (silver)",
     statusAll: "Todos",
     statusMissing: "Faltante",
     statusDeposited: "Depositado",
@@ -76,7 +90,7 @@ export const TEXT = {
     multiCallerMerged: "Fusión Multi-Caller",
 
     // Split Panel
-    splitTitle: "Calculadora Determinista de Splits (i64)",
+    splitTitle: "Calculadora de Splits",
     sessionTitleLabel: "Nombre de la sesión",
     valuationTabDiscount: "Descuento de Tab (-%)",
     valuationManualClosed: "Precio Cerrado Manual",
@@ -95,19 +109,22 @@ export const TEXT = {
     participantsTitle: "Participantes, Roles, Scouts y Multas",
     addParticipant: "Añadir jugador",
     addScout: "+ Scout (Pago fijo)",
-    calculateSplitBtn: "Calcular Split (i64)",
+    calculateSplitBtn: "Calcular Split",
     saveSplitBtn: "Calcular y Guardar",
     copyDiscord: "Copiar Discord",
     exportCsv: "Exportar CSV",
     exportJson: "Exportar JSON",
-    conservationOk: "Invariante i64 verificada: 0 silver de fuga",
-    recentSplits: "Historial reciente en SQLite",
+    conservationOk: "Cuadre exacto verificado: 0 silver de diferencia",
+    recentSplits: "Historial reciente",
 
     // Market
-    marketTitle: "Mercado Multi-Ciudad (AODP + Caché SQLite)",
+    marketTitle: "Mercado Multi-Ciudad",
     marketSubtitle:
-      "Compara órdenes de venta, órdenes de compra y Black Market en América, Europa y Asia con respaldo local offline.",
-    searchItemPlaceholder: "Buscar por nombre (ES/EN) o Item ID (ej. T8_2H_CLEAVER_HELL@2)...",
+      "Compara órdenes de venta, compra y Black Market en América, Europa y Asia con caché local.",
+    searchItemPlaceholder:
+      "Buscar por nombre (ES/EN) o Item ID (ej. Espada tallada, T8_2H_CLEAVER_HELL@2)...",
+    tierLabel: "Tier",
+    tierAll: "Todos",
     qualityLabel: "Calidad",
     enchantLabel: "Encanto",
     forceRefresh: "Forzar consulta en vivo",
@@ -116,13 +133,18 @@ export const TEXT = {
     bestBuyOrder: "Mejor orden compra",
     blackMarket: "Black Market",
     arbitrageEst: "Spread / Arbitraje",
-    cacheMode: "Caché SQLite",
-    liveMode: "AODP en vivo",
+    cacheMode: "Caché local",
+    liveMode: "Precios en vivo",
 
     // Regears
     regearsTitle: "Verificación de Regears (CTA)",
     regearsSubtitle:
-      "Consulta muertes de la Killboard pública por ventana UTC, detecta gankeos por umbral de ayudas y gestiona el checklist local.",
+      "Busca tu gremio, consulta muertes de la Killboard por ventana UTC, detecta gankeos y gestiona el checklist.",
+    guildSearchPlaceholder: "Buscar gremio en Killboard (ej. MANDATORY!)...",
+    searchGuildBtn: "Buscar gremio",
+    noGuildSelectedHelper:
+      "Aún no hay un Guild ID válido seleccionado. Busca y elige un gremio arriba (ej. MANDATORY!) para consultar sus muertes reales en la Killboard.",
+    utcPresetsLabel: "Ventana rápida UTC",
     guildIdLabel: "Guild ID (Killboard)",
     guildNameLabel: "Nombre de gremio",
     utcStartLabel: "Inicio UTC",
@@ -149,35 +171,38 @@ export const TEXT = {
     economyRulesTitle: "Reglas Económicas por Defecto",
     regearRulesTitle: "Reglas de Regears y Montos por Rol (silver)",
     rosterTitle: "Lista de Miembros del Gremio (Ctrl+V)",
-    saveProfileBtn: "Guardar Perfil en SQLite",
+    saveProfileBtn: "Guardar Perfil",
     newProfileBtn: "Nuevo Perfil",
     exportProfileBtn: "Exportar JSON",
     importProfileBtn: "Importar JSON",
   },
   en: {
-    appTagline: "Offline-First • SBI Anti-Ban • GPL-3.0",
+    appTagline: "Local storage • Albion-safe • GPL-3.0",
     navAuditor: "Auditor & Splits",
     navMarket: "Multi-City Market",
     navRegears: "Regears (CTA)",
     navSettings: "Settings & Guild",
     activeProfile: "Active Profile",
-    offlineSqlBadge: "Local SQLite • Zero Overlays",
+    offlineSqlBadge: "Local data • No overlays",
     copied: "Copied to clipboard",
 
     // Auditor & Splits
-    auditorTitle: "Chest Auditor & Loot Split Calculator",
+    auditorTitle: "Chest Auditor & Split Calculator",
     auditorSubtitle:
-      "Single-flow workflow: paste Chest Log (Ctrl+V), merge multi-caller logs, audit Anti-Rats, and compute deterministic i64 splits.",
+      "Step 1: audit the chest for missing loot. Step 2: send deposited value and calculate the exact split.",
+    stepAuditTab: "1. Audit Chest",
+    stepSplitTab: "2. Split Calculator",
     loadWbDemo: "Load WB Demo",
     chestLogLabel: "Chest Log (Direct Ctrl+V — EN / ES)",
     chestLogPlaceholder:
       "Paste the log copied from Albion guild chest (Date\tPlayer\tItem\tEnchantment\tQuality\tAmount)...",
-    multiCallerTitle: "Multi-Caller External Logs (AO Loot Logger / CSV)",
+    multiCallerTitle: "Multi-Caller External Logs (Optional — AO Loot Logger / CSV)",
     addCaller: "Add Caller",
     importCsvFile: "Import CSV",
     runAuditBtn: "Run Anti-Rats Audit",
-    saveAuditBtn: "Save Session to SQLite",
-    pushToSplitBtn: "Send Players to Split →",
+    saveAuditBtn: "Save Session",
+    sendDepositedToSplitBtn: "Send deposited value to Split →",
+    depositedValueLabel: "Deposited chest value (silver)",
     statusAll: "All",
     statusMissing: "Missing",
     statusDeposited: "Deposited",
@@ -190,7 +215,7 @@ export const TEXT = {
     multiCallerMerged: "Multi-Caller Merge",
 
     // Split Panel
-    splitTitle: "Deterministic Split Calculator (i64)",
+    splitTitle: "Split Calculator",
     sessionTitleLabel: "Session Title",
     valuationTabDiscount: "Tab Discount (-%)",
     valuationManualClosed: "Manual Closed Price",
@@ -209,19 +234,22 @@ export const TEXT = {
     participantsTitle: "Participants, Roles, Scouts & Fines",
     addParticipant: "Add Player",
     addScout: "+ Scout (Fixed Pay)",
-    calculateSplitBtn: "Calculate Split (i64)",
+    calculateSplitBtn: "Calculate Split",
     saveSplitBtn: "Calculate & Save",
     copyDiscord: "Copy Discord",
     exportCsv: "Export CSV",
     exportJson: "Export JSON",
-    conservationOk: "i64 invariant verified: 0 silver leakage",
-    recentSplits: "Recent SQLite History",
+    conservationOk: "Exact balance verified: 0 silver discrepancy",
+    recentSplits: "Recent History",
 
     // Market
-    marketTitle: "Multi-City Market (AODP + SQLite Cache)",
+    marketTitle: "Multi-City Market",
     marketSubtitle:
-      "Compare sell orders, buy orders, and Black Market across Americas, Europe, and Asia with offline SQLite caching.",
-    searchItemPlaceholder: "Search by name (EN/ES) or raw Item ID (e.g. T8_2H_CLEAVER_HELL@2)...",
+      "Compare sell orders, buy orders, and Black Market across Americas, Europe, and Asia with local caching.",
+    searchItemPlaceholder:
+      "Search by name (EN/ES) or Item ID (e.g. Carving Sword, T8_2H_CLEAVER_HELL@2)...",
+    tierLabel: "Tier",
+    tierAll: "All",
     qualityLabel: "Quality",
     enchantLabel: "Enchant",
     forceRefresh: "Force live refresh",
@@ -230,13 +258,18 @@ export const TEXT = {
     bestBuyOrder: "Highest Buy Order",
     blackMarket: "Black Market",
     arbitrageEst: "Spread / Arbitrage",
-    cacheMode: "SQLite Cache",
-    liveMode: "Live AODP",
+    cacheMode: "Local Cache",
+    liveMode: "Live Prices",
 
     // Regears
     regearsTitle: "CTA Regear Verification",
     regearsSubtitle:
-      "Query public Killboard deaths by UTC window, flag ganks using assist threshold, and manage your local SQLite checklist.",
+      "Search your guild, query public Killboard deaths by UTC window, flag ganks, and manage your checklist.",
+    guildSearchPlaceholder: "Search guild on Killboard (e.g. MANDATORY!)...",
+    searchGuildBtn: "Search Guild",
+    noGuildSelectedHelper:
+      "No valid Guild ID selected yet. Search and pick a guild above (e.g. MANDATORY!) to query its real Killboard deaths.",
+    utcPresetsLabel: "Quick UTC window",
     guildIdLabel: "Guild ID (Killboard)",
     guildNameLabel: "Guild Name",
     utcStartLabel: "UTC Start",
@@ -263,7 +296,7 @@ export const TEXT = {
     economyRulesTitle: "Default Economy Rules",
     regearRulesTitle: "Regear Rules & Role Allowances (silver)",
     rosterTitle: "Guild Member Roster (Ctrl+V)",
-    saveProfileBtn: "Save Profile to SQLite",
+    saveProfileBtn: "Save Profile",
     newProfileBtn: "New Profile",
     exportProfileBtn: "Export JSON",
     importProfileBtn: "Import JSON",

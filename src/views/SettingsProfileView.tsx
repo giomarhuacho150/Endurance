@@ -67,8 +67,8 @@ export function SettingsProfileView({
       await onProfileSaved(saved);
       onNotify(
         language === "es"
-          ? `Perfil "${saved.name}" guardado en SQLite.`
-          : `Profile "${saved.name}" saved to SQLite.`,
+          ? `Perfil "${saved.name}" guardado.`
+          : `Profile "${saved.name}" saved.`,
       );
     } catch (err) {
       onNotify(String(err));

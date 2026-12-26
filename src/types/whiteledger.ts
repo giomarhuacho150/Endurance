@@ -343,6 +343,15 @@ export interface CatalogItem {
   tier: number;
 }
 
+export type CatalogSource = "live" | "cached" | "fallback";
+
+export interface CatalogStatus {
+  total_items: number;
+  source: CatalogSource;
+  updated_at: number | null;
+  warning: string | null;
+}
+
 export interface CityPriceQuote {
   city: string;
   quality: number;

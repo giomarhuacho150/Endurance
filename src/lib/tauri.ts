@@ -7,6 +7,7 @@ import type {
   AuditReport,
   BootstrapPayload,
   CatalogItem,
+  CatalogStatus,
   ChestParseResult,
   ExternalLootParseResult,
   GuildMemberEntry,
@@ -79,8 +80,17 @@ export const api = {
   listSplitRecords: (limit = 15) =>
     invoke<SplitDbRecord[]>("cmd_list_split_records", { limit }),
 
-  searchMarketCatalog: (query: string, limit = 25) =>
-    invoke<CatalogItem[]>("cmd_search_market_catalog", { query, limit }),
+  searchMarketCatalog: (
+    query: string,
+    tier: number | null = null,
+    limit = 25,
+  ) => invoke<CatalogItem[]>("cmd_search_market_catalog", { query, tier, limit }),
+
+  getMarketCatalogStatus: () =>
+    invoke<CatalogStatus>("cmd_get_market_catalog_status"),
+
+  ensureMarketCatalog: (forceRefresh = false) =>
+    invoke<CatalogStatus>("cmd_ensure_market_catalog", { forceRefresh }),
 
   fetchMarketPrices: (payload: {
     server: AlbionServer;

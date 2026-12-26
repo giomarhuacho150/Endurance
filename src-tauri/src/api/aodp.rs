@@ -6,8 +6,8 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::api::catalog::ItemCatalog;
 use crate::core::config::AlbionServer;
-use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, PriceCacheEntry, StorageError};
 
 pub const MARKET_CITIES: &[&str] = &[
@@ -23,21 +23,12 @@ pub const MARKET_CITIES: &[&str] = &[
 
 #[derive(Debug, Error)]
 pub enum AodpError {
-    #[error("Error HTTP consultando AODP: {0}")]
+    #[error("Error HTTP consultando precios de mercado: {0}")]
     Http(#[from] reqwest::Error),
-    #[error("Error de caché SQLite: {0}")]
+    #[error("Error de caché local: {0}")]
     Storage(#[from] StorageError),
     #[error("Debe especificar al menos un item_id para consultar precios")]
     EmptyItemList,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CatalogItem {
-    pub item_id: String,
-    pub name_en: String,
-    pub name_es: String,
-    pub category: String,
-    pub tier: u8,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -121,6 +112,7 @@ impl AodpClient {
     pub async fn fetch_multi_city_prices(
         &self,
         db: &Database,
+        catalog: &ItemCatalog,
         req: &MarketPriceRequest<'_>,
     ) -> Result<MarketQueryResponse, AodpError> {
         let server = req.server;
@@ -229,28 +221,23 @@ impl AodpClient {
                     }
                     Err(e) => {
                         warning = Some(format!(
-                            "Respuesta inesperada de AODP ({e}). Mostrando caché local SQLite."
+                            "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
                         ));
                     }
                 },
                 Ok(resp) => {
                     warning = Some(format!(
-                        "AODP devolvió HTTP {}. Mostrando caché local SQLite.",
+                        "El servidor de precios devolvió HTTP {}. Mostrando caché local.",
                         resp.status()
                     ));
                 }
                 Err(e) => {
                     warning = Some(format!(
-                        "Sin conexión con AODP ({e}). Modo Offline-First activo con caché SQLite."
+                        "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
                     ));
                 }
             }
         }
-
-        let catalog_map: HashMap<String, CatalogItem> = built_in_catalog()
-            .into_iter()
-            .map(|c| (c.item_id.to_ascii_uppercase(), c))
-            .collect();
 
         let mut comparisons = Vec::with_capacity(normalized_ids.len());
         for id in &normalized_ids {
@@ -333,21 +320,7 @@ impl AodpClient {
                 0
             };
 
-            let base_id = id.split('@').next().unwrap_or(id);
-            let (display_name_en, display_name_es) = catalog_map
-                .get(id)
-                .or_else(|| catalog_map.get(base_id))
-                .map(|c| {
-                    let ench_suffix = id
-                        .split_once('@')
-                        .map(|(_, e)| format!(" .{e}"))
-                        .unwrap_or_default();
-                    (
-                        format!("{}{}", c.name_en, ench_suffix),
-                        format!("{}{}", c.name_es, ench_suffix),
-                    )
-                })
-                .unwrap_or_else(|| (id.clone(), id.clone()));
+            let (display_name_en, display_name_es) = catalog.resolve_display_names(id);
 
             comparisons.push(ItemMarketComparison {
                 item_id: id.clone(),
@@ -373,101 +346,4 @@ impl AodpClient {
             warning,
         })
     }
-}
-
-/// Searches the built-in bilingual catalog by name, category, or exact Albion Item ID.
-pub fn search_catalog(query: &str, limit: usize) -> Vec<CatalogItem> {
-    let q = normalize_key(query);
-    let catalog = built_in_catalog();
-    if q.is_empty() {
-        return catalog.into_iter().take(limit).collect();
-    }
-
-    let mut matches: Vec<CatalogItem> = catalog
-        .into_iter()
-        .filter(|item| {
-            normalize_key(&item.item_id).contains(&q)
-                || normalize_key(&item.name_en).contains(&q)
-                || normalize_key(&item.name_es).contains(&q)
-                || normalize_key(&item.category).contains(&q)
-        })
-        .take(limit)
-        .collect();
-
-    // If user typed a raw Albion unique item_id (e.g. T8_2H_CLEAVER_HELL@3), allow querying it directly.
-    let raw_upper = query.trim().to_ascii_uppercase();
-    if raw_upper.starts_with('T')
-        && raw_upper.contains('_')
-        && !matches.iter().any(|m| m.item_id == raw_upper)
-    {
-        let tier = raw_upper
-            .chars()
-            .nth(1)
-            .and_then(|c| c.to_digit(10))
-            .unwrap_or(8) as u8;
-        matches.insert(
-            0,
-            CatalogItem {
-                item_id: raw_upper.clone(),
-                name_en: raw_upper.clone(),
-                name_es: raw_upper,
-                category: "Custom ID".to_string(),
-                tier,
-            },
-        );
-    }
-
-    matches
-}
-
-pub fn built_in_catalog() -> Vec<CatalogItem> {
-    let items = [
-        ("T8_BAG", "Elder's Bag", "Bolsa del anciano", "Bag", 8),
-        ("T7_BAG", "Grandmaster's Bag", "Bolsa del gran maestro", "Bag", 7),
-        ("T8_CAPE", "Elder's Cape", "Capa del anciano", "Cape", 8),
-        ("T8_CAPEITEM_FW_MARTLOCK", "Elder's Martlock Cape", "Capa de Martlock del anciano", "Cape", 8),
-        ("T8_CAPEITEM_FW_FORTSTERLING", "Elder's Fort Sterling Cape", "Capa de Fort Sterling del anciano", "Cape", 8),
-        ("T8_CAPEITEM_FW_LYMHURST", "Elder's Lymhurst Cape", "Capa de Lymhurst del anciano", "Cape", 8),
-        ("T8_2H_CLEAVER_HELL", "Elder's Carving Sword", "Espada tallada del anciano", "Weapon", 8),
-        ("T8_2H_SCYTHE_HELL", "Elder's Infernal Scythe", "Guadaña infernal del anciano", "Weapon", 8),
-        ("T8_2H_AXE_AVALON", "Elder's Realmbreaker", "Romperreinos del anciano", "Weapon", 8),
-        ("T8_MAIN_CURSEDSTAFF_AVALON", "Elder's Shadowcaller", "Invocador de sombras del anciano", "Weapon", 8),
-        ("T8_2H_MACE_MORGANA", "Elder's Camlann Mace", "Maza de Camlann del anciano", "Tank", 8),
-        ("T8_MAIN_MACE_HELL", "Elder's Incubus Mace", "Maza de íncubo del anciano", "Tank", 8),
-        ("T8_2H_HAMMER_AVALON", "Elder's Hand of Justice", "Mano de la justicia del anciano", "Tank", 8),
-        ("T8_2H_RAM_KEEPER", "Elder's Grovekeeper", "Guardabosques del anciano", "Tank", 8),
-        ("T8_2H_HOLYSTAFF_HELL", "Elder's Fallen Staff", "Bastón caído del anciano", "Healer", 8),
-        ("T8_2H_NATURESTAFF_HELL", "Elder's Blight Staff", "Bastón de plaga del anciano", "Healer", 8),
-        ("T8_2H_ENIGMATICORB_MORGANA", "Elder's Malevolent Locus", "Locus malévolo del anciano", "Support", 8),
-        ("T8_2H_ARCANE_RINGPAIR_AVALON", "Elder's Astral Staff", "Bastón astral del anciano", "Support", 8),
-        ("T8_2H_LONGBOW", "Elder's Longbow", "Arco largo del anciano", "Ranged DPS", 8),
-        ("T8_2H_BOW_KEEPER", "Elder's Bow of Badon", "Arco de Badon del anciano", "Ranged DPS", 8),
-        ("T8_2H_FROSTSTAFF_CRYSTAL", "Elder's Permafrost Prism", "Prisma de escarcha del anciano", "Ranged DPS", 8),
-        ("T8_2H_FIRESTAFF_HELL", "Elder's Brimstone Staff", "Bastón de azufre del anciano", "Ranged DPS", 8),
-        ("T8_ARMOR_PLATE_SET2", "Elder's Knight Armor", "Armadura de caballero del anciano", "Armor", 8),
-        ("T8_ARMOR_PLATE_SET3", "Elder's Guardian Armor", "Armadura de guardián del anciano", "Armor", 8),
-        ("T8_ARMOR_PLATE_UNDEAD", "Elder's Judicator Armor", "Armadura de judicador del anciano", "Armor", 8),
-        ("T8_ARMOR_CLOTH_SET2", "Elder's Cleric Robe", "Túnica de clérigo del anciano", "Armor", 8),
-        ("T8_ARMOR_LEATHER_MORGANA", "Elder's Stalker Jacket", "Chaqueta de acechador del anciano", "Armor", 8),
-        ("T8_MOUNT_DIREBOAR", "Elder's Saddled Direboar", "Jabalí temible ensillado del anciano", "Mount", 8),
-        ("T8_MOUNT_MAMMOTH_TRANSPORT", "Elder's Transport Mammoth", "Mamut de transporte del anciano", "Mount", 8),
-        ("T8_MOUNT_ARMORED_HORSE", "Elder's Armored Horse", "Caballo blindado del anciano", "Mount", 8),
-        ("T4_SKILLBOOK_STANDARD", "Tome of Insight", "Tomo de conocimiento", "Consumable", 4),
-        ("T8_POTION_REVIVE", "Major Gigantify Potion", "Poción de agigantamiento mayor", "Consumable", 8),
-        ("T8_MEAL_STEW", "Beef Stew", "Estofado de ternera", "Consumable", 8),
-        ("T8_RUNE", "Elder's Rune", "Runa del anciano", "Resource", 8),
-        ("T8_SOUL", "Elder's Soul", "Alma del anciano", "Resource", 8),
-        ("T8_RELIC", "Elder's Relic", "Reliquia del anciano", "Resource", 8),
-    ];
-
-    items
-        .into_iter()
-        .map(|(id, en, es, cat, tier)| CatalogItem {
-            item_id: id.to_string(),
-            name_en: en.to_string(),
-            name_es: es.to_string(),
-            category: cat.to_string(),
-            tier,
-        })
-        .collect()
 }

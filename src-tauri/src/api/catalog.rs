@@ -1,0 +1,856 @@
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+use std::time::Duration;
+
+use chrono::Utc;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+
+use crate::economy::chest_parser::normalize_key;
+
+pub const AO_ITEMS_URL: &str =
+    "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/items.json";
+const CATALOG_CACHE_FILENAME: &str = "item_catalog_v1.json";
+const CATALOG_CACHE_VERSION: u32 = 1;
+const CATALOG_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogItem {
+    pub item_id: String,
+    pub name_en: String,
+    pub name_es: String,
+    pub category: String,
+    pub tier: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogSource {
+    Live,
+    Cached,
+    Fallback,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogStatus {
+    pub total_items: usize,
+    pub source: CatalogSource,
+    pub updated_at: Option<i64>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CachedCatalogFile {
+    version: u32,
+    updated_at: i64,
+    items: Vec<CatalogItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawLocalizedNames {
+    #[serde(rename = "EN-US")]
+    en_us: Option<String>,
+    #[serde(rename = "ES-ES")]
+    es_es: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawAoItem {
+    #[serde(rename = "UniqueName")]
+    unique_name: Option<String>,
+    #[serde(rename = "LocalizedNames")]
+    localized_names: Option<RawLocalizedNames>,
+}
+
+struct IndexedCatalogItem {
+    item: CatalogItem,
+    norm_id: String,
+    norm_en: String,
+    norm_es: String,
+    norm_cat: String,
+}
+
+struct CatalogInner {
+    entries: Vec<IndexedCatalogItem>,
+    by_id: HashMap<String, usize>,
+    source: CatalogSource,
+    updated_at: Option<i64>,
+}
+
+impl CatalogInner {
+    fn from_items(
+        items: Vec<CatalogItem>,
+        source: CatalogSource,
+        updated_at: Option<i64>,
+    ) -> Self {
+        let mut by_id = HashMap::with_capacity(items.len());
+        let mut entries = Vec::with_capacity(items.len());
+        for item in items {
+            let key = item.item_id.to_ascii_uppercase();
+            if by_id.contains_key(&key) {
+                continue;
+            }
+            let idx = entries.len();
+            let norm_id = normalize_key(&item.item_id);
+            let norm_en = normalize_key(&item.name_en);
+            let norm_es = normalize_key(&item.name_es);
+            let norm_cat = normalize_key(&item.category);
+            by_id.insert(key, idx);
+            entries.push(IndexedCatalogItem {
+                item,
+                norm_id,
+                norm_en,
+                norm_es,
+                norm_cat,
+            });
+        }
+        Self {
+            entries,
+            by_id,
+            source,
+            updated_at,
+        }
+    }
+}
+
+pub struct ItemCatalog {
+    cache_path: Option<PathBuf>,
+    http: Client,
+    inner: RwLock<CatalogInner>,
+}
+
+impl Default for ItemCatalog {
+    fn default() -> Self {
+        Self::new_in_memory(bundled_fallback_catalog(), CatalogSource::Fallback)
+    }
+}
+
+impl ItemCatalog {
+    pub fn open(app_data_dir: &Path) -> Self {
+        let cache_path = app_data_dir.join(CATALOG_CACHE_FILENAME);
+        let http = Client::builder()
+            .user_agent("WhiteLedger/0.1.0 (+https://github.com/giomarhuacho150/WhiteLedger)")
+            .timeout(Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
+        let inner = match load_cache_file(&cache_path) {
+            Some((items, updated_at)) if !items.is_empty() => {
+                CatalogInner::from_items(items, CatalogSource::Cached, Some(updated_at))
+            }
+            _ => CatalogInner::from_items(
+                bundled_fallback_catalog(),
+                CatalogSource::Fallback,
+                None,
+            ),
+        };
+
+        Self {
+            cache_path: Some(cache_path),
+            http,
+            inner: RwLock::new(inner),
+        }
+    }
+
+    pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
+        let http = Client::builder()
+            .user_agent("WhiteLedger/0.1.0")
+            .timeout(Duration::from_secs(25))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            cache_path: None,
+            http,
+            inner: RwLock::new(CatalogInner::from_items(items, source, None)),
+        }
+    }
+
+    pub fn status(&self, warning: Option<String>) -> CatalogStatus {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        CatalogStatus {
+            total_items: guard.entries.len(),
+            source: guard.source,
+            updated_at: guard.updated_at,
+            warning,
+        }
+    }
+
+    pub fn is_stale_or_fallback(&self) -> bool {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.source == CatalogSource::Fallback {
+            return true;
+        }
+        let now = Utc::now().timestamp();
+        match guard.updated_at {
+            Some(ts) => (now - ts) > CATALOG_TTL_SECS,
+            None => true,
+        }
+    }
+
+    /// Ensures the full ao-bin-dumps ES/EN catalog is fetched and cached locally.
+    /// Gracefully preserves the cached or bundled fallback catalog when offline.
+    pub async fn ensure_loaded(&self, force_refresh: bool) -> CatalogStatus {
+        if !force_refresh && !self.is_stale_or_fallback() {
+            return self.status(None);
+        }
+
+        match self.http.get(AO_ITEMS_URL).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(body) => match parse_ao_items_json(&body) {
+                    Ok(items) if !items.is_empty() => {
+                        let now = Utc::now().timestamp();
+                        if let Some(ref path) = self.cache_path {
+                            let _ = save_cache_file(path, &items, now);
+                        }
+                        let mut guard = self
+                            .inner
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        *guard = CatalogInner::from_items(items, CatalogSource::Live, Some(now));
+                        CatalogStatus {
+                            total_items: guard.entries.len(),
+                            source: guard.source,
+                            updated_at: guard.updated_at,
+                            warning: None,
+                        }
+                    }
+                    Ok(_) => self.status(Some(
+                        "El catálogo remoto llegó vacío. Usando catálogo local.".to_string(),
+                    )),
+                    Err(e) => self.status(Some(format!(
+                        "No se pudo procesar el catálogo remoto ({e}). Usando catálogo local."
+                    ))),
+                },
+                Err(e) => self.status(Some(format!(
+                    "Error leyendo el catálogo remoto ({e}). Usando catálogo local."
+                ))),
+            },
+            Ok(resp) => self.status(Some(format!(
+                "Catálogo remoto devolvió HTTP {}. Usando catálogo local.",
+                resp.status()
+            ))),
+            Err(e) => self.status(Some(format!(
+                "Sin conexión para actualizar el catálogo ({e}). Usando catálogo local."
+            ))),
+        }
+    }
+
+    /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4`).
+    pub fn resolve_display_names(&self, item_id: &str) -> (String, String) {
+        let upper = item_id.trim().to_ascii_uppercase();
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        if let Some(&idx) = guard.by_id.get(&upper) {
+            let item = &guard.entries[idx].item;
+            return (item.name_en.clone(), item.name_es.clone());
+        }
+
+        if let Some((base, ench)) = upper.split_once('@') {
+            if let Some(&idx) = guard.by_id.get(base) {
+                let item = &guard.entries[idx].item;
+                return (
+                    format!("{} .{ench}", item.name_en),
+                    format!("{} .{ench}", item.name_es),
+                );
+            }
+        }
+
+        (upper.clone(), upper)
+    }
+
+    /// Searches the catalog by Spanish/English name, Item ID, or category, with optional tier filter.
+    pub fn search(&self, query: &str, tier: Option<u8>, limit: usize) -> Vec<CatalogItem> {
+        let limit = limit.clamp(1, 100);
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let q = normalize_key(query);
+        if q.is_empty() {
+            return default_suggestions(&guard, tier, limit);
+        }
+
+        let raw_upper = query.trim().to_ascii_uppercase();
+        let explicit_ench = raw_upper.split_once('@').and_then(|(base, ench)| {
+            let ench_trimmed = ench.trim();
+            if ench_trimmed.len() == 1 && matches!(ench_trimmed, "1" | "2" | "3" | "4") {
+                Some((base.to_string(), ench_trimmed.to_string()))
+            } else {
+                None
+            }
+        });
+
+        let effective_q = explicit_ench
+            .as_ref()
+            .map(|(base, _)| normalize_key(base))
+            .unwrap_or_else(|| q.clone());
+        let tokens: Vec<&str> = effective_q.split_whitespace().collect();
+
+        let mut scored: Vec<(u8, usize, Reverse<u8>, usize)> = Vec::new();
+        for (idx, entry) in guard.entries.iter().enumerate() {
+            if let Some(target_tier) = tier {
+                if entry.item.tier != target_tier {
+                    continue;
+                }
+            }
+
+            let rank = if entry.norm_id == effective_q
+                || entry.norm_en == effective_q
+                || entry.norm_es == effective_q
+            {
+                Some(0)
+            } else if entry.norm_en.starts_with(&effective_q)
+                || entry.norm_es.starts_with(&effective_q)
+                || entry.norm_id.starts_with(&effective_q)
+            {
+                Some(1)
+            } else if entry.norm_en.contains(&effective_q)
+                || entry.norm_es.contains(&effective_q)
+                || entry.norm_id.contains(&effective_q)
+            {
+                Some(2)
+            } else if tokens.len() > 1
+                && (tokens.iter().all(|tok| entry.norm_en.contains(tok))
+                    || tokens.iter().all(|tok| entry.norm_es.contains(tok))
+                    || tokens.iter().all(|tok| entry.norm_id.contains(tok)))
+            {
+                Some(3)
+            } else if tokens.iter().all(|tok| {
+                entry.norm_en.contains(tok)
+                    || entry.norm_es.contains(tok)
+                    || entry.norm_id.contains(tok)
+                    || entry.norm_cat.contains(tok)
+            }) {
+                Some(4)
+            } else {
+                None
+            };
+
+            if let Some(score) = rank {
+                scored.push((
+                    score,
+                    entry.item.name_en.len(),
+                    Reverse(entry.item.tier),
+                    idx,
+                ));
+            }
+        }
+
+        scored.sort_by(|a, b| {
+            a.0.cmp(&b.0)
+                .then_with(|| a.1.cmp(&b.1))
+                .then_with(|| a.2.cmp(&b.2))
+                .then_with(|| guard.entries[a.3].item.item_id.cmp(&guard.entries[b.3].item.item_id))
+        });
+
+        let mut results: Vec<CatalogItem> = scored
+            .into_iter()
+            .take(limit)
+            .map(|(_, _, _, idx)| guard.entries[idx].item.clone())
+            .collect();
+
+        // If the user explicitly typed an enchantment suffix like T8_2H_CLEAVER_HELL@2,
+        // promote an entry with that exact enchanted ID at the top.
+        if let Some((ref base_id, ref ench)) = explicit_ench {
+            let full_id = format!("{base_id}@{ench}");
+            let parsed_tier = parse_tier_from_item_id(base_id);
+            let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
+            if tier_ok {
+                if let Some(&idx) = guard.by_id.get(base_id) {
+                    let base_item = &guard.entries[idx].item;
+                    results.retain(|m| m.item_id != full_id && m.item_id != *base_id);
+                    results.insert(
+                        0,
+                        CatalogItem {
+                            item_id: full_id,
+                            name_en: format!("{} .{ench}", base_item.name_en),
+                            name_es: format!("{} .{ench}", base_item.name_es),
+                            category: base_item.category.clone(),
+                            tier: base_item.tier,
+                        },
+                    );
+                    results.truncate(limit);
+                }
+            }
+        }
+
+        // Allow directly querying any valid raw Albion Item ID (e.g. T8_2H_CLEAVER_HELL@3)
+        // even if not present in the local catalog.
+        if raw_upper.starts_with('T')
+            && raw_upper.contains('_')
+            && !raw_upper.contains(' ')
+            && !results.iter().any(|m| m.item_id == raw_upper)
+        {
+            let parsed_tier = parse_tier_from_item_id(&raw_upper);
+            let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
+            if tier_ok {
+                results.insert(
+                    0,
+                    CatalogItem {
+                        item_id: raw_upper.clone(),
+                        name_en: raw_upper.clone(),
+                        name_es: raw_upper,
+                        category: "Custom ID".to_string(),
+                        tier: parsed_tier,
+                    },
+                );
+                results.truncate(limit);
+            }
+        }
+
+        results
+    }
+}
+
+fn default_suggestions(
+    guard: &CatalogInner,
+    tier: Option<u8>,
+    limit: usize,
+) -> Vec<CatalogItem> {
+    let mut out = Vec::with_capacity(limit);
+    let mut seen = HashSet::new();
+
+    // Prioritize curated popular Albion items first so empty-query chips are immediately useful.
+    for fallback in bundled_fallback_catalog() {
+        if let Some(t) = tier {
+            if fallback.tier != t {
+                continue;
+            }
+        }
+        let item = guard
+            .by_id
+            .get(&fallback.item_id)
+            .map(|&idx| guard.entries[idx].item.clone())
+            .unwrap_or(fallback);
+        if seen.insert(item.item_id.clone()) {
+            out.push(item);
+            if out.len() >= limit {
+                return out;
+            }
+        }
+    }
+
+    // Fill remaining slots from the full catalog matching the requested tier (preferring gear).
+    for entry in &guard.entries {
+        if let Some(t) = tier {
+            if entry.item.tier != t {
+                continue;
+            }
+        }
+        if seen.insert(entry.item.item_id.clone()) {
+            out.push(entry.item.clone());
+            if out.len() >= limit {
+                break;
+            }
+        }
+    }
+
+    out
+}
+
+pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
+    let bytes = item_id.as_bytes();
+    if bytes.len() >= 3
+        && (bytes[0] == b'T' || bytes[0] == b't')
+        && bytes[2] == b'_'
+        && (b'1'..=b'8').contains(&bytes[1])
+    {
+        return bytes[1] - b'0';
+    }
+    0
+}
+
+pub fn infer_category(item_id: &str) -> &'static str {
+    let u = item_id.to_ascii_uppercase();
+    if u.contains("_BAG") {
+        "Bag"
+    } else if u.contains("_CAPE") {
+        "Cape"
+    } else if u.contains("_MOUNT_") {
+        "Mount"
+    } else if u.contains("_HEAD_") {
+        "Head"
+    } else if u.contains("_ARMOR_") {
+        "Armor"
+    } else if u.contains("_SHOES_") {
+        "Shoes"
+    } else if u.contains("_2H_") || u.contains("_MAIN_") {
+        "Weapon"
+    } else if u.contains("_OFF_") {
+        "Off-Hand"
+    } else if u.contains("_POTION_") || u.contains("_MEAL_") || u.contains("_SKILLBOOK_") {
+        "Consumable"
+    } else if u.contains("_ORE")
+        || u.contains("_WOOD")
+        || u.contains("_HIDE")
+        || u.contains("_FIBER")
+        || u.contains("_ROCK")
+        || u.contains("_METALBAR")
+        || u.contains("_PLANKS")
+        || u.contains("_LEATHER")
+        || u.contains("_CLOTH")
+        || u.contains("_STONEBLOCK")
+        || u.contains("_RUNE")
+        || u.contains("_SOUL")
+        || u.contains("_RELIC")
+    {
+        "Resource"
+    } else {
+        "Item"
+    }
+}
+
+/// Parses `ao-bin-dumps/master/formatted/items.json` into a deduplicated ES/EN catalog.
+/// Enchantment duplicates (`@1..@4`) whose base item exists are omitted so autocomplete
+/// stays clean and combines cleanly with the UI enchantment selector.
+pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_json::Error> {
+    let raw_items: Vec<RawAoItem> = serde_json::from_str(raw_json)?;
+
+    let mut base_ids: HashSet<String> = HashSet::with_capacity(raw_items.len() / 2);
+    for raw in &raw_items {
+        if let Some(ref uid) = raw.unique_name {
+            let trimmed = uid.trim();
+            if !trimmed.is_empty() && !trimmed.contains('@') {
+                let has_name = raw.localized_names.as_ref().is_some_and(|n| {
+                    n.en_us.as_deref().is_some_and(|s| !s.trim().is_empty())
+                        || n.es_es.as_deref().is_some_and(|s| !s.trim().is_empty())
+                });
+                if has_name {
+                    base_ids.insert(trimmed.to_ascii_uppercase());
+                }
+            }
+        }
+    }
+
+    let mut seen: HashSet<String> = HashSet::with_capacity(base_ids.len());
+    let mut items = Vec::with_capacity(base_ids.len());
+
+    for raw in raw_items {
+        let Some(uid_raw) = raw.unique_name else {
+            continue;
+        };
+        let item_id = uid_raw.trim().to_ascii_uppercase();
+        if item_id.is_empty() {
+            continue;
+        }
+        // Skip @1..@4 duplicates when the base item is already present in the catalog.
+        if let Some((base, _)) = item_id.split_once('@') {
+            if base_ids.contains(base) {
+                continue;
+            }
+        }
+        let Some(names) = raw.localized_names else {
+            continue;
+        };
+        let en_opt = names
+            .en_us
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let es_opt = names
+            .es_es
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let (name_en, name_es) = match (en_opt, es_opt) {
+            (Some(en), Some(es)) => (en, es),
+            (Some(en), None) => (en.clone(), en),
+            (None, Some(es)) => (es.clone(), es),
+            (None, None) => continue,
+        };
+
+        if !seen.insert(item_id.clone()) {
+            continue;
+        }
+
+        let tier = parse_tier_from_item_id(&item_id);
+        let category = infer_category(&item_id).to_string();
+
+        items.push(CatalogItem {
+            item_id,
+            name_en,
+            name_es,
+            category,
+            tier,
+        });
+    }
+
+    Ok(items)
+}
+
+fn load_cache_file(path: &Path) -> Option<(Vec<CatalogItem>, i64)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: CachedCatalogFile = serde_json::from_str(&raw).ok()?;
+    if parsed.version != CATALOG_CACHE_VERSION {
+        return None;
+    }
+    Some((parsed.items, parsed.updated_at))
+}
+
+fn save_cache_file(path: &Path, items: &[CatalogItem], updated_at: i64) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = CachedCatalogFile {
+        version: CATALOG_CACHE_VERSION,
+        updated_at,
+        items: items.to_vec(),
+    };
+    let tmp_path = path.with_extension("json.tmp");
+    let json = serde_json::to_string(&payload)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp_path, json)?;
+    std::fs::rename(tmp_path, path)?;
+    Ok(())
+}
+
+/// Compact offline fallback catalog covering popular T4–T8 items in ES and EN.
+pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
+    let items = [
+        ("T8_2H_CLEAVER_HELL", "Elder's Carving Sword", "Espada tallada del anciano", "Weapon", 8),
+        ("T7_2H_CLEAVER_HELL", "Grandmaster's Carving Sword", "Espada tallada del gran maestro", "Weapon", 7),
+        ("T6_2H_CLEAVER_HELL", "Master's Carving Sword", "Espada tallada del maestro", "Weapon", 6),
+        ("T5_2H_CLEAVER_HELL", "Expert's Carving Sword", "Espada tallada del experto", "Weapon", 5),
+        ("T4_2H_CLEAVER_HELL", "Adept's Carving Sword", "Espada tallada del adepto", "Weapon", 4),
+        ("T8_BAG", "Elder's Bag", "Bolsa del anciano", "Bag", 8),
+        ("T7_BAG", "Grandmaster's Bag", "Bolsa del gran maestro", "Bag", 7),
+        ("T6_BAG", "Master's Bag", "Bolsa del maestro", "Bag", 6),
+        ("T5_BAG", "Expert's Bag", "Bolsa del experto", "Bag", 5),
+        ("T4_BAG", "Adept's Bag", "Bolsa del adepto", "Bag", 4),
+        ("T8_CAPEITEM_FW_MARTLOCK", "Elder's Martlock Cape", "Capa de Martlock del anciano", "Cape", 8),
+        ("T6_CAPEITEM_FW_MARTLOCK", "Master's Martlock Cape", "Capa de Martlock del maestro", "Cape", 6),
+        ("T4_CAPEITEM_FW_MARTLOCK", "Adept's Martlock Cape", "Capa de Martlock del adepto", "Cape", 4),
+        ("T8_CAPEITEM_FW_FORTSTERLING", "Elder's Fort Sterling Cape", "Capa de Fort Sterling del anciano", "Cape", 8),
+        ("T8_CAPEITEM_FW_LYMHURST", "Elder's Lymhurst Cape", "Capa de Lymhurst del anciano", "Cape", 8),
+        ("T8_CAPE", "Elder's Cape", "Capa del anciano", "Cape", 8),
+        ("T8_2H_SCYTHE_HELL", "Elder's Infernal Scythe", "Guadaña infernal del anciano", "Weapon", 8),
+        ("T8_2H_AXE_AVALON", "Elder's Realmbreaker", "Romperreinos del anciano", "Weapon", 8),
+        ("T6_2H_AXE_AVALON", "Master's Realmbreaker", "Romperreinos del maestro", "Weapon", 6),
+        ("T8_MAIN_CURSEDSTAFF_AVALON", "Elder's Shadowcaller", "Invocador de sombras del anciano", "Weapon", 8),
+        ("T6_MAIN_CURSEDSTAFF_AVALON", "Master's Shadowcaller", "Invocador de sombras del maestro", "Weapon", 6),
+        ("T8_2H_MACE_MORGANA", "Elder's Camlann Mace", "Maza de Camlann del anciano", "Weapon", 8),
+        ("T8_MAIN_MACE_HELL", "Elder's Incubus Mace", "Maza de íncubo del anciano", "Weapon", 8),
+        ("T8_2H_HAMMER_AVALON", "Elder's Hand of Justice", "Mano de la justicia del anciano", "Weapon", 8),
+        ("T8_2H_RAM_KEEPER", "Elder's Grovekeeper", "Guardabosques del anciano", "Weapon", 8),
+        ("T8_2H_HOLYSTAFF_HELL", "Elder's Fallen Staff", "Bastón caído del anciano", "Weapon", 8),
+        ("T8_2H_NATURESTAFF_HELL", "Elder's Blight Staff", "Bastón de plaga del anciano", "Weapon", 8),
+        ("T8_2H_ENIGMATICORB_MORGANA", "Elder's Malevolent Locus", "Locus malévolo del anciano", "Weapon", 8),
+        ("T8_2H_ARCANE_RINGPAIR_AVALON", "Elder's Astral Staff", "Bastón astral del anciano", "Weapon", 8),
+        ("T8_2H_LONGBOW", "Elder's Longbow", "Arco largo del anciano", "Weapon", 8),
+        ("T8_2H_BOW_KEEPER", "Elder's Bow of Badon", "Arco de Badon del anciano", "Weapon", 8),
+        ("T8_2H_FROSTSTAFF_CRYSTAL", "Elder's Permafrost Prism", "Prisma de escarcha del anciano", "Weapon", 8),
+        ("T8_2H_FIRESTAFF_HELL", "Elder's Brimstone Staff", "Bastón de azufre del anciano", "Weapon", 8),
+        ("T8_ARMOR_PLATE_SET2", "Elder's Knight Armor", "Armadura de caballero del anciano", "Armor", 8),
+        ("T8_ARMOR_PLATE_SET3", "Elder's Guardian Armor", "Armadura de guardián del anciano", "Armor", 8),
+        ("T8_ARMOR_PLATE_UNDEAD", "Elder's Judicator Armor", "Armadura de judicador del anciano", "Armor", 8),
+        ("T8_ARMOR_CLOTH_SET2", "Elder's Cleric Robe", "Túnica de clérigo del anciano", "Armor", 8),
+        ("T6_ARMOR_CLOTH_SET2", "Master's Cleric Robe", "Túnica de clérigo del maestro", "Armor", 6),
+        ("T4_ARMOR_CLOTH_SET2", "Adept's Cleric Robe", "Túnica de clérigo del adepto", "Armor", 4),
+        ("T8_ARMOR_LEATHER_MORGANA", "Elder's Stalker Jacket", "Chaqueta de acechador del anciano", "Armor", 8),
+        ("T8_MOUNT_DIREBOAR", "Elder's Saddled Direboar", "Jabalí temible ensillado del anciano", "Mount", 8),
+        ("T8_MOUNT_MAMMOTH_TRANSPORT", "Elder's Transport Mammoth", "Mamut de transporte del anciano", "Mount", 8),
+        ("T8_MOUNT_ARMORED_HORSE", "Elder's Armored Horse", "Caballo blindado del anciano", "Mount", 8),
+        ("T5_MOUNT_ARMORED_HORSE", "Expert's Armored Horse", "Caballo blindado del experto", "Mount", 5),
+        ("T4_SKILLBOOK_STANDARD", "Tome of Insight", "Tomo de conocimiento", "Consumable", 4),
+        ("T8_POTION_REVIVE", "Major Gigantify Potion", "Poción de agigantamiento mayor", "Consumable", 8),
+        ("T8_MEAL_STEW", "Beef Stew", "Estofado de ternera", "Consumable", 8),
+        ("T7_MEAL_OMELETTE", "Pork Omelette", "Tortilla de cerdo", "Consumable", 7),
+        ("T8_RUNE", "Elder's Rune", "Runa del anciano", "Resource", 8),
+        ("T8_SOUL", "Elder's Soul", "Alma del anciano", "Resource", 8),
+        ("T8_RELIC", "Elder's Relic", "Reliquia del anciano", "Resource", 8),
+    ];
+
+    items
+        .into_iter()
+        .map(|(id, en, es, cat, tier)| CatalogItem {
+            item_id: id.to_string(),
+            name_en: en.to_string(),
+            name_es: es.to_string(),
+            category: cat.to_string(),
+            tier,
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE_AO_ITEMS_JSON: &str = r#"[
+        {
+            "UniqueName": "T4_BAG",
+            "LocalizedNames": {
+                "EN-US": "Adept's Bag",
+                "ES-ES": "Bolsa del adepto"
+            }
+        },
+        {
+            "UniqueName": "T4_BAG@1",
+            "LocalizedNames": {
+                "EN-US": "Adept's Bag",
+                "ES-ES": "Bolsa del adepto"
+            }
+        },
+        {
+            "UniqueName": "T8_BAG",
+            "LocalizedNames": {
+                "EN-US": "Elder's Bag",
+                "ES-ES": "Bolsa del anciano"
+            }
+        },
+        {
+            "UniqueName": "T6_2H_CLEAVER_HELL",
+            "LocalizedNames": {
+                "EN-US": "Master's Carving Sword",
+                "ES-ES": "Espada tallada del maestro"
+            }
+        },
+        {
+            "UniqueName": "T8_2H_CLEAVER_HELL",
+            "LocalizedNames": {
+                "EN-US": "Elder's Carving Sword",
+                "ES-ES": "Espada tallada del anciano"
+            }
+        },
+        {
+            "UniqueName": "T8_2H_CLEAVER_HELL@3",
+            "LocalizedNames": {
+                "EN-US": "Elder's Carving Sword",
+                "ES-ES": "Espada tallada del anciano"
+            }
+        },
+        {
+            "UniqueName": "T7_2H_HOLYSTAFF_HELL",
+            "LocalizedNames": {
+                "EN-US": "Grandmaster's Fallen Staff",
+                "ES-ES": "Bastón caído del gran maestro"
+            }
+        },
+        {
+            "UniqueName": "T8_ORE_LEVEL1@1",
+            "LocalizedNames": {
+                "EN-US": "Uncommon Titanium Ore",
+                "ES-ES": "Mineral de titanio poco común"
+            }
+        },
+        {
+            "UniqueName": "INTERNAL_NO_NAME",
+            "LocalizedNames": null
+        }
+    ]"#;
+
+    #[test]
+    fn parses_ao_bin_dumps_deduplicating_base_enchantments_and_skipping_unnamed() {
+        let parsed = parse_ao_items_json(SAMPLE_AO_ITEMS_JSON).expect("valid items.json");
+        let ids: Vec<&str> = parsed.iter().map(|i| i.item_id.as_str()).collect();
+        assert!(ids.contains(&"T4_BAG"));
+        assert!(ids.contains(&"T8_BAG"));
+        assert!(ids.contains(&"T6_2H_CLEAVER_HELL"));
+        assert!(ids.contains(&"T8_2H_CLEAVER_HELL"));
+        assert!(ids.contains(&"T7_2H_HOLYSTAFF_HELL"));
+        // Enchanted resource with distinct base name (T8_ORE_LEVEL1 not a base item) is retained
+        assert!(ids.contains(&"T8_ORE_LEVEL1@1"));
+        // Redundant @1 / @3 gear variants are deduplicated
+        assert!(!ids.contains(&"T4_BAG@1"));
+        assert!(!ids.contains(&"T8_2H_CLEAVER_HELL@3"));
+        // Unnamed internal entries are ignored
+        assert!(!ids.contains(&"INTERNAL_NO_NAME"));
+    }
+
+    #[test]
+    fn searches_by_spanish_and_english_names_including_accents_and_tokens() {
+        let items = parse_ao_items_json(SAMPLE_AO_ITEMS_JSON).expect("valid");
+        let catalog = ItemCatalog::new_in_memory(items, CatalogSource::Live);
+
+        // Spanish search with diacritic-insensitive matching ("baston caido")
+        let es_hits = catalog.search("baston caido", None, 10);
+        assert_eq!(es_hits.len(), 1);
+        assert_eq!(es_hits[0].item_id, "T7_2H_HOLYSTAFF_HELL");
+
+        // Spanish multi-token search ("espada anciano")
+        let es_token_hits = catalog.search("espada anciano", None, 10);
+        assert_eq!(es_token_hits.len(), 1);
+        assert_eq!(es_token_hits[0].item_id, "T8_2H_CLEAVER_HELL");
+
+        // English search ("Carving Sword") returns both T8 and T6
+        let en_hits = catalog.search("Carving Sword", None, 10);
+        assert_eq!(en_hits.len(), 2);
+        assert_eq!(en_hits[0].item_id, "T8_2H_CLEAVER_HELL");
+        assert_eq!(en_hits[1].item_id, "T6_2H_CLEAVER_HELL");
+    }
+
+    #[test]
+    fn filters_by_tier_and_resolves_enchanted_item_ids() {
+        let items = parse_ao_items_json(SAMPLE_AO_ITEMS_JSON).expect("valid");
+        let catalog = ItemCatalog::new_in_memory(items, CatalogSource::Live);
+
+        // Filter bags to T4 only
+        let t4_bags = catalog.search("bolsa", Some(4), 10);
+        assert_eq!(t4_bags.len(), 1);
+        assert_eq!(t4_bags[0].item_id, "T4_BAG");
+        assert_eq!(t4_bags[0].tier, 4);
+
+        // Filter Carving Sword to T6 only
+        let t6_carving = catalog.search("carving", Some(6), 10);
+        assert_eq!(t6_carving.len(), 1);
+        assert_eq!(t6_carving[0].item_id, "T6_2H_CLEAVER_HELL");
+
+        // Searching explicit enchanted ID promotes it with localized name + .2
+        let ench_hits = catalog.search("T8_2H_CLEAVER_HELL@2", None, 10);
+        assert!(!ench_hits.is_empty());
+        assert_eq!(ench_hits[0].item_id, "T8_2H_CLEAVER_HELL@2");
+        assert_eq!(ench_hits[0].name_es, "Espada tallada del anciano .2");
+        assert_eq!(ench_hits[0].name_en, "Elder's Carving Sword .2");
+
+        // Display name resolution works for enchanted IDs
+        let (en, es) = catalog.resolve_display_names("T6_2H_CLEAVER_HELL@3");
+        assert_eq!(en, "Master's Carving Sword .3");
+        assert_eq!(es, "Espada tallada del maestro .3");
+    }
+
+    #[test]
+    fn empty_query_respects_tier_filter() {
+        let catalog = ItemCatalog::default();
+        let t4_items = catalog.search("", Some(4), 10);
+        assert!(!t4_items.is_empty());
+        assert!(t4_items.iter().all(|item| item.tier == 4));
+
+        let t8_items = catalog.search("", Some(8), 10);
+        assert!(!t8_items.is_empty());
+        assert!(t8_items.iter().all(|item| item.tier == 8));
+    }
+
+    #[test]
+    fn persists_and_reloads_catalog_cache_on_disk() {
+        let temp_dir = std::env::temp_dir().join(format!(
+            "whiteledger_catalog_test_{}",
+            uuid::Uuid::new_v4()
+        ));
+        let cache_path = temp_dir.join(CATALOG_CACHE_FILENAME);
+        let items = parse_ao_items_json(SAMPLE_AO_ITEMS_JSON).expect("valid");
+        let ts = 1_750_000_000;
+        save_cache_file(&cache_path, &items, ts).expect("save cache");
+
+        let reopened = ItemCatalog::open(&temp_dir);
+        let st = reopened.status(None);
+        assert_eq!(st.source, CatalogSource::Cached);
+        assert_eq!(st.updated_at, Some(ts));
+        assert_eq!(st.total_items, items.len());
+
+        let hits = reopened.search("titanio", Some(8), 5);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].item_id, "T8_ORE_LEVEL1@1");
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+}

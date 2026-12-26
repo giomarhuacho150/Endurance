@@ -3,14 +3,15 @@ pub mod core;
 pub mod economy;
 pub mod storage;
 
+use std::sync::Arc;
+
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
-use crate::api::aodp::{
-    search_catalog, AodpClient, CatalogItem, MarketPriceRequest, MarketQueryResponse,
-};
+use crate::api::aodp::{AodpClient, MarketPriceRequest, MarketQueryResponse};
+use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
 use crate::api::killboard::{
     GuildSearchHit, KillboardClient, RegearFetchResponse, RegearFilterCriteria,
 };
@@ -34,6 +35,7 @@ use crate::storage::db::{
 pub struct AppState {
     pub db: Database,
     pub aodp: AodpClient,
+    pub catalog: Arc<ItemCatalog>,
     pub killboard: KillboardClient,
 }
 
@@ -383,8 +385,29 @@ fn cmd_list_split_records(
 }
 
 #[tauri::command]
-fn cmd_search_market_catalog(query: String, limit: Option<usize>) -> Vec<CatalogItem> {
-    search_catalog(&query, limit.unwrap_or(25))
+fn cmd_search_market_catalog(
+    state: State<'_, AppState>,
+    query: String,
+    tier: Option<u8>,
+    limit: Option<usize>,
+) -> Vec<CatalogItem> {
+    state.catalog.search(&query, tier, limit.unwrap_or(25))
+}
+
+#[tauri::command]
+fn cmd_get_market_catalog_status(state: State<'_, AppState>) -> CatalogStatus {
+    state.catalog.status(None)
+}
+
+#[tauri::command]
+async fn cmd_ensure_market_catalog(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<CatalogStatus, String> {
+    Ok(state
+        .catalog
+        .ensure_loaded(force_refresh.unwrap_or(false))
+        .await)
 }
 
 #[tauri::command]
@@ -403,7 +426,7 @@ async fn cmd_fetch_market_prices(
     };
     state
         .aodp
-        .fetch_multi_city_prices(&state.db, &req)
+        .fetch_multi_city_prices(&state.db, &state.catalog, &req)
         .await
         .map_err(|e| e.to_string())
 }
@@ -523,9 +546,17 @@ pub fn run() {
             let db = Database::open(&db_path).map_err(|e| -> Box<dyn std::error::Error> {
                 Box::new(e)
             })?;
+            let catalog = Arc::new(ItemCatalog::open(&app_data_dir));
+            if catalog.is_stale_or_fallback() {
+                let bg_catalog = Arc::clone(&catalog);
+                tauri::async_runtime::spawn(async move {
+                    let _ = bg_catalog.ensure_loaded(false).await;
+                });
+            }
             app.manage(AppState {
                 db,
                 aodp: AodpClient::new(),
+                catalog,
                 killboard: KillboardClient::new(),
             });
             Ok(())
@@ -547,6 +578,8 @@ pub fn run() {
             cmd_calculate_split,
             cmd_list_split_records,
             cmd_search_market_catalog,
+            cmd_get_market_catalog_status,
+            cmd_ensure_market_catalog,
             cmd_fetch_market_prices,
             cmd_search_killboard_guilds,
             cmd_fetch_killboard_guild_members,

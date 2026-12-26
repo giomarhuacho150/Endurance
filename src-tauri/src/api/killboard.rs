@@ -15,13 +15,15 @@ use crate::storage::db::{Database, RegearReviewRecord, StorageError};
 pub enum KillboardError {
     #[error("Error HTTP consultando Killboard de Albion: {0}")]
     Http(#[from] reqwest::Error),
-    #[error("Error de almacenamiento SQLite: {0}")]
+    #[error("La Killboard de Albion devolvió HTTP {0}")]
+    HttpStatus(u16),
+    #[error("Error de almacenamiento local: {0}")]
     Storage(#[from] StorageError),
     #[error("Error parseando JSON de Killboard: {0}")]
     Json(#[from] serde_json::Error),
     #[error("Fecha UTC inválida: {0}")]
     InvalidUtcTimestamp(String),
-    #[error("Debe indicar un Guild ID o nombre de gremio para consultar muertes")]
+    #[error("Selecciona primero un gremio válido en la Killboard para obtener su Guild ID")]
     MissingGuildFilter,
 }
 
@@ -409,6 +411,9 @@ impl KillboardClient {
         }
         let url = format!("{}/search", server.killboard_base_url());
         let resp = self.http.get(&url).query(&[("q", q)]).send().await?;
+        if !resp.status().is_success() {
+            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
+        }
         let parsed: SearchApiResponse = resp.json().await?;
         Ok(parsed
             .guilds
@@ -433,6 +438,9 @@ impl KillboardClient {
         }
         let url = format!("{}/guilds/{gid}/members", server.killboard_base_url());
         let resp = self.http.get(&url).send().await?;
+        if !resp.status().is_success() {
+            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
+        }
         let members: Vec<GuildMemberRaw> = resp.json().await?;
         Ok(members.into_iter().map(|m| m.name).collect())
     }
@@ -444,7 +452,10 @@ impl KillboardClient {
     ) -> Result<RegearFetchResponse, KillboardError> {
         let server = criteria.server;
         let clean_gid = criteria.guild_id.map(str::trim).filter(|s| !s.is_empty());
-        let clean_gname = criteria.guild_name.map(str::trim).filter(|s| !s.is_empty());
+        let clean_gname = criteria
+            .guild_name
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("WhiteLedger Guild"));
         if clean_gid.is_none() && clean_gname.is_none() {
             return Err(KillboardError::MissingGuildFilter);
         }
@@ -467,13 +478,13 @@ impl KillboardClient {
             match self
                 .http
                 .get(&battles_url)
-                .query(&[("guildId", gid), ("limit", "20"), ("sort", "recent")])
+                .query(&[("guildId", gid), ("limit", "30"), ("sort", "recent")])
                 .send()
                 .await
             {
                 Ok(resp) if resp.status().is_success() => {
                     if let Ok(battles) = resp.json::<Vec<BattleRaw>>().await {
-                        for battle in battles.into_iter().take(12) {
+                        for battle in battles.into_iter().take(15) {
                             let battle_overlaps = {
                                 let b_start = DateTime::parse_from_rfc3339(&battle.start_time)
                                     .ok()
@@ -522,7 +533,7 @@ impl KillboardClient {
                 }
                 Err(e) => {
                     warning = Some(format!(
-                        "Sin conexión con Killboard ({e}). Mostrando checklist local SQLite."
+                        "Sin conexión con Killboard ({e}). Mostrando checklist local."
                     ));
                 }
             }
@@ -543,13 +554,13 @@ impl KillboardClient {
                 }
                 Ok(resp) => {
                     warning = Some(format!(
-                        "Killboard devolvió HTTP {}. Recomendado configurar el Guild ID en Ajustes.",
+                        "Killboard devolvió HTTP {}. Selecciona el gremio en el buscador para usar su Guild ID.",
                         resp.status()
                     ));
                 }
                 Err(e) => {
                     warning = Some(format!(
-                        "Sin conexión con Killboard ({e}). Mostrando checklist local SQLite."
+                        "Sin conexión con Killboard ({e}). Mostrando checklist local."
                     ));
                 }
             }

@@ -2,16 +2,26 @@ import type { ActivityProfile, AlbionServer, Language } from "../types/pandora";
 
 export function formatSilver(amount: number, lang: Language): string {
   const safe = Math.trunc(Number.isFinite(amount) ? amount : 0);
-  return new Intl.NumberFormat(lang === "es" ? "es-ES" : "en-US").format(safe);
+  const sign = safe < 0 ? "-" : "";
+  const sep = lang === "es" ? "." : ",";
+  const digits = Math.abs(safe).toString();
+  return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, sep)}`;
 }
 
-export function formatCompactSilver(amount: number): string {
+export function formatCompactSilver(amount: number, lang?: Language): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const abs = Math.abs(safe);
   const sign = safe < 0 ? "-" : "";
-  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
-  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(2).replace(/\.00$/, "")}M`;
-  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(0)}K`;
+  const decimalSep = lang === "es" ? "," : ".";
+  const fmt = (val: number, maxDecimals: number) =>
+    val
+      .toFixed(maxDecimals)
+      .replace(/\.?0+$/, "")
+      .replace(".", decimalSep);
+
+  if (abs >= 1_000_000_000) return `${sign}${fmt(abs / 1_000_000_000, 1)}B`;
+  if (abs >= 1_000_000) return `${sign}${fmt(abs / 1_000_000, 1)}M`;
+  if (abs >= 1_000) return `${sign}${fmt(abs / 1_000, 1)}K`;
   return `${sign}${Math.trunc(abs)}`;
 }
 
@@ -29,6 +39,59 @@ export function formatCompactFame(amount: number): string {
     return `${sign}${(abs / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   }
   return `${sign}${Math.trunc(abs)}`;
+}
+
+export const ACTIVITY_PARTY_CAP: Record<ActivityProfile, number | null> = {
+  world_boss: 10,
+  avalonian: 20,
+  ganking: 10,
+  tracking: 7,
+  static_dungeon: 10,
+  zvz: null,
+};
+
+export function defaultPartySizeForActivity(activity: ActivityProfile): number {
+  return ACTIVITY_PARTY_CAP[activity] ?? 20;
+}
+
+function normalizeForCompare(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+export function formatSplitDiscordHeader(
+  contentTitle: string,
+  activity: ActivityProfile,
+  lang: Language,
+): string {
+  const actLabel = activityLabel(activity, lang);
+  const cleanTitle = contentTitle.trim();
+  if (!cleanTitle) {
+    return `**Pandora · ${actLabel}**`;
+  }
+
+  const normTitle = normalizeForCompare(cleanTitle);
+  const candidates = [
+    activityLabel(activity, "es"),
+    activityLabel(activity, "en"),
+  ];
+  if (activity === "zvz") {
+    candidates.push("zvz", "cta");
+  }
+
+  const alreadyIncluded = candidates.some((cand) => {
+    const normCand = normalizeForCompare(cand);
+    return normCand.length > 0 && normTitle.includes(normCand);
+  });
+
+  if (alreadyIncluded) {
+    return `**Pandora · ${cleanTitle}**`;
+  }
+  return `**Pandora · ${cleanTitle}** (${actLabel})`;
 }
 
 export function activityLabel(activity: ActivityProfile, lang: Language): string {

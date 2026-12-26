@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Camera, RefreshCw, Trash2 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import { PageHeader, Panel, SubTabBar } from "../components/ui";
+import { PageHeader, Panel } from "../components/ui";
 import { playerInitials, processAvatarFile } from "../lib/avatar";
 import { formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -9,23 +9,15 @@ import type {
   AppConfig,
   CacheStats,
   CatalogStatus,
-  GuildProfile,
   Language,
 } from "../types/pandora";
-import { GuildHubView } from "./GuildHubView";
 
 interface SettingsViewProps {
   config: AppConfig;
-  profiles: GuildProfile[];
-  activeProfile: GuildProfile | null;
   onChangeLanguage: (lang: Language) => void;
   onSaveConfig: (next: AppConfig) => Promise<void>;
-  onProfileSaved: (profile: GuildProfile) => Promise<void>;
-  onSelectProfile: (profileId: string) => Promise<void>;
   onNotify: (msg: string) => void;
 }
-
-type SettingsTab = "general" | "guild";
 
 const CACHE_DURATIONS = [
   { secs: 300, labelEs: "5 minutos", labelEn: "5 minutes" },
@@ -36,19 +28,14 @@ const CACHE_DURATIONS = [
 
 export function SettingsView({
   config,
-  profiles,
-  activeProfile,
   onChangeLanguage,
   onSaveConfig,
-  onProfileSaved,
-  onSelectProfile,
   onNotify,
 }: SettingsViewProps) {
   const language = config.language;
   const t = TEXT[language];
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [tab, setTab] = useState<SettingsTab>("general");
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
     null,
@@ -145,23 +132,7 @@ export function SettingsView({
     <div className="space-y-6">
       <PageHeader title={t.settingsTitle} />
 
-      <SubTabBar
-        tabs={[
-          {
-            id: "general",
-            label: language === "es" ? "General" : "General",
-          },
-          {
-            id: "guild",
-            label: language === "es" ? "Perfil de Gremio" : "Guild Profile",
-          },
-        ]}
-        activeTab={tab}
-        onChange={setTab}
-      />
-
-      {tab === "general" ? (
-        <div className="space-y-4">
+      <div className="space-y-4">
           {/* Player Avatar */}
           <Panel className="p-5">
             <div className="flex flex-wrap items-center justify-between gap-4">
@@ -316,17 +287,7 @@ export function SettingsView({
               </button>
             </div>
           </Panel>
-        </div>
-      ) : (
-        <GuildHubView
-          language={language}
-          profiles={profiles}
-          activeProfile={activeProfile}
-          onProfileSaved={onProfileSaved}
-          onSelectProfile={onSelectProfile}
-          onNotify={onNotify}
-        />
-      )}
+      </div>
     </div>
   );
 }

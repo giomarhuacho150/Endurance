@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  ActivityProfile,
   AlbionServer,
   AppConfig,
   AuditExportResponse,
@@ -19,10 +20,12 @@ import type {
   Language,
   MarketHistoryResponse,
   MarketQueryResponse,
+  PingSplitRecord,
   PlayerProfileSnapshot,
   PlayerSearchHit,
   RegearFetchResponse,
   RegearReviewRecord,
+  SavePingSplitPayload,
   SplitComputationResponse,
   SplitDbRecord,
   SplitInput,
@@ -91,6 +94,21 @@ export const api = {
 
   listSplitRecords: (limit = 15) =>
     invoke<SplitDbRecord[]>("cmd_list_split_records", { limit }),
+
+  deleteSplitRecord: (id: string) =>
+    invoke<boolean>("cmd_delete_split_record", { id }),
+
+  savePingSplit: (payload: SavePingSplitPayload) =>
+    invoke<PingSplitRecord>("cmd_save_ping_split", { payload }),
+
+  listPingSplits: (activityType?: ActivityProfile | null, limit = 100) =>
+    invoke<PingSplitRecord[]>("cmd_list_ping_splits", {
+      activityType: activityType ?? null,
+      limit,
+    }),
+
+  deletePingSplit: (id: string) =>
+    invoke<boolean>("cmd_delete_ping_split", { id }),
 
   searchMarketCatalog: (
     query: string,

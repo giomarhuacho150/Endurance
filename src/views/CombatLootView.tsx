@@ -2,12 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   ClipboardPaste,
   Clock,
   Coins,
+  Copy,
+  Eye,
   Flame,
   Heart,
+  History,
   PackageCheck,
   Plus,
   RotateCcw,
@@ -22,16 +26,21 @@ import {
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import {
   LootSplitWizard,
+  pingRecordToCardData,
+  SplitSummaryCard,
   type MissingPlayerAlert,
 } from "../components/LootSplitWizard";
+import { SilverInput } from "../components/SilverInput";
 import { Panel } from "../components/ui";
 import {
+  ACTIVITY_PARTY_CAP,
   activityLabel,
+  defaultPartySizeForActivity,
   formatCompactSilver,
   formatSilver,
   TEXT,
 } from "../lib/i18n";
-import { api } from "../lib/tauri";
+import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
   AuditItemRecord,
@@ -42,6 +51,7 @@ import type {
   GuildProfile,
   Language,
   ManualResolution,
+  PingSplitRecord,
   PlayerProfileSnapshot,
   SuspiciousWithdrawal,
 } from "../types/pandora";
@@ -217,6 +227,28 @@ export function CombatLootView({
   const [wizardKey, setWizardKey] = useState(0);
   const [busy, setBusy] = useState(false);
 
+  const [pingHistory, setPingHistory] = useState<PingSplitRecord[]>([]);
+  const [pingFilter, setPingFilter] = useState<"all" | ActivityProfile>("all");
+  const [viewingPing, setViewingPing] = useState<PingSplitRecord | null>(null);
+  const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
+  const [copiedCardModal, setCopiedCardModal] = useState(false);
+
+  // Load persisted ping history from SQLite
+  useEffect(() => {
+    let active = true;
+    api
+      .listPingSplits(null, 200)
+      .then((records) => {
+        if (active) setPingHistory(records);
+      })
+      .catch(() => {
+        /* ignore outside Tauri */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const activeTimeFilter = useMemo<ChestTimeFilter>(() => {
     switch (timePreset) {
       case "2h":
@@ -347,7 +379,7 @@ export function CombatLootView({
   // Global Ctrl+V listener when not focused inside an editable field
   useEffect(() => {
     function handleWindowPaste(e: ClipboardEvent) {
-      if (chestModalOpen || lootModalOpen || wizardOpen) return;
+      if (chestModalOpen || lootModalOpen || wizardOpen || viewingPing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -380,6 +412,7 @@ export function CombatLootView({
     chestModalOpen,
     lootModalOpen,
     wizardOpen,
+    viewingPing,
     lootBatches,
     deathLosses,
     resolutions,
@@ -664,10 +697,68 @@ export function CombatLootView({
   }, [playerRows]);
 
   const filterSummary = chestPreview?.time_filter ?? null;
+  const partyCap = ACTIVITY_PARTY_CAP[activity];
+  const partyCount = playerRows.length;
+  const isAtCap = partyCap !== null && partyCount === partyCap;
+  const isOverCap = partyCap !== null && partyCount > partyCap;
+  const partyFillPct =
+    partyCap !== null && partyCap > 0
+      ? Math.min(100, Math.round((partyCount / partyCap) * 100))
+      : 0;
+
+  const filteredPings = useMemo(() => {
+    if (pingFilter === "all") return pingHistory;
+    return pingHistory.filter((p) => p.activity_type === pingFilter);
+  }, [pingHistory, pingFilter]);
+
+  const totalFilteredPingSilver = useMemo(
+    () => filteredPings.reduce((sum, p) => sum + p.net_chest_silver, 0),
+    [filteredPings],
+  );
 
   function openSplitWizard() {
     setWizardKey((k) => k + 1);
     setWizardOpen(true);
+  }
+
+  function handleSplitSaved(record: PingSplitRecord) {
+    setPingHistory((prev) => {
+      const idx = prev.findIndex((item) => item.id === record.id);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = record;
+        return next;
+      }
+      return [record, ...prev];
+    });
+  }
+
+  async function handleCopyPingText(record: PingSplitRecord, fromModal = false) {
+    const ok = await copyToClipboard(record.discord_markdown);
+    if (!ok) return;
+    onNotify(t.copied);
+    if (fromModal) {
+      setCopiedCardModal(true);
+      setTimeout(() => setCopiedCardModal(false), 1800);
+    } else {
+      setCopiedPingId(record.id);
+      setTimeout(() => {
+        setCopiedPingId((curr) => (curr === record.id ? null : curr));
+      }, 1800);
+    }
+  }
+
+  async function handleDeletePing(id: string) {
+    try {
+      await api.deletePingSplit(id);
+    } catch {
+      /* ignore outside Tauri */
+    }
+    setPingHistory((prev) => prev.filter((item) => item.id !== id));
+    if (viewingPing?.id === id) {
+      setViewingPing(null);
+    }
+    onNotify(isEs ? "Ping eliminado." : "Ping deleted.");
   }
 
   return (
@@ -774,17 +865,11 @@ export function CombatLootView({
               </div>
               {editingSilver ? (
                 <div className="mt-1.5 flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={0}
-                    step={100000}
+                  <SilverInput
+                    value={activeChestSilver}
+                    onChange={(next) => setManualSilverOverride(next)}
+                    language={language}
                     autoFocus
-                    value={activeChestSilver || ""}
-                    onChange={(e) =>
-                      setManualSilverOverride(
-                        Math.max(0, Math.trunc(Number(e.target.value) || 0)),
-                      )
-                    }
                     onBlur={() => setEditingSilver(false)}
                     onKeyDown={(e) => {
                       if (e.key === "Enter" || e.key === "Escape") {
@@ -792,6 +877,7 @@ export function CombatLootView({
                       }
                     }}
                     className="wl-input tabular-nums w-full rounded-lg px-2.5 py-1 text-[16px] font-bold text-[#E2B866]"
+                    ariaLabel={t.accumulatedSilver}
                   />
                 </div>
               ) : (
@@ -809,21 +895,81 @@ export function CombatLootView({
               )}
             </div>
 
-            {/* Participants */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0E]/75 px-4 py-3">
-              <div className="flex items-center justify-between text-[12px] font-medium text-[#98989F]">
+            {/* Participants with Activity Capacity */}
+            <div
+              className={`rounded-xl border px-4 py-3 transition-colors ${
+                isOverCap
+                  ? "border-amber-400/40 bg-amber-400/[0.08]"
+                  : isAtCap
+                    ? "border-[#34D399]/35 bg-[#34D399]/[0.07]"
+                    : "border-white/[0.08] bg-[#0B0B0E]/75"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#98989F]">
                 <span>{t.participantsLabel}</span>
-                <Users className="h-3.5 w-3.5 text-[#A1A1AA]" />
+                <div className="flex items-center gap-1.5">
+                  {isOverCap ? (
+                    <span className="tabular-nums rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-300">
+                      +{partyCount - partyCap} {isEs ? "extra" : "over"}
+                    </span>
+                  ) : isAtCap ? (
+                    <span className="rounded-md border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#34D399]">
+                      {isEs ? "Completo" : "Full"}
+                    </span>
+                  ) : partyCap === null ? (
+                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-medium text-[#98989F]">
+                      {isEs ? "Abierto" : "Open"}
+                    </span>
+                  ) : null}
+                  <Users
+                    className={`h-3.5 w-3.5 ${
+                      isOverCap
+                        ? "text-amber-300"
+                        : isAtCap
+                          ? "text-[#34D399]"
+                          : "text-[#A1A1AA]"
+                    }`}
+                  />
+                </div>
               </div>
-              <div className="tabular-nums mt-1 flex items-baseline gap-2 text-[24px] font-bold leading-tight text-[#FAFAFA]">
-                <span>{playerRows.length}</span>
+              <div className="tabular-nums mt-1 flex items-baseline gap-1.5 leading-tight">
+                <span
+                  className={`text-[24px] font-bold ${
+                    isOverCap
+                      ? "text-amber-300"
+                      : isAtCap
+                        ? "text-[#34D399]"
+                        : "text-[#FAFAFA]"
+                  }`}
+                >
+                  {partyCount}
+                </span>
+                {partyCap !== null && (
+                  <span className="text-[15px] font-semibold text-[#8E8E93]">
+                    / {partyCap}
+                  </span>
+                )}
                 {chestPreview && (
-                  <span className="text-[12px] font-medium text-[#98989F]">
+                  <span className="ml-1 truncate text-[12px] font-medium text-[#98989F]">
                     · +{chestPreview.total_deposits}{" "}
                     {isEs ? "en cofre" : "in chest"}
                   </span>
                 )}
               </div>
+              {partyCap !== null && (
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                  <div
+                    className={`wl-bar-smooth h-full rounded-full ${
+                      isOverCap
+                        ? "bg-amber-400"
+                        : isAtCap
+                          ? "bg-[#34D399]"
+                          : "bg-[#E2B866]"
+                    }`}
+                    style={{ width: `${partyFillPct}%` }}
+                  />
+                </div>
+              )}
             </div>
 
             {/* Missing / Clean Status */}
@@ -977,46 +1123,20 @@ export function CombatLootView({
         </div>
 
         {playerRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-            <div className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04]">
+          <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04]">
               <ClipboardPaste className="h-5 w-5 text-[#E2B866]" />
             </div>
-            <h4 className="text-[15.5px] font-semibold text-[#FAFAFA]">
+            <h4 className="text-[15px] font-semibold text-[#FAFAFA]">
               {isEs
-                ? "Listo para revisar tu contenido"
-                : "Ready to review your content"}
+                ? "Sin datos en esta sesión"
+                : "No session data yet"}
             </h4>
-            <p className="mt-1 max-w-md text-[13px] text-[#98989F]">
+            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-[#98989F]">
               {isEs
-                ? "Copia el registro del cofre en Albion y pulsa Ctrl+V o importa la lista de botín para ver al instante quién depositó y qué falta."
-                : "Copy the guild chest activity in Albion and press Ctrl+V, or import a loot list to see instantly who deposited and what is missing."}
+                ? "Las estadísticas del grupo, el daño/curación y el control de botín se llenarán aquí al usar Pegar Cofre (Ctrl+V), Importar Loot o al activar el seguimiento en vivo."
+                : "Party stats, damage/healing, and loot tracking will populate here when you use Paste Chest (Ctrl+V), Import Loot, or enable live tracking."}
             </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => void handleQuickPasteChest()}
-                className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px]"
-              >
-                <ClipboardPaste className="h-4 w-4" />
-                <span>{t.pasteChestBtn} (Ctrl+V)</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLootModalOpen(true)}
-                className="wl-btn-secondary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13px]"
-              >
-                <Upload className="h-4 w-4 text-[#E2B866]" />
-                <span>{t.importLootBtn}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleLoadDemo()}
-                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
-              >
-                <Sparkles className="h-3.5 w-3.5 text-[#E2B866]" />
-                <span>{t.loadWbDemo}</span>
-              </button>
-            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1321,6 +1441,215 @@ export function CombatLootView({
         </div>
       </Panel>
 
+      {/* Persistent Ping / Split History */}
+      <Panel className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <History className="h-4 w-4 text-[#E2B866]" />
+            <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+              {isEs ? "Historial de Pings" : "Ping History"}
+            </h3>
+            <span className="tabular-nums rounded-full border border-[#E2B866]/25 bg-[#E2B866]/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#E2B866]">
+              {filteredPings.length}{" "}
+              {filteredPings.length === 1 ? "ping" : "pings"} ·{" "}
+              {formatCompactSilver(totalFilteredPingSilver, language)} silver
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setPingFilter("all")}
+              className={`rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                pingFilter === "all"
+                  ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
+                  : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+              }`}
+            >
+              {isEs ? "Todos" : "All"}
+            </button>
+            {ACTIVITIES.map((act) => (
+              <button
+                key={act}
+                type="button"
+                onClick={() => setPingFilter(act)}
+                className={`rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                  pingFilter === act
+                    ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
+                    : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                }`}
+              >
+                {activityLabel(act, language)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {filteredPings.length === 0 ? (
+          <div className="px-5 py-8 text-center text-[13px] text-[#8E8E93]">
+            {pingHistory.length === 0
+              ? isEs
+                ? "Todavía no hay repartos guardados. Cada ping finalizado en Repartir Loot se guardará aquí automáticamente."
+                : "No splits saved yet. Completed pings from Split Loot will appear here automatically."
+              : isEs
+                ? "No hay pings guardados para este tipo de contenido."
+                : "No pings logged for this content type."}
+          </div>
+        ) : (
+          <div className="divide-y divide-white/[0.06]">
+            {filteredPings.map((ping) => {
+              const pingOverCap =
+                ping.party_cap !== null &&
+                ping.participants_count > ping.party_cap;
+              const pingAtCap =
+                ping.party_cap !== null &&
+                ping.participants_count === ping.party_cap;
+              const extraParts: string[] = [];
+              if (ping.caller_silver > 0) {
+                extraParts.push(
+                  `Caller ${ping.caller_pct}% (${formatCompactSilver(ping.caller_silver, language)})`,
+                );
+              }
+              if (ping.scout_count > 0 && ping.scouts_total_silver > 0) {
+                extraParts.push(
+                  `${ping.scout_count} ${ping.scout_count === 1 ? "scout" : "scouts"} (${formatCompactSilver(ping.per_scout_silver, language)} ${isEs ? "c/u" : "ea"})`,
+                );
+              }
+
+              return (
+                <div
+                  key={ping.id}
+                  className="flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-white/[0.025] lg:flex-row lg:items-center lg:justify-between"
+                >
+                  {/* Identity: Badge, Title, UTC Timestamp, Caller/Scouts */}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="shrink-0 rounded-md border border-[#E2B866]/30 bg-[#E2B866]/10 px-2 py-0.5 text-[11px] font-semibold text-[#E2B866]">
+                        {activityLabel(ping.activity_type, language)}
+                      </span>
+                      <span className="truncate text-[14px] font-semibold text-[#FAFAFA]">
+                        {ping.title}
+                      </span>
+                      <span className="tabular-nums shrink-0 text-[11.5px] text-[#8E8E93]">
+                        {ping.utc_stamp}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-[#98989F]">
+                      {extraParts.length > 0 ? (
+                        <span className="tabular-nums">
+                          {extraParts.join(" · ")}
+                        </span>
+                      ) : (
+                        <span className="text-[#6E6E73]">
+                          {isEs ? "Reparto directo" : "Direct split"}
+                        </span>
+                      )}
+                      {ping.bank_repair_silver > 0 && (
+                        <span className="tabular-nums text-[#8E8E93]">
+                          · −{formatCompactSilver(ping.bank_repair_silver, language)}{" "}
+                          {isEs ? "reparación" : "repair"}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Numbers + Actions */}
+                  <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end sm:gap-6">
+                    <div className="flex items-center gap-5">
+                      {/* Party count */}
+                      <div className="min-w-[60px]">
+                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                          {isEs ? "Grupo" : "Party"}
+                        </div>
+                        <div
+                          className={`tabular-nums mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold ${
+                            pingOverCap
+                              ? "text-amber-300"
+                              : pingAtCap
+                                ? "text-[#34D399]"
+                                : "text-[#FAFAFA]"
+                          }`}
+                        >
+                          <Users className="h-3.5 w-3.5 opacity-75" />
+                          <span>
+                            {ping.party_cap !== null
+                              ? `${ping.participants_count}/${ping.party_cap}`
+                              : ping.participants_count}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Net chest */}
+                      <div className="min-w-[100px] text-right">
+                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                          {isEs ? "Cofre neto" : "Net chest"}
+                        </div>
+                        <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-[#FAFAFA]">
+                          {formatSilver(ping.net_chest_silver, language)}
+                        </div>
+                      </div>
+
+                      {/* Payout per person */}
+                      <div className="min-w-[106px] text-right">
+                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                          {isEs ? "Por persona" : "Per person"}
+                        </div>
+                        <div className="tabular-nums mt-0.5 text-[14px] font-bold text-[#E2B866]">
+                          {formatSilver(ping.per_person_silver, language)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* 3 Icon Actions */}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCopiedCardModal(false);
+                          setViewingPing(ping);
+                        }}
+                        title={isEs ? "Ver tarjeta" : "View card"}
+                        aria-label={isEs ? "Ver tarjeta" : "View card"}
+                        className="rounded-lg border border-white/[0.09] bg-[#17171A] p-2 text-[#FAFAFA] transition-colors hover:border-[#E2B866]/40 hover:text-[#E2B866]"
+                      >
+                        <Eye className="h-4 w-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPingText(ping)}
+                        title={t.copyTextBtn}
+                        aria-label={t.copyTextBtn}
+                        className={`rounded-lg border p-2 transition-colors ${
+                          copiedPingId === ping.id
+                            ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]"
+                            : "border-white/[0.09] bg-[#17171A] text-[#FAFAFA] hover:border-white/[0.2]"
+                        }`}
+                      >
+                        {copiedPingId === ping.id ? (
+                          <Check className="h-4 w-4" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeletePing(ping.id)}
+                        title={isEs ? "Eliminar" : "Delete"}
+                        aria-label={isEs ? "Eliminar" : "Delete"}
+                        className="rounded-lg border border-white/[0.09] bg-[#17171A] p-2 text-[#98989F] transition-colors hover:border-[#F87171]/40 hover:bg-[#F87171]/12 hover:text-[#F87171]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Panel>
+
       {/* Paste Chest Modal / Drawer (with UTC time filter) */}
       {chestModalOpen && (
         <div
@@ -1547,6 +1876,72 @@ export function CombatLootView({
         </div>
       )}
 
+      {/* Saved Ping Card Preview Modal (Ver tarjeta) */}
+      {viewingPing && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setViewingPing(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-[0_28px_90px_rgba(0,0,0,0.8)]"
+          >
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Coins className="h-4 w-4 text-[#E2B866]" />
+                <span className="text-[14px] font-semibold text-[#FAFAFA]">
+                  {isEs ? "Tarjeta de reparto" : "Split summary card"}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewingPing(null)}
+                aria-label={isEs ? "Cerrar" : "Close"}
+                className="rounded-lg p-1.5 text-[#8E8E93] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-5 sm:p-6">
+              <SplitSummaryCard
+                data={pingRecordToCardData(viewingPing)}
+                language={language}
+              />
+
+              <div className="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleCopyPingText(viewingPing, true)}
+                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13.5px]"
+                >
+                  {copiedCardModal ? (
+                    <>
+                      <Check className="h-4 w-4 text-[#08080A]" />
+                      <span>{t.copied}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-4 w-4" />
+                      <span>{t.copyTextBtn}</span>
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewingPing(null)}
+                  className="wl-btn-secondary rounded-xl px-3.5 py-2 text-[13px]"
+                >
+                  {isEs ? "Cerrar" : "Close"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Step-by-step Repartir Loot Wizard */}
       <LootSplitWizard
         key={wizardKey}
@@ -1555,13 +1950,18 @@ export function CombatLootView({
         contentTitle={contentTitle}
         activity={activity}
         initialChestSilver={activeChestSilver}
-        initialParticipants={playerRows.length > 0 ? playerRows.length : 5}
+        initialParticipants={
+          playerRows.length > 0
+            ? playerRows.length
+            : defaultPartySizeForActivity(activity)
+        }
         defaultScoutFixedPay={
           activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000
         }
         missingPlayers={missingPlayersAlert}
         onClose={() => setWizardOpen(false)}
         onNotify={onNotify}
+        onSplitSaved={handleSplitSaved}
       />
     </div>
   );

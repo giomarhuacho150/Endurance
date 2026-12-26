@@ -355,6 +355,49 @@ export interface SplitDbRecord {
   created_at: string;
 }
 
+export interface PingSplitRecord {
+  id: string;
+  title: string;
+  activity_type: ActivityProfile;
+  utc_stamp: string;
+  gross_silver: number;
+  bank_repair_silver: number;
+  net_chest_silver: number;
+  participants_count: number;
+  party_cap: number | null;
+  caller_pct: number;
+  caller_silver: number;
+  scout_count: number;
+  scouts_total_silver: number;
+  per_scout_silver: number;
+  distributable_silver: number;
+  per_person_silver: number;
+  missing_players_json: string;
+  discord_markdown: string;
+  created_at: string;
+}
+
+export interface SavePingSplitPayload {
+  id?: string;
+  title: string;
+  activity_type: ActivityProfile;
+  utc_stamp: string;
+  gross_silver: number;
+  bank_repair_silver: number;
+  net_chest_silver: number;
+  participants_count: number;
+  party_cap: number | null;
+  caller_pct: number;
+  caller_silver: number;
+  scout_count: number;
+  scouts_total_silver: number;
+  per_scout_silver: number;
+  distributable_silver: number;
+  per_person_silver: number;
+  missing_players_json: string;
+  discord_markdown: string;
+}
+
 export interface CatalogItem {
   item_id: string;
   name_en: string;

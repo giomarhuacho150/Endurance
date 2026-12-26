@@ -75,6 +75,29 @@ pub struct SplitDbRecord {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PingSplitRecord {
+    pub id: String,
+    pub title: String,
+    pub activity_type: String,
+    pub utc_stamp: String,
+    pub gross_silver: i64,
+    pub bank_repair_silver: i64,
+    pub net_chest_silver: i64,
+    pub participants_count: i64,
+    pub party_cap: Option<i64>,
+    pub caller_pct: f64,
+    pub caller_silver: i64,
+    pub scout_count: i64,
+    pub scouts_total_silver: i64,
+    pub per_scout_silver: i64,
+    pub distributable_silver: i64,
+    pub per_person_silver: i64,
+    pub missing_players_json: String,
+    pub discord_markdown: String,
+    pub created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegearReviewRecord {
     pub id: String,
@@ -461,6 +484,136 @@ impl Database {
         rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
     }
 
+    pub fn delete_split_record(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute("DELETE FROM split_records WHERE id = ?1", params![id])?;
+        Ok(affected > 0)
+    }
+
+    pub fn save_ping_split(&self, record: &PingSplitRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO ping_splits (
+                id, title, activity_type, utc_stamp, gross_silver, bank_repair_silver,
+                net_chest_silver, participants_count, party_cap, caller_pct, caller_silver,
+                scout_count, scouts_total_silver, per_scout_silver, distributable_silver,
+                per_person_silver, missing_players_json, discord_markdown, created_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19
+             )
+             ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                activity_type = excluded.activity_type,
+                utc_stamp = excluded.utc_stamp,
+                gross_silver = excluded.gross_silver,
+                bank_repair_silver = excluded.bank_repair_silver,
+                net_chest_silver = excluded.net_chest_silver,
+                participants_count = excluded.participants_count,
+                party_cap = excluded.party_cap,
+                caller_pct = excluded.caller_pct,
+                caller_silver = excluded.caller_silver,
+                scout_count = excluded.scout_count,
+                scouts_total_silver = excluded.scouts_total_silver,
+                per_scout_silver = excluded.per_scout_silver,
+                distributable_silver = excluded.distributable_silver,
+                per_person_silver = excluded.per_person_silver,
+                missing_players_json = excluded.missing_players_json,
+                discord_markdown = excluded.discord_markdown",
+            params![
+                record.id,
+                record.title,
+                record.activity_type,
+                record.utc_stamp,
+                record.gross_silver,
+                record.bank_repair_silver,
+                record.net_chest_silver,
+                record.participants_count,
+                record.party_cap,
+                record.caller_pct,
+                record.caller_silver,
+                record.scout_count,
+                record.scouts_total_silver,
+                record.per_scout_silver,
+                record.distributable_silver,
+                record.per_person_silver,
+                record.missing_players_json,
+                record.discord_markdown,
+                record.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_ping_splits(
+        &self,
+        activity_type: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<PingSplitRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let filter = activity_type
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "all");
+
+        let sql = if filter.is_some() {
+            "SELECT id, title, activity_type, utc_stamp, gross_silver, bank_repair_silver,
+                    net_chest_silver, participants_count, party_cap, caller_pct, caller_silver,
+                    scout_count, scouts_total_silver, per_scout_silver, distributable_silver,
+                    per_person_silver, missing_players_json, discord_markdown, created_at
+             FROM ping_splits
+             WHERE activity_type = ?1
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?2"
+        } else {
+            "SELECT id, title, activity_type, utc_stamp, gross_silver, bank_repair_silver,
+                    net_chest_silver, participants_count, party_cap, caller_pct, caller_silver,
+                    scout_count, scouts_total_silver, per_scout_silver, distributable_silver,
+                    per_person_silver, missing_players_json, discord_markdown, created_at
+             FROM ping_splits
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?1"
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<PingSplitRecord> {
+            Ok(PingSplitRecord {
+                id: row.get(0)?,
+                title: row.get(1)?,
+                activity_type: row.get(2)?,
+                utc_stamp: row.get(3)?,
+                gross_silver: row.get(4)?,
+                bank_repair_silver: row.get(5)?,
+                net_chest_silver: row.get(6)?,
+                participants_count: row.get(7)?,
+                party_cap: row.get(8)?,
+                caller_pct: row.get(9)?,
+                caller_silver: row.get(10)?,
+                scout_count: row.get(11)?,
+                scouts_total_silver: row.get(12)?,
+                per_scout_silver: row.get(13)?,
+                distributable_silver: row.get(14)?,
+                per_person_silver: row.get(15)?,
+                missing_players_json: row.get(16)?,
+                discord_markdown: row.get(17)?,
+                created_at: row.get(18)?,
+            })
+        };
+
+        let rows = if let Some(act) = filter {
+            stmt.query_map(params![act, limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map(params![limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    }
+
+    pub fn delete_ping_split(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute("DELETE FROM ping_splits WHERE id = ?1", params![id])?;
+        Ok(affected > 0)
+    }
+
     pub fn upsert_regear_reviews(&self, records: &[RegearReviewRecord]) -> Result<(), StorageError> {
         let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
         let tx = conn.transaction()?;
@@ -662,8 +815,11 @@ impl Database {
             conn.query_row("SELECT COUNT(*) FROM price_cache", [], |r| r.get(0))?;
         let audit_sessions_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM audit_sessions", [], |r| r.get(0))?;
-        let split_records_count: i64 =
-            conn.query_row("SELECT COUNT(*) FROM split_records", [], |r| r.get(0))?;
+        let split_records_count: i64 = conn.query_row(
+            "SELECT (SELECT COUNT(*) FROM split_records) + (SELECT COUNT(*) FROM ping_splits)",
+            [],
+            |r| r.get(0),
+        )?;
         let regear_reviews_count: i64 =
             conn.query_row("SELECT COUNT(*) FROM regear_reviews", [], |r| r.get(0))?;
         Ok(CacheStats {
@@ -709,5 +865,160 @@ mod tests {
             .expect("get cached prices");
         assert_eq!(fetched.len(), 1);
         assert_eq!(fetched[0].sell_price_min, 185_000);
+    }
+
+    #[test]
+    fn ping_splits_save_dedupe_filter_and_delete() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+
+        let wb = PingSplitRecord {
+            id: "ping-wb-1".to_string(),
+            title: "World Boss · 20:00 UTC".to_string(),
+            activity_type: "world_boss".to_string(),
+            utc_stamp: "2026-12-26 · 20:00 UTC".to_string(),
+            gross_silver: 19_000_000,
+            bank_repair_silver: 400_000,
+            net_chest_silver: 18_600_000,
+            participants_count: 10,
+            party_cap: Some(10),
+            caller_pct: 5.0,
+            caller_silver: 930_000,
+            scout_count: 2,
+            scouts_total_silver: 2_000_000,
+            per_scout_silver: 1_000_000,
+            distributable_silver: 15_670_000,
+            per_person_silver: 1_567_000,
+            missing_players_json: r#"[{"playerName":"DpsZed","missingCount":1,"missingSilver":3200000}]"#.to_string(),
+            discord_markdown: "**Pandora · World Boss · 20:00 UTC**".to_string(),
+            created_at: "2026-12-26T20:00:00Z".to_string(),
+        };
+
+        let ava = PingSplitRecord {
+            id: "ping-ava-1".to_string(),
+            title: "Ava 8.2 · 22:00 UTC".to_string(),
+            activity_type: "avalonian".to_string(),
+            utc_stamp: "2026-12-26 · 22:00 UTC".to_string(),
+            gross_silver: 42_000_000,
+            bank_repair_silver: 0,
+            net_chest_silver: 42_000_000,
+            participants_count: 20,
+            party_cap: Some(20),
+            caller_pct: 0.0,
+            caller_silver: 0,
+            scout_count: 1,
+            scouts_total_silver: 2_000_000,
+            per_scout_silver: 2_000_000,
+            distributable_silver: 40_000_000,
+            per_person_silver: 2_000_000,
+            missing_players_json: "[]".to_string(),
+            discord_markdown: "**Pandora · Ava 8.2 · 22:00 UTC** (Avaloniana)".to_string(),
+            created_at: "2026-12-26T22:00:00Z".to_string(),
+        };
+
+        let zvz = PingSplitRecord {
+            id: "ping-zvz-1".to_string(),
+            title: "CTA Castillo".to_string(),
+            activity_type: "zvz".to_string(),
+            utc_stamp: "2026-12-26 · 23:00 UTC".to_string(),
+            gross_silver: 30_000_000,
+            bank_repair_silver: 1_000_000,
+            net_chest_silver: 29_000_000,
+            participants_count: 25,
+            party_cap: None,
+            caller_pct: 0.0,
+            caller_silver: 0,
+            scout_count: 0,
+            scouts_total_silver: 0,
+            per_scout_silver: 0,
+            distributable_silver: 29_000_000,
+            per_person_silver: 1_160_000,
+            missing_players_json: "[]".to_string(),
+            discord_markdown: "**Pandora · CTA Castillo**".to_string(),
+            created_at: "2026-12-26T23:00:00Z".to_string(),
+        };
+
+        db.save_ping_split(&wb).expect("save wb ping");
+        db.save_ping_split(&ava).expect("save ava ping");
+        db.save_ping_split(&zvz).expect("save zvz ping");
+
+        // Deduplicate repeated saves on the same summary ID
+        let mut wb_updated = wb.clone();
+        wb_updated.bank_repair_silver = 500_000;
+        wb_updated.net_chest_silver = 18_500_000;
+        db.save_ping_split(&wb_updated)
+            .expect("upsert same ping id should deduplicate");
+
+        let all = db.list_ping_splits(None, 50).expect("list all pings");
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].id, "ping-zvz-1");
+        assert_eq!(all[0].party_cap, None);
+        assert_eq!(all[1].id, "ping-ava-1");
+        assert_eq!(all[2].id, "ping-wb-1");
+        assert_eq!(all[2].bank_repair_silver, 500_000);
+        assert_eq!(all[2].net_chest_silver, 18_500_000);
+
+        // Filter by activity
+        let wb_only = db
+            .list_ping_splits(Some("world_boss"), 50)
+            .expect("filter wb");
+        assert_eq!(wb_only.len(), 1);
+        assert_eq!(wb_only[0].id, "ping-wb-1");
+
+        let gank_only = db
+            .list_ping_splits(Some("ganking"), 50)
+            .expect("filter ganking");
+        assert!(gank_only.is_empty());
+
+        // Respect limit
+        let limited = db.list_ping_splits(None, 2).expect("limited list");
+        assert_eq!(limited.len(), 2);
+
+        // Delete existing and missing
+        assert!(db.delete_ping_split("ping-ava-1").expect("delete ava"));
+        assert!(!db
+            .delete_ping_split("ping-ava-1")
+            .expect("second delete should be false"));
+
+        let after_delete = db.list_ping_splits(None, 50).expect("list after delete");
+        assert_eq!(after_delete.len(), 2);
+        assert!(after_delete.iter().all(|r| r.id != "ping-ava-1"));
+
+        let stats = db.get_cache_stats().expect("cache stats");
+        assert_eq!(stats.split_records_count, 2);
+    }
+
+    #[test]
+    fn split_records_save_list_and_delete() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let rec = SplitDbRecord {
+            id: "split-1".to_string(),
+            session_id: None,
+            guild_profile_id: None,
+            title: "Static Test".to_string(),
+            activity_type: "static_dungeon".to_string(),
+            gross_silver: 10_000_000,
+            valuation_mode: "manual_closed_price".to_string(),
+            tab_discount_bps: 0,
+            expenses_silver: 250_000,
+            guild_tax_silver: 0,
+            net_distributable_silver: 9_750_000,
+            input_json: "{}".to_string(),
+            result_json: "{}".to_string(),
+            discord_markdown: "**Pandora**".to_string(),
+            created_at: "2026-12-26T18:00:00Z".to_string(),
+        };
+        db.save_split_record(&rec).expect("save split record");
+        let listed = db.list_split_records(10).expect("list split records");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "split-1");
+
+        assert!(db.delete_split_record("split-1").expect("delete split"));
+        assert!(!db
+            .delete_split_record("split-1")
+            .expect("delete again returns false"));
+        assert!(db
+            .list_split_records(10)
+            .expect("list empty")
+            .is_empty());
     }
 }

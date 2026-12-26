@@ -44,7 +44,6 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
-  const [profiles, setProfiles] = useState<GuildProfile[]>([]);
   const [playerSnapshot, setPlayerSnapshot] =
     useState<PlayerProfileSnapshot | null>(null);
   const [syncingPlayer, setSyncingPlayer] = useState(false);
@@ -70,7 +69,6 @@ export default function App() {
       const payload = await api.bootstrapApp();
       setConfig(payload.config);
       setActiveProfile(payload.active_profile);
-      setProfiles(payload.profiles);
       setPlayerSnapshot(payload.player_snapshot ?? null);
     } catch {
       /* gracefully allow preview outside Tauri runtime */
@@ -193,26 +191,6 @@ export default function App() {
     return handleSyncPlayer(server, nick, null, { silentErrorToast: true });
   }
 
-  async function handleProfileSaved(saved: GuildProfile) {
-    setActiveProfile(saved);
-    setConfig((prev) => ({
-      ...prev,
-      active_profile_id: saved.id,
-      active_server: saved.server,
-    }));
-    await reloadBootstrap();
-  }
-
-  async function handleSelectProfile(profileId: string) {
-    try {
-      const active = await api.setActiveGuildProfile(profileId);
-      setActiveProfile(active);
-      await reloadBootstrap();
-    } catch (err) {
-      notify(String(err));
-    }
-  }
-
   const activeServer = config.active_server;
 
   return (
@@ -307,12 +285,8 @@ export default function App() {
               {activeTab === "settings" && (
                 <SettingsView
                   config={config}
-                  profiles={profiles}
-                  activeProfile={activeProfile}
                   onChangeLanguage={handleChangeLanguage}
                   onSaveConfig={handleSaveConfig}
-                  onProfileSaved={handleProfileSaved}
-                  onSelectProfile={handleSelectProfile}
                   onNotify={notify}
                 />
               )}

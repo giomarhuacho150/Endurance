@@ -33,7 +33,8 @@ use crate::economy::discord_fmt::{
 };
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, RegearReviewRecord, SplitDbRecord,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, PingSplitRecord, RegearReviewRecord,
+    SplitDbRecord,
 };
 
 pub struct AppState {
@@ -137,6 +138,38 @@ pub struct UpdateRegearStatusPayload {
     pub status: String,
     pub reviewer_notes: String,
     pub estimated_regear_silver: i64,
+}
+
+fn default_empty_json_array() -> String {
+    "[]".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SavePingSplitPayload {
+    pub id: Option<String>,
+    pub title: String,
+    pub activity_type: String,
+    pub utc_stamp: String,
+    pub gross_silver: i64,
+    pub bank_repair_silver: i64,
+    pub net_chest_silver: i64,
+    pub participants_count: i64,
+    pub party_cap: Option<i64>,
+    #[serde(default)]
+    pub caller_pct: f64,
+    #[serde(default)]
+    pub caller_silver: i64,
+    #[serde(default)]
+    pub scout_count: i64,
+    #[serde(default)]
+    pub scouts_total_silver: i64,
+    #[serde(default)]
+    pub per_scout_silver: i64,
+    pub distributable_silver: i64,
+    pub per_person_silver: i64,
+    #[serde(default = "default_empty_json_array")]
+    pub missing_players_json: String,
+    pub discord_markdown: String,
 }
 
 #[tauri::command]
@@ -419,6 +452,91 @@ fn cmd_list_split_records(
 }
 
 #[tauri::command]
+fn cmd_delete_split_record(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state
+        .db
+        .delete_split_record(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_save_ping_split(
+    state: State<'_, AppState>,
+    payload: SavePingSplitPayload,
+) -> Result<PingSplitRecord, String> {
+    let clean_id = payload
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let clean_title = if payload.title.trim().is_empty() {
+        payload.activity_type.trim().to_string()
+    } else {
+        payload.title.trim().to_string()
+    };
+    let clean_activity = if payload.activity_type.trim().is_empty() {
+        "world_boss".to_string()
+    } else {
+        payload.activity_type.trim().to_string()
+    };
+
+    let record = PingSplitRecord {
+        id: clean_id,
+        title: clean_title,
+        activity_type: clean_activity,
+        utc_stamp: payload.utc_stamp.trim().to_string(),
+        gross_silver: payload.gross_silver.max(0),
+        bank_repair_silver: payload.bank_repair_silver.max(0),
+        net_chest_silver: payload.net_chest_silver.max(0),
+        participants_count: payload.participants_count.max(1),
+        party_cap: payload.party_cap.filter(|cap| *cap > 0),
+        caller_pct: if payload.caller_pct.is_finite() {
+            payload.caller_pct.clamp(0.0, 100.0)
+        } else {
+            0.0
+        },
+        caller_silver: payload.caller_silver.max(0),
+        scout_count: payload.scout_count.max(0),
+        scouts_total_silver: payload.scouts_total_silver.max(0),
+        per_scout_silver: payload.per_scout_silver.max(0),
+        distributable_silver: payload.distributable_silver.max(0),
+        per_person_silver: payload.per_person_silver.max(0),
+        missing_players_json: if payload.missing_players_json.trim().is_empty() {
+            "[]".to_string()
+        } else {
+            payload.missing_players_json
+        },
+        discord_markdown: payload.discord_markdown,
+        created_at: Utc::now().to_rfc3339(),
+    };
+
+    state
+        .db
+        .save_ping_split(&record)
+        .map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+#[tauri::command]
+fn cmd_list_ping_splits(
+    state: State<'_, AppState>,
+    activity_type: Option<String>,
+    limit: Option<usize>,
+) -> Result<Vec<PingSplitRecord>, String> {
+    state
+        .db
+        .list_ping_splits(activity_type.as_deref(), limit.unwrap_or(100))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_delete_ping_split(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+    state.db.delete_ping_split(&id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn cmd_search_market_catalog(
     state: State<'_, AppState>,
     query: String,
@@ -691,6 +809,10 @@ pub fn run() {
             cmd_list_audit_sessions,
             cmd_calculate_split,
             cmd_list_split_records,
+            cmd_delete_split_record,
+            cmd_save_ping_split,
+            cmd_list_ping_splits,
+            cmd_delete_ping_split,
             cmd_search_market_catalog,
             cmd_get_market_catalog_status,
             cmd_ensure_market_catalog,

@@ -116,6 +116,33 @@ CREATE TABLE IF NOT EXISTS price_cache (
 CREATE INDEX IF NOT EXISTS idx_price_cache_lookup ON price_cache(server, item_id);
 "#;
 
+const MIGRATION_V2_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS ping_splits (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    activity_type TEXT NOT NULL,
+    utc_stamp TEXT NOT NULL,
+    gross_silver INTEGER NOT NULL,
+    bank_repair_silver INTEGER NOT NULL,
+    net_chest_silver INTEGER NOT NULL,
+    participants_count INTEGER NOT NULL,
+    party_cap INTEGER,
+    caller_pct REAL NOT NULL DEFAULT 0,
+    caller_silver INTEGER NOT NULL DEFAULT 0,
+    scout_count INTEGER NOT NULL DEFAULT 0,
+    scouts_total_silver INTEGER NOT NULL DEFAULT 0,
+    per_scout_silver INTEGER NOT NULL DEFAULT 0,
+    distributable_silver INTEGER NOT NULL,
+    per_person_silver INTEGER NOT NULL,
+    missing_players_json TEXT NOT NULL DEFAULT '[]',
+    discord_markdown TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ping_splits_created ON ping_splits(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ping_splits_activity ON ping_splits(activity_type, created_at DESC);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -138,6 +165,16 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![1_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 2 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V2_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![2_i64, Utc::now().to_rfc3339()],
         )?;
         tx.commit()?;
     }

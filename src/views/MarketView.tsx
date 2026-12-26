@@ -977,7 +977,7 @@ export function MarketView({
                   ? formatSilver(activeItem.black_market_buy_price, language)
                   : "—"
               }
-              sub="Buy Max"
+              sub={language === "es" ? "Compra máx." : "Buy Max"}
               tone="gold"
             />
             <KpiCard
@@ -1023,8 +1023,12 @@ export function MarketView({
                       <th className="py-2.5 pr-4">
                         {language === "es" ? "Ciudad" : "City"}
                       </th>
-                      <th className="py-2.5 pr-4 text-right">Sell Min</th>
-                      <th className="py-2.5 pr-4 text-right">Buy Max</th>
+                      <th className="py-2.5 pr-4 text-right">
+                        {language === "es" ? "Venta mín." : "Sell Min"}
+                      </th>
+                      <th className="py-2.5 pr-4 text-right">
+                        {language === "es" ? "Compra máx." : "Buy Max"}
+                      </th>
                       <th className="py-2.5 text-right">
                         {language === "es" ? "Actualizado" : "Updated"}
                       </th>

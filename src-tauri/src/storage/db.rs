@@ -108,6 +108,14 @@ pub struct PriceCacheEntry {
     pub fetched_at: i64,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheStats {
+    pub price_cache_rows: usize,
+    pub audit_sessions_count: usize,
+    pub split_records_count: usize,
+    pub regear_reviews_count: usize,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -622,6 +630,30 @@ impl Database {
         }
         tx.commit()?;
         Ok(())
+    }
+
+    pub fn get_cache_stats(&self) -> Result<CacheStats, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let price_cache_rows: i64 =
+            conn.query_row("SELECT COUNT(*) FROM price_cache", [], |r| r.get(0))?;
+        let audit_sessions_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM audit_sessions", [], |r| r.get(0))?;
+        let split_records_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM split_records", [], |r| r.get(0))?;
+        let regear_reviews_count: i64 =
+            conn.query_row("SELECT COUNT(*) FROM regear_reviews", [], |r| r.get(0))?;
+        Ok(CacheStats {
+            price_cache_rows: price_cache_rows.max(0) as usize,
+            audit_sessions_count: audit_sessions_count.max(0) as usize,
+            split_records_count: split_records_count.max(0) as usize,
+            regear_reviews_count: regear_reviews_count.max(0) as usize,
+        })
+    }
+
+    pub fn clear_price_cache(&self) -> Result<usize, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let deleted = conn.execute("DELETE FROM price_cache", [])?;
+        Ok(deleted)
     }
 }
 

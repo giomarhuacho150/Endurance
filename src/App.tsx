@@ -5,11 +5,14 @@ import type {
   AppConfig,
   GuildProfile,
   Language,
+  SplitTransferPayload,
 } from "./types/whiteledger";
-import { AuditorSplitsView } from "./views/AuditorSplitsView";
+import { AuditView } from "./views/AuditView";
+import { GuildHubView } from "./views/GuildHubView";
 import { MarketView } from "./views/MarketView";
 import { RegearsView } from "./views/RegearsView";
-import { SettingsProfileView } from "./views/SettingsProfileView";
+import { SettingsView } from "./views/SettingsView";
+import { SplitsView } from "./views/SplitsView";
 
 const FALLBACK_CONFIG: AppConfig = {
   language: "es",
@@ -21,10 +24,12 @@ const FALLBACK_CONFIG: AppConfig = {
 };
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<ActiveTab>("auditor");
+  const [activeTab, setActiveTab] = useState<ActiveTab>("audit");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
   const [profiles, setProfiles] = useState<GuildProfile[]>([]);
+  const [pendingSplitTransfer, setPendingSplitTransfer] =
+    useState<SplitTransferPayload | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   const notify = useCallback((msg: string) => {
@@ -49,17 +54,20 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    reloadBootstrap();
+    void reloadBootstrap();
   }, [reloadBootstrap]);
 
-  async function handleChangeLanguage(lang: Language) {
-    const nextConfig: AppConfig = { ...config, language: lang };
+  async function handleSaveConfig(nextConfig: AppConfig) {
     setConfig(nextConfig);
     try {
       await api.saveAppConfig(nextConfig);
     } catch {
       /* ignore outside Tauri */
     }
+  }
+
+  function handleChangeLanguage(lang: Language) {
+    void handleSaveConfig({ ...config, language: lang });
   }
 
   async function handleProfileSaved(saved: GuildProfile) {
@@ -82,10 +90,27 @@ export default function App() {
     }
   }
 
+  const handleSendToSplits = useCallback(
+    (payload: SplitTransferPayload) => {
+      setPendingSplitTransfer(payload);
+      setActiveTab("splits");
+      notify(
+        config.language === "es"
+          ? "Datos de auditoría enviados a Splits."
+          : "Audit data sent to Splits.",
+      );
+    },
+    [config.language, notify],
+  );
+
+  const handleConsumeTransfer = useCallback(() => {
+    setPendingSplitTransfer(null);
+  }, []);
+
   const activeServer = activeProfile?.server ?? config.active_server;
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-zinc-950 text-zinc-100">
+    <div className="flex h-screen w-screen overflow-hidden bg-[#090A0D] text-[#F4F4F5]">
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
@@ -95,12 +120,22 @@ export default function App() {
         activeProfile={activeProfile}
       />
 
-      <main className="relative flex-1 overflow-y-auto bg-zinc-950 px-6 py-6 lg:px-8">
-        <div className="mx-auto max-w-7xl">
-          {activeTab === "auditor" && (
-            <AuditorSplitsView
+      <main className="relative flex-1 overflow-y-auto bg-[#090A0D] px-6 py-6 lg:px-8">
+        <div className="mx-auto max-w-[1320px]">
+          {activeTab === "audit" && (
+            <AuditView
               language={config.language}
               activeProfile={activeProfile}
+              onSendToSplits={handleSendToSplits}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === "splits" && (
+            <SplitsView
+              language={config.language}
+              activeProfile={activeProfile}
+              incomingTransfer={pendingSplitTransfer}
+              onConsumeTransfer={handleConsumeTransfer}
               onNotify={notify}
             />
           )}
@@ -108,6 +143,16 @@ export default function App() {
             <MarketView
               language={config.language}
               defaultServer={activeServer}
+              onNotify={notify}
+            />
+          )}
+          {activeTab === "guild" && (
+            <GuildHubView
+              language={config.language}
+              profiles={profiles}
+              activeProfile={activeProfile}
+              onProfileSaved={handleProfileSaved}
+              onSelectProfile={handleSelectProfile}
               onNotify={notify}
             />
           )}
@@ -120,19 +165,17 @@ export default function App() {
             />
           )}
           {activeTab === "settings" && (
-            <SettingsProfileView
-              language={config.language}
-              profiles={profiles}
-              activeProfile={activeProfile}
-              onProfileSaved={handleProfileSaved}
-              onSelectProfile={handleSelectProfile}
+            <SettingsView
+              config={config}
+              onChangeLanguage={handleChangeLanguage}
+              onSaveConfig={handleSaveConfig}
               onNotify={notify}
             />
           )}
         </div>
 
         {toast && (
-          <div className="fixed right-6 bottom-6 z-50 rounded-lg border border-amber-500/40 bg-zinc-900/95 px-4 py-2.5 text-xs font-medium text-amber-200 shadow-xl backdrop-blur">
+          <div className="fixed right-6 bottom-6 z-50 rounded-md border border-white/[0.15] bg-[#111318]/95 px-4 py-2.5 text-xs font-medium text-zinc-100 shadow-2xl backdrop-blur">
             {toast}
           </div>
         )}

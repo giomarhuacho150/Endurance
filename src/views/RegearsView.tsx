@@ -10,6 +10,27 @@ import {
   Shield,
   X,
 } from "lucide-react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  CHART_COLORS,
+  ChartCard,
+  DarkChartTooltip,
+  EmptyChartState,
+  KpiCard,
+  PageHeader,
+  Panel,
+} from "../components/ui";
 import { formatSilver, roleLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type {
@@ -242,13 +263,19 @@ export function RegearsView({
 
   const kpis = useMemo(() => {
     let gankAlerts = 0;
+    let ctaValid = 0;
     let pending = 0;
     let approved = 0;
     let paid = 0;
+    let totalEstSilver = 0;
     let approvedSilver = 0;
     for (const r of reviews) {
       if (r.is_gank_alert) gankAlerts += 1;
+      else ctaValid += 1;
       if (r.status === "pending") pending += 1;
+      if (r.status !== "rejected") {
+        totalEstSilver += r.estimated_regear_silver;
+      }
       if (r.status === "approved") {
         approved += 1;
         approvedSilver += r.estimated_regear_silver;
@@ -258,32 +285,98 @@ export function RegearsView({
         approvedSilver += r.estimated_regear_silver;
       }
     }
-    return { gankAlerts, pending, approved, paid, approvedSilver };
+    return {
+      gankAlerts,
+      ctaValid,
+      pending,
+      approved,
+      paid,
+      totalEstSilver,
+      approvedSilver,
+    };
+  }, [reviews]);
+
+  // Chart 1: Role breakdown (Tank / DPS / Healer / Support / Mount)
+  const roleChartData = useMemo(() => {
+    const buckets = [
+      { key: "tank", label: language === "es" ? "Tanque" : "Tank", count: 0 },
+      { key: "dps", label: "DPS", count: 0 },
+      { key: "healer", label: "Healer", count: 0 },
+      { key: "support", label: language === "es" ? "Soporte" : "Support", count: 0 },
+      { key: "mount", label: language === "es" ? "Montura" : "Mount", count: 0 },
+    ];
+    for (const r of reviews) {
+      if (r.detected_role === "tank") buckets[0].count += 1;
+      else if (
+        r.detected_role === "melee_dps" ||
+        r.detected_role === "ranged_dps"
+      )
+        buckets[1].count += 1;
+      else if (r.detected_role === "healer") buckets[2].count += 1;
+      else if (r.detected_role === "support") buckets[3].count += 1;
+      else if (r.detected_role === "battlemount") buckets[4].count += 1;
+    }
+    return buckets;
+  }, [reviews, language]);
+
+  // Chart 2: CTA-valid vs Possible-Gank donut
+  const ctaDonutData = useMemo(() => {
+    if (reviews.length === 0) return [];
+    return [
+      {
+        key: "cta",
+        name: t.ctaVerifiedTag,
+        value: kpis.ctaValid,
+        color: CHART_COLORS.emerald,
+      },
+      {
+        key: "gank",
+        name: t.gankAlertTag,
+        value: kpis.gankAlerts,
+        color: CHART_COLORS.rose,
+      },
+    ].filter((d) => d.value > 0);
+  }, [reviews.length, kpis.ctaValid, kpis.gankAlerts, t]);
+
+  // Chart 3: UTC death timeline grouped by hour
+  const timelineChartData = useMemo(() => {
+    const byHour = new Map<string, { hour: string; cta: number; gank: number }>();
+    for (const r of reviews) {
+      // event_time_utc is ISO string e.g. 2026-03-14T20:10:00Z
+      const hourKey =
+        r.event_time_utc.length >= 13
+          ? `${r.event_time_utc.slice(11, 13)}:00`
+          : "00:00";
+      const cur = byHour.get(hourKey) ?? { hour: hourKey, cta: 0, gank: 0 };
+      if (r.is_gank_alert) cur.gank += 1;
+      else cur.cta += 1;
+      byHour.set(hourKey, cur);
+    }
+    return Array.from(byHour.values()).sort((a, b) =>
+      a.hour.localeCompare(b.hour),
+    );
   }, [reviews]);
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold tracking-tight text-zinc-100">
-            {t.regearsTitle}
-          </h2>
-          <p className="mt-1 text-sm text-zinc-400">{t.regearsSubtitle}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowOfflineImport((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs font-medium text-zinc-200 hover:border-amber-500/50"
-        >
-          <FileJson className="h-3.5 w-3.5 text-amber-400" />
-          {t.importKillboardJsonBtn}
-        </button>
-      </div>
+      <PageHeader
+        title={t.regearsTitle}
+        subtitle={t.regearsSubtitle}
+        actions={
+          <button
+            type="button"
+            onClick={() => setShowOfflineImport((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#111318] px-3 py-1.5 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2]"
+          >
+            <FileJson className="h-3.5 w-3.5 text-zinc-400" />
+            {t.importKillboardJsonBtn}
+          </button>
+        }
+      />
 
-      {/* Inline Guild Search + Query Filters */}
-      <section className="space-y-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-        {/* Inline Killboard Guild Search Row */}
-        <div className="space-y-2.5 border-b border-zinc-800 pb-4">
+      {/* Inline Guild Search & Query Controls */}
+      <Panel className="space-y-4 p-4">
+        <div className="space-y-2.5 border-b border-white/[0.07] pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={server}
@@ -292,7 +385,7 @@ export function RegearsView({
                 setGuildSearchHits([]);
                 setGuildSearchDone(false);
               }}
-              className="rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100"
+              className="wl-input rounded-md px-3 py-2 text-xs"
             >
               {(["americas", "europe", "asia"] as AlbionServer[]).map((srv) => (
                 <option key={srv} value={srv}>
@@ -301,7 +394,7 @@ export function RegearsView({
               ))}
             </select>
 
-            <div className="relative min-w-64 flex-1">
+            <div className="relative min-w-60 flex-1">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-500" />
               <input
                 value={guildSearchQuery}
@@ -313,7 +406,7 @@ export function RegearsView({
                   }
                 }}
                 placeholder={t.guildSearchPlaceholder}
-                className="w-full rounded-lg border border-zinc-800 bg-zinc-950 py-2 pr-3 pl-9 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-amber-500/60 focus:outline-none"
+                className="wl-input w-full rounded-md py-2 pr-3 pl-9 text-xs placeholder:text-zinc-600"
               />
             </div>
 
@@ -321,30 +414,27 @@ export function RegearsView({
               type="button"
               disabled={guildSearching || !guildSearchQuery.trim()}
               onClick={() => void handleSearchGuilds()}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-700 bg-zinc-800 px-3.5 py-2 text-xs font-medium text-zinc-100 transition hover:border-amber-500/50 hover:bg-zinc-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#090A0D] px-3.5 py-2 text-xs font-medium text-zinc-200 transition-colors hover:border-white/[0.2] disabled:opacity-50"
             >
               {guildSearching ? (
                 <RefreshCw className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Search className="h-3.5 w-3.5 text-amber-400" />
+                <Search className="h-3.5 w-3.5 text-zinc-400" />
               )}
               {t.searchGuildBtn}
             </button>
 
             {hasValidGuildId && (
-              <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs text-emerald-200">
-                <Shield className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="font-medium">
-                  {guildName || guildId}
-                </span>
-                <span className="font-mono text-[10px] text-emerald-300/70">
+              <div className="inline-flex items-center gap-2 rounded-md border border-[#10B981]/30 bg-[#10B981]/10 px-3 py-1.5 text-xs text-[#10B981]">
+                <Shield className="h-3.5 w-3.5" />
+                <span className="font-medium">{guildName || guildId}</span>
+                <span className="num-mono text-[10px] opacity-75">
                   {guildId}
                 </span>
                 <button
                   type="button"
                   onClick={clearSelectedGuild}
-                  title={language === "es" ? "Limpiar gremio" : "Clear guild"}
-                  className="text-emerald-300/70 hover:text-emerald-100"
+                  className="opacity-70 hover:opacity-100"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -352,7 +442,6 @@ export function RegearsView({
             )}
           </div>
 
-          {/* Guild Search Results */}
           {guildSearchHits.length > 0 && (
             <div className="flex flex-wrap gap-2 pt-1">
               {guildSearchHits.slice(0, 8).map((hit) => (
@@ -360,23 +449,20 @@ export function RegearsView({
                   key={hit.id}
                   type="button"
                   onClick={() => selectGuildHit(hit)}
-                  className="rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-left text-xs text-zinc-200 transition hover:border-amber-500/60 hover:bg-zinc-900"
+                  className="rounded-md border border-white/[0.1] bg-[#090A0D] px-3 py-1.5 text-left text-xs text-zinc-200 transition-colors hover:border-white/[0.22]"
                 >
                   <div className="flex items-center gap-1.5 font-medium text-zinc-100">
                     <span>{hit.name}</span>
                     {hit.alliance_name && (
-                      <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-[10px] text-amber-300">
+                      <span className="num-mono rounded border border-white/[0.08] bg-[#111318] px-1 py-0.5 text-[10px] text-zinc-400">
                         [{hit.alliance_name}]
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-2 text-[10px] text-zinc-500">
-                    <span className="font-mono">{hit.id}</span>
-                    {hit.kill_fame > 0 && (
-                      <span>
-                        · {formatSilver(hit.kill_fame, language)} Kill Fame
-                      </span>
-                    )}
+                  <div className="num-mono mt-0.5 text-[10px] text-zinc-500">
+                    {hit.id}
+                    {hit.kill_fame > 0 &&
+                      ` · ${formatSilver(hit.kill_fame, language)} Fame`}
                   </div>
                 </button>
               ))}
@@ -392,40 +478,38 @@ export function RegearsView({
           )}
 
           {!hasValidGuildId && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-400" />
+            <div className="flex items-start gap-2 rounded-md border border-[#F59E0B]/25 bg-[#F59E0B]/[0.06] px-3 py-2 text-xs text-[#F59E0B]">
+              <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>{t.noGuildSelectedHelper}</span>
             </div>
           )}
         </div>
 
-        {/* UTC Presets + Manual Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="inline-flex items-center gap-1 text-xs text-zinc-400">
-              <Clock className="h-3.5 w-3.5 text-amber-400" />
-              {t.utcPresetsLabel}:
-            </span>
-            {UTC_PRESETS.map((preset) => (
-              <button
-                key={preset.key}
-                type="button"
-                onClick={() => applyUtcPreset(preset)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                  activePreset === preset.key
-                    ? "bg-amber-500 text-zinc-950"
-                    : "border border-zinc-700 bg-zinc-950 text-zinc-300 hover:border-amber-500/50 hover:text-amber-200"
-                }`}
-              >
-                {preset.key}
-              </button>
-            ))}
-          </div>
+        {/* UTC Presets */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1 text-[11px] text-zinc-400">
+            <Clock className="h-3.5 w-3.5 text-zinc-500" />
+            {t.utcPresetsLabel}:
+          </span>
+          {UTC_PRESETS.map((preset) => (
+            <button
+              key={preset.key}
+              type="button"
+              onClick={() => applyUtcPreset(preset)}
+              className={`num-mono rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                activePreset === preset.key
+                  ? "bg-zinc-100 text-[#090A0D]"
+                  : "border border-white/[0.08] bg-[#090A0D] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-200"
+              }`}
+            >
+              {preset.key}
+            </button>
+          ))}
         </div>
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
           <div>
-            <label className="mb-1 block text-xs text-zinc-400">
+            <label className="mb-1 block text-[11px] text-zinc-400">
               {t.guildIdLabel}
             </label>
             <input
@@ -436,22 +520,22 @@ export function RegearsView({
                   ? "Usa el buscador arriba..."
                   : "Use search bar above..."
               }
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 placeholder:text-zinc-600"
+              className="wl-input num-mono w-full rounded-md px-2.5 py-2 text-xs placeholder:text-zinc-600"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-zinc-400">
+            <label className="mb-1 block text-[11px] text-zinc-400">
               {t.guildNameLabel}
             </label>
             <input
               value={guildName}
               onChange={(e) => setGuildName(e.target.value)}
               placeholder="MANDATORY!"
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs text-zinc-100 placeholder:text-zinc-600"
+              className="wl-input w-full rounded-md px-2.5 py-2 text-xs placeholder:text-zinc-600"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-zinc-400">
+            <label className="mb-1 block text-[11px] text-zinc-400">
               {t.utcStartLabel}
             </label>
             <input
@@ -461,11 +545,11 @@ export function RegearsView({
                 setStartUtc(e.target.value);
                 setActivePreset(null);
               }}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100"
+              className="wl-input num-mono w-full rounded-md px-2.5 py-2 text-xs"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-zinc-400">
+            <label className="mb-1 block text-[11px] text-zinc-400">
               {t.utcEndLabel}
             </label>
             <input
@@ -475,11 +559,11 @@ export function RegearsView({
                 setEndUtc(e.target.value);
                 setActivePreset(null);
               }}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-2 text-xs text-zinc-100"
+              className="wl-input num-mono w-full rounded-md px-2.5 py-2 text-xs"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs text-zinc-400">
+            <label className="mb-1 block text-[11px] text-zinc-400">
               {t.assistThresholdLabel}
             </label>
             <input
@@ -488,7 +572,7 @@ export function RegearsView({
               max={50}
               value={assistThreshold}
               onChange={(e) => setAssistThreshold(Number(e.target.value) || 1)}
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs tabular-nums text-amber-300"
+              className="wl-input num-mono w-full rounded-md px-2.5 py-2 text-xs"
             />
           </div>
         </div>
@@ -498,72 +582,272 @@ export function RegearsView({
             type="button"
             disabled={loading || !hasValidGuildId}
             onClick={() => void handleFetchKillboard()}
-            className="inline-flex items-center gap-2 rounded-lg bg-amber-500 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-md bg-zinc-100 px-3.5 py-2 text-xs font-semibold text-[#090A0D] transition-colors hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
             {t.fetchKillboardBtn}
           </button>
           {warning && (
-            <span className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-1.5 text-xs text-amber-200">
+            <span className="rounded-md border border-[#F59E0B]/30 bg-[#F59E0B]/10 px-3 py-1.5 text-xs text-[#F59E0B]">
               {warning}
             </span>
           )}
         </div>
 
         {showOfflineImport && (
-          <div className="space-y-2 border-t border-zinc-800 pt-3">
+          <div className="space-y-2 border-t border-white/[0.07] pt-3">
             <textarea
               value={offlineJson}
               onChange={(e) => setOfflineJson(e.target.value)}
-              rows={5}
+              rows={4}
               placeholder='[{"EventId": 12345, "TimeStamp": "2026-03-14T20:10:00Z", "numberOfParticipants": 3, "Victim": {"Name": "Player", "GuildName": "MANDATORY!", "AverageItemPower": 1410, "Equipment": {"MainHand": {"Type": "T8_2H_MACE_MORGANA"}}}}]'
-              className="w-full rounded-lg border border-zinc-800 bg-zinc-950 p-2.5 font-mono text-[11px] text-zinc-200"
+              className="wl-input num-mono w-full rounded-md p-2.5 text-[11px]"
             />
             <button
               type="button"
               onClick={() => void handleOfflineImport()}
-              className="rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25"
+              className="rounded-md bg-zinc-100 px-3 py-1.5 text-xs font-semibold text-[#090A0D] hover:bg-white"
             >
               {language === "es" ? "Importar muertes" : "Import deaths"}
             </button>
           </div>
         )}
-      </section>
+      </Panel>
 
-      {/* KPI Strip */}
+      {/* KPI Strip (includes Total Estimated Regear Cost KPI) */}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Kpi label="Total" value={String(reviews.length)} />
-        <Kpi
-          label={t.gankAlertTag}
-          value={String(kpis.gankAlerts)}
-          tone="rose"
+        <KpiCard
+          label={language === "es" ? "Muertes totales" : "Total deaths"}
+          value={String(reviews.length)}
+          sub={`${kpis.pending} ${t.statusPending.toLowerCase()}`}
         />
-        <Kpi label={t.statusPending} value={String(kpis.pending)} />
-        <Kpi
-          label={`${t.statusApproved} / ${t.statusPaid}`}
-          value={`${kpis.approved} / ${kpis.paid}`}
+        <KpiCard
+          label={t.ctaVerifiedTag}
+          value={String(kpis.ctaValid)}
+          sub={
+            reviews.length > 0
+              ? `${Math.round((kpis.ctaValid / reviews.length) * 100)}%`
+              : "0%"
+          }
           tone="emerald"
         />
-        <Kpi
-          label="Regear Silver"
-          value={formatSilver(kpis.approvedSilver, language)}
+        <KpiCard
+          label={t.gankAlertTag}
+          value={String(kpis.gankAlerts)}
+          sub={`< ${assistThreshold} ${language === "es" ? "ayudas" : "assists"}`}
+          tone={kpis.gankAlerts > 0 ? "rose" : "neutral"}
+        />
+        <KpiCard
+          label={`${t.statusApproved} / ${t.statusPaid}`}
+          value={`${kpis.approved} / ${kpis.paid}`}
+          sub={`${formatSilver(kpis.approvedSilver, language)} silver`}
+          tone="emerald"
+        />
+        <KpiCard
+          label={t.kpiEstRegearCost}
+          value={formatSilver(kpis.totalEstSilver, language)}
+          sub="silver"
           tone="amber"
         />
       </div>
 
+      {/* 3 Data Visualizations: Role Breakdown, CTA vs Gank Donut, UTC Death Timeline */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+        <ChartCard title={t.chartRoleBreakdown} className="xl:col-span-4">
+          {reviews.length === 0 ? (
+            <EmptyChartState
+              message={
+                language === "es"
+                  ? "Sin muertes registradas para desglosar por rol."
+                  : "No deaths recorded to break down by role."
+              }
+            />
+          ) : (
+            <div className="h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={roleChartData}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 4 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke={CHART_COLORS.grid}
+                  />
+                  <XAxis dataKey="label" axisLine={false} tickLine={false} />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    width={28}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(255,255,255,0.03)" }}
+                    content={
+                      <DarkChartTooltip
+                        valueFormatter={(v) =>
+                          `${v} ${language === "es" ? "muertes" : "deaths"}`
+                        }
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="count"
+                    name={language === "es" ? "Muertes" : "Deaths"}
+                    fill={CHART_COLORS.white}
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={24}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </ChartCard>
+
+        <ChartCard title={t.chartCtaVsGank} className="xl:col-span-4">
+          {ctaDonutData.length === 0 ? (
+            <EmptyChartState
+              message={
+                language === "es"
+                  ? "Consulta la Killboard para separar CTA de posibles gankeos."
+                  : "Query the Killboard to separate CTA deaths from possible ganks."
+              }
+            />
+          ) : (
+            <div className="flex items-center gap-4">
+              <div className="h-44 w-40 shrink-0">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart>
+                    <Pie
+                      data={ctaDonutData}
+                      dataKey="value"
+                      nameKey="name"
+                      cx="50%"
+                      cy="50%"
+                      innerRadius={40}
+                      outerRadius={62}
+                      paddingAngle={2}
+                      stroke="none"
+                    >
+                      {ctaDonutData.map((entry) => (
+                        <Cell key={entry.key} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip
+                      content={
+                        <DarkChartTooltip
+                          valueFormatter={(v) =>
+                            `${v} ${language === "es" ? "muertes" : "deaths"}`
+                          }
+                        />
+                      }
+                    />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+              <div className="flex-1 space-y-2.5">
+                {ctaDonutData.map((entry) => {
+                  const pct = Math.round(
+                    (entry.value / Math.max(1, reviews.length)) * 100,
+                  );
+                  return (
+                    <div key={entry.key} className="space-y-0.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-1.5 text-zinc-300">
+                          <span
+                            className="h-2 w-2 rounded-full"
+                            style={{ backgroundColor: entry.color }}
+                          />
+                          {entry.name}
+                        </span>
+                        <span className="num-mono font-medium text-zinc-100">
+                          {entry.value}
+                        </span>
+                      </div>
+                      <div className="num-mono text-right text-[10px] text-zinc-500">
+                        {pct}%
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </ChartCard>
+
+        <ChartCard title={t.chartUtcTimeline} className="xl:col-span-4">
+          {timelineChartData.length === 0 ? (
+            <EmptyChartState
+              message={
+                language === "es"
+                  ? "Sin datos de muertes en la ventana UTC actual."
+                  : "No death timestamps in the current UTC window."
+              }
+            />
+          ) : (
+            <div className="h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={timelineChartData}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 4 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke={CHART_COLORS.grid}
+                  />
+                  <XAxis dataKey="hour" axisLine={false} tickLine={false} />
+                  <YAxis
+                    allowDecimals={false}
+                    axisLine={false}
+                    tickLine={false}
+                    width={28}
+                  />
+                  <Tooltip
+                    cursor={{ fill: "rgba(255,255,255,0.03)" }}
+                    content={
+                      <DarkChartTooltip
+                        valueFormatter={(v) =>
+                          `${v} ${language === "es" ? "muertes" : "deaths"}`
+                        }
+                      />
+                    }
+                  />
+                  <Bar
+                    dataKey="cta"
+                    name={t.ctaVerifiedTag}
+                    stackId="utc"
+                    fill={CHART_COLORS.emerald}
+                    maxBarSize={20}
+                  />
+                  <Bar
+                    dataKey="gank"
+                    name={t.gankAlertTag}
+                    stackId="utc"
+                    fill={CHART_COLORS.rose}
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={20}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          )}
+        </ChartCard>
+      </div>
+
       {/* Checklist Table */}
-      <section className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <Panel className="p-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] pb-3">
           <div className="flex flex-wrap gap-1.5">
             {ROLE_OPTIONS.map((r) => (
               <button
                 key={r}
                 type="button"
                 onClick={() => setRoleFilter(r)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                   roleFilter === r
-                    ? "bg-zinc-100 text-zinc-950"
-                    : "bg-zinc-800 text-zinc-400 hover:text-zinc-100"
+                    ? "bg-zinc-100 text-[#090A0D]"
+                    : "border border-white/[0.07] bg-[#090A0D] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
                 }`}
               >
                 {r === "all" ? t.allRoles : roleLabel(r, language)}
@@ -576,7 +860,7 @@ export function RegearsView({
             onChange={(e) =>
               setStatusFilter(e.target.value as "all" | RegearStatus)
             }
-            className="rounded-lg border border-zinc-800 bg-zinc-950 px-2.5 py-1 text-xs text-zinc-200"
+            className="wl-input rounded-md px-2.5 py-1 text-xs"
           >
             <option value="all">{t.allStatuses}</option>
             <option value="pending">{t.statusPending}</option>
@@ -589,7 +873,7 @@ export function RegearsView({
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
-              <tr className="border-b border-zinc-800 text-[11px] uppercase tracking-wider text-zinc-500">
+              <tr className="border-b border-white/[0.07] text-[10px] font-medium uppercase tracking-wider text-zinc-500">
                 <th className="py-2 pr-3">UTC</th>
                 <th className="py-2 pr-3">
                   {language === "es" ? "Víctima" : "Victim"}
@@ -601,14 +885,14 @@ export function RegearsView({
                   {language === "es" ? "Rol" : "Role"}
                 </th>
                 <th className="py-2 pr-3 text-right">IP</th>
-                <th className="py-2 pr-3 text-right">Regear (silver)</th>
+                <th className="py-2 pr-3 text-right">Regear</th>
                 <th className="py-2 pr-3">Checklist</th>
                 <th className="py-2">
                   {language === "es" ? "Notas" : "Notes"}
                 </th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-zinc-800/70">
+            <tbody className="divide-y divide-white/[0.05]">
               {filtered.length === 0 ? (
                 <tr>
                   <td
@@ -622,40 +906,43 @@ export function RegearsView({
                 </tr>
               ) : (
                 filtered.map((rec) => (
-                  <tr key={rec.kill_event_id} className="hover:bg-zinc-800/30">
-                    <td className="py-2 pr-3 font-mono text-[11px] text-zinc-400">
+                  <tr
+                    key={rec.kill_event_id}
+                    className="transition-colors hover:bg-white/[0.02]"
+                  >
+                    <td className="num-mono py-2.5 pr-3 text-[11px] text-zinc-400">
                       {rec.event_time_utc.replace("T", " ").slice(0, 16)}
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2.5 pr-3">
                       <div className="font-medium text-zinc-100">
                         {rec.victim_name}
                       </div>
-                      <div className="text-[10px] text-zinc-500">
+                      <div className="num-mono text-[10px] text-zinc-500">
                         #{rec.kill_event_id} · {rec.guild_name}
                       </div>
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2.5 pr-3">
                       {rec.is_gank_alert ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+                        <span className="num-mono inline-flex items-center gap-1 rounded border border-[#EF4444]/30 bg-[#EF4444]/10 px-2 py-0.5 text-[11px] font-medium text-[#EF4444]">
                           <AlertTriangle className="h-3 w-3" />
                           {rec.assists_count} · {t.gankAlertTag}
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+                        <span className="num-mono inline-flex items-center gap-1 rounded border border-[#10B981]/30 bg-[#10B981]/10 px-2 py-0.5 text-[11px] font-medium text-[#10B981]">
                           <Shield className="h-3 w-3" />
                           {rec.assists_count} · {t.ctaVerifiedTag}
                         </span>
                       )}
                     </td>
-                    <td className="py-2 pr-3">
-                      <span className="rounded bg-zinc-800 px-2 py-0.5 text-[11px] font-medium text-zinc-200">
+                    <td className="py-2.5 pr-3">
+                      <span className="rounded border border-white/[0.08] bg-[#090A0D] px-2 py-0.5 text-[11px] text-zinc-200">
                         {roleLabel(rec.detected_role, language)}
                       </span>
                     </td>
-                    <td className="py-2 pr-3 text-right tabular-nums text-zinc-300">
+                    <td className="num-mono py-2.5 pr-3 text-right text-zinc-300">
                       {rec.item_power}
                     </td>
-                    <td className="py-2 pr-3 text-right">
+                    <td className="py-2.5 pr-3 text-right">
                       <input
                         type="number"
                         min={0}
@@ -669,10 +956,10 @@ export function RegearsView({
                             ),
                           })
                         }
-                        className="w-28 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-right text-xs tabular-nums text-amber-200"
+                        className="wl-input num-mono w-28 rounded px-2 py-1 text-right text-xs text-zinc-100"
                       />
                     </td>
-                    <td className="py-2 pr-3">
+                    <td className="py-2.5 pr-3">
                       <select
                         value={rec.status}
                         onChange={(e) =>
@@ -680,7 +967,7 @@ export function RegearsView({
                             status: e.target.value as RegearStatus,
                           })
                         }
-                        className="rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-100"
+                        className="wl-input rounded px-2 py-1 text-xs"
                       >
                         <option value="pending">{t.statusPending}</option>
                         <option value="approved">{t.statusApproved}</option>
@@ -688,7 +975,7 @@ export function RegearsView({
                         <option value="paid">{t.statusPaid}</option>
                       </select>
                     </td>
-                    <td className="py-2">
+                    <td className="py-2.5">
                       <div className="flex items-center gap-1.5">
                         <input
                           value={rec.reviewer_notes}
@@ -698,10 +985,10 @@ export function RegearsView({
                             })
                           }
                           placeholder="—"
-                          className="w-40 rounded border border-zinc-800 bg-zinc-950 px-2 py-1 text-xs text-zinc-300"
+                          className="wl-input w-36 rounded px-2 py-1 text-xs"
                         />
                         {rec.status === "paid" && (
-                          <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#10B981]" />
                         )}
                       </div>
                     </td>
@@ -711,34 +998,7 @@ export function RegearsView({
             </tbody>
           </table>
         </div>
-      </section>
-    </div>
-  );
-}
-
-function Kpi({
-  label,
-  value,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  tone?: "default" | "rose" | "emerald" | "amber";
-}) {
-  const color =
-    tone === "rose"
-      ? "text-rose-300"
-      : tone === "emerald"
-        ? "text-emerald-300"
-        : tone === "amber"
-          ? "text-amber-300"
-          : "text-zinc-100";
-  return (
-    <div className="rounded-lg border border-zinc-800 bg-zinc-900/60 px-3 py-2.5">
-      <div className="text-[11px] text-zinc-500">{label}</div>
-      <div className={`mt-1 text-base font-semibold tabular-nums ${color}`}>
-        {value}
-      </div>
+      </Panel>
     </div>
   );
 }

@@ -42,6 +42,154 @@ struct AodpRawPrice {
     buy_price_max_date: String,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+struct AodpRawHistoryPoint {
+    #[serde(default)]
+    item_count: i64,
+    #[serde(default)]
+    avg_price: i64,
+    #[serde(default)]
+    timestamp: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct AodpRawHistorySeries {
+    #[serde(default)]
+    location: String,
+    #[serde(default)]
+    item_id: String,
+    #[serde(default = "default_history_quality")]
+    quality: u8,
+    #[serde(default)]
+    data: Vec<AodpRawHistoryPoint>,
+}
+
+fn default_history_quality() -> u8 {
+    1
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PriceHistoryPoint {
+    pub timestamp: String,
+    pub avg_price: i64,
+    pub item_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CityPriceHistory {
+    pub city: String,
+    pub quality: u8,
+    pub points: Vec<PriceHistoryPoint>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketHistoryResponse {
+    pub server: AlbionServer,
+    pub item_id: String,
+    pub quality: u8,
+    pub days: usize,
+    pub series: Vec<CityPriceHistory>,
+    pub aggregated: Vec<PriceHistoryPoint>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MarketHistoryRequest<'a> {
+    pub server: AlbionServer,
+    pub item_id: &'a str,
+    pub locations: &'a [String],
+    pub quality: u8,
+    pub days: usize,
+}
+
+pub fn parse_aodp_history_json(
+    raw: &str,
+    days: usize,
+) -> Result<Vec<CityPriceHistory>, serde_json::Error> {
+    let raw_series: Vec<AodpRawHistorySeries> = serde_json::from_str(raw)?;
+    let max_points = days.clamp(1, 90);
+    let mut result = Vec::new();
+
+    for entry in raw_series {
+        if entry.location.trim().is_empty() || entry.item_id.trim().is_empty() {
+            continue;
+        }
+        let mut points: Vec<PriceHistoryPoint> = entry
+            .data
+            .into_iter()
+            .filter(|pt| pt.avg_price > 0 && !pt.timestamp.trim().is_empty())
+            .map(|pt| PriceHistoryPoint {
+                timestamp: pt.timestamp,
+                avg_price: pt.avg_price,
+                item_count: pt.item_count.max(0),
+            })
+            .collect();
+
+        points.sort_by(|a, b| a.timestamp.cmp(&b.timestamp));
+        if points.len() > max_points {
+            let start = points.len() - max_points;
+            points = points.split_off(start);
+        }
+
+        if !points.is_empty() {
+            result.push(CityPriceHistory {
+                city: entry.location,
+                quality: entry.quality,
+                points,
+            });
+        }
+    }
+
+    Ok(result)
+}
+
+pub fn aggregate_history_points(
+    series: &[CityPriceHistory],
+    days: usize,
+) -> Vec<PriceHistoryPoint> {
+    // Group by date bucket (YYYY-MM-DD) using volume-weighted average price when item_count > 0.
+    let mut by_day: BTreeMap<String, (i128, i64, i64, i64)> = BTreeMap::new();
+    for city_series in series {
+        for pt in &city_series.points {
+            let day_key = if pt.timestamp.len() >= 10 {
+                pt.timestamp[..10].to_string()
+            } else {
+                pt.timestamp.clone()
+            };
+            let entry = by_day.entry(day_key).or_insert((0, 0, 0, 0));
+            let weight = pt.item_count.max(1);
+            entry.0 += i128::from(pt.avg_price) * i128::from(weight);
+            entry.1 += weight;
+            entry.2 += pt.item_count;
+            entry.3 += 1;
+        }
+    }
+
+    let mut aggregated: Vec<PriceHistoryPoint> = by_day
+        .into_iter()
+        .map(|(day, (weighted_sum, total_weight, total_count, _))| {
+            let avg_price = if total_weight > 0 {
+                (weighted_sum / i128::from(total_weight)) as i64
+            } else {
+                0
+            };
+            PriceHistoryPoint {
+                timestamp: day,
+                avg_price,
+                item_count: total_count,
+            }
+        })
+        .collect();
+
+    let max_points = days.clamp(1, 90);
+    if aggregated.len() > max_points {
+        let start = aggregated.len() - max_points;
+        aggregated = aggregated.split_off(start);
+    }
+
+    aggregated
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CityPriceQuote {
     pub city: String,
@@ -345,5 +493,193 @@ impl AodpClient {
             fetched_live_count,
             warning,
         })
+    }
+
+    pub async fn fetch_item_price_history(
+        &self,
+        req: &MarketHistoryRequest<'_>,
+    ) -> Result<MarketHistoryResponse, AodpError> {
+        let item_id = req.item_id.trim().to_ascii_uppercase();
+        if item_id.is_empty() {
+            return Err(AodpError::EmptyItemList);
+        }
+
+        let target_cities: Vec<String> = if req.locations.is_empty() {
+            MARKET_CITIES
+                .iter()
+                .filter(|c| **c != "Black Market")
+                .map(|c| (*c).to_string())
+                .collect()
+        } else {
+            req.locations.to_vec()
+        };
+        let target_quality = req.quality.clamp(1, 5);
+        let days = req.days.clamp(1, 90);
+
+        let url = format!(
+            "{}/api/v2/stats/history/{}.json",
+            req.server.aodp_base_url(),
+            item_id
+        );
+        let joined_locations = target_cities.join(",");
+
+        match self
+            .http
+            .get(&url)
+            .query(&[
+                ("time-scale", "24"),
+                ("locations", joined_locations.as_str()),
+                ("qualities", &target_quality.to_string()),
+            ])
+            .send()
+            .await
+        {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(body) => match parse_aodp_history_json(&body, days) {
+                    Ok(series) => {
+                        let aggregated = aggregate_history_points(&series, days);
+                        let warning = if aggregated.is_empty() {
+                            Some(
+                                "Sin registros históricos recientes para este objeto en el servidor seleccionado."
+                                    .to_string(),
+                            )
+                        } else {
+                            None
+                        };
+                        Ok(MarketHistoryResponse {
+                            server: req.server,
+                            item_id,
+                            quality: target_quality,
+                            days,
+                            series,
+                            aggregated,
+                            warning,
+                        })
+                    }
+                    Err(e) => Ok(MarketHistoryResponse {
+                        server: req.server,
+                        item_id,
+                        quality: target_quality,
+                        days,
+                        series: Vec::new(),
+                        aggregated: Vec::new(),
+                        warning: Some(format!(
+                            "No se pudo interpretar el historial de precios ({e})."
+                        )),
+                    }),
+                },
+                Err(e) => Ok(MarketHistoryResponse {
+                    server: req.server,
+                    item_id,
+                    quality: target_quality,
+                    days,
+                    series: Vec::new(),
+                    aggregated: Vec::new(),
+                    warning: Some(format!("Error leyendo respuesta histórica ({e}).")),
+                }),
+            },
+            Ok(resp) => Ok(MarketHistoryResponse {
+                server: req.server,
+                item_id,
+                quality: target_quality,
+                days,
+                series: Vec::new(),
+                aggregated: Vec::new(),
+                warning: Some(format!(
+                    "El servidor de historial devolvió HTTP {}.",
+                    resp.status()
+                )),
+            }),
+            Err(e) => Ok(MarketHistoryResponse {
+                server: req.server,
+                item_id,
+                quality: target_quality,
+                days,
+                series: Vec::new(),
+                aggregated: Vec::new(),
+                warning: Some(format!(
+                    "Sin conexión para obtener tendencia histórica ({e})."
+                )),
+            }),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_and_aggregates_aodp_history_payload() {
+        let sample = r#"[
+            {
+                "location": "Caerleon",
+                "item_id": "T8_BAG",
+                "quality": 1,
+                "data": [
+                    { "item_count": 10, "avg_price": 190000, "timestamp": "2026-03-12T00:00:00" },
+                    { "item_count": 0,  "avg_price": 0,      "timestamp": "2026-03-11T00:00:00" },
+                    { "item_count": 20, "avg_price": 180000, "timestamp": "2026-03-10T00:00:00" },
+                    { "item_count": 15, "avg_price": 185000, "timestamp": "2026-03-11T00:00:00" }
+                ]
+            },
+            {
+                "location": "Lymhurst",
+                "item_id": "T8_BAG",
+                "quality": 1,
+                "data": [
+                    { "item_count": 10, "avg_price": 210000, "timestamp": "2026-03-12T00:00:00" },
+                    { "item_count": 5,  "avg_price": 195000, "timestamp": "2026-03-11T00:00:00" }
+                ]
+            }
+        ]"#;
+
+        let series = parse_aodp_history_json(sample, 7).expect("history json should parse");
+        assert_eq!(series.len(), 2);
+
+        // Zero-price point filtered out and timestamps sorted chronologically.
+        assert_eq!(series[0].city, "Caerleon");
+        assert_eq!(series[0].points.len(), 3);
+        assert_eq!(series[0].points[0].timestamp, "2026-03-10T00:00:00");
+        assert_eq!(series[0].points[2].timestamp, "2026-03-12T00:00:00");
+
+        // Aggregated daily points should be volume-weighted across cities.
+        let agg = aggregate_history_points(&series, 7);
+        assert_eq!(agg.len(), 3);
+        assert_eq!(agg[0].timestamp, "2026-03-10");
+        assert_eq!(agg[0].avg_price, 180_000);
+        // 2026-03-11: (185000*15 + 195000*5) / 20 = 187500
+        assert_eq!(agg[1].timestamp, "2026-03-11");
+        assert_eq!(agg[1].avg_price, 187_500);
+        assert_eq!(agg[1].item_count, 20);
+        // 2026-03-12: (190000*10 + 210000*10) / 20 = 200000
+        assert_eq!(agg[2].timestamp, "2026-03-12");
+        assert_eq!(agg[2].avg_price, 200_000);
+    }
+
+    #[test]
+    fn clamps_history_points_to_requested_day_window_and_handles_empty() {
+        let empty = parse_aodp_history_json("[]", 7).expect("empty array should parse");
+        assert!(empty.is_empty());
+        assert!(aggregate_history_points(&empty, 7).is_empty());
+
+        let sample = r#"[
+            {
+                "location": "Martlock",
+                "item_id": "T8_2H_CLEAVER_HELL",
+                "quality": 2,
+                "data": [
+                    { "item_count": 3, "avg_price": 1000000, "timestamp": "2026-03-01T00:00:00" },
+                    { "item_count": 4, "avg_price": 1100000, "timestamp": "2026-03-02T00:00:00" },
+                    { "item_count": 5, "avg_price": 1200000, "timestamp": "2026-03-03T00:00:00" },
+                    { "item_count": 6, "avg_price": 1300000, "timestamp": "2026-03-04T00:00:00" }
+                ]
+            }
+        ]"#;
+
+        let clamped = parse_aodp_history_json(sample, 2).expect("clamped history should parse");
+        assert_eq!(clamped[0].points.len(), 2);
+        assert_eq!(clamped[0].points[0].timestamp, "2026-03-03T00:00:00");
+        assert_eq!(clamped[0].points[1].timestamp, "2026-03-04T00:00:00");
     }
 }

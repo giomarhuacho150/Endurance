@@ -5,16 +5,45 @@ export function formatSilver(amount: number, lang: Language): string {
   return new Intl.NumberFormat(lang === "es" ? "es-ES" : "en-US").format(safe);
 }
 
+export function formatCompactSilver(amount: number): string {
+  const safe = Number.isFinite(amount) ? amount : 0;
+  const abs = Math.abs(safe);
+  const sign = safe < 0 ? "-" : "";
+  if (abs >= 1_000_000_000) return `${sign}${(abs / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${sign}${(abs / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${sign}${(abs / 1_000).toFixed(0)}K`;
+  return `${sign}${Math.trunc(abs)}`;
+}
+
 export function activityLabel(activity: ActivityProfile, lang: Language): string {
   const labels: Record<ActivityProfile, { es: string; en: string }> = {
-    world_boss: { es: "World Boss (WB)", en: "World Boss (WB)" },
-    avalonian: { es: "Avaloniana (Ava)", en: "Avalonian (Ava)" },
+    world_boss: { es: "World Boss", en: "World Boss" },
+    avalonian: { es: "Avaloniana", en: "Avalonian" },
     ganking: { es: "Gankeo", en: "Ganking" },
     tracking: { es: "Rastreo", en: "Tracking" },
     static_dungeon: { es: "Estática", en: "Static" },
     zvz: { es: "ZvZ / CTA", en: "ZvZ / CTA" },
   };
   return labels[activity][lang];
+}
+
+export function activityShortLabel(activity: string): string {
+  switch (activity) {
+    case "world_boss":
+      return "WB";
+    case "avalonian":
+      return "Ava";
+    case "ganking":
+      return "Gank";
+    case "tracking":
+      return "Track";
+    case "static_dungeon":
+      return "Static";
+    case "zvz":
+      return "ZvZ";
+    default:
+      return activity;
+  }
 }
 
 export function serverLabel(server: AlbionServer, lang: Language): string {
@@ -33,8 +62,8 @@ export function roleLabel(role: string, lang: Language): string {
     support: { es: "Soporte", en: "Support" },
     melee_dps: { es: "DPS Melee", en: "Melee DPS" },
     ranged_dps: { es: "DPS Rango", en: "Ranged DPS" },
-    battlemount: { es: "Battlemount", en: "Battlemount" },
-    unknown: { es: "Sin clasificar", en: "Unknown" },
+    battlemount: { es: "Montura", en: "Mount" },
+    unknown: { es: "Otro", en: "Other" },
   };
   return map[role]?.[lang] ?? role;
 }
@@ -52,53 +81,58 @@ export function qualityLabel(quality: number, lang: Language): string {
 
 export const TEXT = {
   es: {
-    appTagline: "Guardado local • Seguro para Albion • GPL-3.0",
-    navAuditor: "Auditor & Splits",
-    navMarket: "Mercado Multi-Ciudad",
-    navRegears: "Regears (CTA)",
-    navSettings: "Ajustes & Gremio",
-    activeProfile: "Perfil activo",
-    offlineSqlBadge: "Datos locales • Sin overlays",
+    appTagline: "Almacenamiento local · Seguro para Albion",
+    groupEconomy: "Economía",
+    groupOfficers: "Oficiales",
+    navAudit: "Auditoría",
+    navSplits: "Splits",
+    navMarket: "Mercado",
+    navGuild: "Gremio",
+    navRegears: "Regears",
+    navSettings: "Ajustes",
+    activeProfile: "Gremio activo",
     copied: "Copiado al portapapeles",
 
-    // Auditor & Splits
-    auditorTitle: "Auditor de Cofres & Calculadora de Splits",
-    auditorSubtitle:
-      "Paso 1: audita el cofre contra ratas. Paso 2: envía el valor depositado y calcula el reparto exacto.",
-    stepAuditTab: "1. Auditar Cofre",
-    stepSplitTab: "2. Calculadora de Split",
+    // Audit View
+    auditTitle: "Auditoría de Cofres",
+    auditSubtitle:
+      "Pega el registro del cofre con Ctrl+V, detecta ítems faltantes o retiros sospechosos y envía los resultados a Splits en un clic.",
     loadWbDemo: "Cargar Demo WB",
-    chestLogLabel: "Registro de Cofre (Ctrl+V directo — ES / EN)",
+    chestLogLabel: "Registro de cofre (Ctrl+V directo — ES / EN)",
     chestLogPlaceholder:
       "Pega aquí el registro copiado del cofre de Albion (Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad)...",
-    multiCallerTitle: "Logs Externos Multi-Caller (Opcional — AO Loot Logger / CSV)",
-    addCaller: "Añadir Caller",
+    multiCallerTitle: "Logs de botín multi-caller (Opcional)",
+    addCaller: "Añadir caller",
     importCsvFile: "Importar CSV",
-    runAuditBtn: "Ejecutar Auditoría Anti-Ratas",
-    saveAuditBtn: "Guardar Sesión",
-    sendDepositedToSplitBtn: "Enviar valor depositado al Split →",
-    depositedValueLabel: "Valor depositado del cofre (silver)",
+    runAuditBtn: "Ejecutar auditoría",
+    saveAuditBtn: "Guardar sesión",
+    sendToSplitsBtn: "Enviar a Splits",
+    depositedValueLabel: "Valor depositado (silver)",
     statusAll: "Todos",
     statusMissing: "Faltante",
     statusDeposited: "Depositado",
-    statusLostOnDeath: "Perdido al morir",
+    statusLostOnDeath: "Perdido",
     statusResolved: "Resuelto",
     markResolved: "Resolver",
     markLostDeath: "Murió",
-    suspiciousWithdrawalsTitle: "Retiros netos sospechosos detectados en el cofre",
-    missingSilverEst: "Valor faltante est.",
-    multiCallerMerged: "Fusión Multi-Caller",
+    suspiciousWithdrawalsTitle: "Retiros netos sospechosos en el cofre",
+    missingSilverEst: "Faltante est.",
+    multiCallerMerged: "Fusión multi-caller",
+    chartChestStatus: "Estado del cofre",
+    chartSilverByPlayer: "Valor estimado por jugador",
 
-    // Split Panel
+    // Splits View
     splitTitle: "Calculadora de Splits",
+    splitSubtitle:
+      "Configura perfiles de actividad, descuento de tab, scouts de pago fijo, tiempo jugado y multas con cuadre exacto.",
     sessionTitleLabel: "Nombre de la sesión",
-    valuationTabDiscount: "Descuento de Tab (-%)",
-    valuationManualClosed: "Precio Cerrado Manual",
-    estimatedTabSilver: "Valor estimado del tab (silver)",
+    valuationTabDiscount: "Descuento tab",
+    valuationManualClosed: "Precio cerrado",
+    estimatedTabSilver: "Valor estimado del tab",
     tabDiscountPct: "Descuento tab (%)",
-    closedSilver: "Precio cerrado real (silver)",
+    closedSilver: "Precio cerrado real",
     guildTaxPct: "Impuesto gremio (%)",
-    taxBaseLabel: "Base impuesto",
+    taxBaseLabel: "Base del impuesto",
     taxAfterExpenses: "Tras gastos",
     taxEffectiveGross: "Bruto efectivo",
     fineDestLabel: "Destino de multas",
@@ -106,199 +140,270 @@ export const TEXT = {
     fineDestParty: "Redistribuir al grupo",
     priorExpenses: "Gastos previos (reparación, mapas, comida)",
     addExpense: "Añadir gasto",
-    participantsTitle: "Participantes, Roles, Scouts y Multas",
+    participantsTitle: "Participantes, scouts y multas",
     addParticipant: "Añadir jugador",
-    addScout: "+ Scout (Pago fijo)",
-    calculateSplitBtn: "Calcular Split",
-    saveSplitBtn: "Calcular y Guardar",
+    addScout: "+ Scout (Fijo)",
+    calculateSplitBtn: "Calcular split",
+    saveSplitBtn: "Calcular y guardar",
     copyDiscord: "Copiar Discord",
-    exportCsv: "Exportar CSV",
-    exportJson: "Exportar JSON",
+    exportCsv: "CSV",
+    exportJson: "JSON",
     conservationOk: "Cuadre exacto verificado: 0 silver de diferencia",
-    recentSplits: "Historial reciente",
+    recentSplits: "Splits guardados",
+    chartSplitDistribution: "Distribución del reparto",
+    chartPayoutPerPlayer: "Pago neto por participante",
 
-    // Market
+    // Market View
     marketTitle: "Mercado Multi-Ciudad",
     marketSubtitle:
-      "Compara órdenes de venta, compra y Black Market en América, Europa y Asia con caché local.",
+      "Compara órdenes de venta, compra, Black Market y tendencia histórica en América, Europa y Asia.",
     searchItemPlaceholder:
-      "Buscar por nombre (ES/EN) o Item ID (ej. Espada tallada, T8_2H_CLEAVER_HELL@2)...",
+      "Buscar objeto en español o inglés (ej. Espada tallada, T8_BAG)...",
     tierLabel: "Tier",
     tierAll: "Todos",
     qualityLabel: "Calidad",
-    enchantLabel: "Encanto",
-    forceRefresh: "Forzar consulta en vivo",
-    fetchPricesBtn: "Consultar Precios",
-    cheapestSell: "Compra más barata",
+    enchantLabel: "Enc.",
+    forceRefresh: "Actualizar en vivo",
+    fetchPricesBtn: "Consultar",
+    cheapestSell: "Venta más barata",
     bestBuyOrder: "Mejor orden compra",
     blackMarket: "Black Market",
-    arbitrageEst: "Spread / Arbitraje",
+    arbitrageEst: "Margen est.",
     cacheMode: "Caché local",
-    liveMode: "Precios en vivo",
+    liveMode: "En vivo",
+    chartCityComparison: "Comparativa por ciudad (Venta vs. Compra)",
+    chartPriceHistory: "Tendencia histórica de precio",
+    historyNoData:
+      "Sin datos históricos recientes para este objeto y calidad en el servidor seleccionado.",
 
-    // Regears
-    regearsTitle: "Verificación de Regears (CTA)",
+    // Guild Officer Hub View
+    guildTitle: "Centro de Oficiales",
+    guildSubtitle:
+      "Resumen de economía del gremio, reglas predeterminadas, lista de miembros, plantillas de Discord y perfiles compartibles.",
+    guildIdentity: "Identidad y servidor del gremio",
+    searchKillboardGuild: "Buscar en Killboard",
+    syncRosterKillboard: "Sincronizar miembros",
+    economyRulesTitle: "Reglas económicas por defecto",
+    regearRulesTitle: "Reglas de regear y montos por rol",
+    rosterTitle: "Lista de miembros del gremio",
+    saveProfileBtn: "Guardar perfil",
+    newProfileBtn: "Nuevo perfil",
+    exportProfileBtn: "Exportar JSON",
+    importProfileBtn: "Importar JSON",
+    kpiTrackedSilver: "Silver registrado",
+    kpiSavedSplits: "Splits guardados",
+    kpiSavedAudits: "Auditorías",
+    kpiRosterCount: "Miembros",
+    chartActivityBreakdown: "Actividad guardada por contenido",
+    discordTemplatesTitle: "Plantillas rápidas de Discord",
+    historySummaryTitle: "Historial reciente de actividad",
+
+    // Regears View
+    regearsTitle: "Verificación de Regears",
     regearsSubtitle:
-      "Busca tu gremio, consulta muertes de la Killboard por ventana UTC, detecta gankeos y gestiona el checklist.",
+      "Busca tu gremio, analiza muertes CTA por ventana UTC, detecta posibles gankeos y aprueba pagos.",
     guildSearchPlaceholder: "Buscar gremio en Killboard (ej. MANDATORY!)...",
-    searchGuildBtn: "Buscar gremio",
+    searchGuildBtn: "Buscar",
     noGuildSelectedHelper:
-      "Aún no hay un Guild ID válido seleccionado. Busca y elige un gremio arriba (ej. MANDATORY!) para consultar sus muertes reales en la Killboard.",
-    utcPresetsLabel: "Ventana rápida UTC",
-    guildIdLabel: "Guild ID (Killboard)",
+      "Busca y selecciona un gremio arriba para consultar sus muertes recientes en la Killboard.",
+    utcPresetsLabel: "Ventana UTC",
+    guildIdLabel: "ID de Gremio",
     guildNameLabel: "Nombre de gremio",
     utcStartLabel: "Inicio UTC",
     utcEndLabel: "Fin UTC",
-    assistThresholdLabel: "Umbral ayudas CTA",
+    assistThresholdLabel: "Ayudas mín. CTA",
     fetchKillboardBtn: "Consultar Killboard",
-    importKillboardJsonBtn: "Importar JSON offline",
-    gankAlertTag: "ALERTA GANKEO",
-    ctaVerifiedTag: "CTA",
+    importKillboardJsonBtn: "Importar JSON",
+    gankAlertTag: "Posible gank",
+    ctaVerifiedTag: "CTA válido",
     statusPending: "Pendiente",
     statusApproved: "Aprobado",
     statusRejected: "Rechazado",
     statusPaid: "Pagado",
     allRoles: "Todos los roles",
     allStatuses: "Todos los estados",
+    chartRoleBreakdown: "Muertes por rol",
+    chartCtaVsGank: "CTA válido vs. Posible gank",
+    chartUtcTimeline: "Línea temporal de muertes (UTC)",
+    kpiEstRegearCost: "Coste regear est.",
 
-    // Settings
-    settingsTitle: "Ajustes & Perfil de Gremio",
+    // Settings View (Lean Personal)
+    settingsTitle: "Ajustes de la aplicación",
     settingsSubtitle:
-      "Configura el servidor, reglas económicas, umbrales de regear y comparte perfiles de gremio en JSON.",
-    guildIdentity: "Identidad del Gremio y Servidor",
-    searchKillboardGuild: "Buscar en Killboard",
-    syncRosterKillboard: "Sincronizar miembros",
-    economyRulesTitle: "Reglas Económicas por Defecto",
-    regearRulesTitle: "Reglas de Regears y Montos por Rol (silver)",
-    rosterTitle: "Lista de Miembros del Gremio (Ctrl+V)",
-    saveProfileBtn: "Guardar Perfil",
-    newProfileBtn: "Nuevo Perfil",
-    exportProfileBtn: "Exportar JSON",
-    importProfileBtn: "Importar JSON",
+      "Preferencias personales de idioma, gestión de caché local e información de la versión.",
+    settingsLanguageTitle: "Idioma de la interfaz",
+    settingsLanguageDesc:
+      "Cambia los textos, formatos numéricos y reportes de Discord entre español e inglés.",
+    settingsCacheTitle: "Caché y almacenamiento local",
+    settingsCacheDesc:
+      "Los precios de mercado y el catálogo de objetos se guardan localmente para responder al instante.",
+    clearPriceCacheBtn: "Limpiar caché de precios",
+    refreshCatalogBtn: "Actualizar catálogo",
+    settingsAboutTitle: "Acerca de WhiteLedger",
+    settingsAboutDesc:
+      "Compañero de economía y oficiales para Albion Online. Funciona sin overlays, sin lectura de memoria y guardando tus datos únicamente en tu equipo.",
   },
   en: {
-    appTagline: "Local storage • Albion-safe • GPL-3.0",
-    navAuditor: "Auditor & Splits",
-    navMarket: "Multi-City Market",
-    navRegears: "Regears (CTA)",
-    navSettings: "Settings & Guild",
-    activeProfile: "Active Profile",
-    offlineSqlBadge: "Local data • No overlays",
+    appTagline: "Local storage · Albion-safe",
+    groupEconomy: "Economy",
+    groupOfficers: "Officers",
+    navAudit: "Audit",
+    navSplits: "Splits",
+    navMarket: "Market",
+    navGuild: "Guild",
+    navRegears: "Regears",
+    navSettings: "Settings",
+    activeProfile: "Active guild",
     copied: "Copied to clipboard",
 
-    // Auditor & Splits
-    auditorTitle: "Chest Auditor & Split Calculator",
-    auditorSubtitle:
-      "Step 1: audit the chest for missing loot. Step 2: send deposited value and calculate the exact split.",
-    stepAuditTab: "1. Audit Chest",
-    stepSplitTab: "2. Split Calculator",
+    // Audit View
+    auditTitle: "Chest Audit",
+    auditSubtitle:
+      "Paste the guild chest log with Ctrl+V, flag missing loot or suspicious withdrawals, and send directly to Splits.",
     loadWbDemo: "Load WB Demo",
-    chestLogLabel: "Chest Log (Direct Ctrl+V — EN / ES)",
+    chestLogLabel: "Chest log (Direct Ctrl+V — EN / ES)",
     chestLogPlaceholder:
-      "Paste the log copied from Albion guild chest (Date\tPlayer\tItem\tEnchantment\tQuality\tAmount)...",
-    multiCallerTitle: "Multi-Caller External Logs (Optional — AO Loot Logger / CSV)",
-    addCaller: "Add Caller",
+      "Paste the log copied from the Albion guild chest (Date\tPlayer\tItem\tEnchantment\tQuality\tAmount)...",
+    multiCallerTitle: "Multi-caller loot logs (Optional)",
+    addCaller: "Add caller",
     importCsvFile: "Import CSV",
-    runAuditBtn: "Run Anti-Rats Audit",
-    saveAuditBtn: "Save Session",
-    sendDepositedToSplitBtn: "Send deposited value to Split →",
-    depositedValueLabel: "Deposited chest value (silver)",
+    runAuditBtn: "Run audit",
+    saveAuditBtn: "Save session",
+    sendToSplitsBtn: "Send to Splits",
+    depositedValueLabel: "Deposited value (silver)",
     statusAll: "All",
     statusMissing: "Missing",
     statusDeposited: "Deposited",
-    statusLostOnDeath: "Lost on Death",
+    statusLostOnDeath: "Lost",
     statusResolved: "Resolved",
     markResolved: "Resolve",
     markLostDeath: "Died",
-    suspiciousWithdrawalsTitle: "Suspicious net withdrawals detected in chest tab",
-    missingSilverEst: "Est. Missing Value",
-    multiCallerMerged: "Multi-Caller Merge",
+    suspiciousWithdrawalsTitle: "Suspicious net withdrawals detected in chest",
+    missingSilverEst: "Est. missing",
+    multiCallerMerged: "Multi-caller merge",
+    chartChestStatus: "Chest status breakdown",
+    chartSilverByPlayer: "Estimated silver value per player",
 
-    // Split Panel
+    // Splits View
     splitTitle: "Split Calculator",
-    sessionTitleLabel: "Session Title",
-    valuationTabDiscount: "Tab Discount (-%)",
-    valuationManualClosed: "Manual Closed Price",
-    estimatedTabSilver: "Estimated tab value (silver)",
+    splitSubtitle:
+      "Configure activity presets, tab discount, fixed-pay scouts, time weighting, and fines with exact zero-remainder accounting.",
+    sessionTitleLabel: "Session title",
+    valuationTabDiscount: "Tab discount",
+    valuationManualClosed: "Closed price",
+    estimatedTabSilver: "Estimated tab value",
     tabDiscountPct: "Tab discount (%)",
-    closedSilver: "Actual closed price (silver)",
+    closedSilver: "Actual closed price",
     guildTaxPct: "Guild tax (%)",
     taxBaseLabel: "Tax base",
     taxAfterExpenses: "After expenses",
     taxEffectiveGross: "Effective gross",
     fineDestLabel: "Fine destination",
-    fineDestGuild: "Guild Fund",
-    fineDestParty: "Redistribute to Party",
-    priorExpenses: "Prior expenses (repairs, maps, consumables)",
-    addExpense: "Add Expense",
-    participantsTitle: "Participants, Roles, Scouts & Fines",
-    addParticipant: "Add Player",
-    addScout: "+ Scout (Fixed Pay)",
-    calculateSplitBtn: "Calculate Split",
-    saveSplitBtn: "Calculate & Save",
+    fineDestGuild: "Guild fund",
+    fineDestParty: "Redistribute to party",
+    priorExpenses: "Prior expenses (repairs, maps, food)",
+    addExpense: "Add expense",
+    participantsTitle: "Participants, scouts & fines",
+    addParticipant: "Add player",
+    addScout: "+ Scout (Fixed)",
+    calculateSplitBtn: "Calculate split",
+    saveSplitBtn: "Calculate & save",
     copyDiscord: "Copy Discord",
-    exportCsv: "Export CSV",
-    exportJson: "Export JSON",
+    exportCsv: "CSV",
+    exportJson: "JSON",
     conservationOk: "Exact balance verified: 0 silver discrepancy",
-    recentSplits: "Recent History",
+    recentSplits: "Saved splits",
+    chartSplitDistribution: "Split distribution",
+    chartPayoutPerPlayer: "Net silver payout per participant",
 
-    // Market
+    // Market View
     marketTitle: "Multi-City Market",
     marketSubtitle:
-      "Compare sell orders, buy orders, and Black Market across Americas, Europe, and Asia with local caching.",
+      "Compare sell orders, buy orders, Black Market, and historical price trends across Americas, Europe, and Asia.",
     searchItemPlaceholder:
-      "Search by name (EN/ES) or Item ID (e.g. Carving Sword, T8_2H_CLEAVER_HELL@2)...",
+      "Search item by name in English or Spanish (e.g. Carving Sword, T8_BAG)...",
     tierLabel: "Tier",
     tierAll: "All",
     qualityLabel: "Quality",
-    enchantLabel: "Enchant",
-    forceRefresh: "Force live refresh",
-    fetchPricesBtn: "Fetch Prices",
-    cheapestSell: "Cheapest Sell",
-    bestBuyOrder: "Highest Buy Order",
+    enchantLabel: "Ench.",
+    forceRefresh: "Live refresh",
+    fetchPricesBtn: "Fetch",
+    cheapestSell: "Cheapest sell",
+    bestBuyOrder: "Highest buy",
     blackMarket: "Black Market",
-    arbitrageEst: "Spread / Arbitrage",
-    cacheMode: "Local Cache",
-    liveMode: "Live Prices",
+    arbitrageEst: "Est. spread",
+    cacheMode: "Local cache",
+    liveMode: "Live",
+    chartCityComparison: "City comparison (Sell vs. Buy)",
+    chartPriceHistory: "Historical price trend",
+    historyNoData:
+      "No recent price history available for this item and quality on the selected server.",
 
-    // Regears
-    regearsTitle: "CTA Regear Verification",
+    // Guild Officer Hub View
+    guildTitle: "Officer Hub",
+    guildSubtitle:
+      "Guild economy overview, default rules, member roster, Discord templates, and shareable guild profiles.",
+    guildIdentity: "Guild identity & server",
+    searchKillboardGuild: "Search Killboard",
+    syncRosterKillboard: "Sync members",
+    economyRulesTitle: "Default economy rules",
+    regearRulesTitle: "Regear rules & role allowances",
+    rosterTitle: "Guild member roster",
+    saveProfileBtn: "Save profile",
+    newProfileBtn: "New profile",
+    exportProfileBtn: "Export JSON",
+    importProfileBtn: "Import JSON",
+    kpiTrackedSilver: "Tracked silver",
+    kpiSavedSplits: "Saved splits",
+    kpiSavedAudits: "Saved audits",
+    kpiRosterCount: "Roster",
+    chartActivityBreakdown: "Saved activity by content type",
+    discordTemplatesTitle: "Quick Discord templates",
+    historySummaryTitle: "Recent activity history",
+
+    // Regears View
+    regearsTitle: "Regear Verifier",
     regearsSubtitle:
-      "Search your guild, query public Killboard deaths by UTC window, flag ganks, and manage your checklist.",
+      "Search your guild, inspect CTA deaths by UTC window, flag possible ganks, and track regear approvals.",
     guildSearchPlaceholder: "Search guild on Killboard (e.g. MANDATORY!)...",
-    searchGuildBtn: "Search Guild",
+    searchGuildBtn: "Search",
     noGuildSelectedHelper:
-      "No valid Guild ID selected yet. Search and pick a guild above (e.g. MANDATORY!) to query its real Killboard deaths.",
-    utcPresetsLabel: "Quick UTC window",
-    guildIdLabel: "Guild ID (Killboard)",
-    guildNameLabel: "Guild Name",
+      "Search and select a guild above to query its recent deaths on the Killboard.",
+    utcPresetsLabel: "UTC window",
+    guildIdLabel: "Guild ID",
+    guildNameLabel: "Guild name",
     utcStartLabel: "UTC Start",
     utcEndLabel: "UTC End",
-    assistThresholdLabel: "CTA Assist Threshold",
+    assistThresholdLabel: "Min CTA assists",
     fetchKillboardBtn: "Fetch Killboard",
-    importKillboardJsonBtn: "Import Offline JSON",
-    gankAlertTag: "GANK ALERT",
-    ctaVerifiedTag: "CTA",
+    importKillboardJsonBtn: "Import JSON",
+    gankAlertTag: "Possible gank",
+    ctaVerifiedTag: "CTA valid",
     statusPending: "Pending",
     statusApproved: "Approved",
     statusRejected: "Rejected",
     statusPaid: "Paid",
-    allRoles: "All Roles",
-    allStatuses: "All Statuses",
+    allRoles: "All roles",
+    allStatuses: "All statuses",
+    chartRoleBreakdown: "Deaths by role",
+    chartCtaVsGank: "CTA valid vs. Possible gank",
+    chartUtcTimeline: "UTC death timeline",
+    kpiEstRegearCost: "Est. regear cost",
 
-    // Settings
-    settingsTitle: "Settings & Guild Profile",
+    // Settings View (Lean Personal)
+    settingsTitle: "App Settings",
     settingsSubtitle:
-      "Configure region server, economy rules, regear thresholds, and import/export guild profiles as JSON.",
-    guildIdentity: "Guild Identity & Server",
-    searchKillboardGuild: "Search Killboard",
-    syncRosterKillboard: "Sync Members",
-    economyRulesTitle: "Default Economy Rules",
-    regearRulesTitle: "Regear Rules & Role Allowances (silver)",
-    rosterTitle: "Guild Member Roster (Ctrl+V)",
-    saveProfileBtn: "Save Profile",
-    newProfileBtn: "New Profile",
-    exportProfileBtn: "Export JSON",
-    importProfileBtn: "Import JSON",
+      "Personal language preferences, local cache controls, and version information.",
+    settingsLanguageTitle: "Interface language",
+    settingsLanguageDesc:
+      "Switch labels, number formatting, and Discord reports between Spanish and English.",
+    settingsCacheTitle: "Local cache & storage",
+    settingsCacheDesc:
+      "Market prices and the item catalog are cached locally on your machine for instant lookups.",
+    clearPriceCacheBtn: "Clear price cache",
+    refreshCatalogBtn: "Refresh item catalog",
+    settingsAboutTitle: "About WhiteLedger",
+    settingsAboutDesc:
+      "Economy and officer companion for Albion Online. Runs with zero overlays, zero memory reading, and keeps all your records stored locally.",
   },
 } as const;

@@ -418,3 +418,58 @@ export interface RegearFetchResponse {
   matched_deaths: number;
   warning: string | null;
 }
+
+export interface AuditSessionRecord {
+  id: string;
+  guild_profile_id: string | null;
+  title: string;
+  activity_type: string;
+  status: string;
+  raw_chest_logs: string;
+  raw_loot_logs: string;
+  summary_json: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PriceHistoryPoint {
+  timestamp: string;
+  avg_price: number;
+  item_count: number;
+}
+
+export interface CityPriceHistory {
+  city: string;
+  quality: number;
+  points: PriceHistoryPoint[];
+}
+
+export interface MarketHistoryResponse {
+  server: AlbionServer;
+  item_id: string;
+  quality: number;
+  days: number;
+  series: CityPriceHistory[];
+  aggregated: PriceHistoryPoint[];
+  warning: string | null;
+}
+
+export interface CacheStats {
+  price_cache_rows: number;
+  audit_sessions_count: number;
+  split_records_count: number;
+  regear_reviews_count: number;
+}
+
+export interface SplitTransferPlayer {
+  player_name: string;
+  missing_silver: number;
+}
+
+export interface SplitTransferPayload {
+  id: string;
+  session_title: string;
+  activity: ActivityProfile;
+  deposited_silver: number;
+  players: SplitTransferPlayer[];
+}

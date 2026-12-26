@@ -10,7 +10,10 @@ use serde::{Deserialize, Serialize};
 use tauri::{Manager, State};
 use uuid::Uuid;
 
-use crate::api::aodp::{AodpClient, MarketPriceRequest, MarketQueryResponse};
+use crate::api::aodp::{
+    AodpClient, MarketHistoryRequest, MarketHistoryResponse, MarketPriceRequest,
+    MarketQueryResponse,
+};
 use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
 use crate::api::killboard::{
     GuildSearchHit, KillboardClient, RegearFetchResponse, RegearFilterCriteria,
@@ -29,7 +32,7 @@ use crate::economy::discord_fmt::{
 };
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, Database, RegearReviewRecord, SplitDbRecord,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, RegearReviewRecord, SplitDbRecord,
 };
 
 pub struct AppState {
@@ -81,6 +84,22 @@ pub struct MarketFetchPayload {
     pub quality: u8,
     #[serde(default)]
     pub force_refresh: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MarketHistoryPayload {
+    pub server: AlbionServer,
+    pub item_id: String,
+    #[serde(default)]
+    pub locations: Vec<String>,
+    #[serde(default = "default_quality")]
+    pub quality: u8,
+    #[serde(default = "default_history_days")]
+    pub days: usize,
+}
+
+fn default_history_days() -> usize {
+    7
 }
 
 fn default_quality() -> u8 {
@@ -432,6 +451,35 @@ async fn cmd_fetch_market_prices(
 }
 
 #[tauri::command]
+async fn cmd_fetch_market_history(
+    state: State<'_, AppState>,
+    payload: MarketHistoryPayload,
+) -> Result<MarketHistoryResponse, String> {
+    let req = MarketHistoryRequest {
+        server: payload.server,
+        item_id: &payload.item_id,
+        locations: &payload.locations,
+        quality: payload.quality,
+        days: payload.days,
+    };
+    state
+        .aodp
+        .fetch_item_price_history(&req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_get_cache_stats(state: State<'_, AppState>) -> Result<CacheStats, String> {
+    state.db.get_cache_stats().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_clear_price_cache(state: State<'_, AppState>) -> Result<usize, String> {
+    state.db.clear_price_cache().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn cmd_search_killboard_guilds(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -581,6 +629,9 @@ pub fn run() {
             cmd_get_market_catalog_status,
             cmd_ensure_market_catalog,
             cmd_fetch_market_prices,
+            cmd_fetch_market_history,
+            cmd_get_cache_stats,
+            cmd_clear_price_cache,
             cmd_search_killboard_guilds,
             cmd_fetch_killboard_guild_members,
             cmd_fetch_cta_regears,

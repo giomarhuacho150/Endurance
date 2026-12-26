@@ -5,7 +5,9 @@ import type {
   AuditExportResponse,
   AuditInput,
   AuditReport,
+  AuditSessionRecord,
   BootstrapPayload,
+  CacheStats,
   CatalogItem,
   CatalogStatus,
   ChestParseResult,
@@ -14,6 +16,7 @@ import type {
   GuildProfile,
   GuildSearchHit,
   Language,
+  MarketHistoryResponse,
   MarketQueryResponse,
   RegearFetchResponse,
   RegearReviewRecord,
@@ -64,7 +67,10 @@ export const api = {
     raw_chest_logs: string;
     raw_loot_logs: string;
     report: AuditReport;
-  }) => invoke("cmd_save_audit_session", { payload }),
+  }) => invoke<AuditSessionRecord>("cmd_save_audit_session", { payload }),
+
+  listAuditSessions: (limit = 20) =>
+    invoke<AuditSessionRecord[]>("cmd_list_audit_sessions", { limit }),
 
   calculateSplit: (
     input: SplitInput,
@@ -99,6 +105,18 @@ export const api = {
     quality: number;
     force_refresh: boolean;
   }) => invoke<MarketQueryResponse>("cmd_fetch_market_prices", { payload }),
+
+  fetchMarketHistory: (payload: {
+    server: AlbionServer;
+    item_id: string;
+    locations: string[];
+    quality: number;
+    days: number;
+  }) => invoke<MarketHistoryResponse>("cmd_fetch_market_history", { payload }),
+
+  getCacheStats: () => invoke<CacheStats>("cmd_get_cache_stats"),
+
+  clearPriceCache: () => invoke<number>("cmd_clear_price_cache"),
 
   searchKillboardGuilds: (server: AlbionServer, query: string) =>
     invoke<GuildSearchHit[]>("cmd_search_killboard_guilds", { server, query }),

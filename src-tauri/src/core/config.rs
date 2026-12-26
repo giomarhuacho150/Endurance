@@ -58,6 +58,14 @@ impl AlbionServer {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct RegionPlayerSession {
+    pub player_name: String,
+    pub player_id: String,
+    #[serde(default)]
+    pub player_main_weapon: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
     pub language: Language,
@@ -66,10 +74,10 @@ pub struct AppConfig {
     pub price_cache_ttl_secs: i64,
     pub cta_min_assists: u32,
     pub dedupe_window_secs: i64,
-    /// In-game nickname used for the Home player header (Killboard sync).
+    /// In-game nickname used for the Home player header (synced with active region).
     #[serde(default)]
     pub player_name: Option<String>,
-    /// Killboard player ID resolved on the last successful sync.
+    /// Official Albion player ID resolved on the last successful sync (synced with active region).
     #[serde(default)]
     pub player_id: Option<String>,
     /// Main-hand item ID of the player's latest known build (sidebar fallback icon).
@@ -81,6 +89,9 @@ pub struct AppConfig {
     /// Per-character custom avatars keyed by lowercase character name.
     #[serde(default)]
     pub player_avatars: BTreeMap<String, String>,
+    /// Per-region linked character sessions keyed by server code ("americas", "europe", "asia").
+    #[serde(default)]
+    pub region_sessions: BTreeMap<String, RegionPlayerSession>,
 }
 
 /// Upper bound for the stored avatar data URL (the UI downsizes to 160px first).
@@ -106,7 +117,7 @@ pub fn normalize_player_avatar_key(name: &str) -> String {
 }
 
 impl AppConfig {
-    /// Normalizes optional player fields and rejects unsupported avatar payloads.
+    /// Normalizes optional player fields, per-region sessions, and rejects unsupported avatar payloads.
     pub fn sanitized(mut self) -> Result<Self, String> {
         let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         self.player_name = clean(self.player_name);
@@ -138,8 +149,46 @@ impl AppConfig {
 
         self.player_avatars = normalized_map;
 
-        // Keep legacy `player_avatar` aligned with the active player's scoped entry.
-        if let Some(name) = &self.player_name {
+        // Normalize per-region character sessions.
+        let mut normalized_sessions = BTreeMap::new();
+        for (raw_region, session) in self.region_sessions {
+            let server_key = AlbionServer::from_code(&raw_region).as_str().to_string();
+            let pname = session.player_name.trim().to_string();
+            let pid = session.player_id.trim().to_string();
+            if pname.is_empty() || pid.is_empty() {
+                continue;
+            }
+            normalized_sessions.insert(
+                server_key,
+                RegionPlayerSession {
+                    player_name: pname,
+                    player_id: pid,
+                    player_main_weapon: clean(session.player_main_weapon),
+                },
+            );
+        }
+
+        // Migrate legacy single-player config into the active region when upgrading.
+        if normalized_sessions.is_empty() {
+            if let (Some(pname), Some(pid)) = (&self.player_name, &self.player_id) {
+                normalized_sessions.insert(
+                    self.active_server.as_str().to_string(),
+                    RegionPlayerSession {
+                        player_name: pname.clone(),
+                        player_id: pid.clone(),
+                        player_main_weapon: self.player_main_weapon.clone(),
+                    },
+                );
+            }
+        }
+
+        self.region_sessions = normalized_sessions;
+
+        // Keep top-level player fields aligned with the active region's session whenever
+        // region sessions exist (or clear them if the active region has no linked character).
+        if !self.region_sessions.is_empty() {
+            self.sync_active_fields_from_region();
+        } else if let Some(name) = &self.player_name {
             let key = normalize_player_avatar_key(name);
             self.player_avatar = self.player_avatars.get(&key).cloned();
         } else {
@@ -147,6 +196,51 @@ impl AppConfig {
         }
 
         Ok(self)
+    }
+
+    pub fn active_region_session(&self) -> Option<&RegionPlayerSession> {
+        self.region_sessions.get(self.active_server.as_str())
+    }
+
+    fn sync_active_fields_from_region(&mut self) {
+        if let Some(session) = self.region_sessions.get(self.active_server.as_str()).cloned() {
+            self.player_name = Some(session.player_name.clone());
+            self.player_id = Some(session.player_id);
+            self.player_main_weapon = session.player_main_weapon;
+            let key = normalize_player_avatar_key(&session.player_name);
+            self.player_avatar = self.player_avatars.get(&key).cloned();
+        } else {
+            self.player_name = None;
+            self.player_id = None;
+            self.player_main_weapon = None;
+            self.player_avatar = None;
+        }
+    }
+
+    /// Saves or updates the linked character for a specific region and activates that region.
+    pub fn set_region_session(&mut self, server: AlbionServer, session: RegionPlayerSession) {
+        self.switch_player_avatar_scope(&session.player_name);
+        self.active_server = server;
+        self.region_sessions
+            .insert(server.as_str().to_string(), session);
+        self.sync_active_fields_from_region();
+    }
+
+    /// Removes the linked character for a specific region (sign-out for that server only).
+    pub fn clear_region_session(&mut self, server: AlbionServer) {
+        self.region_sessions.remove(server.as_str());
+        if self.active_server == server {
+            self.player_name = None;
+            self.player_id = None;
+            self.player_main_weapon = None;
+            self.player_avatar = None;
+        }
+    }
+
+    /// Switches active region and aligns top-level player fields to that region's session.
+    pub fn select_server(&mut self, server: AlbionServer) {
+        self.active_server = server;
+        self.sync_active_fields_from_region();
     }
 
     /// Switches active character identity while keeping custom avatars strictly scoped per character name.
@@ -178,6 +272,7 @@ impl Default for AppConfig {
             player_main_weapon: None,
             player_avatar: None,
             player_avatars: BTreeMap::new(),
+            region_sessions: BTreeMap::new(),
         }
     }
 }
@@ -249,6 +344,60 @@ mod tests {
         assert_eq!(
             cfg.player_avatar.as_deref(),
             Some("data:image/webp;base64,AAAA")
+        );
+    }
+
+    #[test]
+    fn region_sessions_isolate_characters_per_server_and_migrate_legacy() {
+        let mut cfg = AppConfig {
+            active_server: AlbionServer::Americas,
+            player_name: Some("giomarhuacho".to_string()),
+            player_id: Some("id-na".to_string()),
+            player_main_weapon: Some("T8_2H_CLEAVER_HELL".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized()
+        .unwrap();
+
+        assert_eq!(
+            cfg.region_sessions.get("americas").map(|s| s.player_name.as_str()),
+            Some("giomarhuacho")
+        );
+        assert!(!cfg.region_sessions.contains_key("europe"));
+
+        // Switching to Europe with no character linked clears active fields without losing Americas.
+        cfg.select_server(AlbionServer::Europe);
+        assert_eq!(cfg.player_name, None);
+        assert_eq!(cfg.player_id, None);
+        assert_eq!(
+            cfg.region_sessions.get("americas").map(|s| s.player_name.as_str()),
+            Some("giomarhuacho")
+        );
+
+        // Linking a Europe character keeps both Americas and Europe stored.
+        cfg.set_region_session(
+            AlbionServer::Europe,
+            RegionPlayerSession {
+                player_name: "EuroKnight".to_string(),
+                player_id: "id-eu".to_string(),
+                player_main_weapon: None,
+            },
+        );
+        assert_eq!(cfg.player_name.as_deref(), Some("EuroKnight"));
+        assert_eq!(cfg.region_sessions.len(), 2);
+
+        // Switching back to Americas restores giomarhuacho immediately.
+        cfg.select_server(AlbionServer::Americas);
+        assert_eq!(cfg.player_name.as_deref(), Some("giomarhuacho"));
+        assert_eq!(cfg.player_id.as_deref(), Some("id-na"));
+
+        // Logging out of Americas leaves Europe intact.
+        cfg.clear_region_session(AlbionServer::Americas);
+        assert_eq!(cfg.player_name, None);
+        assert!(!cfg.region_sessions.contains_key("americas"));
+        assert_eq!(
+            cfg.region_sessions.get("europe").map(|s| s.player_name.as_str()),
+            Some("EuroKnight")
         );
     }
 }

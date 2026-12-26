@@ -20,6 +20,12 @@ export type AuditItemStatus =
 
 export type RegearStatus = "pending" | "approved" | "rejected" | "paid";
 
+export interface RegionPlayerSession {
+  player_name: string;
+  player_id: string;
+  player_main_weapon?: string | null;
+}
+
 export interface AppConfig {
   language: Language;
   active_server: AlbionServer;
@@ -32,6 +38,7 @@ export interface AppConfig {
   player_main_weapon?: string | null;
   player_avatar?: string | null;
   player_avatars?: Record<string, string>;
+  region_sessions?: Record<string, RegionPlayerSession>;
 }
 
 export interface ActivityPreset {
@@ -78,6 +85,7 @@ export interface BootstrapPayload {
   profiles: GuildProfile[];
   default_presets: ActivityPreset[];
   player_snapshot: PlayerProfileSnapshot | null;
+  region_snapshots?: Record<string, PlayerProfileSnapshot>;
 }
 
 export type ChestTimeFilter =
@@ -589,6 +597,60 @@ export interface MarketHistoryResponse {
   aggregated: PriceHistoryPoint[];
   warning: string | null;
   rate_limited: boolean;
+  cooldown_secs?: number;
+}
+
+export interface MarketplaceCommentRecord {
+  id: string;
+  listing_id: string;
+  author_name: string;
+  offer_silver: number | null;
+  message: string;
+  created_at_utc: string;
+}
+
+export interface MarketplaceListingRecord {
+  id: string;
+  server: AlbionServer;
+  kind: "sell" | "buy";
+  item_id: string;
+  item_name_es: string;
+  item_name_en: string;
+  enchantment: number;
+  quality: number;
+  supports_quality: boolean;
+  quantity: number;
+  price_silver: number;
+  city: string;
+  seller_name: string;
+  description: string;
+  created_at_utc: string;
+  comments: MarketplaceCommentRecord[];
+}
+
+export interface CreateMarketplaceListingPayload {
+  id?: string;
+  server: AlbionServer;
+  kind: "sell" | "buy";
+  item_id: string;
+  item_name_es: string;
+  item_name_en: string;
+  enchantment: number;
+  quality: number;
+  supports_quality: boolean;
+  quantity: number;
+  price_silver: number;
+  city: string;
+  seller_name: string;
+  description: string;
+  created_at_utc?: string;
+}
+
+export interface AddMarketplaceCommentPayload {
+  listing_id: string;
+  author_name: string;
+  offer_silver: number | null;
+  message: string;
 }
 
 export interface CacheStats {

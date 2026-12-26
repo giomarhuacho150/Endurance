@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ActivityProfile,
+  AddMarketplaceCommentPayload,
   AlbionServer,
   AppConfig,
   AuditExportResponse,
@@ -13,12 +14,15 @@ import type {
   CatalogStatus,
   ChestParseResult,
   ChestTimeFilter,
+  CreateMarketplaceListingPayload,
   ExternalLootParseResult,
   GuildMemberEntry,
   GuildProfile,
   GuildSearchHit,
   Language,
   MarketHistoryResponse,
+  MarketplaceCommentRecord,
+  MarketplaceListingRecord,
   MarketQueryResponse,
   PingSplitRecord,
   PlayerProfileSnapshot,
@@ -36,6 +40,9 @@ export const api = {
 
   saveAppConfig: (config: AppConfig) =>
     invoke<AppConfig>("save_app_config", { config }),
+
+  logoutRegion: (server: AlbionServer) =>
+    invoke<AppConfig>("cmd_logout_region", { server }),
 
   saveGuildProfile: (profile: GuildProfile, setActive: boolean) =>
     invoke<GuildProfile>("save_guild_profile", { profile, setActive }),
@@ -194,6 +201,27 @@ export const api = {
     reviewer_notes: string;
     estimated_regear_silver: number;
   }) => invoke<boolean>("cmd_update_regear_review", { payload }),
+
+  listMarketplaceListings: (server?: AlbionServer) =>
+    invoke<MarketplaceListingRecord[]>("cmd_list_marketplace_listings", {
+      server: server ?? null,
+    }),
+
+  createMarketplaceListing: (payload: CreateMarketplaceListingPayload) =>
+    invoke<MarketplaceListingRecord>("cmd_create_marketplace_listing", {
+      payload,
+    }),
+
+  deleteMarketplaceListing: (id: string) =>
+    invoke<boolean>("cmd_delete_marketplace_listing", { id }),
+
+  addMarketplaceComment: (payload: AddMarketplaceCommentPayload) =>
+    invoke<MarketplaceCommentRecord>("cmd_add_marketplace_comment", {
+      payload,
+    }),
+
+  deleteMarketplaceComment: (id: string) =>
+    invoke<boolean>("cmd_delete_marketplace_comment", { id }),
 };
 
 export function downloadTextFile(

@@ -143,6 +143,42 @@ CREATE INDEX IF NOT EXISTS idx_ping_splits_created ON ping_splits(created_at DES
 CREATE INDEX IF NOT EXISTS idx_ping_splits_activity ON ping_splits(activity_type, created_at DESC);
 "#;
 
+const MIGRATION_V3_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS marketplace_listings (
+    id TEXT PRIMARY KEY,
+    server TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    item_name_es TEXT NOT NULL,
+    item_name_en TEXT NOT NULL,
+    enchantment INTEGER NOT NULL DEFAULT 0,
+    quality INTEGER NOT NULL DEFAULT 1,
+    supports_quality INTEGER NOT NULL DEFAULT 1,
+    quantity INTEGER NOT NULL DEFAULT 1,
+    price_silver INTEGER NOT NULL,
+    city TEXT NOT NULL,
+    seller_name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    created_at_utc TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_marketplace_listings_server
+    ON marketplace_listings(server, created_at_utc DESC);
+
+CREATE TABLE IF NOT EXISTS marketplace_comments (
+    id TEXT PRIMARY KEY,
+    listing_id TEXT NOT NULL,
+    author_name TEXT NOT NULL,
+    offer_silver INTEGER,
+    message TEXT NOT NULL,
+    created_at_utc TEXT NOT NULL,
+    FOREIGN KEY (listing_id) REFERENCES marketplace_listings(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_marketplace_comments_listing
+    ON marketplace_comments(listing_id, created_at_utc ASC);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -175,6 +211,16 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![2_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 3 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V3_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![3_i64, Utc::now().to_rfc3339()],
         )?;
         tx.commit()?;
     }

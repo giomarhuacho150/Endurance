@@ -3,6 +3,7 @@ pub mod core;
 pub mod economy;
 pub mod storage;
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use chrono::Utc;
@@ -19,7 +20,7 @@ use crate::api::killboard::{
     enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
     PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
-use crate::core::config::{AlbionServer, AppConfig};
+use crate::core::config::{AlbionServer, AppConfig, RegionPlayerSession};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
 use crate::core::i18n::Language;
 use crate::economy::audit_engine::{run_audit, AuditInput, AuditReport};
@@ -33,8 +34,8 @@ use crate::economy::discord_fmt::{
 };
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, PingSplitRecord, RegearReviewRecord,
-    SplitDbRecord,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, MarketplaceCommentRecord,
+    MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord, SplitDbRecord,
 };
 
 pub struct AppState {
@@ -46,6 +47,10 @@ pub struct AppState {
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
 
+fn region_snapshot_cache_key(server: AlbionServer) -> String {
+    format!("player_profile_snapshot_{}", server.as_str())
+}
+
 #[derive(Debug, Serialize)]
 pub struct BootstrapPayload {
     pub config: AppConfig,
@@ -53,6 +58,7 @@ pub struct BootstrapPayload {
     pub profiles: Vec<GuildProfile>,
     pub default_presets: Vec<ActivityPreset>,
     pub player_snapshot: Option<PlayerProfileSnapshot>,
+    pub region_snapshots: BTreeMap<String, PlayerProfileSnapshot>,
 }
 
 #[derive(Debug, Serialize)]
@@ -174,26 +180,106 @@ pub struct SavePingSplitPayload {
     pub discord_markdown: String,
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CreateMarketplaceListingPayload {
+    pub id: Option<String>,
+    pub server: AlbionServer,
+    pub kind: String,
+    pub item_id: String,
+    pub item_name_es: String,
+    pub item_name_en: String,
+    #[serde(default)]
+    pub enchantment: u8,
+    #[serde(default = "default_quality")]
+    pub quality: u8,
+    #[serde(default = "default_true")]
+    pub supports_quality: bool,
+    #[serde(default = "default_quantity")]
+    pub quantity: i64,
+    pub price_silver: i64,
+    pub city: String,
+    pub seller_name: String,
+    #[serde(default)]
+    pub description: String,
+    pub created_at_utc: Option<String>,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_quantity() -> i64 {
+    1
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AddMarketplaceCommentPayload {
+    pub listing_id: String,
+    pub author_name: String,
+    pub offer_silver: Option<i64>,
+    pub message: String,
+}
+
 #[tauri::command]
 fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
-    let config = state.db.get_app_config().map_err(|e| e.to_string())?;
+    let raw_config = state.db.get_app_config().map_err(|e| e.to_string())?;
+    let config = raw_config.sanitized()?;
     let active_profile = state
         .db
         .get_active_guild_profile()
         .map_err(|e| e.to_string())?;
     let profiles = state.db.list_guild_profiles().map_err(|e| e.to_string())?;
-    let player_snapshot = state
+
+    let mut region_snapshots: BTreeMap<String, PlayerProfileSnapshot> = BTreeMap::new();
+    for srv in [AlbionServer::Americas, AlbionServer::Europe, AlbionServer::Asia] {
+        let key = region_snapshot_cache_key(srv);
+        if let Some(snap) = state
+            .db
+            .get_setting_raw(&key)
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok())
+        {
+            if config
+                .region_sessions
+                .get(srv.as_str())
+                .is_some_and(|sess| sess.player_id == snap.player_id)
+            {
+                region_snapshots.insert(srv.as_str().to_string(), snap);
+            }
+        }
+    }
+
+    // Legacy single-snapshot migration fallback if not yet stored under per-region key.
+    if let Some(legacy_snap) = state
         .db
         .get_setting_raw(PLAYER_PROFILE_CACHE_KEY)
         .ok()
         .flatten()
-        .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok());
+        .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok())
+    {
+        let srv_key = legacy_snap.server.as_str().to_string();
+        if !region_snapshots.contains_key(&srv_key)
+            && config
+                .region_sessions
+                .get(&srv_key)
+                .is_some_and(|sess| sess.player_id == legacy_snap.player_id)
+        {
+            region_snapshots.insert(srv_key, legacy_snap);
+        }
+    }
+
+    let player_snapshot = region_snapshots
+        .get(config.active_server.as_str())
+        .cloned();
+
     Ok(BootstrapPayload {
         config,
         active_profile,
         profiles,
         default_presets: ActivityPreset::all_defaults(),
         player_snapshot,
+        region_snapshots,
     })
 }
 
@@ -201,6 +287,34 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
 fn save_app_config(state: State<'_, AppState>, config: AppConfig) -> Result<AppConfig, String> {
     let clean = config.sanitized()?;
     state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    Ok(clean)
+}
+
+#[tauri::command]
+fn cmd_logout_region(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+) -> Result<AppConfig, String> {
+    let mut cfg = state
+        .db
+        .get_app_config()
+        .map_err(|e| e.to_string())?
+        .sanitized()?;
+    cfg.clear_region_session(server);
+    let clean = cfg.sanitized()?;
+    state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    let _ = state.db.delete_setting_raw(&region_snapshot_cache_key(server));
+    if let Some(legacy) = state
+        .db
+        .get_setting_raw(PLAYER_PROFILE_CACHE_KEY)
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok())
+    {
+        if legacy.server == server {
+            let _ = state.db.delete_setting_raw(PLAYER_PROFILE_CACHE_KEY);
+        }
+    }
     Ok(clean)
 }
 
@@ -657,26 +771,41 @@ async fn cmd_sync_player_profile(
     enrich_snapshot_gear_values(&mut snapshot, &state.db);
 
     if let Ok(json) = serde_json::to_string(&snapshot) {
+        let _ = state
+            .db
+            .set_setting_raw(&region_snapshot_cache_key(server), &json);
         let _ = state.db.set_setting_raw(PLAYER_PROFILE_CACHE_KEY, &json);
     }
 
-    if let Ok(mut cfg) = state.db.get_app_config() {
-        let switched_player = cfg.player_id.as_deref() != Some(snapshot.player_id.as_str());
-        cfg.switch_player_avatar_scope(&snapshot.name);
-        cfg.active_server = server;
-        cfg.player_name = Some(snapshot.name.clone());
-        cfg.player_id = Some(snapshot.player_id.clone());
-        if let Some(weapon) = snapshot
-            .latest_equipment
-            .main_hand
-            .as_ref()
-            .map(|s| s.item_type.clone())
-        {
-            cfg.player_main_weapon = Some(weapon);
-        } else if switched_player {
-            cfg.player_main_weapon = None;
+    if let Ok(raw_cfg) = state.db.get_app_config() {
+        if let Ok(mut cfg) = raw_cfg.sanitized() {
+            let prev_same = cfg
+                .region_sessions
+                .get(server.as_str())
+                .is_some_and(|s| s.player_id == snapshot.player_id);
+            let prev_weapon = if prev_same {
+                cfg.region_sessions
+                    .get(server.as_str())
+                    .and_then(|s| s.player_main_weapon.clone())
+            } else {
+                None
+            };
+            let weapon = snapshot
+                .latest_equipment
+                .main_hand
+                .as_ref()
+                .map(|s| s.item_type.clone())
+                .or(prev_weapon);
+            cfg.set_region_session(
+                server,
+                RegionPlayerSession {
+                    player_name: snapshot.name.clone(),
+                    player_id: snapshot.player_id.clone(),
+                    player_main_weapon: weapon,
+                },
+            );
+            let _ = state.db.save_app_config(&cfg);
         }
-        let _ = state.db.save_app_config(&cfg);
     }
 
     Ok(snapshot)
@@ -772,6 +901,122 @@ fn cmd_update_regear_review(
         .map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn cmd_list_marketplace_listings(
+    state: State<'_, AppState>,
+    server: Option<AlbionServer>,
+) -> Result<Vec<MarketplaceListingRecord>, String> {
+    state
+        .db
+        .list_marketplace_listings(server)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_create_marketplace_listing(
+    state: State<'_, AppState>,
+    payload: CreateMarketplaceListingPayload,
+) -> Result<MarketplaceListingRecord, String> {
+    let kind = if payload.kind.eq_ignore_ascii_case("buy") {
+        "buy".to_string()
+    } else {
+        "sell".to_string()
+    };
+    let clean_id = payload
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| Uuid::new_v4().to_string());
+    let created_at_utc = payload
+        .created_at_utc
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+        .unwrap_or_else(|| Utc::now().format("%Y-%m-%d %H:%M").to_string());
+
+    let record = MarketplaceListingRecord {
+        id: clean_id,
+        server: payload.server,
+        kind,
+        item_id: payload.item_id.trim().to_string(),
+        item_name_es: payload.item_name_es.trim().to_string(),
+        item_name_en: payload.item_name_en.trim().to_string(),
+        enchantment: payload.enchantment.min(4),
+        quality: payload.quality.clamp(1, 5),
+        supports_quality: payload.supports_quality,
+        quantity: payload.quantity.max(1),
+        price_silver: payload.price_silver.max(1),
+        city: payload.city.trim().to_string(),
+        seller_name: if payload.seller_name.trim().is_empty() {
+            "Jugador".to_string()
+        } else {
+            payload.seller_name.trim().to_string()
+        },
+        description: payload.description.trim().to_string(),
+        created_at_utc,
+        comments: Vec::new(),
+    };
+    state
+        .db
+        .save_marketplace_listing(&record)
+        .map_err(|e| e.to_string())?;
+    Ok(record)
+}
+
+#[tauri::command]
+fn cmd_delete_marketplace_listing(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    state
+        .db
+        .delete_marketplace_listing(&id)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_add_marketplace_comment(
+    state: State<'_, AppState>,
+    payload: AddMarketplaceCommentPayload,
+) -> Result<MarketplaceCommentRecord, String> {
+    let msg = payload.message.trim().to_string();
+    let offer = payload.offer_silver.filter(|v| *v > 0);
+    if msg.is_empty() && offer.is_none() {
+        return Err("Escribe un comentario o una oferta.".to_string());
+    }
+    let comment = MarketplaceCommentRecord {
+        id: Uuid::new_v4().to_string(),
+        listing_id: payload.listing_id.trim().to_string(),
+        author_name: if payload.author_name.trim().is_empty() {
+            "Jugador".to_string()
+        } else {
+            payload.author_name.trim().to_string()
+        },
+        offer_silver: offer,
+        message: msg,
+        created_at_utc: Utc::now().format("%Y-%m-%d %H:%M").to_string(),
+    };
+    state
+        .db
+        .add_marketplace_comment(&comment)
+        .map_err(|e| e.to_string())?;
+    Ok(comment)
+}
+
+#[tauri::command]
+fn cmd_delete_marketplace_comment(
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<bool, String> {
+    state
+        .db
+        .delete_marketplace_comment(&id)
+        .map_err(|e| e.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -791,6 +1036,9 @@ pub fn run() {
                     let _ = bg_catalog.ensure_loaded(false).await;
                 });
             }
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_icon(tauri::include_image!("icons/128x128.png"));
+            }
             app.manage(AppState {
                 db,
                 aodp: AodpClient::new(),
@@ -802,6 +1050,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             bootstrap_app,
             save_app_config,
+            cmd_logout_region,
             save_guild_profile,
             set_active_guild_profile,
             export_guild_profile_json,
@@ -834,6 +1083,11 @@ pub fn run() {
             cmd_import_regears_json,
             cmd_list_regear_reviews,
             cmd_update_regear_review,
+            cmd_list_marketplace_listings,
+            cmd_create_marketplace_listing,
+            cmd_delete_marketplace_listing,
+            cmd_add_marketplace_comment,
+            cmd_delete_marketplace_comment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pandora application");

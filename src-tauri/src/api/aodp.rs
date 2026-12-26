@@ -13,7 +13,8 @@ use crate::api::catalog::{
 use crate::core::config::AlbionServer;
 use crate::storage::db::{Database, PriceCacheEntry, StorageError};
 
-const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 6;
+const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 5;
+const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 10;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
 
@@ -100,6 +101,8 @@ pub struct MarketHistoryResponse {
     pub warning: Option<String>,
     #[serde(default)]
     pub rate_limited: bool,
+    #[serde(default)]
+    pub cooldown_secs: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -347,7 +350,7 @@ impl AodpClient {
     fn record_prices_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
         let secs = retry_after_secs
             .unwrap_or(DEFAULT_RATE_LIMIT_COOLDOWN_SECS)
-            .clamp(3, 15);
+            .clamp(3, MAX_RATE_LIMIT_COOLDOWN_SECS);
         let mut guard = self
             .throttle
             .lock()
@@ -359,7 +362,7 @@ impl AodpClient {
     fn record_history_rate_limit(&self, retry_after_secs: Option<u64>) -> u64 {
         let secs = retry_after_secs
             .unwrap_or(DEFAULT_RATE_LIMIT_COOLDOWN_SECS)
-            .clamp(3, 15);
+            .clamp(3, MAX_RATE_LIMIT_COOLDOWN_SECS);
         let mut guard = self
             .throttle
             .lock()
@@ -701,12 +704,13 @@ impl AodpClient {
                     aggregated: cached.aggregated.clone(),
                     warning: None,
                     rate_limited: false,
+                    cooldown_secs: 0,
                 });
             }
         }
 
         // Respect active history 429 cooldown gracefully without blocking prices.
-        if self.remaining_history_cooldown_secs().is_some() {
+        if let Some(rem) = self.remaining_history_cooldown_secs() {
             let (series, aggregated) = cached_entry
                 .map(|c| (c.series, c.aggregated))
                 .unwrap_or_default();
@@ -719,6 +723,7 @@ impl AodpClient {
                 aggregated,
                 warning: None,
                 rate_limited: true,
+                cooldown_secs: rem,
             });
         }
 
@@ -742,7 +747,7 @@ impl AodpClient {
         {
             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
                 let retry = parse_retry_after_secs(&resp);
-                let _ = self.record_history_rate_limit(retry);
+                let rem = self.record_history_rate_limit(retry);
                 let (series, aggregated) = cached_entry
                     .map(|c| (c.series, c.aggregated))
                     .unwrap_or_default();
@@ -755,6 +760,7 @@ impl AodpClient {
                     aggregated,
                     warning: None,
                     rate_limited: true,
+                    cooldown_secs: rem,
                 })
             }
             Ok(resp) if resp.status().is_success() => match resp.text().await {
@@ -792,6 +798,7 @@ impl AodpClient {
                             aggregated,
                             warning,
                             rate_limited: false,
+                            cooldown_secs: 0,
                         })
                     }
                     Err(e) => Ok(MarketHistoryResponse {
@@ -805,6 +812,7 @@ impl AodpClient {
                             "No se pudo interpretar el historial de precios ({e})."
                         )),
                         rate_limited: false,
+                        cooldown_secs: 0,
                     }),
                 },
                 Err(e) => Ok(MarketHistoryResponse {
@@ -816,6 +824,7 @@ impl AodpClient {
                     aggregated: Vec::new(),
                     warning: Some(format!("Error leyendo respuesta histórica ({e}).")),
                     rate_limited: false,
+                    cooldown_secs: 0,
                 }),
             },
             Ok(resp) => Ok(MarketHistoryResponse {
@@ -830,6 +839,7 @@ impl AodpClient {
                     resp.status()
                 )),
                 rate_limited: false,
+                cooldown_secs: 0,
             }),
             Err(e) => Ok(MarketHistoryResponse {
                 server: req.server,
@@ -842,6 +852,7 @@ impl AodpClient {
                     "Sin conexión para obtener tendencia histórica ({e})."
                 )),
                 rate_limited: false,
+                cooldown_secs: 0,
             }),
         }
     }

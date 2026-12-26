@@ -1,21 +1,12 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  Backpack,
-  Coins,
-  Compass,
-  Flame,
-  Gem,
   Globe,
-  Package,
   Pencil,
   RefreshCw,
   RotateCcw,
-  Scale,
   Shield,
   Swords,
-  Timer,
-  TrendingUp,
   Trophy,
   X,
 } from "lucide-react";
@@ -70,19 +61,14 @@ interface HomeViewProps {
   onNotify: (msg: string) => void;
 }
 
-const SERVERS: AlbionServer[] = ["americas", "europe", "asia"];
-
 interface ChestMeta {
   key: ChestRarity;
   labelEs: string;
   labelEn: string;
   color: string;
   accent: string;
-  borderCls: string;
-  glowBg: string;
   barCls: string;
   textCls: string;
-  badgeCls: string;
 }
 
 const CHEST_RARITIES: ChestMeta[] = [
@@ -92,12 +78,8 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Green",
     color: "#34D399",
     accent: "#6EE7B7",
-    borderCls: "border-emerald-400/22",
-    glowBg:
-      "radial-gradient(circle at 22% 18%, rgba(52, 211, 153, 0.14), transparent 65%)",
     barCls: "bg-gradient-to-r from-emerald-500 to-emerald-300",
     textCls: "text-emerald-300",
-    badgeCls: "bg-emerald-400/12 text-emerald-300 border-emerald-400/25",
   },
   {
     key: "blue",
@@ -105,12 +87,8 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Blue",
     color: "#38BDF8",
     accent: "#7DD3FC",
-    borderCls: "border-sky-400/22",
-    glowBg:
-      "radial-gradient(circle at 22% 18%, rgba(56, 189, 248, 0.14), transparent 65%)",
     barCls: "bg-gradient-to-r from-sky-500 to-sky-300",
     textCls: "text-sky-300",
-    badgeCls: "bg-sky-400/12 text-sky-300 border-sky-400/25",
   },
   {
     key: "purple",
@@ -118,12 +96,8 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Purple",
     color: "#C084FC",
     accent: "#E9D5FF",
-    borderCls: "border-purple-400/22",
-    glowBg:
-      "radial-gradient(circle at 22% 18%, rgba(192, 132, 252, 0.15), transparent 65%)",
     barCls: "bg-gradient-to-r from-purple-500 to-fuchsia-300",
     textCls: "text-purple-300",
-    badgeCls: "bg-purple-400/12 text-purple-300 border-purple-400/25",
   },
   {
     key: "gold",
@@ -131,12 +105,8 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Gold",
     color: "#F5B841",
     accent: "#FDE68A",
-    borderCls: "border-amber-400/25",
-    glowBg:
-      "radial-gradient(circle at 22% 18%, rgba(245, 184, 65, 0.16), transparent 65%)",
     barCls: "bg-gradient-to-r from-amber-500 to-yellow-300",
     textCls: "text-amber-300",
-    badgeCls: "bg-amber-400/12 text-amber-300 border-amber-400/28",
   },
 ];
 
@@ -158,11 +128,10 @@ export function HomeView({
   const t = TEXT[language];
 
   const displayName = playerSnapshot?.name ?? config.player_name ?? "";
-  const playerServer = playerSnapshot?.server ?? activeServer;
+  const playerServer = activeServer;
 
   const [editingIdentity, setEditingIdentity] = useState(false);
   const [nickInput, setNickInput] = useState(displayName);
-  const [serverInput, setServerInput] = useState<AlbionServer>(playerServer);
   const [switchError, setSwitchError] = useState<string | null>(null);
 
   // Automatic live session state (clean waiting state until Albion match data arrives)
@@ -197,11 +166,10 @@ export function HomeView({
   }, [session.status, session.startedAt]);
 
   useEffect(() => {
-    if (playerSnapshot) {
-      setNickInput(playerSnapshot.name);
-      setServerInput(playerSnapshot.server);
-    }
-  }, [playerSnapshot]);
+    setNickInput(displayName);
+    setSwitchError(null);
+    setEditingIdentity(false);
+  }, [displayName, activeServer]);
 
   const topWeapons = useMemo(
     () => computeTopWeapons(playerSnapshot?.combats ?? [], 5),
@@ -262,11 +230,11 @@ export function HomeView({
 
     const sameIdentity =
       playerSnapshot &&
-      playerSnapshot.server === serverInput &&
+      playerSnapshot.server === activeServer &&
       playerSnapshot.name.toLowerCase() === clean.toLowerCase();
 
     const res = await onSyncPlayer(
-      serverInput,
+      activeServer,
       clean,
       sameIdentity ? playerSnapshot.player_id : null,
       { silentErrorToast: true },
@@ -279,8 +247,8 @@ export function HomeView({
       setSwitchError(
         res.error ||
           (language === "es"
-            ? "No encontramos ese personaje en la región elegida."
-            : "We couldn't find that character in the selected region."),
+            ? `No encontramos ese personaje en ${serverLabel(activeServer, language)}.`
+            : `We couldn't find that character in ${serverLabel(activeServer, language)}.`),
       );
     }
   }
@@ -353,296 +321,253 @@ export function HomeView({
 
   return (
     <div className="space-y-6">
-      {/* HERO: Protagonist Player Profile + 100% Verified Albion Stats */}
-      <Panel className="wl-stagger-1 relative overflow-hidden border-white/[0.11] p-6 sm:p-7">
-        {/* Ambient protagonist glow */}
+      {/* HERO: Protagonist Player Profile + Unified Hairline Metrics Band */}
+      <Panel className="wl-stagger-1 relative overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              "radial-gradient(ellipse 65% 80% at 10% 15%, rgba(226, 184, 102, 0.12), transparent 62%), radial-gradient(ellipse 50% 60% at 92% 10%, rgba(255, 255, 255, 0.04), transparent 60%)",
+              "radial-gradient(ellipse 65% 80% at 8% 12%, rgba(226, 184, 102, 0.1), transparent 60%)",
           }}
         />
 
-        <div className="relative space-y-6">
-          {/* Top Hero Row: Big Avatar (read-only; managed in Ajustes) + Player Name + Guild/Alliance + Actions */}
-          <div className="flex flex-wrap items-start justify-between gap-5">
-            <div className="flex min-w-0 items-center gap-5">
-              <div className="relative h-[84px] w-[84px] shrink-0 overflow-hidden rounded-2xl border border-white/[0.16] bg-[#0B0B0E]/90 shadow-[0_12px_36px_rgba(0,0,0,0.55)] ring-1 ring-[#E2B866]/20 sm:h-[96px] sm:w-[96px]">
-                {avatarUrl ? (
-                  <img
-                    src={avatarUrl}
-                    alt={displayName}
-                    className="h-full w-full object-cover"
-                  />
-                ) : mainWeaponId ? (
-                  <AlbionItemIcon
-                    itemId={mainWeaponId}
-                    quality={mainWeaponQuality}
-                    size={96}
-                    alt={displayName}
-                    className="!h-full !w-full !rounded-none !border-0 !bg-transparent"
-                  />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center text-[28px] font-bold tracking-tight text-[#FAFAFA]">
-                    {playerInitials(displayName)}
-                  </span>
-                )}
-              </div>
-
-              <div className="min-w-0 space-y-2.5">
-                <h2 className="truncate text-[30px] font-extrabold leading-none tracking-tight text-[#FAFAFA] sm:text-[38px]">
-                  {displayName}
-                </h2>
-
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span
-                    className={`inline-flex max-w-full items-center gap-2 rounded-xl border px-3.5 py-1.5 text-[14.5px] font-semibold sm:text-[15.5px] ${
-                      guildName
-                        ? "border-[#E2B866]/30 bg-[#E2B866]/[0.1] text-[#FAFAFA]"
-                        : "border-white/[0.09] bg-white/[0.04] text-[#98989F]"
-                    }`}
-                  >
-                    <Shield
-                      className={`h-4 w-4 shrink-0 ${
-                        guildName ? "text-[#E2B866]" : "text-[#71717A]"
-                      }`}
-                    />
-                    <span className="truncate">{guildFullDisplay}</span>
-                  </span>
-
-                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.09] bg-[#08080A]/75 px-3 py-1.5 text-[12.5px] font-medium text-[#D4D4D8]">
-                    <Globe className="h-3.5 w-3.5 text-[#98989F]" />
-                    <span>{serverLabel(playerServer, language)}</span>
-                  </span>
-                </div>
-              </div>
+        {/* Top Hero Row */}
+        <div className="relative flex flex-wrap items-start justify-between gap-5 p-6 sm:p-7">
+          <div className="flex min-w-0 items-center gap-5">
+            <div className="relative h-[82px] w-[82px] shrink-0 overflow-hidden rounded-2xl border border-white/[0.14] border-t-white/[0.22] bg-[#0B0B0E]/85 shadow-[0_12px_36px_rgba(0,0,0,0.5)] sm:h-[92px] sm:w-[92px]">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={displayName}
+                  className="h-full w-full object-cover"
+                />
+              ) : mainWeaponId ? (
+                <AlbionItemIcon
+                  itemId={mainWeaponId}
+                  quality={mainWeaponQuality}
+                  size={92}
+                  alt={displayName}
+                  className="!h-full !w-full !rounded-none !border-0 !bg-transparent"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-[26px] font-bold tracking-tight text-[#FAFAFA]">
+                  {playerInitials(displayName)}
+                </span>
+              )}
             </div>
 
-            {/* Switch Character / Refresh Actions */}
-            {editingIdentity ? (
-              <div className="w-full space-y-2 sm:w-auto">
-                <form
-                  onSubmit={(e) => void handleSubmitIdentity(e)}
-                  className="flex flex-wrap items-center gap-2"
-                >
-                  <input
-                    value={nickInput}
-                    onChange={(e) => {
-                      setNickInput(e.target.value);
-                      if (switchError) setSwitchError(null);
-                    }}
-                    placeholder={t.homeNickPlaceholder}
-                    autoFocus
-                    spellCheck={false}
-                    className="wl-input w-48 rounded-xl px-3.5 py-2 text-[13.5px]"
-                  />
-                  <select
-                    value={serverInput}
-                    onChange={(e) => {
-                      setServerInput(e.target.value as AlbionServer);
-                      if (switchError) setSwitchError(null);
-                    }}
-                    className="wl-input rounded-xl px-3 py-2 text-[13.5px]"
-                  >
-                    {SERVERS.map((srv) => (
-                      <option key={srv} value={srv}>
-                        {serverLabel(srv, language)}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="submit"
-                    disabled={syncingPlayer || !nickInput.trim()}
-                    className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
-                    />
-                    <span>{t.homeStartBtn}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingIdentity(false);
-                      setSwitchError(null);
-                      setNickInput(displayName);
-                      setServerInput(playerServer);
-                    }}
-                    className="wl-btn-secondary rounded-xl p-2 text-[#98989F] hover:text-[#FAFAFA]"
-                    aria-label={language === "es" ? "Cancelar" : "Cancel"}
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </form>
+            <div className="min-w-0 space-y-2">
+              <h2 className="truncate py-1 text-[30px] font-bold leading-snug tracking-tight text-[#FAFAFA] sm:text-[36px]">
+                {displayName}
+              </h2>
 
-                {switchError && (
-                  <div className="flex items-center gap-1.5 text-[12px] text-[#FCA5A5]">
-                    <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
-                    <span>{switchError}</span>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNickInput(displayName);
-                    setServerInput(playerServer);
-                    setSwitchError(null);
-                    setEditingIdentity(true);
-                  }}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={`inline-flex max-w-full items-center gap-2 rounded-lg border px-3 py-1 text-[13.5px] font-semibold ${
+                    guildName
+                      ? "border-[#E2B866]/28 bg-[#E2B866]/[0.09] text-[#FAFAFA]"
+                      : "border-white/[0.08] bg-white/[0.04] text-[#98989F]"
+                  }`}
                 >
-                  <Pencil className="h-3.5 w-3.5 text-[#98989F]" />
-                  <span>{t.homeChangePlayer}</span>
-                </button>
+                  <Shield
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      guildName ? "text-[#E2B866]" : "text-[#71717A]"
+                    }`}
+                  />
+                  <span className="truncate">{guildFullDisplay}</span>
+                </span>
+
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[12px] font-medium text-[#D4D4D8]">
+                  <Globe className="h-3.5 w-3.5 text-[#98989F]" />
+                  <span>{serverLabel(playerServer, language)}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Switch Character (current Sidebar region only — no duplicate region dropdown) */}
+          {editingIdentity ? (
+            <div className="w-full space-y-2 sm:w-auto">
+              <form
+                onSubmit={(e) => void handleSubmitIdentity(e)}
+                className="flex flex-wrap items-center gap-2"
+              >
+                <input
+                  value={nickInput}
+                  onChange={(e) => {
+                    setNickInput(e.target.value);
+                    if (switchError) setSwitchError(null);
+                  }}
+                  placeholder={t.homeNickPlaceholder}
+                  autoFocus
+                  spellCheck={false}
+                  className="wl-input w-52 rounded-xl px-3.5 py-2 text-[13.5px]"
+                />
                 <button
-                  type="button"
-                  disabled={syncingPlayer}
-                  onClick={() => void handleQuickRefresh()}
-                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px]"
+                  type="submit"
+                  disabled={syncingPlayer || !nickInput.trim()}
+                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
                   />
-                  <span>{t.homeSyncBtn}</span>
+                  <span>{t.homeStartBtn}</span>
                 </button>
-              </div>
-            )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingIdentity(false);
+                    setSwitchError(null);
+                    setNickInput(displayName);
+                  }}
+                  className="wl-btn-secondary rounded-xl p-2 text-[#98989F] hover:text-[#FAFAFA]"
+                  aria-label={language === "es" ? "Cancelar" : "Cancel"}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </form>
+
+              {switchError && (
+                <div className="flex items-center gap-1.5 text-[12px] text-[#FCA5A5]">
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+                  <span>{switchError}</span>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNickInput(displayName);
+                  setSwitchError(null);
+                  setEditingIdentity(true);
+                }}
+                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
+              >
+                <Pencil className="h-3.5 w-3.5 text-[#98989F]" />
+                <span>{t.homeChangePlayer}</span>
+              </button>
+              <button
+                type="button"
+                disabled={syncingPlayer}
+                onClick={() => void handleQuickRefresh()}
+                className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
+                />
+                <span>{t.homeSyncBtn}</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Unified Frosted Hairline Metrics Strip (no nested boxes, no corner icon squares) */}
+        <div className="relative grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] sm:grid-cols-2 sm:divide-y-0 sm:divide-x lg:grid-cols-4">
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homePvpFame}
+            </div>
+            <div
+              title={formatSilver(killFame, language)}
+              className="tabular-nums mt-1.5 text-[28px] font-semibold leading-snug tracking-tight text-[#FAFAFA]"
+            >
+              {formatCompactFame(killFame)}
+            </div>
+            <div className="tabular-nums mt-0.5 truncate text-[12px] text-[#8E8E93]">
+              {formatSilver(killFame, language)}
+            </div>
           </div>
 
-          {/* 100% Verified Albion Profile Metrics (NO fake 10/10 counter) */}
-          <div className="grid grid-cols-1 gap-3.5 border-t border-white/[0.08] pt-5 sm:grid-cols-2 lg:grid-cols-4">
-            {/* 1. Fama PvP total */}
-            <div className="group relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/65 p-4 transition-colors hover:border-emerald-400/25">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-[#98989F]">
-                  {t.homePvpFame}
-                </span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-400/20 bg-emerald-400/10 text-[#34D399]">
-                  <Swords className="h-4 w-4" />
-                </div>
-              </div>
-              <div
-                title={formatSilver(killFame, language)}
-                className="tabular-nums mt-2.5 text-[27px] font-bold leading-none tracking-tight text-[#FAFAFA]"
-              >
-                {formatCompactFame(killFame)}
-              </div>
-              <div className="tabular-nums mt-1.5 truncate text-[12px] text-[#98989F]">
-                {formatSilver(killFame, language)}
-              </div>
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homePveFame}
             </div>
-
-            {/* 2. Fama PvE total */}
-            <div className="group relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/65 p-4 transition-colors hover:border-amber-400/25">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-[#98989F]">
-                  {t.homePveFame}
-                </span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/20 bg-amber-400/10 text-[#E2B866]">
-                  <Flame className="h-4 w-4" />
-                </div>
-              </div>
-              <div
-                title={formatSilver(pveFame, language)}
-                className="tabular-nums mt-2.5 text-[27px] font-bold leading-none tracking-tight text-[#E2B866]"
-              >
-                {formatCompactFame(pveFame)}
-              </div>
-              <div className="tabular-nums mt-1.5 truncate text-[12px] text-[#98989F]">
-                {formatSilver(pveFame, language)}
-              </div>
+            <div
+              title={formatSilver(pveFame, language)}
+              className="tabular-nums mt-1.5 text-[28px] font-semibold leading-snug tracking-tight text-[#E2B866]"
+            >
+              {formatCompactFame(pveFame)}
             </div>
-
-            {/* 3. Ratio de Fama real */}
-            <div className="group relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/65 p-4 transition-colors hover:border-white/[0.16]">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-[#98989F]">
-                  {t.homeFameRatio}
-                </span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.06] text-[#FAFAFA]">
-                  <Scale className="h-4 w-4" />
-                </div>
-              </div>
-              <div
-                className={`tabular-nums mt-2.5 text-[27px] font-bold leading-none tracking-tight ${
-                  fameRatio >= 1
-                    ? "text-[#34D399]"
-                    : fameRatio > 0
-                      ? "text-[#F87171]"
-                      : "text-[#FAFAFA]"
-                }`}
-              >
-                {fameRatio.toFixed(2)}
-              </div>
-              <div className="mt-1.5 flex items-center justify-between gap-2 text-[12px] text-[#98989F]">
-                <span className="truncate">
-                  {language === "es" ? "Fama muerte" : "Death fame"}
-                </span>
-                <span
-                  title={formatSilver(deathFame, language)}
-                  className="tabular-nums shrink-0 whitespace-nowrap font-medium text-[#D4D4D8]"
-                >
-                  {formatCompactFame(deathFame)}
-                </span>
-              </div>
-              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                {totalPvpFamePool > 0 && (
-                  <>
-                    <div
-                      className="wl-animate-bar wl-bar-smooth h-full bg-gradient-to-r from-emerald-500 to-emerald-300"
-                      style={{ width: `${killFameSharePct}%` }}
-                    />
-                    <div
-                      className="wl-animate-bar wl-bar-smooth h-full bg-gradient-to-r from-rose-500 to-rose-400"
-                      style={{ width: `${deathFameSharePct}%` }}
-                    />
-                  </>
-                )}
-              </div>
+            <div className="tabular-nums mt-0.5 truncate text-[12px] text-[#8E8E93]">
+              {formatSilver(pveFame, language)}
             </div>
+          </div>
 
-            {/* 4. Gremio / Alianza */}
-            <div className="group relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/65 p-4 transition-colors hover:border-[#E2B866]/25">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12.5px] font-semibold text-[#98989F]">
-                  {t.homeGuildAlliance}
-                </span>
-                <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#E2B866]/20 bg-[#E2B866]/10 text-[#E2B866]">
-                  <Shield className="h-4 w-4" />
-                </div>
-              </div>
-              <div className="mt-2.5 truncate text-[19px] font-bold leading-snug tracking-tight text-[#FAFAFA]">
-                {guildName ?? t.homeNoGuild}
-              </div>
-              <div className="mt-1 truncate text-[12px] text-[#98989F]">
-                {allianceName
-                  ? `${language === "es" ? "Alianza" : "Alliance"} [${allianceName}]`
-                  : serverLabel(playerServer, language)}
-              </div>
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homeFameRatio}
+            </div>
+            <div
+              className={`tabular-nums mt-1.5 text-[28px] font-semibold leading-snug tracking-tight ${
+                fameRatio >= 1
+                  ? "text-[#34D399]"
+                  : fameRatio > 0
+                    ? "text-[#F87171]"
+                    : "text-[#FAFAFA]"
+              }`}
+            >
+              {fameRatio.toFixed(2)}
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2 text-[12px] text-[#8E8E93]">
+              <span className="truncate">
+                {language === "es" ? "Fama muerte" : "Death fame"}
+              </span>
+              <span
+                title={formatSilver(deathFame, language)}
+                className="tabular-nums shrink-0 font-medium text-[#D4D4D8]"
+              >
+                {formatCompactFame(deathFame)}
+              </span>
+            </div>
+            <div className="mt-2 flex h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+              {totalPvpFamePool > 0 && (
+                <>
+                  <div
+                    className="wl-animate-bar wl-bar-smooth h-full bg-emerald-400"
+                    style={{ width: `${killFameSharePct}%` }}
+                  />
+                  <div
+                    className="wl-animate-bar wl-bar-smooth h-full bg-rose-400"
+                    style={{ width: `${deathFameSharePct}%` }}
+                  />
+                </>
+              )}
+            </div>
+          </div>
+
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homeGuildAlliance}
+            </div>
+            <div className="mt-1.5 truncate py-0.5 text-[21px] font-semibold leading-snug tracking-tight text-[#FAFAFA]">
+              {guildName ?? t.homeNoGuild}
+            </div>
+            <div className="mt-0.5 truncate text-[12px] text-[#8E8E93]">
+              {allianceName
+                ? `${language === "es" ? "Alianza" : "Alliance"} [${allianceName}]`
+                : serverLabel(playerServer, language)}
             </div>
           </div>
         </div>
       </Panel>
 
-      {/* LIVE SESSION BLOCK: Automatic tracking, ZERO manual + / - buttons */}
-      <Panel className="wl-stagger-2 space-y-5 p-5 sm:p-6">
+      {/* LIVE SESSION BLOCK: Unified Frosted Glass Surface with Hairline Dividers */}
+      <Panel className="wl-stagger-2 overflow-hidden">
         {/* Live Session Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4">
           <div className="flex flex-wrap items-center gap-3">
-            <h3 className="text-[17px] font-semibold tracking-tight text-[#FAFAFA]">
+            <h3 className="text-[16px] font-semibold tracking-tight text-[#FAFAFA]">
               {t.homeLiveSessionTitle}
             </h3>
 
             <span
-              className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-[12px] font-semibold ${
+              className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${
                 isSessionActive
                   ? "border-emerald-400/30 bg-emerald-400/12 text-[#34D399]"
-                  : "border-white/[0.1] bg-[#08080A]/75 text-[#A1A1AA]"
+                  : "border-white/[0.09] bg-white/[0.04] text-[#A1A1AA]"
               }`}
             >
               <span className="relative flex h-2 w-2">
@@ -675,114 +600,62 @@ export function HomeView({
           )}
         </div>
 
-        {/* 1. Mazmorras completadas + Tiempo de sesión + Plata estimada */}
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
-          {/* Mazmorras completadas */}
-          <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/62 p-4">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-65"
-              style={{
-                background:
-                  "radial-gradient(circle at 14% 18%, rgba(56, 189, 248, 0.11), transparent 64%)",
-              }}
-            />
-            <div className="relative space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-400/22 bg-sky-400/10 text-sky-300">
-                  <Compass className="h-4 w-4" />
-                </div>
-                <span className="text-[13px] font-semibold text-[#D4D4D8]">
-                  {t.homeDungeonsCompleted}
-                </span>
-              </div>
-              <div className="tabular-nums text-[30px] font-bold leading-none tracking-tight text-[#FAFAFA]">
-                {session.dungeonsCompleted}
-              </div>
+        {/* Band 1: Mazmorras + Tiempo + Plata estimada */}
+        <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] md:grid-cols-3 md:divide-y-0 md:divide-x">
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homeDungeonsCompleted}
+            </div>
+            <div className="tabular-nums mt-1.5 text-[30px] font-semibold leading-snug tracking-tight text-[#FAFAFA]">
+              {session.dungeonsCompleted}
             </div>
           </div>
 
-          {/* Tiempo de sesión */}
-          <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/62 p-4">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-60"
-              style={{
-                background:
-                  "radial-gradient(circle at 14% 18%, rgba(148, 163, 184, 0.11), transparent 64%)",
-              }}
-            />
-            <div className="relative space-y-3">
-              <div className="flex items-center gap-2.5">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.07] text-[#FAFAFA]">
-                  <Timer className="h-4 w-4" />
-                </div>
-                <span className="text-[13px] font-semibold text-[#D4D4D8]">
-                  {t.homeSessionTime}
-                </span>
-              </div>
-              <div className="tabular-nums text-[30px] font-bold leading-none tracking-tight text-[#FAFAFA]">
-                {formatDurationHms(effectiveElapsedMs)}
-              </div>
+          <div className="px-6 py-4.5">
+            <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+              {t.homeSessionTime}
+            </div>
+            <div className="tabular-nums mt-1.5 text-[30px] font-semibold leading-snug tracking-tight text-[#FAFAFA]">
+              {formatDurationHms(effectiveElapsedMs)}
             </div>
           </div>
 
-          {/* Plata estimada de la sesión */}
-          <div className="relative overflow-hidden rounded-2xl border border-white/[0.08] bg-[#08080A]/62 p-4">
+          <div className="px-6 py-4.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+                {t.homeSessionSilver}
+              </span>
+              <span className="tabular-nums text-[11.5px] font-semibold text-[#E2B866]/90">
+                {silverPerHour > 0
+                  ? `${formatCompactSilver(silverPerHour)}/h`
+                  : "0/h"}
+              </span>
+            </div>
             <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-70"
-              style={{
-                background:
-                  "radial-gradient(circle at 14% 18%, rgba(226, 184, 102, 0.14), transparent 64%)",
-              }}
-            />
-            <div className="relative space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/25 bg-amber-400/12 text-[#E2B866]">
-                    <Coins className="h-4 w-4" />
-                  </div>
-                  <span className="text-[13px] font-semibold text-[#D4D4D8]">
-                    {t.homeSessionSilver}
-                  </span>
-                </div>
-                <span className="tabular-nums inline-flex items-center gap-1 rounded-lg border border-amber-400/20 bg-amber-400/10 px-2 py-0.5 text-[11.5px] font-semibold text-[#E2B866]">
-                  <TrendingUp className="h-3 w-3" />
-                  {silverPerHour > 0
-                    ? `${formatCompactSilver(silverPerHour)}/h`
-                    : "0/h"}
-                </span>
-              </div>
-              <div
-                title={formatSilver(session.estimatedSilver, language)}
-                className="tabular-nums text-[30px] font-bold leading-none tracking-tight text-[#E2B866]"
-              >
-                {session.estimatedSilver >= 1_000_000
-                  ? formatCompactSilver(session.estimatedSilver)
-                  : formatSilver(session.estimatedSilver, language)}
-              </div>
+              title={formatSilver(session.estimatedSilver, language)}
+              className="tabular-nums mt-1.5 text-[30px] font-semibold leading-snug tracking-tight text-[#E2B866]"
+            >
+              {session.estimatedSilver >= 1_000_000
+                ? formatCompactSilver(session.estimatedSilver)
+                : formatSilver(session.estimatedSilver, language)}
             </div>
           </div>
         </div>
 
-        {/* 2. Cofres abiertos (Verde, Azul, Morado, Dorado - Solo lectura automática) */}
-        <div className="space-y-3.5 rounded-2xl border border-white/[0.07] bg-[#08080A]/45 p-4 sm:p-5">
+        {/* Band 2: Cofres abiertos */}
+        <div className="border-t border-white/[0.06] px-6 py-4.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-400/10">
-                <ChestIcon color="#F5B841" accent="#FDE68A" size={20} />
-              </div>
-              <h4 className="text-[14.5px] font-semibold text-[#FAFAFA]">
+              <ChestIcon color="#F5B841" accent="#FDE68A" size={22} />
+              <h4 className="text-[13.5px] font-semibold text-[#FAFAFA]">
                 {t.homeChestsTitle}
               </h4>
-              <span className="tabular-nums rounded-lg border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[12px] font-semibold text-[#FAFAFA]">
+              <span className="tabular-nums text-[12px] font-semibold text-[#98989F]">
                 {totalChests}
               </span>
             </div>
 
-            {/* Unified Distribution Bar */}
-            <div className="flex h-2 w-full overflow-hidden rounded-full bg-white/[0.07] sm:w-56">
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07] sm:w-52">
               {totalChests > 0 &&
                 CHEST_RARITIES.map((rarity) => {
                   const count = session.chests[rarity.key];
@@ -799,8 +672,8 @@ export function HomeView({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {CHEST_RARITIES.map((rarity) => {
+          <div className="mt-4 grid grid-cols-2 divide-y divide-white/[0.06] sm:divide-y-0 lg:grid-cols-4 lg:divide-x">
+            {CHEST_RARITIES.map((rarity, idx) => {
               const count = session.chests[rarity.key];
               const sharePct =
                 totalChests > 0 ? Math.round((count / totalChests) * 100) : 0;
@@ -809,45 +682,35 @@ export function HomeView({
               return (
                 <div
                   key={rarity.key}
-                  className={`relative overflow-hidden rounded-xl border bg-[#0B0B0E]/75 p-3.5 ${rarity.borderCls}`}
+                  className={`py-2.5 ${idx === 0 ? "lg:pr-5" : idx === 3 ? "lg:pl-5" : "lg:px-5"}`}
                 >
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0"
-                    style={{ background: rarity.glowBg }}
-                  />
-
-                  <div className="relative space-y-3">
-                    <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
                       <ChestIcon
                         color={rarity.color}
                         accent={rarity.accent}
-                        size={34}
+                        size={28}
                       />
-                      <span
-                        className={`tabular-nums rounded-md border px-2 py-0.5 text-[11.5px] font-semibold ${rarity.badgeCls}`}
-                      >
-                        {sharePct}%
-                      </span>
-                    </div>
-
-                    <div className="flex items-baseline justify-between gap-2">
                       <span
                         className={`text-[12.5px] font-semibold ${rarity.textCls}`}
                       >
                         {label}
                       </span>
-                      <span className="tabular-nums text-[24px] font-bold leading-none text-[#FAFAFA]">
+                    </div>
+                    <div className="tabular-nums flex items-baseline gap-2">
+                      <span className="text-[22px] font-semibold leading-none text-[#FAFAFA]">
                         {count}
                       </span>
+                      <span className="text-[11px] text-[#8E8E93]">
+                        {sharePct}%
+                      </span>
                     </div>
-
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                      <div
-                        className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${rarity.barCls}`}
-                        style={{ width: `${sharePct}%` }}
-                      />
-                    </div>
+                  </div>
+                  <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                    <div
+                      className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${rarity.barCls}`}
+                      style={{ width: `${sharePct}%` }}
+                    />
                   </div>
                 </div>
               );
@@ -855,47 +718,31 @@ export function HomeView({
           </div>
         </div>
 
-        {/* 3. Bolsas de botín (bolsas abiertas de mobs + ítems + runas/almas/reliquias) */}
-        <div className="space-y-3.5 rounded-2xl border border-white/[0.07] bg-[#08080A]/45 p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/[0.12] bg-white/[0.06] text-[#FAFAFA]">
-                <Backpack className="h-4 w-4" />
-              </div>
-              <h4 className="text-[14.5px] font-semibold text-[#FAFAFA]">
-                {t.homeLootBagsTitle}
-              </h4>
-            </div>
-          </div>
+        {/* Band 3: Bolsas de botín (hairline divided, real Albion icons for Runes/Souls/Relics) */}
+        <div className="border-t border-white/[0.06] px-6 py-4.5">
+          <h4 className="mb-3 text-[13.5px] font-semibold text-[#FAFAFA]">
+            {t.homeLootBagsTitle}
+          </h4>
 
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {/* Bolsas abiertas */}
-            <div className="rounded-xl border border-white/[0.07] bg-[#0B0B0E]/75 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[#98989F]">
-                  {t.homeBagsOpened}
-                </span>
-                <Backpack className="h-3.5 w-3.5 text-[#98989F]" />
+          <div className="grid grid-cols-2 divide-y divide-white/[0.06] sm:grid-cols-5 sm:divide-y-0 sm:divide-x">
+            <div className="py-2 sm:pr-4">
+              <div className="text-[11.5px] font-medium text-[#98989F]">
+                {t.homeBagsOpened}
               </div>
-              <div className="tabular-nums mt-2 text-[22px] font-bold leading-none text-[#FAFAFA]">
+              <div className="tabular-nums mt-1 text-[22px] font-semibold leading-snug text-[#FAFAFA]">
                 {session.lootBags.bagsOpened}
               </div>
             </div>
 
-            {/* Objetos */}
-            <div className="rounded-xl border border-white/[0.07] bg-[#0B0B0E]/75 p-3.5">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[#98989F]">
-                  {t.homeBagItems}
-                </span>
-                <Package className="h-3.5 w-3.5 text-[#98989F]" />
+            <div className="py-2 sm:px-4">
+              <div className="text-[11.5px] font-medium text-[#98989F]">
+                {t.homeBagItems}
               </div>
-              <div className="tabular-nums mt-2 text-[22px] font-bold leading-none text-[#FAFAFA]">
+              <div className="tabular-nums mt-1 text-[22px] font-semibold leading-snug text-[#FAFAFA]">
                 {session.lootBags.itemsCount}
               </div>
             </div>
 
-            {/* Runas, Almas, Reliquias */}
             {ARTIFACT_RELIC_ITEMS.map((entry) => {
               const label =
                 entry.key === "runes"
@@ -908,19 +755,21 @@ export function HomeView({
               return (
                 <div
                   key={entry.key}
-                  className="flex items-center gap-3 rounded-xl border border-white/[0.07] bg-[#0B0B0E]/75 p-3"
+                  className="flex items-center gap-3 py-2 sm:px-4"
                 >
                   <AlbionItemIcon
                     itemId={entry.itemId}
                     size={36}
                     alt={label}
-                    className="!rounded-lg !border-white/[0.08] !bg-[#141418]"
+                    className="!rounded-lg !border-white/[0.08] !bg-white/[0.04]"
                   />
                   <div className="min-w-0">
-                    <div className={`truncate text-[12px] font-semibold ${entry.tint}`}>
+                    <div
+                      className={`truncate text-[11.5px] font-semibold ${entry.tint}`}
+                    >
                       {label}
                     </div>
-                    <div className="tabular-nums mt-0.5 text-[20px] font-bold leading-none text-[#FAFAFA]">
+                    <div className="tabular-nums mt-0.5 text-[21px] font-semibold leading-none text-[#FAFAFA]">
                       {value}
                     </div>
                   </div>
@@ -930,31 +779,25 @@ export function HomeView({
           </div>
         </div>
 
-        {/* 4. Botín destacado (lista horizontal con AlbionItemIcon y valor estimado) */}
-        <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-[#08080A]/45 p-4 sm:p-5">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-amber-400/25 bg-amber-400/10 text-[#E2B866]">
-                <Gem className="h-4 w-4" />
-              </div>
-              <h4 className="text-[14.5px] font-semibold text-[#FAFAFA]">
-                {t.homeHighlightedLootTitle}
-              </h4>
-              {session.highlightedLoot.length > 0 && (
-                <span className="tabular-nums rounded-lg border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-semibold text-[#D4D4D8]">
-                  {session.highlightedLoot.length}
-                </span>
-              )}
-            </div>
+        {/* Band 4: Botín destacado */}
+        <div className="border-t border-white/[0.06] px-6 py-4.5">
+          <div className="flex items-center gap-2.5">
+            <h4 className="text-[13.5px] font-semibold text-[#FAFAFA]">
+              {t.homeHighlightedLootTitle}
+            </h4>
+            {session.highlightedLoot.length > 0 && (
+              <span className="tabular-nums text-[12px] font-semibold text-[#98989F]">
+                {session.highlightedLoot.length}
+              </span>
+            )}
           </div>
 
           {session.highlightedLoot.length === 0 ? (
-            <div className="flex items-center gap-3 rounded-xl border border-dashed border-white/[0.09] bg-[#0B0B0E]/60 px-4 py-5 text-[13px] text-[#98989F]">
-              <Gem className="h-4 w-4 shrink-0 text-[#E2B866]/65" />
-              <span>{t.homeHighlightedLootEmpty}</span>
-            </div>
+            <p className="mt-2 text-[13px] text-[#8E8E93]">
+              {t.homeHighlightedLootEmpty}
+            </p>
           ) : (
-            <div className="flex gap-3 overflow-x-auto pb-1">
+            <div className="mt-3 flex gap-4 overflow-x-auto pb-1">
               {session.highlightedLoot.map((item) => {
                 const itemName =
                   language === "es" ? item.nameEs : item.nameEn;
@@ -964,13 +807,13 @@ export function HomeView({
                 return (
                   <div
                     key={item.id}
-                    className="flex w-[210px] shrink-0 items-center gap-3 rounded-xl border border-white/[0.08] bg-[#0B0B0E]/82 p-3 transition-colors hover:border-[#E2B866]/30"
+                    className="flex w-[210px] shrink-0 items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-2.5 transition-colors hover:border-[#E2B866]/30"
                   >
                     <div className="relative shrink-0">
                       <AlbionItemIcon
                         itemId={item.itemId}
                         quality={item.quality}
-                        size={46}
+                        size={44}
                         alt={itemName}
                       />
                       {item.quantity > 1 && (
@@ -991,7 +834,7 @@ export function HomeView({
                         <span className="tabular-nums text-[13px] font-bold text-[#E2B866]">
                           {formatCompactSilver(item.estimatedSilver)}
                         </span>
-                        <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-medium text-[#98989F]">
+                        <span className="text-[11px] font-medium text-[#8E8E93]">
                           {sourceLabel}
                         </span>
                       </div>
@@ -1004,18 +847,15 @@ export function HomeView({
         </div>
       </Panel>
 
-      {/* MOST USED WEAPONS (Real verified combat data) */}
-      <Panel className="wl-stagger-3 space-y-4 p-5 sm:p-6">
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.07] text-[#FAFAFA]">
-              <Swords className="h-4 w-4" />
-            </div>
+      {/* MOST USED WEAPONS (Hairline-divided rows led by real Albion icons) */}
+      <Panel className="wl-stagger-3 overflow-hidden">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4">
+          <div className="flex items-center gap-2.5">
             <h3 className="text-[16px] font-semibold tracking-tight text-[#FAFAFA]">
               {t.homeTopWeaponsTitle}
             </h3>
             {topWeapons.length > 0 && (
-              <span className="tabular-nums rounded-lg border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-semibold text-[#D4D4D8]">
+              <span className="tabular-nums text-[12px] font-medium text-[#8E8E93]">
                 Top {topWeapons.length}
               </span>
             )}
@@ -1023,15 +863,12 @@ export function HomeView({
         </div>
 
         {topWeapons.length === 0 ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.07] bg-[#08080A]/55 px-4 py-5">
-            <div className="flex items-center gap-3 text-[13.5px] font-medium text-[#98989F]">
-              <Swords className="h-4 w-4 text-[#71717A]" />
-              <span>
-                {language === "es"
-                  ? "Sin combates recientes"
-                  : "No recent combats"}
-              </span>
-            </div>
+          <div className="flex items-center justify-between gap-3 px-6 py-5">
+            <span className="text-[13.5px] text-[#8E8E93]">
+              {language === "es"
+                ? "Sin combates recientes"
+                : "No recent combats"}
+            </span>
             <button
               type="button"
               disabled={syncingPlayer}
@@ -1045,7 +882,7 @@ export function HomeView({
             </button>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-white/[0.06]">
             {topWeapons.map((weapon, idx) => {
               const resolved = resolvedWeaponNames[weapon.baseItemId];
               const shortName = resolved
@@ -1060,13 +897,11 @@ export function HomeView({
               return (
                 <div
                   key={weapon.familyKey}
-                  className="group flex items-center gap-3.5 rounded-xl border border-white/[0.07] bg-[#08080A]/58 p-3 transition-all duration-150 hover:border-white/[0.15] hover:bg-[#17171A]/78"
+                  className="group flex items-center gap-4 px-6 py-3.5 transition-colors hover:bg-white/[0.025]"
                 >
                   <span
-                    className={`tabular-nums flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[11.5px] font-bold ${
-                      idx === 0
-                        ? "border border-amber-400/35 bg-amber-400/15 text-[#E2B866]"
-                        : "border border-white/[0.08] bg-white/[0.05] text-[#98989F]"
+                    className={`tabular-nums w-5 shrink-0 text-center text-[12.5px] font-semibold ${
+                      idx === 0 ? "text-[#E2B866]" : "text-[#71717A]"
                     }`}
                   >
                     {idx + 1}
@@ -1087,25 +922,23 @@ export function HomeView({
                         {shortName}
                       </span>
 
-                      <div className="tabular-nums flex items-center gap-2">
-                        <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[12px] font-semibold text-[#D4D4D8]">
-                          <Swords className="h-3 w-3 text-[#98989F]" />
+                      <div className="tabular-nums flex items-center gap-3 text-[12.5px] font-semibold">
+                        <span className="inline-flex items-center gap-1 text-[#D4D4D8]">
+                          <Swords className="h-3.5 w-3.5 text-[#8E8E93]" />
                           {weapon.uses}
                         </span>
                         <span
-                          className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[12px] font-semibold ${
-                            winPositive
-                              ? "border-emerald-400/25 bg-emerald-400/12 text-[#34D399]"
-                              : "border-rose-400/25 bg-rose-400/12 text-[#F87171]"
+                          className={`inline-flex items-center gap-1 ${
+                            winPositive ? "text-[#34D399]" : "text-[#F87171]"
                           }`}
                         >
-                          <Trophy className="h-3 w-3" />
+                          <Trophy className="h-3.5 w-3.5" />
                           {weapon.winRate}%
                         </span>
                       </div>
                     </div>
 
-                    <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.06]">
                       <div
                         className="wl-animate-bar wl-bar-smooth flex h-full overflow-hidden rounded-full"
                         style={{ width: `${usagePct}%` }}

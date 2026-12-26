@@ -17,11 +17,12 @@ import {
   Search,
   Sparkles,
   Store,
+  TrendingUp,
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { MarketplaceBoard } from "../components/MarketplaceBoard";
-import { KpiCard, PageHeader, Panel, SubTabBar } from "../components/ui";
+import { MetricBand, PageHeader, Panel, SubTabBar } from "../components/ui";
 import {
   buildEnchantedItemId,
   isRawAlbionItemId,
@@ -76,7 +77,7 @@ interface DropdownRect {
 const TIERS = [4, 5, 6, 7, 8] as const;
 const QUALITIES = [1, 2, 3, 4, 5] as const;
 const MAX_PINNED_ITEMS = 4;
-const QUERY_DEBOUNCE_MS = 120;
+const QUERY_DEBOUNCE_MS = 220;
 
 const DEFAULT_FOCUSED_ITEM: FocusedItemRef = {
   baseId: "T8_2H_CLEAVER_HELL",
@@ -113,7 +114,10 @@ export function MarketView({
 
   const [loading, setLoading] = useState(false);
   const [response, setResponse] = useState<MarketQueryResponse | null>(null);
+  const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
 
+  const [historyEnabled, setHistoryEnabled] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const [historyDays, setHistoryDays] = useState<7 | 30>(7);
   const [historyCity, setHistoryCity] = useState<string>("avg");
   const [historyData, setHistoryData] = useState<MarketHistoryResponse | null>(
@@ -124,7 +128,8 @@ export function MarketView({
   const searchInputWrapRef = useRef<HTMLDivElement>(null);
   const dropdownPortalRef = useRef<HTMLDivElement>(null);
   const requestSeqRef = useRef(0);
-  const lastHistoryKeyRef = useRef<string>("");
+  const historySeqRef = useRef(0);
+  const autoRetriedKeyRef = useRef<string>("");
 
   // Silently ensure local catalog is loaded on first open
   useEffect(() => {
@@ -236,19 +241,19 @@ export function MarketView({
       itemId: string,
       targetServer: AlbionServer,
       targetQuality: number,
-      days: 7 | 30,
       forceLive: boolean,
     ) => {
       if (!itemId) {
         setResponse(null);
         setHistoryData(null);
+        setCooldownRemaining(0);
         return;
       }
 
       const seq = ++requestSeqRef.current;
       let servedFreshCache = false;
 
-      // Phase 1: Serve SQLite cache immediately so item switches render without delay.
+      // Phase 1: Always serve SQLite cache immediately so item switches never blank out.
       if (!forceLive) {
         try {
           const cached = await api.fetchMarketPrices({
@@ -266,6 +271,7 @@ export function MarketView({
           );
           if (hasAnyCachedRow) {
             setResponse(cached);
+            setCooldownRemaining(0);
             servedFreshCache = cachedItem.quotes.some(
               (q) => q.fetched_at > 0 && !q.is_stale,
             );
@@ -275,7 +281,8 @@ export function MarketView({
         }
       }
 
-      // Phase 2: Fetch live only when forced or SQLite cache is absent/stale.
+      // Phase 2: Fetch live prices ONLY when forced or SQLite cache is absent/stale.
+      // Never fire /history simultaneously with /prices to prevent premature 429 bursts.
       if (forceLive || !servedFreshCache) {
         setLoading(true);
         try {
@@ -289,53 +296,109 @@ export function MarketView({
           });
           if (seq !== requestSeqRef.current) return;
           setResponse(data);
+          setCooldownRemaining(
+            data.rate_limited ? Math.max(0, data.cooldown_secs || 5) : 0,
+          );
         } catch (err) {
           if (seq === requestSeqRef.current) onNotify(String(err));
         } finally {
           if (seq === requestSeqRef.current) setLoading(false);
         }
       }
-
-      // Phase 3: Fetch price history independently (never blocks or rate-limits prices).
-      const histKey = `${targetServer}|${itemId}|${targetQuality}|${days}`;
-      if (forceLive || lastHistoryKeyRef.current !== histKey) {
-        try {
-          const hist = await api.fetchMarketHistory({
-            server: targetServer,
-            item_id: itemId,
-            locations: [],
-            quality: targetQuality,
-            days,
-          });
-          if (seq !== requestSeqRef.current) return;
-          setHistoryData(hist);
-          setHistoryCity("avg");
-          lastHistoryKeyRef.current = histKey;
-        } catch {
-          if (seq === requestSeqRef.current) setHistoryData(null);
-        }
-      }
     },
     [onNotify],
   );
 
+  const loadItemHistory = useCallback(
+    async (
+      itemId: string,
+      targetServer: AlbionServer,
+      targetQuality: number,
+      days: 7 | 30,
+    ) => {
+      if (!itemId) return;
+      const seq = ++historySeqRef.current;
+      setHistoryLoading(true);
+      try {
+        const hist = await api.fetchMarketHistory({
+          server: targetServer,
+          item_id: itemId,
+          locations: [],
+          quality: targetQuality,
+          days,
+        });
+        if (seq !== historySeqRef.current) return;
+        setHistoryData(hist);
+        setHistoryCity("avg");
+      } catch {
+        if (seq === historySeqRef.current) setHistoryData(null);
+      } finally {
+        if (seq === historySeqRef.current) setHistoryLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Prices query effect (debounced, cache-first, no simultaneous history burst)
   useEffect(() => {
     if (!effectiveItemId) return;
+    setHistoryData(null);
+    autoRetriedKeyRef.current = "";
     const timer = setTimeout(() => {
-      void queryFocusedItem(
+      void queryFocusedItem(effectiveItemId, server, effectiveQuality, false);
+    }, QUERY_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [effectiveItemId, server, effectiveQuality, queryFocusedItem]);
+
+  // Lazy history fetch ONLY when the user explicitly enabled/requested the trend panel
+  useEffect(() => {
+    if (!historyEnabled || !effectiveItemId || loading) return;
+    const timer = setTimeout(() => {
+      void loadItemHistory(
         effectiveItemId,
         server,
         effectiveQuality,
         historyDays,
-        false,
       );
-    }, QUERY_DEBOUNCE_MS);
+    }, 350);
     return () => clearTimeout(timer);
   }, [
+    historyEnabled,
     effectiveItemId,
     server,
     effectiveQuality,
     historyDays,
+    loading,
+    loadItemHistory,
+  ]);
+
+  // Short graceful countdown & single automatic retry when AODP actually returned HTTP 429
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownRemaining((prev) => {
+        const next = Math.max(0, prev - 1);
+        if (next === 0 && effectiveItemId) {
+          const retryKey = `${server}|${effectiveItemId}|${effectiveQuality}`;
+          if (autoRetriedKeyRef.current !== retryKey) {
+            autoRetriedKeyRef.current = retryKey;
+            void queryFocusedItem(
+              effectiveItemId,
+              server,
+              effectiveQuality,
+              false,
+            );
+          }
+        }
+        return next;
+      });
+    }, 1_000);
+    return () => clearTimeout(timer);
+  }, [
+    cooldownRemaining,
+    effectiveItemId,
+    server,
+    effectiveQuality,
     queryFocusedItem,
   ]);
 
@@ -398,7 +461,6 @@ export function MarketView({
             effectiveItemId,
             server,
             effectiveQuality,
-            historyDays,
             false,
           );
         }
@@ -475,13 +537,14 @@ export function MarketView({
   }, [response, effectiveItemId]);
 
   const activeDisplayName = useMemo(() => {
-    if (!activeItem) return "";
-    const fromResponse =
-      language === "es"
-        ? activeItem.display_name_es
-        : activeItem.display_name_en;
-    if (fromResponse && !isRawAlbionItemId(fromResponse)) {
-      return fromResponse;
+    if (activeItem && activeItem.item_id === effectiveItemId) {
+      const fromResponse =
+        language === "es"
+          ? activeItem.display_name_es
+          : activeItem.display_name_en;
+      if (fromResponse && !isRawAlbionItemId(fromResponse)) {
+        return fromResponse;
+      }
     }
     if (focusedItem) {
       const baseName =
@@ -491,12 +554,16 @@ export function MarketView({
       }
       return baseName;
     }
-    return fromResponse;
-  }, [activeItem, focusedItem, effectiveEnchantment, language]);
+    return activeItem
+      ? language === "es"
+        ? activeItem.display_name_es
+        : activeItem.display_name_en
+      : "";
+  }, [activeItem, effectiveItemId, focusedItem, effectiveEnchantment, language]);
 
   const activeTier = useMemo(
-    () => (activeItem ? parseItemTier(activeItem.item_id) : 0),
-    [activeItem],
+    () => parseItemTier(effectiveItemId || activeItem?.item_id || ""),
+    [effectiveItemId, activeItem],
   );
 
   const historyRows = useMemo(() => {
@@ -528,7 +595,7 @@ export function MarketView({
               left: dropdownRect.left,
               width: dropdownRect.width,
             }}
-            className="z-[90] max-h-80 overflow-y-auto rounded-xl border border-white/[0.14] bg-[#111113] p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
+            className="wl-modal-surface z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
           >
             {catalogMatches.length === 0 ? (
               <div className="space-y-2.5 px-3 py-3 text-[13px] text-[#8E8E93]">
@@ -820,15 +887,22 @@ export function MarketView({
                 <button
                   type="button"
                   disabled={loading || !effectiveItemId}
-                  onClick={() =>
+                  onClick={() => {
                     void queryFocusedItem(
                       effectiveItemId,
                       server,
                       effectiveQuality,
-                      historyDays,
                       true,
-                    )
-                  }
+                    );
+                    if (historyEnabled) {
+                      void loadItemHistory(
+                        effectiveItemId,
+                        server,
+                        effectiveQuality,
+                        historyDays,
+                      );
+                    }
+                  }}
                   className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
                 >
                   <RefreshCw
@@ -841,7 +915,7 @@ export function MarketView({
 
             {/* Pinned Items Strip */}
             {pinnedItems.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.07] pt-3">
+              <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.06] pt-3">
                 <span className="tabular-nums text-[12px] text-[#8E8E93]">
                   {t.pinnedStripLabel} ({pinnedItems.length}/{MAX_PINNED_ITEMS}):
                 </span>
@@ -853,8 +927,8 @@ export function MarketView({
                       key={item.itemId}
                       className={`inline-flex items-center gap-2 rounded-lg border py-1 pr-2 pl-1.5 text-[12px] font-medium transition-colors ${
                         isFocused
-                          ? "border-white/[0.2] bg-[#17171A] text-[#FAFAFA]"
-                          : "border-white/[0.07] bg-[#08080A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                          ? "border-white/[0.2] bg-white/[0.08] text-[#FAFAFA]"
+                          : "border-white/[0.07] bg-white/[0.03] text-[#8E8E93] hover:text-[#FAFAFA]"
                       }`}
                     >
                       <button
@@ -885,16 +959,16 @@ export function MarketView({
             )}
           </Panel>
 
-          {/* Active Item Results */}
-          {activeItem ? (
+          {/* Active Item Results (never blanks out while refreshing or on brief 429) */}
+          {focusedItem && (
             <div className="space-y-5">
-              {/* Item Header (no raw internal item IDs) */}
+              {/* Item Header */}
               <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div className="flex items-center gap-3.5">
                   <AlbionItemIcon
-                    itemId={activeItem.item_id}
-                    quality={activeItem.quality}
-                    size={46}
+                    itemId={effectiveItemId || activeItem?.item_id || ""}
+                    quality={effectiveQuality}
+                    size={48}
                     alt={activeDisplayName}
                   />
                   <div>
@@ -910,88 +984,128 @@ export function MarketView({
                             : ""}
                         </span>
                       )}
-                      {activeItem.supports_quality && (
+                      {supportsQuality && (
                         <>
-                          <span>{qualityLabel(activeItem.quality, language)}</span>
+                          <span>{qualityLabel(effectiveQuality, language)}</span>
                           <span>·</span>
                         </>
                       )}
-                      <span>{serverLabel(response!.server, language)}</span>
+                      <span>{serverLabel(server, language)}</span>
                     </div>
                   </div>
                 </div>
 
-                {isPriceRateLimited && (
-                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-md border border-[#F87171]/30 bg-[#F87171]/10 px-2.5 py-1 text-[12px] font-medium text-[#F87171]">
-                    <Clock className="h-3.5 w-3.5" />
-                    <span>
-                      {t.rateLimitedPill}
-                      {response && response.cooldown_secs > 0
-                        ? ` (${response.cooldown_secs}s)`
-                        : ""}
+                <div className="flex flex-wrap items-center gap-2">
+                  {loading && (
+                    <span className="inline-flex items-center gap-1.5 text-[12px] text-[#98989F]">
+                      <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#E2B866]" />
+                      <span>
+                        {language === "es" ? "Actualizando..." : "Updating..."}
+                      </span>
                     </span>
-                  </span>
-                )}
+                  )}
+
+                  {isPriceRateLimited && (
+                    <span className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-amber-400/25 bg-amber-400/10 px-2.5 py-1 text-[12px] font-medium text-amber-200">
+                      <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
+                      <span>
+                        {t.rateLimitedPill}
+                        {cooldownRemaining > 0
+                          ? ` (${cooldownRemaining}s)`
+                          : ""}
+                      </span>
+                    </span>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setHistoryEnabled((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                      historyEnabled
+                        ? "border-[#E2B866]/35 bg-[#E2B866]/12 text-[#E2B866]"
+                        : "border-white/[0.09] bg-white/[0.04] text-[#D4D4D8] hover:border-white/[0.16] hover:text-[#FAFAFA]"
+                    }`}
+                  >
+                    <TrendingUp className="h-3.5 w-3.5" />
+                    <span>
+                      {language === "es"
+                        ? historyEnabled
+                          ? "Ocultar histórico"
+                          : "Ver histórico (7D / 30D)"
+                        : historyEnabled
+                          ? "Hide history"
+                          : "View history (7D / 30D)"}
+                    </span>
+                  </button>
+                </div>
               </Panel>
 
-              {/* KPI Strip */}
-              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <KpiCard
-                  label={t.cheapestSell}
-                  value={
-                    activeItem.cheapest_sell_price > 0
-                      ? formatSilver(activeItem.cheapest_sell_price, language)
-                      : "—"
-                  }
-                  sub={activeItem.cheapest_sell_city ?? "—"}
-                  tone="gold"
+              {/* Unified Frosted Glass KPI Band (no individual bordered sub-cards) */}
+              {activeItem && (
+                <MetricBand
+                  columns={4}
+                  items={[
+                    {
+                      label: t.cheapestSell,
+                      value:
+                        activeItem.cheapest_sell_price > 0
+                          ? formatSilver(
+                              activeItem.cheapest_sell_price,
+                              language,
+                            )
+                          : "—",
+                      sub: activeItem.cheapest_sell_city ?? "—",
+                      tone: "gold",
+                    },
+                    {
+                      label: t.bestBuyOrder,
+                      value:
+                        activeItem.highest_buy_price > 0
+                          ? formatSilver(
+                              activeItem.highest_buy_price,
+                              language,
+                            )
+                          : "—",
+                      sub: activeItem.highest_buy_city ?? "—",
+                      tone: "gold",
+                    },
+                    {
+                      label: t.blackMarket,
+                      value:
+                        activeItem.black_market_buy_price > 0
+                          ? formatSilver(
+                              activeItem.black_market_buy_price,
+                              language,
+                            )
+                          : "—",
+                      sub: language === "es" ? "Compra máx." : "Buy Max",
+                      tone: "gold",
+                    },
+                    {
+                      label: t.arbitrageEst,
+                      value:
+                        activeItem.arbitrage_profit_silver > 0
+                          ? `+${formatSilver(activeItem.arbitrage_profit_silver, language)}`
+                          : "—",
+                      sub:
+                        activeItem.cheapest_sell_price > 0 &&
+                        activeItem.arbitrage_profit_silver > 0
+                          ? `+${((activeItem.arbitrage_profit_silver / activeItem.cheapest_sell_price) * 100).toFixed(1)}%`
+                          : "—",
+                      tone:
+                        activeItem.arbitrage_profit_silver > 0
+                          ? "emerald"
+                          : "neutral",
+                    },
+                  ]}
                 />
-                <KpiCard
-                  label={t.bestBuyOrder}
-                  value={
-                    activeItem.highest_buy_price > 0
-                      ? formatSilver(activeItem.highest_buy_price, language)
-                      : "—"
-                  }
-                  sub={activeItem.highest_buy_city ?? "—"}
-                  tone="gold"
-                />
-                <KpiCard
-                  label={t.blackMarket}
-                  value={
-                    activeItem.black_market_buy_price > 0
-                      ? formatSilver(activeItem.black_market_buy_price, language)
-                      : "—"
-                  }
-                  sub={language === "es" ? "Compra máx." : "Buy Max"}
-                  tone="gold"
-                />
-                <KpiCard
-                  label={t.arbitrageEst}
-                  value={
-                    activeItem.arbitrage_profit_silver > 0
-                      ? `+${formatSilver(activeItem.arbitrage_profit_silver, language)}`
-                      : "—"
-                  }
-                  sub={
-                    activeItem.cheapest_sell_price > 0 &&
-                    activeItem.arbitrage_profit_silver > 0
-                      ? `+${((activeItem.arbitrage_profit_silver / activeItem.cheapest_sell_price) * 100).toFixed(1)}%`
-                      : "—"
-                  }
-                  tone={
-                    activeItem.arbitrage_profit_silver > 0
-                      ? "emerald"
-                      : "neutral"
-                  }
-                />
-              </div>
+              )}
 
-              {/* Quotes Table + Optional Compact Price History Table */}
+              {/* Quotes Table + Opt-in Compact Price History Table */}
               <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
                 <Panel
                   className={`p-5 ${
-                    historyRows.length > 0 ? "lg:col-span-8" : "lg:col-span-12"
+                    historyEnabled ? "lg:col-span-8" : "lg:col-span-12"
                   }`}
                 >
                   <div className="mb-3.5 flex items-center justify-between">
@@ -1004,77 +1118,86 @@ export function MarketView({
                       Silver (UTC)
                     </span>
                   </div>
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-[13px]">
-                      <thead>
-                        <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
-                          <th className="py-2.5 pr-4">
-                            {language === "es" ? "Ciudad" : "City"}
-                          </th>
-                          <th className="py-2.5 pr-4 text-right">
-                            {language === "es" ? "Venta mín." : "Sell Min"}
-                          </th>
-                          <th className="py-2.5 pr-4 text-right">
-                            {language === "es" ? "Compra máx." : "Buy Max"}
-                          </th>
-                          <th className="py-2.5 text-right">
-                            {language === "es" ? "Actualizado" : "Updated"}
-                          </th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/[0.06]">
-                        {activeItem.quotes.map((q) => {
-                          const isBestSell =
-                            q.sell_price_min > 0 &&
-                            q.city === activeItem.cheapest_sell_city;
-                          const isBM = q.city === "Black Market";
-                          return (
-                            <tr
-                              key={q.city}
-                              className="transition-colors hover:bg-[#17171A]"
-                            >
-                              <td className="py-2.5 pr-4 font-medium text-[#FAFAFA]">
-                                {q.city}
-                              </td>
-                              <td
-                                className={`tabular-nums py-2.5 pr-4 text-right ${
-                                  isBestSell
-                                    ? "font-semibold text-[#34D399]"
-                                    : "text-[#FAFAFA]"
-                                }`}
+                  {!activeItem ? (
+                    <div className="flex items-center justify-center py-8 text-[13px] text-[#8E8E93]">
+                      <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#E2B866]" />
+                      {language === "es"
+                        ? "Consultando cotizaciones..."
+                        : "Fetching city quotes..."}
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-[13px]">
+                        <thead>
+                          <tr className="border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                            <th className="py-2.5 pr-4">
+                              {language === "es" ? "Ciudad" : "City"}
+                            </th>
+                            <th className="py-2.5 pr-4 text-right">
+                              {language === "es" ? "Venta mín." : "Sell Min"}
+                            </th>
+                            <th className="py-2.5 pr-4 text-right">
+                              {language === "es" ? "Compra máx." : "Buy Max"}
+                            </th>
+                            <th className="py-2.5 text-right">
+                              {language === "es" ? "Actualizado" : "Updated"}
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-white/[0.06]">
+                          {activeItem.quotes.map((q) => {
+                            const isBestSell =
+                              q.sell_price_min > 0 &&
+                              q.city === activeItem.cheapest_sell_city;
+                            const isBM = q.city === "Black Market";
+                            return (
+                              <tr
+                                key={q.city}
+                                className="transition-colors hover:bg-white/[0.03]"
                               >
-                                {q.sell_price_min > 0
-                                  ? formatSilver(q.sell_price_min, language)
-                                  : "—"}
-                              </td>
-                              <td
-                                className={`tabular-nums py-2.5 pr-4 text-right ${
-                                  isBM && q.buy_price_max > 0
-                                    ? "font-semibold text-[#E2B866]"
-                                    : "text-[#FAFAFA]"
-                                }`}
-                              >
-                                {q.buy_price_max > 0
-                                  ? formatSilver(q.buy_price_max, language)
-                                  : "—"}
-                              </td>
-                              <td className="tabular-nums py-2.5 text-right text-[12px] text-[#8E8E93]">
-                                {q.sell_price_min_date &&
-                                !q.sell_price_min_date.startsWith("0001")
-                                  ? q.sell_price_min_date
-                                      .replace("T", " ")
-                                      .slice(5, 16)
-                                  : "—"}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                                <td className="py-2.5 pr-4 font-medium text-[#FAFAFA]">
+                                  {q.city}
+                                </td>
+                                <td
+                                  className={`tabular-nums py-2.5 pr-4 text-right ${
+                                    isBestSell
+                                      ? "font-semibold text-[#34D399]"
+                                      : "text-[#FAFAFA]"
+                                  }`}
+                                >
+                                  {q.sell_price_min > 0
+                                    ? formatSilver(q.sell_price_min, language)
+                                    : "—"}
+                                </td>
+                                <td
+                                  className={`tabular-nums py-2.5 pr-4 text-right ${
+                                    isBM && q.buy_price_max > 0
+                                      ? "font-semibold text-[#E2B866]"
+                                      : "text-[#FAFAFA]"
+                                  }`}
+                                >
+                                  {q.buy_price_max > 0
+                                    ? formatSilver(q.buy_price_max, language)
+                                    : "—"}
+                                </td>
+                                <td className="tabular-nums py-2.5 text-right text-[12px] text-[#8E8E93]">
+                                  {q.sell_price_min_date &&
+                                  !q.sell_price_min_date.startsWith("0001")
+                                    ? q.sell_price_min_date
+                                        .replace("T", " ")
+                                        .slice(5, 16)
+                                    : "—"}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </Panel>
 
-                {historyRows.length > 0 && (
+                {historyEnabled && (
                   <Panel className="p-5 lg:col-span-4">
                     <div className="mb-3.5 flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
@@ -1097,7 +1220,7 @@ export function MarketView({
                             ))}
                           </select>
                         )}
-                        <div className="flex rounded-md border border-white/[0.07] bg-[#08080A] p-0.5">
+                        <div className="flex rounded-md border border-white/[0.07] bg-white/[0.04] p-0.5">
                           {([7, 30] as const).map((d) => (
                             <button
                               key={d}
@@ -1116,37 +1239,68 @@ export function MarketView({
                       </div>
                     </div>
 
-                    <div className="divide-y divide-white/[0.06]">
-                      {historyRows.map((row) => (
-                        <div
-                          key={row.date}
-                          className="flex items-center justify-between py-2 text-[12.5px]"
+                    {historyLoading ? (
+                      <div className="flex items-center justify-center py-8 text-[12.5px] text-[#8E8E93]">
+                        <RefreshCw className="mr-2 h-3.5 w-3.5 animate-spin text-[#E2B866]" />
+                        {language === "es"
+                          ? "Cargando tendencia..."
+                          : "Loading trend..."}
+                      </div>
+                    ) : historyRows.length === 0 ? (
+                      <div className="space-y-2.5 py-6 text-center text-[12.5px] text-[#8E8E93]">
+                        <p>
+                          {historyData?.rate_limited
+                            ? language === "es"
+                              ? "Demasiadas consultas recientes. Espera unos segundos."
+                              : "Brief pause on history requests. Wait a few seconds."
+                            : language === "es"
+                              ? "Sin datos históricos recientes para este objeto."
+                              : "No recent historical records for this item."}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void loadItemHistory(
+                              effectiveItemId,
+                              server,
+                              effectiveQuality,
+                              historyDays,
+                            )
+                          }
+                          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-[12px]"
                         >
-                          <span className="tabular-nums text-[#8E8E93]">
-                            {row.date}
+                          <RefreshCw className="h-3 w-3" />
+                          <span>
+                            {language === "es" ? "Reintentar" : "Retry"}
                           </span>
-                          <div className="tabular-nums flex items-center gap-3">
-                            <span className="text-[11.5px] text-[#8E8E93]">
-                              ×{row.item_count}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-white/[0.06]">
+                        {historyRows.map((row) => (
+                          <div
+                            key={row.date}
+                            className="flex items-center justify-between py-2 text-[12.5px]"
+                          >
+                            <span className="tabular-nums text-[#8E8E93]">
+                              {row.date}
                             </span>
-                            <span className="font-semibold text-[#E2B866]">
-                              {formatSilver(row.avg_price, language)}
-                            </span>
+                            <div className="tabular-nums flex items-center gap-3">
+                              <span className="text-[11.5px] text-[#8E8E93]">
+                                ×{row.item_count}
+                              </span>
+                              <span className="font-semibold text-[#E2B866]">
+                                {formatSilver(row.avg_price, language)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
-                    </div>
+                        ))}
+                      </div>
+                    )}
                   </Panel>
                 )}
               </div>
             </div>
-          ) : (
-            <Panel className="flex items-center justify-center py-10 text-[13.5px] text-[#8E8E93]">
-              <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#FAFAFA]" />
-              {language === "es"
-                ? "Consultando precios..."
-                : "Fetching market prices..."}
-            </Panel>
           )}
         </>
       )}

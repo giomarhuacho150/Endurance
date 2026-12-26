@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertTriangle,
   ArrowRight,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardPaste,
   Clock,
   Coins,
@@ -12,12 +14,10 @@ import {
   Flame,
   Heart,
   History,
-  PackageCheck,
   Plus,
   RotateCcw,
   ShieldAlert,
   Skull,
-  Sparkles,
   Trash2,
   Upload,
   Users,
@@ -88,45 +88,16 @@ const ACTIVITIES: ActivityProfile[] = [
   "zvz",
 ];
 
-const DEMO_CHEST_LOG = `Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad
-2026-03-13 21:40:00\tJugadorAyer\tBolsa del anciano\t0\t1\t3
-2026-03-14 20:45:00\tCallerRex\tEspada tallada del anciano\t2\t3\t1
-2026-03-14 20:46:12\tTankIron\tBolsa del anciano\t1\t2\t2
-2026-03-14 20:47:05\tDpsZed\tArco largo del anciano\t3\t2\t1
-2026-03-14 20:47:40\tDpsZed\tArco largo del anciano\t3\t2\t-1`;
-
-const DEMO_LOOT_LOG = `timestamp_utc;looted_by__alliance;looted_by__guild;looted_by__name;item_id;item_name;quantity;looted_from__alliance;looted_from__guild;looted_from__name;estimated_value
-2026-03-14T20:15:00Z;P;Pandora;CallerRex;T8_2H_CLEAVER_HELL@2;Espada tallada del anciano;1;;;WorldBoss;2450000
-2026-03-14T20:16:00Z;P;Pandora;TankIron;T8_BAG@1;Bolsa del anciano;2;;;WorldBoss;380000
-2026-03-14T20:18:00Z;P;Pandora;HealLuna;T8_MAIN_CURSEDSTAFF_AVALON@1;Invocador de sombras del anciano;1;;;WorldBoss;1850000
-2026-03-14T20:20:00Z;P;Pandora;DpsZed;T8_2H_LONGBOW@3;Arco largo del anciano;1;;;WorldBoss;3200000`;
-
-const DEMO_METRICS: Record<string, PlayerCombatMetrics> = {
-  callerrex: {
-    weaponId: "T8_2H_CLEAVER_HELL@2",
-    role: "Caller",
-    damage: 148_200,
-    healing: 12_400,
-  },
-  tankiron: {
-    weaponId: "T8_MAIN_MACE_HELL@1",
-    role: "Tank",
-    damage: 54_800,
-    healing: 9_100,
-  },
-  healluna: {
-    weaponId: "T8_2H_HOLYSTAFF_HELL@1",
-    role: "Healer",
-    damage: 11_300,
-    healing: 214_600,
-  },
-  dpszed: {
-    weaponId: "T8_2H_LONGBOW@3",
-    role: "DPS",
-    damage: 192_400,
-    healing: 0,
-  },
-};
+const QUICK_UTC_HOURS = [
+  "00:00",
+  "03:00",
+  "12:00",
+  "15:00",
+  "18:00",
+  "20:00",
+  "21:00",
+  "22:00",
+] as const;
 
 const FALLBACK_WEAPON_POOL = [
   "T8_2H_CLEAVER_HELL",
@@ -180,17 +151,25 @@ interface UnifiedPlayerRow {
   hasIssue: boolean;
 }
 
-function currentUtcHourStamp(): string {
+function currentUtcHourHHMM(): string {
   const hh = String(new Date().getUTCHours()).padStart(2, "0");
-  return `${hh}:00 UTC`;
+  return `${hh}:00`;
+}
+
+function shiftUtcHHMM(hhmm: string, deltaHours: number): string {
+  const match = hhmm.trim().match(/^(\d{1,2}):(\d{2})$/);
+  const h = match ? Number(match[1]) : new Date().getUTCHours();
+  const m = match ? Number(match[2]) : 0;
+  const nextH = (((h + deltaHours) % 24) + 24) % 24;
+  return `${String(nextH).padStart(2, "0")}:${String(Math.min(59, Math.max(0, m))).padStart(2, "0")}`;
 }
 
 function buildDefaultSessionTitle(
   act: ActivityProfile,
   lang: Language,
-  utcHourStamp: string,
+  utcHHMM: string,
 ): string {
-  return `${activityLabel(act, lang)} · ${utcHourStamp}`;
+  return `${activityLabel(act, lang)} · ${utcHHMM} UTC`;
 }
 
 export function CombatLootView({
@@ -204,16 +183,18 @@ export function CombatLootView({
 
   const initialActivity: ActivityProfile =
     activeProfile?.economy.default_activity ?? "world_boss";
+  const initialUtcHHMM = useMemo(() => currentUtcHourHHMM(), []);
   const [activity, setActivity] = useState<ActivityProfile>(initialActivity);
-  const [sessionTimeStamp, setSessionTimeStamp] = useState<string>(() =>
-    currentUtcHourStamp(),
-  );
+  const [sessionUtcHHMM, setSessionUtcHHMM] = useState<string>(initialUtcHHMM);
   const [hasCustomTitle, setHasCustomTitle] = useState(false);
   const [contentTitle, setContentTitle] = useState<string>(() =>
-    buildDefaultSessionTitle(initialActivity, language, currentUtcHourStamp()),
+    buildDefaultSessionTitle(initialActivity, language, initialUtcHHMM),
   );
-  const [timePreset, setTimePreset] = useState<TimePreset>("4h");
-  const [manualSinceUtc, setManualSinceUtc] = useState("18:00");
+  const [timePreset, setTimePreset] = useState<TimePreset>("manual");
+  const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
+  const [utcPickerOpen, setUtcPickerOpen] = useState(false);
+  const [customUtcDraft, setCustomUtcDraft] = useState(initialUtcHHMM);
+  const utcPickerRef = useRef<HTMLDivElement>(null);
 
   const [rawChestLog, setRawChestLog] = useState("");
   const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(
@@ -252,20 +233,47 @@ export function CombatLootView({
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
   const [copiedCardModal, setCopiedCardModal] = useState(false);
 
-  // Keep auto-generated title synced when language or activity changes (unless user typed a custom title)
+  // Keep auto-generated title synced when language, activity, or UTC hour changes
   useEffect(() => {
     if (!hasCustomTitle) {
       setContentTitle(
-        buildDefaultSessionTitle(activity, language, sessionTimeStamp),
+        buildDefaultSessionTitle(activity, language, sessionUtcHHMM),
       );
     }
-  }, [activity, language, sessionTimeStamp, hasCustomTitle]);
+  }, [activity, language, sessionUtcHHMM, hasCustomTitle]);
+
+  useEffect(() => {
+    if (!utcPickerOpen) return;
+    function handleOutside(e: MouseEvent) {
+      if (!utcPickerRef.current?.contains(e.target as Node)) {
+        setUtcPickerOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, [utcPickerOpen]);
+
+  function applySessionUtcHour(nextHHMM: string) {
+    const clean = nextHHMM.trim();
+    if (!/^\d{2}:\d{2}$/.test(clean)) return;
+    setSessionUtcHHMM(clean);
+    setCustomUtcDraft(clean);
+    setTimePreset("manual");
+    setManualSinceUtc(clean);
+    if (!hasCustomTitle) {
+      setContentTitle(buildDefaultSessionTitle(activity, language, clean));
+    } else if (/·\s*\d{2}:\d{2}\s*UTC$/i.test(contentTitle.trim())) {
+      setContentTitle(
+        contentTitle.trim().replace(/·\s*\d{2}:\d{2}\s*UTC$/i, `· ${clean} UTC`),
+      );
+    }
+  }
 
   function handleActivityChange(nextAct: ActivityProfile) {
     setActivity(nextAct);
     if (!hasCustomTitle) {
       setContentTitle(
-        buildDefaultSessionTitle(nextAct, language, sessionTimeStamp),
+        buildDefaultSessionTitle(nextAct, language, sessionUtcHHMM),
       );
     }
   }
@@ -275,7 +283,7 @@ export function CombatLootView({
     const defaultForCurrent = buildDefaultSessionTitle(
       activity,
       language,
-      sessionTimeStamp,
+      sessionUtcHHMM,
     );
     const trimmed = nextTitle.trim();
     setHasCustomTitle(trimmed.length > 0 && trimmed !== defaultForCurrent);
@@ -527,45 +535,14 @@ export function CombatLootView({
     });
   }
 
-  async function handleLoadDemo() {
-    const demoBatches: LootSourceBatch[] = [
-      { id: "l1", name: isEs ? "Lista 1" : "List 1", raw: DEMO_LOOT_LOG },
-    ];
-    const demoDeaths: DeathLossEntry[] = [
-      {
-        player: "HealLuna",
-        item_id: "T8_MAIN_CURSEDSTAFF_AVALON@1",
-        item_name: "Invocador de sombras del anciano",
-        enchantment: 1,
-        quantity: 1,
-        kill_event_id: 984210,
-      },
-    ];
-    setSessionTimeStamp("20:00 UTC");
-    setHasCustomTitle(false);
-    setActivity("world_boss");
-    setContentTitle(buildDefaultSessionTitle("world_boss", language, "20:00 UTC"));
-    setRawChestLog(DEMO_CHEST_LOG);
-    setLootBatches(demoBatches);
-    setDeathLosses(demoDeaths);
-    setResolutions([]);
-    setCombatMetrics(DEMO_METRICS);
-    setManualSilverOverride(null);
-    await recomputeContent({
-      chestRaw: DEMO_CHEST_LOG,
-      batches: demoBatches,
-      deaths: demoDeaths,
-      manualRes: [],
-      filter: activeTimeFilter,
-    });
-    onNotify(isEs ? "Contenido de ejemplo cargado." : "Sample content loaded.");
-  }
-
   function handleClearContent() {
-    const freshStamp = currentUtcHourStamp();
-    setSessionTimeStamp(freshStamp);
+    const freshHHMM = currentUtcHourHHMM();
+    setSessionUtcHHMM(freshHHMM);
+    setCustomUtcDraft(freshHHMM);
+    setTimePreset("manual");
+    setManualSinceUtc(freshHHMM);
     setHasCustomTitle(false);
-    setContentTitle(buildDefaultSessionTitle(activity, language, freshStamp));
+    setContentTitle(buildDefaultSessionTitle(activity, language, freshHHMM));
     setRawChestLog("");
     setChestPreview(null);
     setLootBatches([{ id: "l1", name: isEs ? "Lista 1" : "List 1", raw: "" }]);
@@ -817,20 +794,24 @@ export function CombatLootView({
 
   return (
     <div className="space-y-5 pb-6">
-      {/* Unified Content Header */}
-      <Panel className="relative overflow-hidden border-white/[0.11] p-5 sm:p-6">
+      {/* Unified Content Header (frosted glass + hairline KPI strip + UTC hour picker, no Demo button) */}
+      <Panel className="relative z-20">
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-32"
-          style={{
-            background:
-              "radial-gradient(ellipse 75% 80% at 20% 0%, rgba(226, 184, 102, 0.09), transparent 70%)",
-          }}
-        />
+          className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
+        >
+          <div
+            className="absolute inset-x-0 top-0 h-32"
+            style={{
+              background:
+                "radial-gradient(ellipse 75% 80% at 20% 0%, rgba(226, 184, 102, 0.08), transparent 70%)",
+            }}
+          />
+        </div>
 
-        <div className="relative flex flex-col gap-5">
-          {/* Top Line: Content Title + Activity + Direct Action Buttons */}
-          <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative">
+          {/* Top Line: Activity + Interactive UTC Hour Picker + Title + Primary Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 p-5 sm:px-6 sm:py-5">
             <div className="flex flex-wrap items-center gap-2.5">
               <select
                 value={activity}
@@ -845,6 +826,126 @@ export function CombatLootView({
                   </option>
                 ))}
               </select>
+
+              {/* UTC Hour Picker right next to the content dropdown */}
+              <div ref={utcPickerRef} className="relative">
+                <div className="inline-flex items-center overflow-hidden rounded-xl border border-white/[0.1] bg-[#101014]/70 backdrop-blur-md">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, -1))
+                    }
+                    title="-1h UTC"
+                    aria-label="-1h UTC"
+                    className="px-2 py-2 text-[#98989F] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomUtcDraft(sessionUtcHHMM);
+                      setUtcPickerOpen((o) => !o);
+                    }}
+                    className="tabular-nums inline-flex items-center gap-1.5 border-x border-white/[0.07] px-2.5 py-2 text-[12.5px] font-semibold text-[#FAFAFA] transition-colors hover:bg-white/[0.05]"
+                  >
+                    <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
+                    <span>{sessionUtcHHMM} UTC</span>
+                    <ChevronDown className="h-3 w-3 text-[#8E8E93]" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, 1))
+                    }
+                    title="+1h UTC"
+                    aria-label="+1h UTC"
+                    className="px-2 py-2 text-[#98989F] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {utcPickerOpen && (
+                  <div className="wl-modal-surface wl-animate-fade absolute top-full left-0 z-40 mt-2 w-72 rounded-2xl p-3.5">
+                    <div className="flex items-center justify-between gap-2 pb-2.5">
+                      <span className="text-[11.5px] font-semibold tracking-wide text-[#98989F]">
+                        {isEs ? "Hora de sesión (UTC)" : "Session hour (UTC)"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          applySessionUtcHour(currentUtcHourHHMM());
+                          setUtcPickerOpen(false);
+                        }}
+                        className="rounded-lg border border-[#E2B866]/30 bg-[#E2B866]/12 px-2 py-0.5 text-[11.5px] font-semibold text-[#E2B866] transition-colors hover:bg-[#E2B866]/20"
+                      >
+                        {isEs ? "Ahora" : "Now"}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {QUICK_UTC_HOURS.map((hour) => {
+                        const active = sessionUtcHHMM === hour;
+                        return (
+                          <button
+                            key={hour}
+                            type="button"
+                            onClick={() => {
+                              applySessionUtcHour(hour);
+                              setUtcPickerOpen(false);
+                            }}
+                            className={`tabular-nums rounded-lg py-1.5 text-[12px] font-semibold transition-colors ${
+                              active
+                                ? "bg-[#FAFAFA] text-[#08080A]"
+                                : "border border-white/[0.07] bg-white/[0.03] text-[#D4D4D8] hover:bg-white/[0.08] hover:text-[#FAFAFA]"
+                            }`}
+                          >
+                            {hour}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="mt-3 flex items-center gap-2 border-t border-white/[0.07] pt-3">
+                      <input
+                        value={customUtcDraft}
+                        onChange={(e) => setCustomUtcDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            applySessionUtcHour(customUtcDraft);
+                            setUtcPickerOpen(false);
+                          }
+                        }}
+                        placeholder="18:00"
+                        maxLength={5}
+                        className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold"
+                      />
+                      <span className="text-[11.5px] font-medium text-[#8E8E93]">
+                        UTC
+                      </span>
+                      <button
+                        type="button"
+                        disabled={!/^\d{2}:\d{2}$/.test(customUtcDraft.trim())}
+                        onClick={() => {
+                          applySessionUtcHour(customUtcDraft);
+                          setUtcPickerOpen(false);
+                        }}
+                        className="wl-btn-primary ml-auto rounded-lg px-3 py-1.5 text-[12px]"
+                      >
+                        {isEs ? "Aplicar" : "Apply"}
+                      </button>
+                    </div>
+
+                    <p className="mt-2.5 text-[11px] leading-snug text-[#8E8E93]">
+                      {isEs
+                        ? "Actualiza el título y filtra Pegar Cofre (Ctrl+V) desde esta hora UTC."
+                        : "Updates the title and filters Paste Chest (Ctrl+V) from this UTC hour."}
+                    </p>
+                  </div>
+                )}
+              </div>
 
               <input
                 value={contentTitle}
@@ -872,7 +973,11 @@ export function CombatLootView({
                 <button
                   type="button"
                   onClick={() => setChestModalOpen(true)}
-                  title={isEs ? "Ajustar rango horario UTC" : "Adjust UTC time range"}
+                  title={
+                    isEs
+                      ? "Abrir editor y rango UTC del cofre"
+                      : "Open chest paste & UTC window"
+                  }
                   className="border-l border-black/10 px-2.5 py-2 text-[#08080A]/75 transition-colors hover:bg-black/10 hover:text-[#08080A]"
                 >
                   <Clock className="h-3.5 w-3.5" />
@@ -889,16 +994,7 @@ export function CombatLootView({
                 <span>{t.importLootBtn}</span>
               </button>
 
-              {playerRows.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => void handleLoadDemo()}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-[12.5px] text-[#98989F] hover:text-[#FAFAFA]"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-[#E2B866]" />
-                  <span>{t.loadWbDemo}</span>
-                </button>
-              ) : (
+              {playerRows.length > 0 && (
                 <button
                   type="button"
                   onClick={handleClearContent}
@@ -911,13 +1007,12 @@ export function CombatLootView({
             </div>
           </div>
 
-          {/* Metrics Strip: Total Silver + Participants + Missing Status + UTC Filter Info */}
-          <div className="grid grid-cols-1 gap-3 border-t border-white/[0.08] pt-4 sm:grid-cols-3">
+          {/* Unified Hairline Metrics Band (no nested sub-boxes or corner icon squares) */}
+          <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
             {/* Total Accumulated Silver */}
-            <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0E]/75 px-4 py-3">
-              <div className="flex items-center justify-between text-[12px] font-medium text-[#98989F]">
-                <span>{t.accumulatedSilver}</span>
-                <Coins className="h-3.5 w-3.5 text-[#E2B866]" />
+            <div className="px-6 py-4">
+              <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+                {t.accumulatedSilver}
               </div>
               {editingSilver ? (
                 <div className="mt-1.5 flex items-center gap-1.5">
@@ -940,11 +1035,15 @@ export function CombatLootView({
                 <button
                   type="button"
                   onClick={() => setEditingSilver(true)}
-                  title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
-                  className="tabular-nums mt-1 block w-full truncate text-left text-[24px] font-bold leading-tight tracking-tight text-[#E2B866] transition-opacity hover:opacity-85"
+                  title={
+                    isEs
+                      ? "Pulsa para editar el total"
+                      : "Click to edit total"
+                  }
+                  className="tabular-nums mt-1.5 block w-full truncate text-left text-[26px] font-semibold leading-snug tracking-tight text-[#E2B866] transition-opacity hover:opacity-85"
                 >
                   {formatSilver(activeChestSilver, language)}
-                  <span className="ml-1.5 text-[12px] font-medium text-[#98989F]">
+                  <span className="ml-1.5 text-[12px] font-medium text-[#8E8E93]">
                     silver
                   </span>
                 </button>
@@ -952,45 +1051,26 @@ export function CombatLootView({
             </div>
 
             {/* Participants with Activity Capacity */}
-            <div
-              className={`rounded-xl border px-4 py-3 transition-colors ${
-                isOverCap
-                  ? "border-amber-400/40 bg-amber-400/[0.08]"
-                  : isAtCap
-                    ? "border-[#34D399]/35 bg-[#34D399]/[0.07]"
-                    : "border-white/[0.08] bg-[#0B0B0E]/75"
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-[#98989F]">
+            <div className="px-6 py-4">
+              <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium tracking-wide text-[#98989F]">
                 <span>{t.participantsLabel}</span>
-                <div className="flex items-center gap-1.5">
-                  {isOverCap ? (
-                    <span className="tabular-nums rounded-md border border-amber-400/35 bg-amber-400/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-300">
-                      +{partyCount - partyCap} {isEs ? "extra" : "over"}
-                    </span>
-                  ) : isAtCap ? (
-                    <span className="rounded-md border border-[#34D399]/35 bg-[#34D399]/15 px-1.5 py-0.5 text-[10.5px] font-semibold text-[#34D399]">
-                      {isEs ? "Completo" : "Full"}
-                    </span>
-                  ) : partyCap === null ? (
-                    <span className="rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-medium text-[#98989F]">
-                      {isEs ? "Abierto" : "Open"}
-                    </span>
-                  ) : null}
-                  <Users
-                    className={`h-3.5 w-3.5 ${
-                      isOverCap
-                        ? "text-amber-300"
-                        : isAtCap
-                          ? "text-[#34D399]"
-                          : "text-[#A1A1AA]"
-                    }`}
-                  />
-                </div>
+                {isOverCap ? (
+                  <span className="tabular-nums text-[11px] font-semibold text-amber-300">
+                    +{partyCount - partyCap} {isEs ? "extra" : "over"}
+                  </span>
+                ) : isAtCap ? (
+                  <span className="text-[11px] font-semibold text-[#34D399]">
+                    {isEs ? "Completo" : "Full"}
+                  </span>
+                ) : partyCap === null ? (
+                  <span className="text-[11px] text-[#8E8E93]">
+                    {isEs ? "Abierto" : "Open"}
+                  </span>
+                ) : null}
               </div>
-              <div className="tabular-nums mt-1 flex items-baseline gap-1.5 leading-tight">
+              <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-snug">
                 <span
-                  className={`text-[24px] font-bold ${
+                  className={`text-[26px] font-semibold ${
                     isOverCap
                       ? "text-amber-300"
                       : isAtCap
@@ -1001,12 +1081,12 @@ export function CombatLootView({
                   {partyCount}
                 </span>
                 {partyCap !== null && (
-                  <span className="text-[15px] font-semibold text-[#8E8E93]">
+                  <span className="text-[15px] font-medium text-[#8E8E93]">
                     / {partyCap}
                   </span>
                 )}
                 {chestPreview && (
-                  <span className="ml-1 truncate text-[12px] font-medium text-[#98989F]">
+                  <span className="ml-1 truncate text-[12px] font-medium text-[#8E8E93]">
                     · +{chestPreview.total_deposits}{" "}
                     {isEs ? "en cofre" : "in chest"}
                   </span>
@@ -1030,24 +1110,17 @@ export function CombatLootView({
 
             {/* Missing / Clean Status */}
             <div
-              className={`rounded-xl border px-4 py-3 ${
-                missingPlayersAlert.length > 0
-                  ? "border-[#F87171]/35 bg-[#F87171]/[0.09]"
-                  : "border-white/[0.08] bg-[#0B0B0E]/75"
+              className={`px-6 py-4 transition-colors ${
+                missingPlayersAlert.length > 0 ? "bg-[#F87171]/[0.06]" : ""
               }`}
             >
-              <div className="flex items-center justify-between text-[12px] font-medium text-[#98989F]">
-                <span>{t.missingLabel}</span>
-                {missingPlayersAlert.length > 0 ? (
-                  <AlertTriangle className="h-3.5 w-3.5 text-[#F87171]" />
-                ) : (
-                  <CheckCircle2 className="h-3.5 w-3.5 text-[#34D399]" />
-                )}
+              <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
+                {t.missingLabel}
               </div>
-              <div className="tabular-nums mt-1 flex items-baseline gap-2">
+              <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-snug">
                 {missingPlayersAlert.length > 0 ? (
                   <>
-                    <span className="text-[24px] font-bold leading-tight text-[#F87171]">
+                    <span className="text-[26px] font-semibold text-[#F87171]">
                       {missingPlayersAlert.length}
                     </span>
                     <span className="truncate text-[12px] font-medium text-[#FCA5A5]">
@@ -1061,7 +1134,7 @@ export function CombatLootView({
                     </span>
                   </>
                 ) : (
-                  <span className="text-[20px] font-semibold leading-tight text-[#34D399]">
+                  <span className="text-[22px] font-semibold text-[#34D399]">
                     {playerRows.length > 0
                       ? isEs
                         ? "Todo devuelto"
@@ -1073,9 +1146,9 @@ export function CombatLootView({
             </div>
           </div>
 
-          {/* Automatic UTC Filter Pill Strip */}
+          {/* Automatic UTC Filter Strip */}
           {filterSummary && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#98989F]">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-6 py-2.5 text-[12px] text-[#98989F]">
               <div className="inline-flex items-center gap-2">
                 <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
                 <span className="tabular-nums">
@@ -1093,9 +1166,9 @@ export function CombatLootView({
                   </strong>
                 </span>
                 {filterSummary.discarded_entries > 0 && (
-                  <span className="tabular-nums rounded-md border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 text-[11.5px] font-medium text-[#34D399]">
-                    {filterSummary.discarded_entries}{" "}
-                    {isEs ? "de ayer/antiguos ignorados" : "older ignored"}
+                  <span className="tabular-nums text-[11.5px] font-medium text-[#34D399]">
+                    · {filterSummary.discarded_entries}{" "}
+                    {isEs ? "anteriores ignorados" : "older ignored"}
                   </span>
                 )}
               </div>
@@ -1136,13 +1209,10 @@ export function CombatLootView({
 
       {/* Live Per-Player Table */}
       <Panel className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <PackageCheck className="h-4 w-4 text-[#E2B866]" />
-            <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
-              {isEs ? "Resumen por jugador" : "Player summary"}
-            </h3>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4">
+          <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+            {isEs ? "Resumen por jugador" : "Player summary"}
+          </h3>
 
           {playerRows.length > 0 && (
             <div className="flex items-center gap-1.5">
@@ -1168,7 +1238,7 @@ export function CombatLootView({
                       ? key === "missing" && missingPlayersAlert.length > 0
                         ? "bg-[#F87171] font-semibold text-[#08080A]"
                         : "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                      : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                      : "border border-white/[0.07] bg-white/[0.04] text-[#98989F] hover:text-[#FAFAFA]"
                   }`}
                 >
                   {label}
@@ -1180,9 +1250,6 @@ export function CombatLootView({
 
         {playerRows.length === 0 ? (
           <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <div className="mb-3 flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04]">
-              <ClipboardPaste className="h-5 w-5 text-[#E2B866]" />
-            </div>
             <h4 className="text-[15px] font-semibold text-[#FAFAFA]">
               {isEs
                 ? "Sin datos en esta sesión"
@@ -1456,39 +1523,34 @@ export function CombatLootView({
       </Panel>
 
       {/* Bottom Action Panel: Repartir Loot */}
-      <Panel className="border-[#E2B866]/25 bg-[#0E0E12]/88 p-4 sm:px-6 sm:py-4">
+      <Panel className="border-[#E2B866]/20 px-6 py-4.5">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex flex-wrap items-center gap-4">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#E2B866]/30 bg-[#E2B866]/12">
-              <Coins className="h-5 w-5 text-[#E2B866]" />
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+                {t.splitLootBtn}
+              </h3>
+              {activeChestSilver > 0 && (
+                <span className="tabular-nums text-[13px] font-semibold text-[#E2B866]">
+                  · {formatSilver(activeChestSilver, language)} silver
+                </span>
+              )}
             </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
-                  {t.splitLootBtn}
-                </h3>
-                {activeChestSilver > 0 && (
-                  <span className="tabular-nums rounded-md border border-[#E2B866]/25 bg-[#E2B866]/10 px-2 py-0.5 text-[12px] font-semibold text-[#E2B866]">
-                    {formatSilver(activeChestSilver, language)} silver
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-[12.5px] text-[#98989F]">
-                {missingPlayersAlert.length > 0
-                  ? isEs
-                    ? `Hay ${missingPlayersAlert.length} jugador(es) con objetos pendientes por devolver.`
-                    : `${missingPlayersAlert.length} player(s) still have pending returns.`
-                  : isEs
-                    ? "Calcula el reparto en 4 pasos rápidos y obtén tu tarjeta lista para Discord."
-                    : "Split loot in 4 quick steps and get a screenshot-ready card for Discord."}
-              </p>
-            </div>
+            <p className="mt-0.5 text-[12.5px] text-[#98989F]">
+              {missingPlayersAlert.length > 0
+                ? isEs
+                  ? `Hay ${missingPlayersAlert.length} jugador(es) con objetos pendientes por devolver.`
+                  : `${missingPlayersAlert.length} player(s) still have pending returns.`
+                : isEs
+                  ? "Calcula el reparto en 4 pasos rápidos y obtén tu tarjeta lista para Discord."
+                  : "Split loot in 4 quick steps and get a screenshot-ready card for Discord."}
+            </p>
           </div>
 
           <button
             type="button"
             onClick={openSplitWizard}
-            className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-3 text-[14px] shadow-[0_8px_24px_rgba(255,255,255,0.12)]"
+            className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
           >
             <Coins className="h-4 w-4" />
             <span>{t.splitLootBtn}</span>
@@ -1706,14 +1768,14 @@ export function CombatLootView({
         )}
       </Panel>
 
-      {/* Paste Chest Modal / Drawer (with UTC time filter) */}
+      {/* Paste Chest Modal (frosted translucency) */}
       {chestModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-2xl">
+          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <ClipboardPaste className="h-4 w-4 text-[#E2B866]" />
@@ -1731,7 +1793,7 @@ export function CombatLootView({
             </div>
 
             <div className="space-y-4 p-5">
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#111113] p-2.5">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5">
                 <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#98989F]">
                   <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
                   {isEs ? "Ventana UTC" : "UTC window"}
@@ -1761,7 +1823,12 @@ export function CombatLootView({
                 {timePreset === "manual" && (
                   <input
                     value={manualSinceUtc}
-                    onChange={(e) => setManualSinceUtc(e.target.value)}
+                    onChange={(e) => {
+                      setManualSinceUtc(e.target.value);
+                      if (/^\d{2}:\d{2}$/.test(e.target.value.trim())) {
+                        setSessionUtcHHMM(e.target.value.trim());
+                      }
+                    }}
                     placeholder="18:00"
                     className="wl-input tabular-nums ml-1 w-24 rounded-lg px-2.5 py-1 text-[12px]"
                   />
@@ -1798,14 +1865,14 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Import Loot Modal */}
+      {/* Import Loot Modal (frosted translucency) */}
       {lootModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-2xl">
+          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Upload className="h-4 w-4 text-[#E2B866]" />
@@ -1826,7 +1893,7 @@ export function CombatLootView({
               {lootBatches.map((batch, idx) => (
                 <div
                   key={batch.id}
-                  className="space-y-2.5 rounded-xl border border-white/[0.08] bg-[#111113] p-3.5"
+                  className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <input
@@ -1932,17 +1999,17 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Saved Ping Card Preview Modal (Ver tarjeta) */}
+      {/* Saved Ping Card Preview Modal (frosted translucency) */}
       {viewingPing && (
         <div
           role="dialog"
           aria-modal="true"
           onClick={() => setViewingPing(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+          className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-[0_28px_90px_rgba(0,0,0,0.8)]"
+            className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl"
           >
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">

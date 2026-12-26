@@ -7,13 +7,11 @@ import {
   RefreshCw,
   Search,
   Shield,
-  Skull,
-  Swords,
   Users,
 } from "lucide-react";
 import type { SyncPlayerResult } from "../App";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import { KpiCard, PageHeader, Panel } from "../components/ui";
+import { MetricBand, PageHeader, Panel } from "../components/ui";
 import {
   formatCompactFame,
   formatCompactSilver,
@@ -101,13 +99,13 @@ function EquipmentStrip({
   );
 
   return (
-    <div className="space-y-2 rounded-xl border border-white/[0.07] bg-[#08080A]/75 p-3">
+    <div className="space-y-2.5 px-5 py-4">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[12px] font-semibold text-[#D4D4D8]">
           {title}
         </span>
         {itemPower > 0 && (
-          <span className="tabular-nums rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] font-semibold text-[#FAFAFA]">
+          <span className="tabular-nums text-[11.5px] font-semibold text-[#98989F]">
             {formatSilver(itemPower, language)} IP
           </span>
         )}
@@ -130,7 +128,7 @@ function EquipmentStrip({
                 <AlbionItemIcon
                   itemId={slot.Type}
                   quality={slot.Quality || 1}
-                  size={36}
+                  size={38}
                   alt={label}
                 />
                 <span className="text-[10px] text-[#8E8E93]">{label}</span>
@@ -197,8 +195,8 @@ export function PvpHistoryView({
       setSyncError(
         res.error ||
           (isEs
-            ? "No se pudo actualizar el historial PvP desde la Killboard."
-            : "Could not refresh PvP history from Albion Killboard."),
+            ? "No se pudo actualizar el historial PvP desde Albion."
+            : "Could not refresh PvP history from Albion."),
       );
     }
   }
@@ -264,56 +262,52 @@ export function PvpHistoryView({
 
       {playerSnapshot && (
         <>
-          {/* KPI Summary Strip */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <KpiCard
-              label={t.homePvpFame}
-              value={formatCompactFame(playerSnapshot.kill_fame)}
-              sub={formatSilver(playerSnapshot.kill_fame, language)}
-              icon={Swords}
-            />
-            <KpiCard
-              label={t.combatsKills}
-              value={String(playerSnapshot.recent_kills)}
-              sub={
-                totals.killGearSilver > 0
-                  ? `~${formatCompactSilver(totals.killGearSilver, language)} ${isEs ? "equipo" : "gear"}`
-                  : isEs
-                    ? "Recientes"
-                    : "Recent"
-              }
-              icon={Swords}
-              tone="emerald"
-            />
-            <KpiCard
-              label={t.combatsDeaths}
-              value={String(playerSnapshot.recent_deaths)}
-              sub={
-                totals.deathGearSilver > 0
-                  ? `~${formatCompactSilver(totals.deathGearSilver, language)} ${isEs ? "perdido" : "lost"}`
-                  : isEs
-                    ? "Recientes"
-                    : "Recent"
-              }
-              icon={Skull}
-              tone="rose"
-            />
-            <KpiCard
-              label={t.homeAvgIp}
-              value={
-                playerSnapshot.latest_item_power > 0
-                  ? formatSilver(playerSnapshot.latest_item_power, language)
-                  : "—"
-              }
-              sub={`Ratio ${playerSnapshot.fame_ratio.toFixed(2)}`}
-              icon={Shield}
-              tone="gold"
-            />
-          </div>
+          {/* Unified Frosted Glass Metric Band (no nested cards or corner icon squares) */}
+          <MetricBand
+            columns={4}
+            items={[
+              {
+                label: t.homePvpFame,
+                value: formatCompactFame(playerSnapshot.kill_fame),
+                sub: formatSilver(playerSnapshot.kill_fame, language),
+              },
+              {
+                label: t.combatsKills,
+                value: String(playerSnapshot.recent_kills),
+                sub:
+                  totals.killGearSilver > 0
+                    ? `~${formatCompactSilver(totals.killGearSilver, language)} ${isEs ? "equipo" : "gear"}`
+                    : isEs
+                      ? "Recientes"
+                      : "Recent",
+                tone: "emerald",
+              },
+              {
+                label: t.combatsDeaths,
+                value: String(playerSnapshot.recent_deaths),
+                sub:
+                  totals.deathGearSilver > 0
+                    ? `~${formatCompactSilver(totals.deathGearSilver, language)} ${isEs ? "perdido" : "lost"}`
+                    : isEs
+                      ? "Recientes"
+                      : "Recent",
+                tone: "rose",
+              },
+              {
+                label: t.homeAvgIp,
+                value:
+                  playerSnapshot.latest_item_power > 0
+                    ? formatSilver(playerSnapshot.latest_item_power, language)
+                    : "—",
+                sub: `Ratio ${playerSnapshot.fame_ratio.toFixed(2)}`,
+                tone: "gold",
+              },
+            ]}
+          />
 
           {/* Combat Feed Panel */}
           <Panel className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3.5">
               {/* Quick Kill / Death Filters */}
               <div className="flex flex-wrap items-center gap-1.5">
                 {(
@@ -337,7 +331,7 @@ export function PvpHistoryView({
                           : key === "death"
                             ? "bg-[#F87171] text-[#08080A]"
                             : "bg-[#FAFAFA] text-[#08080A]"
-                        : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                        : "border border-white/[0.07] bg-white/[0.04] text-[#98989F] hover:text-[#FAFAFA]"
                     }`}
                   >
                     {label}
@@ -362,14 +356,11 @@ export function PvpHistoryView({
 
             {filteredCombats.length === 0 ? (
               <div className="flex flex-col items-center justify-center px-6 py-14 text-center">
-                <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl border border-white/[0.09] bg-white/[0.04]">
-                  <Skull className="h-5 w-5 text-[#98989F]" />
-                </div>
                 <p className="text-[14px] font-medium text-[#FAFAFA]">
                   {combats.length === 0
                     ? isEs
-                      ? "Sin bajas ni muertes recientes en la Killboard."
-                      : "No recent kills or deaths on Albion Killboard."
+                      ? "Sin bajas ni muertes recientes registradas."
+                      : "No recent kills or deaths recorded."
                     : isEs
                       ? "Ningún combate coincide con el filtro actual."
                       : "No combats match the current filter."}
@@ -567,9 +558,9 @@ export function PvpHistoryView({
                         </div>
                       </button>
 
-                      {/* Expanded Gear Comparison */}
+                      {/* Expanded Gear Comparison (hairline divided, no inner card chrome) */}
                       {isExpanded && (
-                        <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] bg-white/[0.015] px-5 py-3.5 md:grid-cols-2">
+                        <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] bg-white/[0.02] md:grid-cols-2 md:divide-y-0 md:divide-x">
                           <EquipmentStrip
                             title={
                               isEs

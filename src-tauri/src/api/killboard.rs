@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::time::Duration;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use reqwest::Client;
@@ -12,21 +13,23 @@ use crate::core::config::AlbionServer;
 use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, RegearReviewRecord, StorageError};
 
+const GUILD_SEARCH_CACHE_TTL_SECS: u64 = 300;
+
 #[derive(Debug, Error)]
 pub enum KillboardError {
-    #[error("Error HTTP consultando Killboard de Albion: {0}")]
+    #[error("No se pudo conectar con los servidores de Albion ({0})")]
     Http(#[from] reqwest::Error),
-    #[error("La Killboard de Albion devolvió HTTP {0}")]
+    #[error("El servidor de Albion devolvió HTTP {0}")]
     HttpStatus(u16),
     #[error("Error de almacenamiento local: {0}")]
     Storage(#[from] StorageError),
-    #[error("Error parseando JSON de Killboard: {0}")]
+    #[error("Respuesta inesperada del servidor de Albion ({0})")]
     Json(#[from] serde_json::Error),
     #[error("Fecha UTC inválida: {0}")]
     InvalidUtcTimestamp(String),
-    #[error("Selecciona primero un gremio válido en la Killboard para obtener su Guild ID")]
+    #[error("Selecciona primero un gremio válido para cargar sus bajas")]
     MissingGuildFilter,
-    #[error("No se encontró el jugador '{0}' en la Killboard de ese servidor")]
+    #[error("No se encontró el personaje '{0}' en esa región")]
     PlayerNotFound(String),
 }
 
@@ -499,8 +502,11 @@ pub fn filter_and_convert_events(
     out
 }
 
+type GuildSearchCacheKey = (AlbionServer, String);
+
 pub struct KillboardClient {
     http: Client,
+    guild_search_cache: Mutex<HashMap<GuildSearchCacheKey, (Instant, Vec<GuildSearchHit>)>>,
 }
 
 impl Default for KillboardClient {
@@ -513,10 +519,15 @@ impl KillboardClient {
     pub fn new() -> Self {
         let http = Client::builder()
             .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
-            .timeout(Duration::from_secs(20))
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(25))
+            .pool_idle_timeout(Duration::from_secs(30))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Self { http }
+        Self {
+            http,
+            guild_search_cache: Mutex::new(HashMap::new()),
+        }
     }
 
     async fn get_with_retry(
@@ -526,8 +537,7 @@ impl KillboardClient {
     ) -> Result<reqwest::Response, KillboardError> {
         let mut last_status: Option<u16> = None;
         let mut last_err: Option<reqwest::Error> = None;
-
-        for attempt in 0..2 {
+        for (attempt, &backoff_ms) in [600_u64, 1400, 0].iter().enumerate() {
             let mut req = self.http.get(url);
             if !query.is_empty() {
                 req = req.query(query);
@@ -536,20 +546,22 @@ impl KillboardClient {
                 Ok(resp) if resp.status().is_success() => return Ok(resp),
                 Ok(resp) => {
                     let code = resp.status().as_u16();
-                    let retryable = code == 429 || code >= 500;
+                    let retryable = code == 408 || code == 429 || code >= 500;
                     last_status = Some(code);
-                    if !retryable || attempt == 1 {
+                    if !retryable || attempt == 2 {
                         return Err(KillboardError::HttpStatus(code));
                     }
                 }
                 Err(err) => {
                     last_err = Some(err);
-                    if attempt == 1 {
+                    if attempt == 2 {
                         break;
                     }
                 }
             }
-            tokio::time::sleep(Duration::from_millis(450)).await;
+            if backoff_ms > 0 {
+                tokio::time::sleep(Duration::from_millis(backoff_ms)).await;
+            }
         }
 
         if let Some(err) = last_err {
@@ -568,10 +580,23 @@ impl KillboardClient {
         if q.is_empty() {
             return Ok(Vec::new());
         }
+        let cache_key = (server, q.to_ascii_lowercase());
+        {
+            let guard = self
+                .guild_search_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some((cached_at, hits)) = guard.get(&cache_key) {
+                if cached_at.elapsed() < Duration::from_secs(GUILD_SEARCH_CACHE_TTL_SECS) {
+                    return Ok(hits.clone());
+                }
+            }
+        }
+
         let url = format!("{}/search", server.killboard_base_url());
         let resp = self.get_with_retry(&url, &[("q", q)]).await?;
         let parsed: SearchApiResponse = resp.json().await?;
-        Ok(parsed
+        let hits: Vec<GuildSearchHit> = parsed
             .guilds
             .into_iter()
             .map(|g| GuildSearchHit {
@@ -580,7 +605,16 @@ impl KillboardClient {
                 alliance_name: g.alliance_name,
                 kill_fame: g.kill_fame,
             })
-            .collect())
+            .collect();
+
+        {
+            let mut guard = self
+                .guild_search_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard.insert(cache_key, (Instant::now(), hits.clone()));
+        }
+        Ok(hits)
     }
 
     pub async fn fetch_guild_members(
@@ -593,10 +627,7 @@ impl KillboardClient {
             return Err(KillboardError::MissingGuildFilter);
         }
         let url = format!("{}/guilds/{gid}/members", server.killboard_base_url());
-        let resp = self.http.get(&url).send().await?;
-        if !resp.status().is_success() {
-            return Err(KillboardError::HttpStatus(resp.status().as_u16()));
-        }
+        let resp = self.get_with_retry(&url, &[]).await?;
         let members: Vec<GuildMemberRaw> = resp.json().await?;
         Ok(members.into_iter().map(|m| m.name).collect())
     }
@@ -636,13 +667,13 @@ impl KillboardClient {
         if let Some(gid) = clean_gid {
             let battles_url = format!("{}/battles", server.killboard_base_url());
             match self
-                .http
-                .get(&battles_url)
-                .query(&[("guildId", gid), ("limit", "30"), ("sort", "recent")])
-                .send()
+                .get_with_retry(
+                    &battles_url,
+                    &[("guildId", gid), ("limit", "30"), ("sort", "recent")],
+                )
                 .await
             {
-                Ok(resp) if resp.status().is_success() => {
+                Ok(resp) => {
                     if let Ok(battles) = resp.json::<Vec<BattleRaw>>().await {
                         for battle in battles.into_iter().take(15) {
                             let battle_overlaps = {
@@ -672,10 +703,7 @@ impl KillboardClient {
                                 battle.id
                             );
                             if let Ok(ev_resp) = self
-                                .http
-                                .get(&ev_url)
-                                .query(&[("limit", "51"), ("offset", "0")])
-                                .send()
+                                .get_with_retry(&ev_url, &[("limit", "51"), ("offset", "0")])
                                 .await
                             {
                                 if let Ok(mut evs) = ev_resp.json::<Vec<KillboardEventRaw>>().await {
@@ -685,43 +713,40 @@ impl KillboardClient {
                         }
                     }
                 }
-                Ok(resp) => {
+                Err(KillboardError::HttpStatus(code)) => {
                     warning = Some(format!(
-                        "Killboard devolvió HTTP {} al consultar batallas; mostrando checklist local.",
-                        resp.status()
+                        "El servidor de Albion no respondió al consultar batallas (HTTP {code}). Mostrando el registro guardado."
                     ));
                 }
-                Err(e) => {
-                    warning = Some(format!(
-                        "Sin conexión con Killboard ({e}). Mostrando checklist local."
-                    ));
+                Err(_) => {
+                    warning = Some(
+                        "Sin conexión con los servidores de Albion. Mostrando el registro guardado."
+                            .to_string(),
+                    );
                 }
             }
         } else {
             // Fallback when only guild_name is provided: check recent global events feed.
             let events_url = format!("{}/events", server.killboard_base_url());
             match self
-                .http
-                .get(&events_url)
-                .query(&[("limit", "51"), ("offset", "0")])
-                .send()
+                .get_with_retry(&events_url, &[("limit", "51"), ("offset", "0")])
                 .await
             {
-                Ok(resp) if resp.status().is_success() => {
+                Ok(resp) => {
                     if let Ok(mut evs) = resp.json::<Vec<KillboardEventRaw>>().await {
                         collected_events.append(&mut evs);
                     }
                 }
-                Ok(resp) => {
+                Err(KillboardError::HttpStatus(code)) => {
                     warning = Some(format!(
-                        "Killboard devolvió HTTP {}. Selecciona el gremio en el buscador para usar su Guild ID.",
-                        resp.status()
+                        "El servidor de Albion no respondió (HTTP {code}). Selecciona el gremio en el buscador."
                     ));
                 }
-                Err(e) => {
-                    warning = Some(format!(
-                        "Sin conexión con Killboard ({e}). Mostrando checklist local."
-                    ));
+                Err(_) => {
+                    warning = Some(
+                        "Sin conexión con los servidores de Albion. Mostrando el registro guardado."
+                            .to_string(),
+                    );
                 }
             }
         }

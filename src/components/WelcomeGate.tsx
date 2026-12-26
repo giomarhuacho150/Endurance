@@ -5,11 +5,18 @@ import { Panel } from "./ui";
 import { serverLabel, TEXT } from "../lib/i18n";
 import type { AlbionServer, Language } from "../types/pandora";
 
+interface SavedRegionEntry {
+  server: AlbionServer;
+  playerName: string;
+}
+
 interface WelcomeGateProps {
   language: Language;
   initialServer: AlbionServer;
   initialNick?: string | null;
   verifying: boolean;
+  savedRegions?: SavedRegionEntry[];
+  onSelectSavedRegion?: (server: AlbionServer) => void;
   onChangeLanguage: (lang: Language) => void;
   onVerifyPlayer: (
     server: AlbionServer,
@@ -24,6 +31,8 @@ export function WelcomeGate({
   initialServer,
   initialNick,
   verifying,
+  savedRegions = [],
+  onSelectSavedRegion,
   onChangeLanguage,
   onVerifyPlayer,
 }: WelcomeGateProps) {
@@ -34,7 +43,13 @@ export function WelcomeGate({
 
   useEffect(() => {
     setServer(initialServer);
-  }, [initialServer]);
+    setNick(initialNick ?? "");
+    setErrorMsg(null);
+  }, [initialServer, initialNick]);
+
+  const otherSavedRegions = savedRegions.filter(
+    (entry) => entry.server !== server,
+  );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -55,20 +70,20 @@ export function WelcomeGate({
 
   return (
     <div className="relative z-10 flex min-h-screen w-full items-center justify-center px-5 py-8">
-      <Panel className="relative w-full max-w-[460px] overflow-hidden border-white/[0.11] bg-[#0C0C0F]/84 p-7 shadow-[0_24px_80px_rgba(0,0,0,0.65)] sm:p-9">
+      <Panel className="relative w-full max-w-[468px] overflow-hidden border-white/[0.11] border-t-white/[0.18] bg-[#0D0D10]/74 p-7 shadow-[0_24px_80px_rgba(0,0,0,0.6)] backdrop-blur-xl sm:p-9">
         {/* Subtle warm gold top halo */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 top-0 h-40"
           style={{
             background:
-              "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.14), transparent 72%)",
+              "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.12), transparent 72%)",
           }}
         />
 
         {/* Language switch */}
         <div className="relative mb-2 flex justify-end">
-          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#08080A]/80 p-0.5 text-[11.5px] font-semibold">
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#08080A]/65 p-0.5 text-[11.5px] font-semibold">
             {(["es", "en"] as const).map((lang) => (
               <button
                 key={lang}
@@ -90,18 +105,18 @@ export function WelcomeGate({
           onSubmit={(e) => void handleSubmit(e)}
           className="relative flex flex-col items-center space-y-6"
         >
-          {/* Brand emblem & welcome copy */}
+          {/* Enlarged Brand emblem & welcome copy */}
           <div className="flex flex-col items-center text-center">
-            <div className="relative mb-3.5">
-              <div className="absolute -inset-3 rounded-3xl bg-[#E2B866]/18 blur-xl" />
+            <div className="relative mb-4">
+              <div className="absolute -inset-3 rounded-3xl bg-[#E2B866]/16 blur-xl" />
               <div className="relative">
-                <PandoraShieldMark size={64} />
+                <PandoraShieldMark size={76} />
               </div>
             </div>
-            <h1 className="text-[26px] font-bold tracking-tight text-[#FAFAFA]">
+            <h1 className="text-[28px] font-semibold tracking-tight text-[#FAFAFA]">
               Pandora
             </h1>
-            <p className="mt-1.5 max-w-[320px] text-[13.5px] leading-relaxed text-[#98989F]">
+            <p className="mt-1.5 max-w-[330px] text-[13.5px] leading-relaxed text-[#98989F]">
               {t.welcomeSubtitle}
             </p>
           </div>
@@ -189,6 +204,36 @@ export function WelcomeGate({
               </>
             )}
           </button>
+
+          {/* Quick jump back to already-linked regions when switching to an unlinked server */}
+          {otherSavedRegions.length > 0 && onSelectSavedRegion && (
+            <div className="w-full space-y-2 border-t border-white/[0.06] pt-4">
+              <div className="text-center text-[11.5px] font-medium text-[#8E8E93]">
+                {language === "es"
+                  ? "O vuelve a una región vinculada"
+                  : "Or switch back to a linked region"}
+              </div>
+              <div className="flex flex-wrap justify-center gap-2">
+                {otherSavedRegions.map((entry) => (
+                  <button
+                    key={entry.server}
+                    type="button"
+                    disabled={verifying}
+                    onClick={() => onSelectSavedRegion(entry.server)}
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+                  >
+                    <span className="font-semibold text-[#FAFAFA]">
+                      {entry.playerName}
+                    </span>
+                    <span className="text-[#8E8E93]">·</span>
+                    <span className="text-[#E2B866]">
+                      {serverLabel(entry.server, language)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </form>
       </Panel>
     </div>

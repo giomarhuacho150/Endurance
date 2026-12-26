@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import albionBg from "./assets/albion-bg.jpg";
 import {
   Sidebar,
@@ -6,7 +6,7 @@ import {
   type ActiveTab,
 } from "./components/Sidebar";
 import { WelcomeGate } from "./components/WelcomeGate";
-import { normalizeAvatarKey } from "./lib/avatar";
+import { normalizeAvatarKey, resolvePlayerAvatar } from "./lib/avatar";
 import { sanitizeUserMessage } from "./lib/i18n";
 import { api } from "./lib/tauri";
 import type {
@@ -15,6 +15,7 @@ import type {
   GuildProfile,
   Language,
   PlayerProfileSnapshot,
+  RegionPlayerSession,
 } from "./types/pandora";
 import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
@@ -35,7 +36,10 @@ const FALLBACK_CONFIG: AppConfig = {
   player_main_weapon: null,
   player_avatar: null,
   player_avatars: {},
+  region_sessions: {},
 };
+
+const ALL_SERVERS: AlbionServer[] = ["americas", "europe", "asia"];
 
 export interface SyncPlayerResult {
   ok: boolean;
@@ -47,11 +51,12 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
-  const [playerSnapshot, setPlayerSnapshot] =
-    useState<PlayerProfileSnapshot | null>(null);
+  const [regionSnapshots, setRegionSnapshots] = useState<
+    Record<string, PlayerProfileSnapshot>
+  >({});
   const [syncingPlayer, setSyncingPlayer] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
-  const autoRefreshedRef = useRef(false);
+  const autoRefreshedKeysRef = useRef<Set<string>>(new Set());
 
   const notify = useCallback(
     (msg: string) => {
@@ -72,7 +77,13 @@ export default function App() {
       const payload = await api.bootstrapApp();
       setConfig(payload.config);
       setActiveProfile(payload.active_profile);
-      setPlayerSnapshot(payload.player_snapshot ?? null);
+      const nextSnaps: Record<string, PlayerProfileSnapshot> = {
+        ...(payload.region_snapshots ?? {}),
+      };
+      if (payload.player_snapshot && !nextSnaps[payload.player_snapshot.server]) {
+        nextSnaps[payload.player_snapshot.server] = payload.player_snapshot;
+      }
+      setRegionSnapshots(nextSnaps);
     } catch {
       /* gracefully allow preview outside Tauri runtime */
     } finally {
@@ -84,13 +95,50 @@ export default function App() {
     void reloadBootstrap();
   }, [reloadBootstrap]);
 
+  const activeServer = config.active_server;
+  const regionSessions = useMemo<Record<string, RegionPlayerSession>>(
+    () => config.region_sessions ?? {},
+    [config.region_sessions],
+  );
+  const hasRegionSessions = Object.keys(regionSessions).length > 0;
+  const activeRegionSession = regionSessions[activeServer] ?? null;
+
+  const activePlayerName = hasRegionSessions
+    ? (activeRegionSession?.player_name ?? null)
+    : (config.player_name ?? null);
+  const activePlayerId = hasRegionSessions
+    ? (activeRegionSession?.player_id ?? null)
+    : (config.player_id ?? null);
+
   const hasVerifiedPlayer = Boolean(
-    config.player_name?.trim() && config.player_id?.trim(),
+    activePlayerName?.trim() && activePlayerId?.trim(),
   );
 
-  // Silently refresh cached player profile once if an older cache lacks PvE fame or PvP gear values.
+  const playerSnapshot = useMemo(() => {
+    const snap = regionSnapshots[activeServer] ?? null;
+    if (!snap || !activePlayerId) return null;
+    return snap.player_id === activePlayerId ? snap : null;
+  }, [regionSnapshots, activeServer, activePlayerId]);
+
+  const savedRegions = useMemo(
+    () =>
+      ALL_SERVERS.filter((srv) => Boolean(regionSessions[srv]?.player_id)).map(
+        (srv) => ({
+          server: srv,
+          playerName: regionSessions[srv].player_name,
+        }),
+      ),
+    [regionSessions],
+  );
+
+  // Silently refresh cached player profile once per (server, player_id) if cache is missing or lacks PvE/PvP valuations.
   useEffect(() => {
-    if (bootstrapping || !hasVerifiedPlayer || autoRefreshedRef.current) return;
+    if (bootstrapping || !hasVerifiedPlayer || !activePlayerId || !activePlayerName) {
+      return;
+    }
+    const refreshKey = `${activeServer}:${activePlayerId}`;
+    if (autoRefreshedKeysRef.current.has(refreshKey)) return;
+
     const missingPvpValuation = Boolean(
       playerSnapshot &&
         playerSnapshot.combats.length > 0 &&
@@ -102,33 +150,55 @@ export default function App() {
     );
     const needsRefresh =
       !playerSnapshot ||
-      playerSnapshot.player_id !== config.player_id ||
+      playerSnapshot.player_id !== activePlayerId ||
       typeof playerSnapshot.pve_fame !== "number" ||
       (playerSnapshot.pve_fame === 0 && playerSnapshot.kill_fame > 0) ||
       missingPvpValuation;
     if (!needsRefresh) return;
 
-    autoRefreshedRef.current = true;
-    const server = playerSnapshot?.server ?? config.active_server;
-    const nick = config.player_name ?? "";
-    const pid = config.player_id ?? null;
+    autoRefreshedKeysRef.current.add(refreshKey);
+    const server = activeServer;
+    const nick = activePlayerName;
+    const pid = activePlayerId;
 
     api
       .syncPlayerProfile(server, nick, pid)
       .then((snap) => {
-        setPlayerSnapshot(snap);
-        setConfig((prev) => ({
-          ...prev,
-          player_name: snap.name,
-          player_id: snap.player_id,
-          player_main_weapon:
-            snap.latest_equipment.MainHand?.Type ?? prev.player_main_weapon,
-        }));
+        setRegionSnapshots((prev) => ({ ...prev, [server]: snap }));
+        setConfig((prev) => {
+          const nextSessions = { ...(prev.region_sessions ?? {}) };
+          const prevSession = nextSessions[server];
+          nextSessions[server] = {
+            player_name: snap.name,
+            player_id: snap.player_id,
+            player_main_weapon:
+              snap.latest_equipment.MainHand?.Type ??
+              prevSession?.player_main_weapon ??
+              null,
+          };
+          if (prev.active_server !== server) {
+            return { ...prev, region_sessions: nextSessions };
+          }
+          return {
+            ...prev,
+            region_sessions: nextSessions,
+            player_name: snap.name,
+            player_id: snap.player_id,
+            player_main_weapon: nextSessions[server].player_main_weapon ?? null,
+          };
+        });
       })
       .catch(() => {
         /* stay quiet when offline */
       });
-  }, [bootstrapping, hasVerifiedPlayer, playerSnapshot, config]);
+  }, [
+    bootstrapping,
+    hasVerifiedPlayer,
+    activeServer,
+    activePlayerId,
+    activePlayerName,
+    playerSnapshot,
+  ]);
 
   async function handleSaveConfig(nextConfig: AppConfig) {
     setConfig(nextConfig);
@@ -148,7 +218,45 @@ export default function App() {
 
   function handleChangeServer(server: AlbionServer) {
     if (server === config.active_server) return;
-    void handleSaveConfig({ ...config, active_server: server });
+    const targetSession = (config.region_sessions ?? {})[server] ?? null;
+    const nextAvatar = targetSession
+      ? resolvePlayerAvatar(config, targetSession.player_name)
+      : null;
+    const nextConfig: AppConfig = {
+      ...config,
+      active_server: server,
+      player_name: targetSession?.player_name ?? null,
+      player_id: targetSession?.player_id ?? null,
+      player_main_weapon: targetSession?.player_main_weapon ?? null,
+      player_avatar: nextAvatar,
+    };
+    void handleSaveConfig(nextConfig);
+  }
+
+  async function handleLogoutRegion() {
+    const server = config.active_server;
+    const nextSessions = { ...(config.region_sessions ?? {}) };
+    delete nextSessions[server];
+    const optimistic: AppConfig = {
+      ...config,
+      region_sessions: nextSessions,
+      player_name: null,
+      player_id: null,
+      player_main_weapon: null,
+      player_avatar: null,
+    };
+    setConfig(optimistic);
+    setRegionSnapshots((prev) => {
+      const next = { ...prev };
+      delete next[server];
+      return next;
+    });
+    try {
+      const saved = await api.logoutRegion(server);
+      setConfig(saved);
+    } catch {
+      /* fallback already applied in state */
+    }
   }
 
   async function handleSyncPlayer(
@@ -160,9 +268,8 @@ export default function App() {
     setSyncingPlayer(true);
     try {
       const snap = await api.syncPlayerProfile(server, nick, playerId);
-      setPlayerSnapshot(snap);
+      setRegionSnapshots((prev) => ({ ...prev, [server]: snap }));
       setConfig((prev) => {
-        const switched = prev.player_id !== snap.player_id;
         const nextAvatars = { ...(prev.player_avatars ?? {}) };
         const prevKey = normalizeAvatarKey(prev.player_name);
         if (prevKey && prev.player_avatar && !nextAvatars[prevKey]) {
@@ -170,6 +277,21 @@ export default function App() {
         }
         const nextKey = normalizeAvatarKey(snap.name);
         const scopedAvatar = nextKey ? (nextAvatars[nextKey] ?? null) : null;
+
+        const nextSessions = { ...(prev.region_sessions ?? {}) };
+        const prevRegionSession = nextSessions[server];
+        const sameRegionPlayer =
+          prevRegionSession?.player_id === snap.player_id;
+        const nextWeapon =
+          snap.latest_equipment.MainHand?.Type ??
+          (sameRegionPlayer ? prevRegionSession?.player_main_weapon ?? null : null);
+
+        nextSessions[server] = {
+          player_name: snap.name,
+          player_id: snap.player_id,
+          player_main_weapon: nextWeapon,
+        };
+
         return {
           ...prev,
           active_server: server,
@@ -177,9 +299,8 @@ export default function App() {
           player_id: snap.player_id,
           player_avatar: scopedAvatar,
           player_avatars: nextAvatars,
-          player_main_weapon:
-            snap.latest_equipment.MainHand?.Type ??
-            (switched ? null : prev.player_main_weapon),
+          player_main_weapon: nextWeapon,
+          region_sessions: nextSessions,
         };
       });
       if (!hasVerifiedPlayer) {
@@ -209,11 +330,9 @@ export default function App() {
     return handleSyncPlayer(server, nick, null, { silentErrorToast: true });
   }
 
-  const activeServer = config.active_server;
-
   return (
     <div className="relative flex h-screen w-screen overflow-hidden bg-[#050506] text-[#FAFAFA]">
-      {/* Global Klementine-style Living Backdrop */}
+      {/* Global Living Backdrop */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
@@ -223,7 +342,7 @@ export default function App() {
           alt=""
           className="h-full w-full scale-105 object-cover object-center blur-[7px] saturate-[1.1]"
         />
-        <div className="absolute inset-0 bg-gradient-to-br from-[#050506]/86 via-[#08080A]/82 to-[#050506]/88" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[#050506]/82 via-[#08080A]/76 to-[#050506]/84" />
         <div
           className="absolute inset-0"
           style={{
@@ -236,15 +355,17 @@ export default function App() {
       {bootstrapping ? (
         <div className="relative z-10 flex h-full w-full items-center justify-center">
           <div className="animate-pulse">
-            <PandoraShieldMark size={52} />
+            <PandoraShieldMark size={64} />
           </div>
         </div>
       ) : !hasVerifiedPlayer ? (
         <WelcomeGate
           language={config.language}
           initialServer={activeServer}
-          initialNick={config.player_name}
+          initialNick=""
           verifying={syncingPlayer}
+          savedRegions={savedRegions}
+          onSelectSavedRegion={handleChangeServer}
           onChangeLanguage={handleChangeLanguage}
           onVerifyPlayer={handleVerifyWelcomePlayer}
         />
@@ -256,6 +377,7 @@ export default function App() {
             language={config.language}
             activeServer={activeServer}
             onChangeServer={handleChangeServer}
+            onLogoutRegion={() => void handleLogoutRegion()}
             config={config}
             playerSnapshot={playerSnapshot}
           />
@@ -293,7 +415,7 @@ export default function App() {
                 <MarketView
                   language={config.language}
                   server={activeServer}
-                  playerName={playerSnapshot?.name ?? config.player_name ?? null}
+                  playerName={playerSnapshot?.name ?? activePlayerName ?? null}
                   onNotify={notify}
                 />
               )}
@@ -321,7 +443,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-xl border border-white/[0.14] bg-[#111113]/90 px-4 py-2.5 text-[13.5px] font-medium text-[#FAFAFA] shadow-2xl backdrop-blur-md">
+        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-xl border border-white/[0.12] border-t-white/[0.18] bg-[#101014]/84 px-4 py-2.5 text-[13.5px] font-medium text-[#FAFAFA] shadow-2xl backdrop-blur-xl">
           {toast}
         </div>
       )}

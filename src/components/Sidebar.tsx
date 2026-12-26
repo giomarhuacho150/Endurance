@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Clock,
   Home,
+  LogOut,
   Settings,
   ShieldCheck,
   Skull,
@@ -9,6 +10,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
+import pandoraLogoWebp from "../assets/pandora-logo.webp";
 import { playerInitials, resolvePlayerAvatar } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import type {
@@ -32,6 +34,7 @@ interface SidebarProps {
   language: Language;
   activeServer: AlbionServer;
   onChangeServer: (server: AlbionServer) => void;
+  onLogoutRegion: () => void;
   config: AppConfig;
   playerSnapshot: PlayerProfileSnapshot | null;
 }
@@ -51,34 +54,18 @@ function formatUtcClock(now: Date): string {
   return `${hh}:${mm}:${ss} UTC`;
 }
 
-export function PandoraShieldMark({ size = 34 }: { size?: number }) {
+export function PandoraShieldMark({ size = 50 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="flex shrink-0 items-center justify-center rounded-xl border border-[#E2B866]/45 bg-gradient-to-br from-[#16161C] via-[#0B0B0F] to-[#050507] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_4px_14px_rgba(0,0,0,0.45)]"
+      className="shrink-0 overflow-hidden rounded-xl border border-white/[0.16] border-t-white/[0.24] bg-[#0B0B0F] shadow-[0_8px_22px_rgba(0,0,0,0.48)]"
     >
-      <svg
-        width={Math.round(size * 0.62)}
-        height={Math.round(size * 0.62)}
-        viewBox="0 0 24 24"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        aria-hidden="true"
-      >
-        <path
-          d="M12 2.25L4.5 5.1V11.5C4.5 16.35 7.7 20.4 12 21.75C16.3 20.4 19.5 16.35 19.5 11.5V5.1L12 2.25Z"
-          stroke="#E2B866"
-          strokeOpacity="0.32"
-          strokeWidth="1.2"
-          strokeLinejoin="round"
-        />
-        <path
-          fill="#E2B866"
-          fillRule="evenodd"
-          clipRule="evenodd"
-          d="M8.4 6.2H13.3C15.7 6.2 17.3 7.7 17.3 10C17.3 12.3 15.7 13.8 13.3 13.8H10.9V17.4C10.9 17.85 10.55 18.2 10.1 18.2H8.8C8.35 18.2 8 17.85 8 17.4V6.6C8 6.38 8.18 6.2 8.4 6.2ZM10.9 8.5V11.5H13.1C14.05 11.5 14.65 10.95 14.65 10C14.65 9.05 14.05 8.5 13.1 8.5H10.9Z"
-        />
-      </svg>
+      <img
+        src={pandoraLogoWebp}
+        alt="Pandora"
+        draggable={false}
+        className="h-full w-full object-cover"
+      />
     </div>
   );
 }
@@ -89,6 +76,7 @@ export function Sidebar({
   language,
   activeServer,
   onChangeServer,
+  onLogoutRegion,
   config,
   playerSnapshot,
 }: SidebarProps) {
@@ -160,44 +148,56 @@ export function Sidebar({
         : "Get started";
 
   return (
-    <aside className="relative z-10 flex h-screen w-[244px] shrink-0 flex-col border-r border-white/[0.08] bg-[#050506]/78 text-[#FAFAFA] backdrop-blur-md">
-      {/* Header: Shield + Brand + Live UTC Clock + Single Global Server Selector */}
-      <div className="space-y-3 border-b border-white/[0.08] px-4 py-4">
-        <div className="flex items-center gap-3">
-          <PandoraShieldMark size={34} />
+    <aside className="relative z-10 flex h-screen w-[252px] shrink-0 flex-col border-r border-white/[0.08] bg-[#07070A]/72 text-[#FAFAFA] backdrop-blur-xl">
+      {/* Header: Enlarged Animated Zelda Brand Mark + Wordmark + Live UTC Clock + Region Selector */}
+      <div className="space-y-3.5 border-b border-white/[0.08] px-4 py-4">
+        <div className="flex items-center gap-3.5">
+          <PandoraShieldMark size={50} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-[15px] font-semibold leading-tight tracking-tight text-[#FAFAFA]">
+            <h1 className="truncate text-xl font-semibold leading-tight tracking-tight text-[#FAFAFA]">
               Pandora
             </h1>
-            <div className="tabular-nums mt-0.5 flex items-center gap-1.5 text-[11.5px] text-[#98989F]">
+            <div className="tabular-nums mt-1 flex items-center gap-1.5 text-[11.5px] text-[#98989F]">
               <Clock className="h-3 w-3 shrink-0 text-[#E2B866]/85" />
               <span>{utcTime}</span>
             </div>
           </div>
         </div>
 
-        {/* Global Region Selector (shared across all views) */}
+        {/* Global Region Selector (per-region saved character sessions) */}
         <div
           role="radiogroup"
           aria-label={language === "es" ? "Servidor" : "Server"}
-          className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#08080A]/75 p-1"
+          className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#08080A]/65 p-1"
         >
           {SERVERS.map((srv) => {
             const selected = activeServer === srv;
+            const linkedName = config.region_sessions?.[srv]?.player_name;
             return (
               <button
                 key={srv}
                 type="button"
                 role="radio"
                 aria-checked={selected}
+                title={
+                  linkedName
+                    ? `${serverLabel(srv, language)} · ${linkedName}`
+                    : serverLabel(srv, language)
+                }
                 onClick={() => onChangeServer(srv)}
-                className={`rounded-lg px-1.5 py-1.5 text-center text-[11.5px] font-semibold transition-all duration-150 active:scale-[0.96] ${
+                className={`relative rounded-lg px-1.5 py-1.5 text-center text-[11.5px] font-semibold transition-all duration-150 active:scale-[0.96] ${
                   selected
                     ? "bg-[#FAFAFA] text-[#08080A] shadow-sm"
-                    : "text-[#8E8E93] hover:bg-white/[0.05] hover:text-[#FAFAFA]"
+                    : "text-[#8E8E93] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
                 }`}
               >
-                {serverLabel(srv, language)}
+                <span>{serverLabel(srv, language)}</span>
+                {linkedName && !selected && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#E2B866]/80"
+                  />
+                )}
               </button>
             );
           })}
@@ -209,7 +209,7 @@ export function Sidebar({
         {navItems.map(renderNavButton)}
       </nav>
 
-      {/* Fixed Footer: Ajustes + Compact Player Card (read-only avatar; managed in Ajustes) */}
+      {/* Fixed Footer: Ajustes + Compact Player Card + Switch Account / Sign Out */}
       <div className="space-y-2.5 border-t border-white/[0.08] p-3">
         {renderNavButton({
           id: "settings",
@@ -217,43 +217,58 @@ export function Sidebar({
           icon: Settings,
         })}
 
-        <button
-          type="button"
-          onClick={() => onSelectTab("home")}
-          className="flex w-full items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#111113]/75 p-2 text-left backdrop-blur-md transition-all duration-150 hover:border-white/[0.16] hover:bg-[#17171A]/85"
-        >
-          <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#17171A]">
-            {avatarUrl ? (
-              <img
-                src={avatarUrl}
-                alt={playerName ?? "Player"}
-                className="h-full w-full object-cover"
-              />
-            ) : mainWeaponId ? (
-              <AlbionItemIcon
-                itemId={mainWeaponId}
-                quality={mainWeaponQuality}
-                size={36}
-                alt={playerName ?? "Player"}
-                className="!rounded-none !border-0 !bg-transparent"
-              />
-            ) : (
-              <span className="flex h-full w-full items-center justify-center text-[12px] font-semibold tracking-tight text-[#FAFAFA]">
-                {playerInitials(playerName)}
-              </span>
-            )}
-          </div>
+        <div className="overflow-hidden rounded-xl border border-white/[0.08] border-t-white/[0.12] bg-[#101014]/70 backdrop-blur-xl">
+          <button
+            type="button"
+            onClick={() => onSelectTab("home")}
+            className="flex w-full items-center gap-2.5 p-2.5 text-left transition-colors hover:bg-white/[0.04]"
+          >
+            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#17171A]">
+              {avatarUrl ? (
+                <img
+                  src={avatarUrl}
+                  alt={playerName ?? "Player"}
+                  className="h-full w-full object-cover"
+                />
+              ) : mainWeaponId ? (
+                <AlbionItemIcon
+                  itemId={mainWeaponId}
+                  quality={mainWeaponQuality}
+                  size={36}
+                  alt={playerName ?? "Player"}
+                  className="!rounded-none !border-0 !bg-transparent"
+                />
+              ) : (
+                <span className="flex h-full w-full items-center justify-center text-[12px] font-semibold tracking-tight text-[#FAFAFA]">
+                  {playerInitials(playerName)}
+                </span>
+              )}
+            </div>
 
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[13px] font-semibold leading-tight text-[#FAFAFA]">
-              {playerName ??
-                (language === "es" ? "Tu personaje" : "Your character")}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px] font-semibold leading-snug text-[#FAFAFA]">
+                {playerName ??
+                  (language === "es" ? "Tu personaje" : "Your character")}
+              </div>
+              <div className="truncate text-[11.5px] text-[#98989F]">
+                {guildLine}
+              </div>
             </div>
-            <div className="mt-0.5 truncate text-[11.5px] text-[#98989F]">
-              {guildLine}
-            </div>
-          </div>
-        </button>
+          </button>
+
+          <button
+            type="button"
+            onClick={onLogoutRegion}
+            className="flex w-full items-center justify-center gap-1.5 border-t border-white/[0.06] px-2.5 py-2 text-[11.5px] font-medium text-[#98989F] transition-colors hover:bg-white/[0.05] hover:text-[#FAFAFA]"
+          >
+            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">
+              {language === "es"
+                ? "Cambiar cuenta / Cerrar sesión"
+                : "Switch account / Sign out"}
+            </span>
+          </button>
+        </div>
       </div>
     </aside>
   );

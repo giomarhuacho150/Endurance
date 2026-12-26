@@ -11,7 +11,7 @@ import {
   X,
 } from "lucide-react";
 import { SilverInput } from "../components/SilverInput";
-import { KpiCard, PageHeader, Panel } from "../components/ui";
+import { MetricBand, PageHeader, Panel } from "../components/ui";
 import { formatSilver, roleLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type {
@@ -55,46 +55,105 @@ const UTC_PRESETS: { key: UtcPresetKey; hours: number }[] = [
 const MS_PER_MINUTE = 60_000;
 const MS_PER_HOUR = 60 * MS_PER_MINUTE;
 
-function formatUtcInputValue(epochMs: number): string {
-  const d = new Date(epochMs);
-  const yyyy = d.getUTCFullYear();
-  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(d.getUTCDate()).padStart(2, "0");
-  const hh = String(d.getUTCHours()).padStart(2, "0");
-  const min = String(d.getUTCMinutes()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}T${hh}:${min}`;
-}
+const MONTHS_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+] as const;
+
+const MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
 
 /**
- * Computes a strict UTC window where `end - start === hours * 3600s` (exact integer minutes,
- * immune to local timezone offsets and DST shifts).
+ * Computes a strict pure-UTC window anchored on whole UTC minutes so
+ * `endMs - startMs === hours * 3_600_000` with zero local timezone offset or DST drift.
  */
-function computeUtcWindow(hours: number): { start: string; end: string } {
+function computePureUtcWindow(hours: number): {
+  startMs: number;
+  endMs: number;
+} {
   const endMs = Math.floor(Date.now() / MS_PER_MINUTE) * MS_PER_MINUTE;
   const startMs = endMs - hours * MS_PER_HOUR;
-  return {
-    start: formatUtcInputValue(startMs),
-    end: formatUtcInputValue(endMs),
-  };
+  return { startMs, endMs };
 }
 
-function parseUtcInputMs(value: string): number | null {
-  const trimmed = value.trim();
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed)) return null;
-  const ms = Date.parse(`${trimmed}:00Z`);
+function formatUtcDatePart(epochMs: number): string {
+  const d = new Date(epochMs);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function formatUtcTimePart(epochMs: number): string {
+  const d = new Date(epochMs);
+  const h = String(d.getUTCHours()).padStart(2, "0");
+  const min = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${h}:${min}`;
+}
+
+function combinePureUtcParts(dateStr: string, timeStr: string): number | null {
+  const dm = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const tm = timeStr.trim().match(/^(\d{2}):(\d{2})$/);
+  if (!dm || !tm) return null;
+  const ms = Date.UTC(
+    Number(dm[1]),
+    Number(dm[2]) - 1,
+    Number(dm[3]),
+    Number(tm[1]),
+    Number(tm[2]),
+    0,
+    0,
+  );
   return Number.isFinite(ms) ? ms : null;
 }
 
-function formatUtcDurationLabel(
-  startUtc: string,
-  endUtc: string,
-): string | null {
-  const startMs = parseUtcInputMs(startUtc);
-  const endMs = parseUtcInputMs(endUtc);
-  if (startMs === null || endMs === null || endMs <= startMs) return null;
+function formatCleanUtc(epochMs: number, language: Language): string {
+  const d = new Date(epochMs);
+  const day = String(d.getUTCDate()).padStart(2, "0");
+  const month = (language === "es" ? MONTHS_ES : MONTHS_EN)[d.getUTCMonth()];
+  const hh = String(d.getUTCHours()).padStart(2, "0");
+  const mm = String(d.getUTCMinutes()).padStart(2, "0");
+  return `${day} ${month} · ${hh}:${mm} UTC`;
+}
+
+function formatCleanUtcIso(iso: string, language: Language): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) {
+    return `${iso.replace("T", " ").slice(0, 16)} UTC`;
+  }
+  return formatCleanUtc(ms, language);
+}
+
+function formatPureUtcDuration(startMs: number, endMs: number): string | null {
+  if (endMs <= startMs) return null;
   const totalMins = Math.round((endMs - startMs) / MS_PER_MINUTE);
   const hours = Math.floor(totalMins / 60);
   const mins = totalMins % 60;
+  if (mins === 0 && hours >= 48 && hours % 24 === 0) {
+    return `${hours / 24}d`;
+  }
   if (mins === 0) return `${hours}h`;
   return `${hours}h ${mins}m`;
 }
@@ -153,10 +212,10 @@ export function RegearsView({
   const [guildSearchDone, setGuildSearchDone] = useState(false);
   const [guildSearchError, setGuildSearchError] = useState<string | null>(null);
 
-  const initialWindow = useMemo(() => computeUtcWindow(6), []);
+  const initialWindow = useMemo(() => computePureUtcWindow(6), []);
   const [activePreset, setActivePreset] = useState<UtcPresetKey | null>("6h");
-  const [startUtc, setStartUtc] = useState(initialWindow.start);
-  const [endUtc, setEndUtc] = useState(initialWindow.end);
+  const [startUtcMs, setStartUtcMs] = useState<number>(initialWindow.startMs);
+  const [endUtcMs, setEndUtcMs] = useState<number>(initialWindow.endMs);
 
   const [assistThreshold, setAssistThreshold] = useState<number>(
     activeProfile?.regear.cta_min_assists ?? 5,
@@ -209,10 +268,26 @@ export function RegearsView({
   }, [server]);
 
   function applyUtcPreset(preset: { key: UtcPresetKey; hours: number }) {
-    const { start, end } = computeUtcWindow(preset.hours);
-    setStartUtc(start);
-    setEndUtc(end);
+    const { startMs, endMs } = computePureUtcWindow(preset.hours);
+    setStartUtcMs(startMs);
+    setEndUtcMs(endMs);
     setActivePreset(preset.key);
+  }
+
+  function updateStartUtc(nextDate: string, nextTime: string) {
+    const combined = combinePureUtcParts(nextDate, nextTime);
+    if (combined !== null) {
+      setStartUtcMs(combined);
+      setActivePreset(null);
+    }
+  }
+
+  function updateEndUtc(nextDate: string, nextTime: string) {
+    const combined = combinePureUtcParts(nextDate, nextTime);
+    if (combined !== null) {
+      setEndUtcMs(combined);
+      setActivePreset(null);
+    }
   }
 
   const handleSearchGuilds = useCallback(async () => {
@@ -229,8 +304,8 @@ export function RegearsView({
       setGuildSearchHits([]);
       setGuildSearchError(
         isEs
-          ? `No pudimos conectar con la Killboard de ${serverLabel(server, language)} para buscar "${q}". El servidor oficial puede estar saturado.`
-          : `Couldn't reach the ${serverLabel(server, language)} Killboard to search "${q}". The official server may be busy.`,
+          ? `No pudimos conectar con el servidor de ${serverLabel(server, language)} para buscar "${q}". Puede estar ocupado; inténtalo en unos segundos.`
+          : `Couldn't reach the ${serverLabel(server, language)} server to search "${q}". It may be busy; please try again in a few seconds.`,
       );
     } finally {
       setGuildSearching(false);
@@ -279,11 +354,11 @@ export function RegearsView({
   );
 
   const utcSpanLabel = useMemo(
-    () => formatUtcDurationLabel(startUtc, endUtc),
-    [startUtc, endUtc],
+    () => formatPureUtcDuration(startUtcMs, endUtcMs),
+    [startUtcMs, endUtcMs],
   );
 
-  async function handleFetchKillboard() {
+  async function handleFetchDeaths() {
     if (!hasValidGuildId) {
       onNotify(t.noGuildSelectedHelper);
       return;
@@ -296,12 +371,15 @@ export function RegearsView({
         server,
         guild_id: guildId.trim(),
         guild_name: guildName.trim() || null,
-        start_utc: startUtc.trim() || null,
-        end_utc: endUtc.trim() || null,
+        start_utc: new Date(startUtcMs).toISOString(),
+        end_utc: new Date(endUtcMs).toISOString(),
         assist_threshold: Math.max(1, assistThreshold),
       });
       setReviews(resp.reviews);
       setWarning(resp.warning);
+      // Automatically clear any previous guild search error once deaths load successfully.
+      setGuildSearchError(null);
+      setGuildSearchDone(false);
       if (!resp.warning) {
         onNotify(
           isEs
@@ -312,8 +390,8 @@ export function RegearsView({
     } catch {
       setFetchError(
         isEs
-          ? "No se pudieron cargar las bajas desde la Killboard oficial. Inténtalo de nuevo."
-          : "Couldn't load deaths from Albion's official Killboard. Please try again.",
+          ? "No se pudieron cargar las bajas desde el servidor de Albion. Inténtalo de nuevo en unos segundos."
+          : "Couldn't load deaths from Albion's server. Please try again in a few seconds.",
       );
     } finally {
       setLoading(false);
@@ -333,6 +411,8 @@ export function RegearsView({
         assist_threshold: Math.max(1, assistThreshold),
       });
       setReviews(resp.reviews);
+      setGuildSearchError(null);
+      setFetchError(null);
       setShowOfflineImport(false);
       setOfflineJson("");
       onNotify(
@@ -413,6 +493,11 @@ export function RegearsView({
     };
   }, [reviews]);
 
+  const startDateStr = formatUtcDatePart(startUtcMs);
+  const startTimeStr = formatUtcTimePart(startUtcMs);
+  const endDateStr = formatUtcDatePart(endUtcMs);
+  const endTimeStr = formatUtcTimePart(endUtcMs);
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -430,9 +515,9 @@ export function RegearsView({
         }
       />
 
-      {/* Guild Search & UTC Query Panel (server follows global Sidebar selector) */}
+      {/* Guild Search & Pure-UTC Query Panel */}
       <Panel className="space-y-4 p-5">
-        <div className="space-y-3 border-b border-white/[0.07] pb-4">
+        <div className="space-y-3 border-b border-white/[0.06] pb-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-60 flex-1">
               <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8E8E93]" />
@@ -527,7 +612,7 @@ export function RegearsView({
                   key={hit.id}
                   type="button"
                   onClick={() => selectGuildHit(hit)}
-                  className="rounded-lg border border-white/[0.08] bg-[#17171A] px-3 py-2 text-left text-[13px] text-[#FAFAFA] transition-colors hover:border-white/[0.2]"
+                  className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 py-2 text-left text-[13px] text-[#FAFAFA] transition-colors hover:border-white/[0.2] hover:bg-white/[0.08]"
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
                     <span>{hit.name}</span>
@@ -537,13 +622,11 @@ export function RegearsView({
                       </span>
                     )}
                   </div>
-                  <div className="mt-0.5 text-[11.5px] text-[#8E8E93]">
-                    {hit.kill_fame > 0 && (
-                      <span className="tabular-nums">
-                        {formatSilver(hit.kill_fame, language)} Fame
-                      </span>
-                    )}
-                  </div>
+                  {hit.kill_fame > 0 && (
+                    <div className="tabular-nums mt-0.5 text-[11.5px] text-[#8E8E93]">
+                      {formatSilver(hit.kill_fame, language)} Fame
+                    </div>
+                  )}
                 </button>
               ))}
             </div>
@@ -560,11 +643,11 @@ export function RegearsView({
             )}
         </div>
 
-        {/* UTC Window & Query */}
+        {/* Pure-UTC Window Presets & Query Button */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#8E8E93]">
-              <Clock className="h-3.5 w-3.5" />
+              <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
               {t.utcPresetsLabel}
             </span>
             {UTC_PRESETS.map((preset) => (
@@ -575,14 +658,14 @@ export function RegearsView({
                 className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                   activePreset === preset.key
                     ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                    : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                    : "border border-white/[0.07] bg-white/[0.04] text-[#98989F] hover:text-[#FAFAFA]"
                 }`}
               >
                 {preset.key}
               </button>
             ))}
             {utcSpanLabel && (
-              <span className="tabular-nums ml-1 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 text-[11.5px] text-[#98989F]">
+              <span className="tabular-nums ml-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11.5px] font-medium text-[#D4D4D8]">
                 {utcSpanLabel}
               </span>
             )}
@@ -591,7 +674,7 @@ export function RegearsView({
           <button
             type="button"
             disabled={loading || !hasValidGuildId}
-            onClick={() => void handleFetchKillboard()}
+            onClick={() => void handleFetchDeaths()}
             className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13.5px]"
           >
             <RefreshCw
@@ -601,35 +684,58 @@ export function RegearsView({
           </button>
         </div>
 
+        {/* Pure-UTC Start / End controls with clean "26 Dic · 15:43 UTC" display */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
-              {t.utcStartLabel}
-            </label>
-            <input
-              type="datetime-local"
-              value={startUtc}
-              onChange={(e) => {
-                setStartUtc(e.target.value);
-                setActivePreset(null);
-              }}
-              className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px]"
-            />
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px]">
+              <span className="font-medium text-[#8E8E93]">
+                {t.utcStartLabel}
+              </span>
+              <span className="tabular-nums font-semibold text-[#FAFAFA]">
+                {formatCleanUtc(startUtcMs, language)}
+              </span>
+            </div>
+            <div className="grid grid-cols-[1fr_auto] gap-1.5">
+              <input
+                type="date"
+                value={startDateStr}
+                onChange={(e) => updateStartUtc(e.target.value, startTimeStr)}
+                className="wl-input tabular-nums rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              />
+              <input
+                type="time"
+                value={startTimeStr}
+                onChange={(e) => updateStartUtc(startDateStr, e.target.value)}
+                className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              />
+            </div>
           </div>
+
           <div>
-            <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
-              {t.utcEndLabel}
-            </label>
-            <input
-              type="datetime-local"
-              value={endUtc}
-              onChange={(e) => {
-                setEndUtc(e.target.value);
-                setActivePreset(null);
-              }}
-              className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px]"
-            />
+            <div className="mb-1.5 flex items-center justify-between gap-2 text-[12px]">
+              <span className="font-medium text-[#8E8E93]">
+                {t.utcEndLabel}
+              </span>
+              <span className="tabular-nums font-semibold text-[#FAFAFA]">
+                {formatCleanUtc(endUtcMs, language)}
+              </span>
+            </div>
+            <div className="grid grid-cols-[1fr_auto] gap-1.5">
+              <input
+                type="date"
+                value={endDateStr}
+                onChange={(e) => updateEndUtc(e.target.value, endTimeStr)}
+                className="wl-input tabular-nums rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              />
+              <input
+                type="time"
+                value={endTimeStr}
+                onChange={(e) => updateEndUtc(endDateStr, e.target.value)}
+                className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px]"
+              />
+            </div>
           </div>
+
           <div>
             <label className="mb-1.5 block text-[12px] font-medium text-[#8E8E93]">
               {t.assistThresholdLabel}
@@ -658,7 +764,7 @@ export function RegearsView({
               <button
                 type="button"
                 disabled={loading}
-                onClick={() => void handleFetchKillboard()}
+                onClick={() => void handleFetchDeaths()}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#F87171]/40 bg-[#F87171]/15 px-3 py-1 text-[12px] font-semibold text-[#FAFAFA] transition-colors hover:bg-[#F87171]/25"
               >
                 <RefreshCw
@@ -671,7 +777,7 @@ export function RegearsView({
         )}
 
         {showOfflineImport && (
-          <div className="space-y-3 border-t border-white/[0.07] pt-4">
+          <div className="space-y-3 border-t border-white/[0.06] pt-4">
             <textarea
               value={offlineJson}
               onChange={(e) => setOfflineJson(e.target.value)}
@@ -697,40 +803,44 @@ export function RegearsView({
       {/* Results */}
       {reviews.length > 0 && (
         <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-            <KpiCard
-              label={isEs ? "Muertes totales" : "Total deaths"}
-              value={String(reviews.length)}
-              sub={`${kpis.pending} ${t.statusPending.toLowerCase()}`}
-            />
-            <KpiCard
-              label={t.ctaVerifiedTag}
-              value={String(kpis.ctaValid)}
-              sub={`${Math.round((kpis.ctaValid / reviews.length) * 100)}%`}
-              tone="emerald"
-            />
-            <KpiCard
-              label={t.gankAlertTag}
-              value={String(kpis.gankAlerts)}
-              sub={`< ${assistThreshold} ${isEs ? "ayudas" : "assists"}`}
-              tone={kpis.gankAlerts > 0 ? "rose" : "neutral"}
-            />
-            <KpiCard
-              label={`${t.statusApproved} / ${t.statusPaid}`}
-              value={`${kpis.approved} / ${kpis.paid}`}
-              sub={`${formatSilver(kpis.approvedSilver, language)} silver`}
-              tone="emerald"
-            />
-            <KpiCard
-              label={t.kpiEstRegearCost}
-              value={formatSilver(kpis.totalEstSilver, language)}
-              sub="silver"
-              tone="gold"
-            />
-          </div>
+          {/* Unified Frosted Glass Metric Band (no nested cards or corner icons) */}
+          <MetricBand
+            columns={5}
+            items={[
+              {
+                label: isEs ? "Muertes totales" : "Total deaths",
+                value: String(reviews.length),
+                sub: `${kpis.pending} ${t.statusPending.toLowerCase()}`,
+              },
+              {
+                label: t.ctaVerifiedTag,
+                value: String(kpis.ctaValid),
+                sub: `${Math.round((kpis.ctaValid / reviews.length) * 100)}%`,
+                tone: "emerald",
+              },
+              {
+                label: t.gankAlertTag,
+                value: String(kpis.gankAlerts),
+                sub: `< ${assistThreshold} ${isEs ? "ayudas" : "assists"}`,
+                tone: kpis.gankAlerts > 0 ? "rose" : "neutral",
+              },
+              {
+                label: `${t.statusApproved} / ${t.statusPaid}`,
+                value: `${kpis.approved} / ${kpis.paid}`,
+                sub: `${formatSilver(kpis.approvedSilver, language)} silver`,
+                tone: "emerald",
+              },
+              {
+                label: t.kpiEstRegearCost,
+                value: formatSilver(kpis.totalEstSilver, language),
+                sub: "silver",
+                tone: "gold",
+              },
+            ]}
+          />
 
           <Panel className="p-5">
-            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] pb-3.5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] pb-3.5">
               <div className="flex flex-wrap gap-1.5">
                 {ROLE_OPTIONS.map((r) => (
                   <button
@@ -740,7 +850,7 @@ export function RegearsView({
                     className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       roleFilter === r
                         ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                        : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                        : "border border-white/[0.07] bg-white/[0.04] text-[#98989F] hover:text-[#FAFAFA]"
                     }`}
                   >
                     {r === "all" ? t.allRoles : roleLabel(r, language)}
@@ -766,7 +876,7 @@ export function RegearsView({
             <div className="overflow-x-auto">
               <table className="w-full text-left text-[13px]">
                 <thead>
-                  <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                  <tr className="border-b border-white/[0.06] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
                     <th className="py-2.5 pr-4">UTC</th>
                     <th className="py-2.5 pr-4">
                       {isEs ? "Víctima" : "Victim"}
@@ -799,10 +909,10 @@ export function RegearsView({
                     filtered.map((rec) => (
                       <tr
                         key={rec.kill_event_id}
-                        className="transition-colors hover:bg-[#17171A]"
+                        className="transition-colors hover:bg-white/[0.03]"
                       >
-                        <td className="tabular-nums py-2.5 pr-4 text-[12px] text-[#8E8E93]">
-                          {rec.event_time_utc.replace("T", " ").slice(0, 16)}
+                        <td className="tabular-nums whitespace-nowrap py-2.5 pr-4 text-[12px] text-[#98989F]">
+                          {formatCleanUtcIso(rec.event_time_utc, language)}
                         </td>
                         <td className="py-2.5 pr-4">
                           <div className="font-semibold text-[#FAFAFA]">
@@ -826,7 +936,7 @@ export function RegearsView({
                           )}
                         </td>
                         <td className="py-2.5 pr-4">
-                          <span className="rounded-md border border-white/[0.07] bg-[#17171A] px-2 py-0.5 text-[12px] font-medium text-[#FAFAFA]">
+                          <span className="rounded-md border border-white/[0.07] bg-white/[0.04] px-2 py-0.5 text-[12px] font-medium text-[#FAFAFA]">
                             {roleLabel(rec.detected_role, language)}
                           </span>
                         </td>

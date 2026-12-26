@@ -110,9 +110,77 @@ export function Panel({
 }) {
   return (
     <section
-      className={`wl-animate-card rounded-2xl border border-white/[0.08] bg-[#111113]/76 shadow-[0_8px_30px_rgba(0,0,0,0.28)] backdrop-blur-md ${className}`}
+      className={`wl-animate-card rounded-2xl border border-white/[0.08] border-t-white/[0.12] bg-[#0D0D10]/70 shadow-[0_12px_36px_rgba(0,0,0,0.32),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-xl ${className}`}
     >
       {children}
+    </section>
+  );
+}
+
+export interface MetricBandItem {
+  label: string;
+  value: string;
+  sub?: string;
+  title?: string;
+  tone?: "neutral" | "gold" | "emerald" | "rose";
+}
+
+export function MetricBand({
+  items,
+  columns = 4,
+  className = "",
+}: {
+  items: MetricBandItem[];
+  columns?: 3 | 4 | 5;
+  className?: string;
+}) {
+  const gridCols =
+    columns === 3
+      ? "grid-cols-1 sm:grid-cols-3 sm:divide-x"
+      : columns === 5
+        ? "grid-cols-2 lg:grid-cols-5 lg:divide-x"
+        : "grid-cols-2 lg:grid-cols-4 lg:divide-x";
+
+  return (
+    <section
+      className={`wl-animate-card overflow-hidden rounded-2xl border border-white/[0.08] border-t-white/[0.12] bg-[#0D0D10]/70 shadow-[0_12px_36px_rgba(0,0,0,0.3),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-xl ${className}`}
+    >
+      <div
+        className={`grid divide-y divide-white/[0.06] sm:divide-y-0 ${gridCols}`}
+      >
+        {items.map((item, idx) => {
+          const valueColor =
+            item.tone === "gold"
+              ? "text-[#E2B866]"
+              : item.tone === "emerald"
+                ? "text-[#34D399]"
+                : item.tone === "rose"
+                  ? "text-[#F87171]"
+                  : "text-[#FAFAFA]";
+
+          return (
+            <div
+              key={`${item.label}-${idx}`}
+              className="px-5 py-4 transition-colors hover:bg-white/[0.02]"
+            >
+              <div className="truncate text-[11.5px] font-medium tracking-wide text-[#98989F]">
+                {item.label}
+              </div>
+              <div
+                title={item.title}
+                className={`tabular-nums mt-1.5 truncate text-[24px] font-semibold leading-snug tracking-tight ${valueColor}`}
+              >
+                {item.value}
+              </div>
+              {item.sub && (
+                <div className="tabular-nums mt-1 truncate text-[12px] text-[#8E8E93]">
+                  {item.sub}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </section>
   );
 }
@@ -121,7 +189,6 @@ export function KpiCard({
   label,
   value,
   sub,
-  icon: Icon,
   tone = "neutral",
 }: {
   label: string;
@@ -139,34 +206,18 @@ export function KpiCard({
           ? "text-[#F87171]"
           : "text-[#FAFAFA]";
 
-  const iconColor =
-    tone === "gold"
-      ? "text-[#E2B866]"
-      : tone === "emerald"
-        ? "text-[#34D399]"
-        : tone === "rose"
-          ? "text-[#F87171]"
-          : "text-[#A1A1AA]";
-
   return (
-    <div className="wl-animate-card group rounded-2xl border border-white/[0.08] bg-[#111113]/76 px-4 py-3.5 shadow-[0_6px_24px_rgba(0,0,0,0.24)] backdrop-blur-md transition-all duration-200 hover:-translate-y-0.5 hover:border-white/[0.16] hover:bg-[#17171A]/82">
-      <div className="flex items-center justify-between gap-2">
-        <div className="truncate text-[12px] font-medium text-[#98989F]">
-          {label}
-        </div>
-        {Icon && (
-          <Icon
-            className={`h-4 w-4 shrink-0 transition-transform duration-150 group-hover:scale-110 ${iconColor}`}
-          />
-        )}
+    <div className="wl-animate-card rounded-2xl border border-white/[0.08] border-t-white/[0.12] bg-[#0D0D10]/70 px-5 py-4 shadow-[0_8px_28px_rgba(0,0,0,0.26)] backdrop-blur-xl transition-colors hover:border-white/[0.14]">
+      <div className="truncate text-[11.5px] font-medium tracking-wide text-[#98989F]">
+        {label}
       </div>
       <div
-        className={`tabular-nums mt-1.5 truncate text-[22px] font-semibold leading-tight tracking-tight ${valueColor}`}
+        className={`tabular-nums mt-1.5 truncate text-[24px] font-semibold leading-snug tracking-tight ${valueColor}`}
       >
         {value}
       </div>
       {sub && (
-        <div className="tabular-nums mt-1 truncate text-[12px] text-[#98989F]">
+        <div className="tabular-nums mt-1 truncate text-[12px] text-[#8E8E93]">
           {sub}
         </div>
       )}

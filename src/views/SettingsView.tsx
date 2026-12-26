@@ -241,7 +241,7 @@ export function SettingsView({
                 </h3>
               </div>
 
-              <div className="flex rounded-lg border border-white/[0.07] bg-[#08080A] p-1">
+              <div className="flex rounded-lg border border-white/[0.08] bg-white/[0.04] p-1">
                 <button
                   type="button"
                   onClick={() => onChangeLanguage("es")}

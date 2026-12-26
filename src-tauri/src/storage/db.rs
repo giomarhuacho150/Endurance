@@ -139,6 +139,37 @@ pub struct CacheStats {
     pub regear_reviews_count: usize,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MarketplaceCommentRecord {
+    pub id: String,
+    pub listing_id: String,
+    pub author_name: String,
+    pub offer_silver: Option<i64>,
+    pub message: String,
+    pub created_at_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MarketplaceListingRecord {
+    pub id: String,
+    pub server: AlbionServer,
+    pub kind: String,
+    pub item_id: String,
+    pub item_name_es: String,
+    pub item_name_en: String,
+    pub enchantment: u8,
+    pub quality: u8,
+    pub supports_quality: bool,
+    pub quantity: i64,
+    pub price_silver: i64,
+    pub city: String,
+    pub seller_name: String,
+    pub description: String,
+    pub created_at_utc: String,
+    #[serde(default)]
+    pub comments: Vec<MarketplaceCommentRecord>,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -229,6 +260,13 @@ impl Database {
             params![key, value, Utc::now().to_rfc3339()],
         )?;
         Ok(())
+    }
+
+    /// Removes a key from the generic `app_settings` table.
+    pub fn delete_setting_raw(&self, key: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
+        Ok(affected > 0)
     }
 
     pub fn list_guild_profiles(&self) -> Result<Vec<GuildProfile>, StorageError> {
@@ -835,6 +873,165 @@ impl Database {
         let deleted = conn.execute("DELETE FROM price_cache", [])?;
         Ok(deleted)
     }
+
+    pub fn save_marketplace_listing(
+        &self,
+        listing: &MarketplaceListingRecord,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO marketplace_listings (
+                id, server, kind, item_id, item_name_es, item_name_en,
+                enchantment, quality, supports_quality, quantity, price_silver,
+                city, seller_name, description, created_at_utc
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15
+             )
+             ON CONFLICT(id) DO UPDATE SET
+                kind = excluded.kind,
+                quantity = excluded.quantity,
+                price_silver = excluded.price_silver,
+                city = excluded.city,
+                description = excluded.description",
+            params![
+                listing.id,
+                listing.server.as_str(),
+                listing.kind,
+                listing.item_id,
+                listing.item_name_es,
+                listing.item_name_en,
+                i32::from(listing.enchantment),
+                i32::from(listing.quality),
+                i32::from(listing.supports_quality),
+                listing.quantity,
+                listing.price_silver,
+                listing.city,
+                listing.seller_name,
+                listing.description,
+                listing.created_at_utc,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_marketplace_listings(
+        &self,
+        server: Option<AlbionServer>,
+    ) -> Result<Vec<MarketplaceListingRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let sql = if server.is_some() {
+            "SELECT id, server, kind, item_id, item_name_es, item_name_en,
+                    enchantment, quality, supports_quality, quantity, price_silver,
+                    city, seller_name, description, created_at_utc
+             FROM marketplace_listings
+             WHERE server = ?1
+             ORDER BY created_at_utc DESC, rowid DESC"
+        } else {
+            "SELECT id, server, kind, item_id, item_name_es, item_name_en,
+                    enchantment, quality, supports_quality, quantity, price_silver,
+                    city, seller_name, description, created_at_utc
+             FROM marketplace_listings
+             ORDER BY created_at_utc DESC, rowid DESC"
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<MarketplaceListingRecord> {
+            let srv: String = row.get(1)?;
+            Ok(MarketplaceListingRecord {
+                id: row.get(0)?,
+                server: AlbionServer::from_code(&srv),
+                kind: row.get(2)?,
+                item_id: row.get(3)?,
+                item_name_es: row.get(4)?,
+                item_name_en: row.get(5)?,
+                enchantment: row.get::<_, i32>(6)? as u8,
+                quality: row.get::<_, i32>(7)? as u8,
+                supports_quality: row.get::<_, i32>(8)? != 0,
+                quantity: row.get(9)?,
+                price_silver: row.get(10)?,
+                city: row.get(11)?,
+                seller_name: row.get(12)?,
+                description: row.get(13)?,
+                created_at_utc: row.get(14)?,
+                comments: Vec::new(),
+            })
+        };
+
+        let mut listings = if let Some(srv) = server {
+            stmt.query_map(params![srv.as_str()], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map([], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+
+        if !listings.is_empty() {
+            let mut c_stmt = conn.prepare(
+                "SELECT id, listing_id, author_name, offer_silver, message, created_at_utc
+                 FROM marketplace_comments
+                 ORDER BY created_at_utc ASC, rowid ASC",
+            )?;
+            let all_comments = c_stmt
+                .query_map([], |row| {
+                    Ok(MarketplaceCommentRecord {
+                        id: row.get(0)?,
+                        listing_id: row.get(1)?,
+                        author_name: row.get(2)?,
+                        offer_silver: row.get(3)?,
+                        message: row.get(4)?,
+                        created_at_utc: row.get(5)?,
+                    })
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            for comment in all_comments {
+                if let Some(target) = listings.iter_mut().find(|l| l.id == comment.listing_id) {
+                    target.comments.push(comment);
+                }
+            }
+        }
+
+        Ok(listings)
+    }
+
+    pub fn delete_marketplace_listing(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute(
+            "DELETE FROM marketplace_listings WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub fn add_marketplace_comment(
+        &self,
+        comment: &MarketplaceCommentRecord,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO marketplace_comments (
+                id, listing_id, author_name, offer_silver, message, created_at_utc
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                comment.id,
+                comment.listing_id,
+                comment.author_name,
+                comment.offer_silver,
+                comment.message,
+                comment.created_at_utc,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_marketplace_comment(&self, id: &str) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute(
+            "DELETE FROM marketplace_comments WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(affected > 0)
+    }
 }
 
 #[cfg(test)]
@@ -1020,5 +1217,61 @@ mod tests {
             .list_split_records(10)
             .expect("list empty")
             .is_empty());
+    }
+
+    #[test]
+    fn marketplace_listings_and_comments_crud_and_cascade_delete() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let listing = MarketplaceListingRecord {
+            id: "lst-1".to_string(),
+            server: AlbionServer::Americas,
+            kind: "sell".to_string(),
+            item_id: "T8_2H_CLEAVER_HELL@2".to_string(),
+            item_name_es: "Espada tallada del anciano".to_string(),
+            item_name_en: "Elder's Carving Sword".to_string(),
+            enchantment: 2,
+            quality: 4,
+            supports_quality: true,
+            quantity: 1,
+            price_silver: 2_800_000,
+            city: "Caerleon".to_string(),
+            seller_name: "giomarhuacho".to_string(),
+            description: "Precio negociable.\nEntrego en Caerleon.".to_string(),
+            created_at_utc: "2026-12-26 15:40".to_string(),
+            comments: Vec::new(),
+        };
+        db.save_marketplace_listing(&listing).expect("save listing");
+
+        let comment = MarketplaceCommentRecord {
+            id: "cmt-1".to_string(),
+            listing_id: "lst-1".to_string(),
+            author_name: "BuyerOne".to_string(),
+            offer_silver: Some(2_500_000),
+            message: "Te doy 2.5M en mano en Caerleon".to_string(),
+            created_at_utc: "2026-12-26 15:45".to_string(),
+        };
+        db.add_marketplace_comment(&comment).expect("add comment");
+
+        let listed = db
+            .list_marketplace_listings(Some(AlbionServer::Americas))
+            .expect("list listings");
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].description, "Precio negociable.\nEntrego en Caerleon.");
+        assert_eq!(listed[0].comments.len(), 1);
+        assert_eq!(listed[0].comments[0].offer_silver, Some(2_500_000));
+
+        // Different server should be isolated
+        assert!(db
+            .list_marketplace_listings(Some(AlbionServer::Europe))
+            .expect("list europe")
+            .is_empty());
+
+        // Delete listing cascades to comments
+        assert!(db
+            .delete_marketplace_listing("lst-1")
+            .expect("delete listing"));
+        assert!(!db
+            .delete_marketplace_comment("cmt-1")
+            .expect("comment should be cascade-deleted"));
     }
 }

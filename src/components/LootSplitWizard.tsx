@@ -19,7 +19,6 @@ import { SilverInput } from "./SilverInput";
 import {
   ACTIVITY_PARTY_CAP,
   activityLabel,
-  formatCompactSilver,
   formatSilver,
   formatSplitDiscordHeader,
   TEXT,
@@ -163,9 +162,9 @@ export function SplitSummaryCard({
         </div>
       </div>
 
-      {/* Compact Breakdown Grid */}
-      <div className="relative grid grid-cols-2 gap-2.5 border-t border-white/[0.08] pt-3.5">
-        <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
+      {/* Compact Breakdown Grid (clean hairline dividers, no inner card chrome) */}
+      <div className="relative grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.08] pt-3.5">
+        <div className="pr-3.5 pb-1">
           <div className="text-[11px] font-medium text-[#98989F]">
             {isEs ? "Cofre neto" : "Net chest"}
           </div>
@@ -180,7 +179,7 @@ export function SplitSummaryCard({
           )}
         </div>
 
-        <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
+        <div className="pl-3.5 pb-1">
           <div className="text-[11px] font-medium text-[#98989F]">
             {isEs ? "A repartir" : "Distributable"}
           </div>
@@ -191,32 +190,37 @@ export function SplitSummaryCard({
             {data.players} × {formatSilver(data.perPerson, language)}
           </div>
         </div>
-
-        {data.callerSilver > 0 && (
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
-            <div className="text-[11px] font-medium text-[#98989F]">
-              Caller ({data.callerPct}%)
-            </div>
-            <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
-              {formatSilver(data.callerSilver, language)}
-            </div>
-          </div>
-        )}
-
-        {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
-          <div className="rounded-xl border border-white/[0.07] bg-white/[0.025] px-3.5 py-2.5">
-            <div className="text-[11px] font-medium text-[#98989F]">
-              Scouts ({data.activeScouts})
-            </div>
-            <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
-              {formatSilver(data.perScoutSilver, language)}{" "}
-              <span className="text-[11px] font-normal text-[#98989F]">
-                {isEs ? "c/u" : "ea"}
-              </span>
-            </div>
-          </div>
-        )}
       </div>
+
+      {(data.callerSilver > 0 ||
+        (data.activeScouts > 0 && data.scoutsTotalSilver > 0)) && (
+        <div className="relative mt-3 grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06] pt-3">
+          {data.callerSilver > 0 && (
+            <div className="pr-3.5">
+              <div className="text-[11px] font-medium text-[#98989F]">
+                Caller ({data.callerPct}%)
+              </div>
+              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
+                {formatSilver(data.callerSilver, language)}
+              </div>
+            </div>
+          )}
+
+          {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
+            <div className={data.callerSilver > 0 ? "pl-3.5" : "pr-3.5"}>
+              <div className="text-[11px] font-medium text-[#98989F]">
+                Scouts ({data.activeScouts})
+              </div>
+              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
+                {formatSilver(data.perScoutSilver, language)}{" "}
+                <span className="text-[11px] font-normal text-[#98989F]">
+                  {isEs ? "c/u" : "ea"}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Missing Items Warning inside card when applicable */}
       {data.missingPlayers.length > 0 && (
@@ -548,9 +552,9 @@ export function LootSplitWizard({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-md"
+      className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      <div className="wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0B0E] shadow-[0_28px_90px_rgba(0,0,0,0.8)]">
+      <div className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl">
         {/* Top Bar */}
         <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -1011,47 +1015,16 @@ export function LootSplitWizard({
                   </div>
 
                   {scoutPayKind === "fixed" ? (
-                    <div className="space-y-2.5">
-                      <SilverInput
-                        value={scoutFixedPerScout}
-                        onChange={setScoutFixedPerScout}
-                        language={language}
-                        suffixLabel="silver"
-                        className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-16 pl-3.5 text-[16px] font-bold text-[#E2B866]"
-                        ariaLabel={
-                          isEs ? "Pago fijo por scout" : "Fixed pay per scout"
-                        }
-                      />
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="tabular-nums text-[12px] text-[#98989F]">
-                          {formatSilver(scoutFixedPerScout, language)} silver
-                          {scoutFixedPerScout >= 1_000
-                            ? ` · ${formatCompactSilver(scoutFixedPerScout, language)}`
-                            : ""}
-                          {scoutCount > 1
-                            ? ` (${formatSilver(summary.scoutsTotalSilver, language)} total)`
-                            : ""}
-                        </span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {[500_000, 1_000_000, 1_500_000, 2_000_000].map(
-                            (v) => (
-                              <button
-                                key={v}
-                                type="button"
-                                onClick={() => setScoutFixedPerScout(v)}
-                                className={`tabular-nums rounded-md border px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
-                                  scoutFixedPerScout === v
-                                    ? "border-white/25 bg-[#FAFAFA] text-[#08080A]"
-                                    : "border-white/[0.08] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
-                                }`}
-                              >
-                                {formatCompactSilver(v, language)}
-                              </button>
-                            ),
-                          )}
-                        </div>
-                      </div>
-                    </div>
+                    <SilverInput
+                      value={scoutFixedPerScout}
+                      onChange={setScoutFixedPerScout}
+                      language={language}
+                      suffixLabel="silver"
+                      className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-16 pl-3.5 text-[16px] font-bold text-[#E2B866]"
+                      ariaLabel={
+                        isEs ? "Pago fijo por scout" : "Fixed pay per scout"
+                      }
+                    />
                   ) : (
                     <div className="space-y-2">
                       <div className="grid grid-cols-4 gap-1.5">

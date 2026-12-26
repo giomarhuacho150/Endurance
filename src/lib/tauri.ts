@@ -27,8 +27,6 @@ import type {
   PingSplitRecord,
   PlayerProfileSnapshot,
   PlayerSearchHit,
-  RegearFetchResponse,
-  RegearReviewRecord,
   SavePingSplitPayload,
   SplitComputationResponse,
   SplitDbRecord,
@@ -123,6 +121,9 @@ export const api = {
     limit = 25,
   ) => invoke<CatalogItem[]>("cmd_search_market_catalog", { query, tier, limit }),
 
+  lookupCatalogItem: (itemId: string) =>
+    invoke<CatalogItem | null>("cmd_lookup_catalog_item", { itemId }),
+
   getMarketCatalogStatus: () =>
     invoke<CatalogStatus>("cmd_get_market_catalog_status"),
 
@@ -172,35 +173,6 @@ export const api = {
 
   fetchKillboardGuildMembers: (server: AlbionServer, guildId: string) =>
     invoke<string[]>("cmd_fetch_killboard_guild_members", { server, guildId }),
-
-  fetchCtaRegears: (payload: {
-    server: AlbionServer;
-    guild_id: string | null;
-    guild_name: string | null;
-    start_utc: string | null;
-    end_utc: string | null;
-    assist_threshold: number;
-  }) => invoke<RegearFetchResponse>("cmd_fetch_cta_regears", { payload }),
-
-  importRegearsJson: (payload: {
-    server: AlbionServer;
-    raw_json: string;
-    guild_id: string | null;
-    guild_name: string | null;
-    start_utc: string | null;
-    end_utc: string | null;
-    assist_threshold: number;
-  }) => invoke<RegearFetchResponse>("cmd_import_regears_json", { payload }),
-
-  listRegearReviews: (server?: AlbionServer, limit = 200) =>
-    invoke<RegearReviewRecord[]>("cmd_list_regear_reviews", { server, limit }),
-
-  updateRegearReview: (payload: {
-    kill_event_id: number;
-    status: string;
-    reviewer_notes: string;
-    estimated_regear_silver: number;
-  }) => invoke<boolean>("cmd_update_regear_review", { payload }),
 
   listMarketplaceListings: (server?: AlbionServer) =>
     invoke<MarketplaceListingRecord[]>("cmd_list_marketplace_listings", {

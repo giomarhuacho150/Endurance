@@ -5,6 +5,7 @@ import {
   PandoraShieldMark,
   type ActiveTab,
 } from "./components/Sidebar";
+import { MarketplaceBoard } from "./components/MarketplaceBoard";
 import { WelcomeGate } from "./components/WelcomeGate";
 import { normalizeAvatarKey, resolvePlayerAvatar } from "./lib/avatar";
 import { sanitizeUserMessage } from "./lib/i18n";
@@ -21,7 +22,6 @@ import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
 import { PvpHistoryView } from "./views/PvpHistoryView";
-import { RegearsView } from "./views/RegearsView";
 import { SettingsView } from "./views/SettingsView";
 
 const FALLBACK_CONFIG: AppConfig = {
@@ -415,16 +415,14 @@ export default function App() {
                 <MarketView
                   language={config.language}
                   server={activeServer}
-                  playerName={playerSnapshot?.name ?? activePlayerName ?? null}
                   onNotify={notify}
                 />
               )}
-              {activeTab === "regears" && (
-                <RegearsView
+              {activeTab === "marketplace" && (
+                <MarketplaceBoard
                   language={config.language}
-                  activeProfile={activeProfile}
-                  playerSnapshot={playerSnapshot}
                   server={activeServer}
+                  playerName={playerSnapshot?.name ?? activePlayerName ?? null}
                   onNotify={notify}
                 />
               )}

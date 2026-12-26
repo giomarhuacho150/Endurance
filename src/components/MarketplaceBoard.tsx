@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Info,
   Lock,
   MapPin,
   MessageSquare,
@@ -24,11 +25,13 @@ import {
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { SilverInput } from "./SilverInput";
-import { Panel } from "./ui";
+import { PageHeader, Panel } from "./ui";
 import {
   buildEnchantedItemId,
   itemSupportsEnchantment,
   itemSupportsQuality,
+  parseEnchantmentFromItemId,
+  stripEnchantmentFromItemId,
 } from "../lib/albionItems";
 import { formatSilver, qualityLabel, serverLabel, TEXT } from "../lib/i18n";
 import { api, copyToClipboard } from "../lib/tauri";
@@ -324,14 +327,22 @@ export function MarketplaceBoard({
   );
 
   function selectDraftItem(item: CatalogItem) {
-    setSelectedCatalogItem(item);
-    setDraftDropdown(false);
+    const cleanBase = stripEnchantmentFromItemId(item.item_id);
+    const parsedEnch = parseEnchantmentFromItemId(item.item_id);
     const canEnch =
-      item.supports_enchantment !== false &&
-      itemSupportsEnchantment(item.item_id);
+      item.supports_enchantment !== false && itemSupportsEnchantment(cleanBase);
     const canQual =
-      item.supports_quality !== false && itemSupportsQuality(item.item_id);
-    if (!canEnch) setDraftEnchant(0);
+      item.supports_quality !== false && itemSupportsQuality(cleanBase);
+    setSelectedCatalogItem({
+      ...item,
+      item_id: cleanBase,
+      name_en: item.name_en.replace(/\s+\.[1-4]$/, ""),
+      name_es: item.name_es.replace(/\s+\.[1-4]$/, ""),
+      supports_enchantment: canEnch,
+      supports_quality: canQual,
+    });
+    setDraftDropdown(false);
+    setDraftEnchant(canEnch ? parsedEnch : 0);
     if (!canQual) setDraftQuality(1);
   }
 
@@ -500,6 +511,7 @@ export function MarketplaceBoard({
       ? createPortal(
           <div
             ref={draftPortalRef}
+            onMouseDown={(e) => e.preventDefault()}
             style={{
               position: "fixed",
               top: draftDropdownRect.top,
@@ -514,10 +526,8 @@ export function MarketplaceBoard({
                 <button
                   key={item.item_id}
                   type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    selectDraftItem(item);
-                  }}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => selectDraftItem(item)}
                   className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[13px] text-[#FAFAFA] hover:bg-white/[0.08]"
                 >
                   <AlbionItemIcon
@@ -543,6 +553,13 @@ export function MarketplaceBoard({
 
   return (
     <div className="space-y-5">
+      <PageHeader title={t.navMarketplace} />
+
+      <p className="flex items-center gap-1.5 text-[12px] text-[#8E8E93]">
+        <Info className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+        <span>{t.marketplaceLocalNote}</span>
+      </p>
+
       {/* Top Filter & Publish Bar (ONLY + Publicar anuncio button lives here) */}
       <Panel className="p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">

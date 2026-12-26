@@ -97,15 +97,37 @@ impl CatalogInner {
         source: CatalogSource,
         updated_at: Option<i64>,
     ) -> Self {
+        // Collect clean base IDs (no @e and no _LEVELn) so we can deduplicate
+        // redundant enchantment/level variants even when loading an older disk cache.
+        let mut base_ids: HashSet<String> = HashSet::with_capacity(items.len());
+        for item in &items {
+            let key = item.item_id.trim().to_ascii_uppercase();
+            if !key.is_empty()
+                && !key.contains('@')
+                && strip_resource_level_suffix(&key).is_none()
+                && is_tradable_catalog_item(&key, &item.name_en, &item.name_es)
+            {
+                base_ids.insert(key);
+            }
+        }
+
         let mut by_id = HashMap::with_capacity(items.len());
         let mut entries = Vec::with_capacity(items.len());
         for mut item in items {
-            let key = item.item_id.to_ascii_uppercase();
-            if by_id.contains_key(&key) {
+            let key = item.item_id.trim().to_ascii_uppercase();
+            if key.is_empty()
+                || by_id.contains_key(&key)
+                || !is_tradable_catalog_item(&key, &item.name_en, &item.name_es)
+            {
                 continue;
             }
-            item.supports_quality = item_supports_quality(&item.item_id);
-            item.supports_enchantment = item_supports_enchantment(&item.item_id);
+            if is_redundant_enchanted_variant(&key, &base_ids) {
+                continue;
+            }
+            item.item_id = key.clone();
+            item.category = infer_category(&key).to_string();
+            item.supports_quality = item_supports_quality(&key);
+            item.supports_enchantment = item_supports_enchantment(&key);
             let idx = entries.len();
             let norm_id = normalize_key(&item.item_id);
             let norm_en = normalize_key(&item.name_en);
@@ -257,9 +279,25 @@ impl ItemCatalog {
         }
     }
 
+    /// Looks up a real catalog item by its exact Item ID (O(1) lookup).
+    pub fn get_by_id(&self, item_id: &str) -> Option<CatalogItem> {
+        let upper = item_id.trim().to_ascii_uppercase();
+        if upper.is_empty() {
+            return None;
+        }
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .by_id
+            .get(&upper)
+            .map(|&idx| guard.entries[idx].item.clone())
+    }
+
     /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4` and `_LEVEL1@1`).
     pub fn resolve_display_names(&self, item_id: &str) -> (String, String) {
-        let upper = item_id.trim().to_ascii_uppercase();
+        let upper = sanitize_market_item_id(item_id);
         let guard = self
             .inner
             .read()
@@ -316,7 +354,9 @@ impl ItemCatalog {
         let explicit_ench = raw_upper.split_once('@').and_then(|(base, ench)| {
             let ench_trimmed = ench.trim();
             if ench_trimmed.len() == 1 && matches!(ench_trimmed, "1" | "2" | "3" | "4") {
-                Some((base.to_string(), ench_trimmed.to_string()))
+                let ench_num = ench_trimmed.as_bytes()[0] - b'0';
+                let clean_base = strip_resource_level_suffix(base).unwrap_or(base);
+                Some((clean_base.to_string(), ench_num))
             } else {
                 None
             }
@@ -328,7 +368,8 @@ impl ItemCatalog {
             .unwrap_or_else(|| q.clone());
         let tokens: Vec<&str> = effective_q.split_whitespace().collect();
 
-        let mut scored: Vec<(u8, usize, Reverse<u8>, usize)> = Vec::new();
+        // Tuple: (match_rank, category_priority, best_name_len, Reverse(tier), entry_idx)
+        let mut scored: Vec<(u8, u8, usize, Reverse<u8>, usize)> = Vec::new();
         for (idx, entry) in guard.entries.iter().enumerate() {
             if let Some(target_tier) = tier {
                 if entry.item.tier != target_tier {
@@ -341,37 +382,54 @@ impl ItemCatalog {
                 || entry.norm_es == effective_q
             {
                 Some(0)
-            } else if entry.norm_en.starts_with(&effective_q)
-                || entry.norm_es.starts_with(&effective_q)
+            } else if entry.norm_es.starts_with(&effective_q)
+                || entry.norm_en.starts_with(&effective_q)
                 || entry.norm_id.starts_with(&effective_q)
             {
                 Some(1)
-            } else if entry.norm_en.contains(&effective_q)
-                || entry.norm_es.contains(&effective_q)
-                || entry.norm_id.contains(&effective_q)
+            } else if contains_word_prefix(&entry.norm_es, &effective_q)
+                || contains_word_prefix(&entry.norm_en, &effective_q)
             {
                 Some(2)
-            } else if tokens.len() > 1
-                && (tokens.iter().all(|tok| entry.norm_en.contains(tok))
-                    || tokens.iter().all(|tok| entry.norm_es.contains(tok))
-                    || tokens.iter().all(|tok| entry.norm_id.contains(tok)))
+            } else if entry.norm_es.contains(&effective_q)
+                || entry.norm_en.contains(&effective_q)
+                || entry.norm_id.contains(&effective_q)
             {
                 Some(3)
+            } else if tokens.len() > 1
+                && (tokens.iter().all(|tok| entry.norm_es.contains(tok))
+                    || tokens.iter().all(|tok| entry.norm_en.contains(tok))
+                    || tokens.iter().all(|tok| entry.norm_id.contains(tok)))
+            {
+                Some(4)
             } else if tokens.iter().all(|tok| {
-                entry.norm_en.contains(tok)
-                    || entry.norm_es.contains(tok)
+                entry.norm_es.contains(tok)
+                    || entry.norm_en.contains(tok)
                     || entry.norm_id.contains(tok)
                     || entry.norm_cat.contains(tok)
             }) {
-                Some(4)
+                Some(5)
             } else {
                 None
             };
 
             if let Some(score) = rank {
+                let cat_prio = category_search_priority(&entry.item.category);
+                let matched_len = if entry.norm_es.starts_with(&effective_q)
+                    || contains_word_prefix(&entry.norm_es, &effective_q)
+                {
+                    entry.norm_es.len()
+                } else if entry.norm_en.starts_with(&effective_q)
+                    || contains_word_prefix(&entry.norm_en, &effective_q)
+                {
+                    entry.norm_en.len()
+                } else {
+                    entry.norm_en.len().min(entry.norm_es.len())
+                };
                 scored.push((
                     score,
-                    entry.item.name_en.len(),
+                    cat_prio,
+                    matched_len,
                     Reverse(entry.item.tier),
                     idx,
                 ));
@@ -382,22 +440,28 @@ impl ItemCatalog {
             a.0.cmp(&b.0)
                 .then_with(|| a.1.cmp(&b.1))
                 .then_with(|| a.2.cmp(&b.2))
-                .then_with(|| guard.entries[a.3].item.item_id.cmp(&guard.entries[b.3].item.item_id))
+                .then_with(|| a.3.cmp(&b.3))
+                .then_with(|| {
+                    guard.entries[a.4]
+                        .item
+                        .item_id
+                        .cmp(&guard.entries[b.4].item.item_id)
+                })
         });
 
         let mut results: Vec<CatalogItem> = scored
             .into_iter()
             .take(limit)
-            .map(|(_, _, _, idx)| guard.entries[idx].item.clone())
+            .map(|(_, _, _, _, idx)| guard.entries[idx].item.clone())
             .collect();
 
-        // If the user explicitly typed an enchantment suffix like T8_2H_CLEAVER_HELL@2,
-        // promote an entry with that exact enchanted ID at the top (only for enchantable items).
-        if let Some((ref base_id, ref ench)) = explicit_ench {
+        // If the user explicitly typed an enchantment suffix like T8_2H_CLEAVER_HELL@2 or T5_ORE@1,
+        // promote an entry with the canonical enchanted ID at the top (only for enchantable items).
+        if let Some((ref base_id, ench_num)) = explicit_ench {
             let parsed_tier = parse_tier_from_item_id(base_id);
             let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
             if tier_ok && item_supports_enchantment(base_id) {
-                let full_id = format!("{base_id}@{ench}");
+                let full_id = build_enchanted_item_id(base_id, ench_num);
                 if let Some(&idx) = guard.by_id.get(base_id) {
                     let base_item = &guard.entries[idx].item;
                     results.retain(|m| m.item_id != full_id && m.item_id != *base_id);
@@ -405,8 +469,8 @@ impl ItemCatalog {
                         0,
                         CatalogItem {
                             item_id: full_id.clone(),
-                            name_en: format!("{} .{ench}", base_item.name_en),
-                            name_es: format!("{} .{ench}", base_item.name_es),
+                            name_en: format!("{} .{ench_num}", base_item.name_en),
+                            name_es: format!("{} .{ench_num}", base_item.name_es),
                             category: base_item.category.clone(),
                             tier: base_item.tier,
                             supports_quality: item_supports_quality(&full_id),
@@ -418,24 +482,26 @@ impl ItemCatalog {
             }
         }
 
-        // Allow directly querying any valid raw Albion Item ID (e.g. T8_2H_CLEAVER_HELL@3)
+        // Allow directly querying any valid tradable raw Albion Item ID (e.g. T8_2H_CLEAVER_HELL@3)
         // even if not present in the local catalog.
         if raw_upper.starts_with('T')
             && raw_upper.contains('_')
             && !raw_upper.contains(' ')
-            && !results.iter().any(|m| m.item_id == raw_upper)
         {
             let sanitized_id = sanitize_market_item_id(&raw_upper);
             let parsed_tier = parse_tier_from_item_id(&sanitized_id);
             let tier_ok = tier.is_none_or(|t| parsed_tier == 0 || parsed_tier == t);
-            if tier_ok && !results.iter().any(|m| m.item_id == sanitized_id) {
-                let pretty = humanize_item_id(&sanitized_id);
+            if tier_ok
+                && is_tradable_catalog_item(&sanitized_id, &sanitized_id, &sanitized_id)
+                && !results.iter().any(|m| m.item_id == sanitized_id)
+            {
+                let (name_en, name_es) = self.resolve_display_names(&sanitized_id);
                 results.insert(
                     0,
                     CatalogItem {
                         item_id: sanitized_id.clone(),
-                        name_en: pretty.clone(),
-                        name_es: pretty,
+                        name_en,
+                        name_es,
                         category: infer_category(&sanitized_id).to_string(),
                         tier: parsed_tier,
                         supports_quality: item_supports_quality(&sanitized_id),
@@ -506,6 +572,220 @@ pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
         return bytes[1] - b'0';
     }
     0
+}
+
+fn contains_word_prefix(haystack: &str, needle: &str) -> bool {
+    if haystack.is_empty() || needle.is_empty() {
+        return false;
+    }
+    if haystack.starts_with(needle) {
+        return true;
+    }
+    for (idx, _) in haystack.match_indices(needle) {
+        if idx == 0 || haystack.as_bytes()[idx - 1] == b' ' {
+            return true;
+        }
+    }
+    false
+}
+
+fn category_search_priority(category: &str) -> u8 {
+    match category {
+        "Weapon" | "Armor" | "Head" | "Shoes" | "Off-Hand" | "Bag" | "Cape" | "Mount"
+        | "Resource" | "Tool" | "Consumable" => 0,
+        _ => 1,
+    }
+}
+
+fn is_redundant_enchanted_variant(item_id: &str, base_ids: &HashSet<String>) -> bool {
+    if let Some((base, _)) = item_id.split_once('@') {
+        if base_ids.contains(base) {
+            return true;
+        }
+        if let Some(root) = strip_resource_level_suffix(base) {
+            if base_ids.contains(root) {
+                return true;
+            }
+        }
+    }
+    if let Some(root) = strip_resource_level_suffix(item_id) {
+        if base_ids.contains(root) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Filters out non-tradable Albion junk, quest items, vanity skins/unlocks,
+/// silver treasures, labourer contracts, and hidden/internal test entries.
+pub fn is_tradable_catalog_item(item_id: &str, name_en: &str, name_es: &str) -> bool {
+    let upper = item_id.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return false;
+    }
+    let (_, rest) = split_tier_and_rest(&upper);
+
+    const BLOCKED_PREFIXES: &[&str] = &[
+        "QUESTITEM_",
+        "SKIN_",
+        "UNIQUE_UNLOCK_",
+        "UNIQUE_VANITY_",
+        "VANITY_",
+        "UNLOCK_",
+        "TREASURE_",
+        "LABOURER_CONTRACT",
+        "LABORER_CONTRACT",
+        "DEBUG_",
+        "TEST_",
+        "DEV_",
+        "DUMMY_",
+        "INTERNAL_",
+        "TEMPLATE_",
+        "PLACEHOLDER_",
+        "TUTORIAL_",
+        "DEPRECATED_",
+        "UNUSED_",
+        "AVATAR_",
+        "AVATARRING_",
+        "WARDROBE_",
+        "EMOTE_",
+        "LOOTCHEST_",
+        "TRASH",
+    ];
+    if BLOCKED_PREFIXES
+        .iter()
+        .any(|p| upper.starts_with(p) || rest.starts_with(p))
+    {
+        return false;
+    }
+
+    const BLOCKED_CONTAINS: &[&str] = &[
+        "_QUESTITEM_",
+        "QUESTITEM_",
+        "_SKIN_",
+        "UNIQUE_UNLOCK_",
+        "_TREASURE_",
+        "LABOURER_CONTRACT",
+        "LABORER_CONTRACT",
+        "NONTRADABLE",
+        "UNTRADABLE",
+        "SOULBOUND",
+        "_DUMMY",
+        "DUMMY_",
+        "_DEBUG",
+        "DEBUG_",
+        "_TEST",
+        "TEST_",
+        "_DEPRECATED",
+        "_PLACEHOLDER",
+        "_TUTORIAL",
+        "_INTERNAL",
+        "_UNUSED",
+        "_DEV_",
+        "_TEMP_",
+        "_FAKE",
+        "CHEAT_",
+        "_CHEAT",
+        "GM_",
+        "_GM_",
+    ];
+    if BLOCKED_CONTAINS.iter().any(|pat| upper.contains(pat)) {
+        return false;
+    }
+
+    for name in [name_en, name_es] {
+        let trimmed = name.trim();
+        if trimmed.is_empty() || trimmed.starts_with('@') {
+            return false;
+        }
+        let n_up = trimmed.to_ascii_uppercase();
+        if n_up.contains("[TEST]")
+            || n_up.contains("[DEBUG]")
+            || n_up.contains("DO NOT USE")
+            || n_up.contains("DEPRECATED")
+            || n_up.contains("PLACEHOLDER")
+            || n_up.contains("DUMMY")
+            || n_up.contains("UNLOCALIZED")
+            || n_up.starts_with("TEST ")
+            || n_up.starts_with("DEBUG ")
+            || n_up == "TEST"
+            || n_up == "DEBUG"
+        {
+            return false;
+        }
+    }
+
+    true
+}
+
+pub const ENCHANTABLE_RESOURCE_STEMS: &[&str] = &[
+    "ORE",
+    "WOOD",
+    "FIBER",
+    "HIDE",
+    "METALBAR",
+    "PLANKS",
+    "CLOTH",
+    "LEATHER",
+];
+
+pub fn is_enchantable_resource(item_id: &str) -> bool {
+    let (_, rest) = split_tier_and_rest(item_id);
+    let root = strip_resource_level_suffix(&rest).unwrap_or(&rest);
+    ENCHANTABLE_RESOURCE_STEMS.contains(&root)
+}
+
+pub fn parse_enchantment_from_item_id(item_id: &str) -> u8 {
+    let upper = item_id.trim().to_ascii_uppercase();
+    if let Some((_, ench)) = upper.split_once('@') {
+        if let Ok(n) = ench.trim().parse::<u8>() {
+            return n.min(4);
+        }
+    }
+    let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
+    for (suffix, lvl) in [
+        ("_LEVEL1", 1),
+        ("_LEVEL2", 2),
+        ("_LEVEL3", 3),
+        ("_LEVEL4", 4),
+    ] {
+        if base.ends_with(suffix) {
+            return lvl;
+        }
+    }
+    0
+}
+
+pub fn strip_enchantment_from_item_id(item_id: &str) -> String {
+    let upper = item_id.trim().to_ascii_uppercase();
+    let no_at = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
+    strip_resource_level_suffix(no_at)
+        .unwrap_or(no_at)
+        .to_string()
+}
+
+/// Builds the canonical Albion/AODP Item ID for a base item ID and enchantment level (0..=4).
+/// - Enchantable raw & refined resources (`ORE`, `WOOD`, `FIBER`, `HIDE`, `METALBAR`,
+///   `PLANKS`, `CLOTH`, `LEATHER`) use `_LEVEL{e}@{e}` (e.g. `T5_ORE_LEVEL1@1`, `T6_METALBAR_LEVEL2@2`).
+/// - Regular enchantable gear/weapons/bags/capes/food/potions use `@{e}` (e.g. `T8_2H_CLEAVER_HELL@1`).
+/// - Non-enchantable items always return their clean `.0` base ID.
+pub fn build_enchanted_item_id(base_id: &str, enchantment: u8) -> String {
+    let clean_base = strip_enchantment_from_item_id(base_id);
+    if clean_base.is_empty() {
+        return clean_base;
+    }
+    if !item_supports_enchantment(&clean_base) {
+        return clean_base;
+    }
+    let ench = enchantment.min(4);
+    if ench == 0 {
+        return clean_base;
+    }
+    if is_enchantable_resource(&clean_base) {
+        format!("{clean_base}_LEVEL{ench}@{ench}")
+    } else {
+        format!("{clean_base}@{ench}")
+    }
 }
 
 fn strip_resource_level_suffix(base: &str) -> Option<&str> {
@@ -754,21 +1034,23 @@ pub fn item_supports_enchantment(item_id: &str) -> bool {
     true
 }
 
-/// Strips enchantment suffixes (`@1..@4`, `_LEVEL1..4`) when an item cannot be enchanted in Albion.
+/// Canonicalizes an Albion/AODP market Item ID:
+/// - Strips enchantment suffixes (`@1..@4`, `_LEVEL1..4`) when an item cannot be enchanted.
+/// - Converts buggy resource IDs like `T5_ORE@1` or `T6_METALBAR@2` into canonical
+///   `T5_ORE_LEVEL1@1` / `T6_METALBAR_LEVEL2@2`.
+/// - Preserves regular gear enchantment IDs like `T8_2H_CLEAVER_HELL@2`.
 pub fn sanitize_market_item_id(item_id: &str) -> String {
     let upper = item_id.trim().to_ascii_uppercase();
     if upper.is_empty() {
         return upper;
     }
-    if item_supports_enchantment(&upper) {
-        return upper;
-    }
-    let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
-    strip_resource_level_suffix(base).unwrap_or(base).to_string()
+    let ench = parse_enchantment_from_item_id(&upper);
+    build_enchanted_item_id(&upper, ench)
 }
 
-/// Returns `false` for resources, refined materials, consumables, kits/tools, tokens, artifacts,
-/// journals, books/tomes, farmables, runes/souls/relics, and other Albion items that only exist at quality 1.
+/// Returns `false` for resources, refined materials, consumables, mounts, kits/tools, tokens, artifacts,
+/// journals, books/tomes, farmables, runes/souls/relics, and other Albion items that should be queried
+/// without gear quality filtering (or quality 1).
 pub fn item_supports_quality(item_id: &str) -> bool {
     let (_, rest) = split_tier_and_rest(item_id);
     if rest.is_empty() {
@@ -788,7 +1070,10 @@ pub fn item_supports_quality(item_id: &str) -> bool {
         return false;
     }
 
-    if rest.contains("TOOL_")
+    if rest == "MOUNT"
+        || rest.contains("MOUNT_")
+        || rest.contains("_MOUNT")
+        || rest.contains("TOOL_")
         || rest.contains("_TOOL")
         || rest.contains("REPAIRKIT")
         || rest.contains("TRACKING")
@@ -813,11 +1098,19 @@ pub fn item_supports_quality(item_id: &str) -> bool {
 
 pub fn infer_category(item_id: &str) -> &'static str {
     let u = item_id.to_ascii_uppercase();
-    if u.contains("_BAG") {
+    if u.contains("_ARTEFACT") || u.contains("_ARTIFACT") {
+        "Artifact"
+    } else if u.contains("TOOL_")
+        || u.contains("_TOOL")
+        || u.contains("REPAIRKIT")
+        || u.contains("TRACKING")
+    {
+        "Tool"
+    } else if u.contains("_BAG") {
         "Bag"
     } else if u.contains("_CAPE") {
         "Cape"
-    } else if u.contains("_MOUNT_") {
+    } else if u.contains("MOUNT_") || u.contains("_MOUNT") {
         "Mount"
     } else if u.contains("_HEAD_") {
         "Head"
@@ -831,6 +1124,10 @@ pub fn infer_category(item_id: &str) -> &'static str {
         "Off-Hand"
     } else if u.contains("_POTION_") || u.contains("_MEAL_") || u.contains("_SKILLBOOK_") {
         "Consumable"
+    } else if u.contains("_FURNITUREITEM_") || u.starts_with("FURNITUREITEM_") {
+        "Furniture"
+    } else if u.contains("_FARM_") || u.starts_with("FARM_") {
+        "Farmable"
     } else if u.contains("_ORE")
         || u.contains("_WOOD")
         || u.contains("_HIDE")
@@ -851,23 +1148,34 @@ pub fn infer_category(item_id: &str) -> &'static str {
     }
 }
 
-/// Parses `ao-bin-dumps/master/formatted/items.json` into a deduplicated ES/EN catalog.
-/// Enchantment duplicates (`@1..@4`) whose base item exists are omitted so autocomplete
-/// stays clean and combines cleanly with the UI enchantment selector.
+/// Parses `ao-bin-dumps/master/formatted/items.json` into a deduplicated, tradable ES/EN catalog.
+/// Non-tradable junk (`QUESTITEM_`, `SKIN_`, `UNIQUE_UNLOCK_`, `TREASURE_`, `LABOURER_CONTRACT`,
+/// internal/test items) and redundant enchantment/level duplicates (`@1..@4`, `_LEVEL1..4`) whose
+/// base item exists are omitted so autocomplete stays clean and combines cleanly with the UI
+/// enchantment selector.
 pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_json::Error> {
     let raw_items: Vec<RawAoItem> = serde_json::from_str(raw_json)?;
 
     let mut base_ids: HashSet<String> = HashSet::with_capacity(raw_items.len() / 2);
     for raw in &raw_items {
         if let Some(ref uid) = raw.unique_name {
-            let trimmed = uid.trim();
-            if !trimmed.is_empty() && !trimmed.contains('@') {
-                let has_name = raw.localized_names.as_ref().is_some_and(|n| {
-                    n.en_us.as_deref().is_some_and(|s| !s.trim().is_empty())
-                        || n.es_es.as_deref().is_some_and(|s| !s.trim().is_empty())
-                });
-                if has_name {
-                    base_ids.insert(trimmed.to_ascii_uppercase());
+            let trimmed = uid.trim().to_ascii_uppercase();
+            if !trimmed.is_empty()
+                && !trimmed.contains('@')
+                && strip_resource_level_suffix(&trimmed).is_none()
+            {
+                if let Some(ref n) = raw.localized_names {
+                    let en = n.en_us.as_deref().unwrap_or("").trim();
+                    let es = n.es_es.as_deref().unwrap_or("").trim();
+                    let (eff_en, eff_es) = match (!en.is_empty(), !es.is_empty()) {
+                        (true, true) => (en, es),
+                        (true, false) => (en, en),
+                        (false, true) => (es, es),
+                        (false, false) => continue,
+                    };
+                    if is_tradable_catalog_item(&trimmed, eff_en, eff_es) {
+                        base_ids.insert(trimmed);
+                    }
                 }
             }
         }
@@ -884,11 +1192,9 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
         if item_id.is_empty() {
             continue;
         }
-        // Skip @1..@4 duplicates when the base item is already present in the catalog.
-        if let Some((base, _)) = item_id.split_once('@') {
-            if base_ids.contains(base) {
-                continue;
-            }
+        // Skip @1..@4 and _LEVEL1..4 duplicates when the base item is already present.
+        if is_redundant_enchanted_variant(&item_id, &base_ids) {
+            continue;
         }
         let Some(names) = raw.localized_names else {
             continue;
@@ -907,6 +1213,10 @@ pub fn parse_ao_items_json(raw_json: &str) -> Result<Vec<CatalogItem>, serde_jso
             (None, Some(es)) => (es.clone(), es),
             (None, None) => continue,
         };
+
+        if !is_tradable_catalog_item(&item_id, &name_en, &name_es) {
+            continue;
+        }
 
         if !seen.insert(item_id.clone()) {
             continue;
@@ -1000,6 +1310,10 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T6_ARMOR_CLOTH_SET2", "Master's Cleric Robe", "Túnica de clérigo del maestro", "Armor", 6),
         ("T4_ARMOR_CLOTH_SET2", "Adept's Cleric Robe", "Túnica de clérigo del adepto", "Armor", 4),
         ("T8_ARMOR_LEATHER_MORGANA", "Elder's Stalker Jacket", "Chaqueta de acechador del anciano", "Armor", 8),
+        ("T6_MOUNT_DIREWOLF", "Saddled Direwolf", "Huargo ensillado", "Mount", 6),
+        ("T5_MOUNT_COUGAR_KEEPER", "Saddled Swiftclaw", "Garra veloz ensillada", "Mount", 5),
+        ("T4_MOUNT_HORSE", "Adept's Riding Horse", "Caballo de montar del adepto", "Mount", 4),
+        ("T6_MOUNT_OX", "Master's Transport Ox", "Buey de transporte del maestro", "Mount", 6),
         ("T8_MOUNT_DIREBOAR", "Elder's Saddled Direboar", "Jabalí temible ensillado del anciano", "Mount", 8),
         ("T8_MOUNT_MAMMOTH_TRANSPORT", "Elder's Transport Mammoth", "Mamut de transporte del anciano", "Mount", 8),
         ("T8_MOUNT_ARMORED_HORSE", "Elder's Armored Horse", "Caballo blindado del anciano", "Mount", 8),
@@ -1049,7 +1363,9 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T6_STONEBLOCK", "Slate Block", "Bloque de pizarra", "Resource", 6),
         ("T8_STONEBLOCK", "Marble Block", "Bloque de mármol", "Resource", 8),
         ("T4_2H_TOOL_TRACKING", "Adept's Tracking Toolkit", "Kit de rastreo del adepto", "Tool", 4),
+        ("T5_2H_TOOL_TRACKING", "Expert's Tracking Toolkit", "Kit de rastreo del experto", "Tool", 5),
         ("T6_2H_TOOL_TRACKING", "Master's Tracking Toolkit", "Kit de rastreo del maestro", "Tool", 6),
+        ("T7_2H_TOOL_TRACKING", "Grandmaster's Tracking Toolkit", "Kit de rastreo del gran maestro", "Tool", 7),
         ("T8_2H_TOOL_TRACKING", "Elder's Tracking Toolkit", "Kit de rastreo del anciano", "Tool", 8),
     ];
 
@@ -1269,7 +1585,10 @@ mod tests {
         assert!(item_supports_quality("T8_ARMOR_LEATHER_MORGANA"));
         assert!(item_supports_quality("T8_ARMOR_GATHERER_ORE"));
         assert!(item_supports_quality("T8_CAPEITEM_FW_MARTLOCK"));
-        assert!(item_supports_quality("T8_MOUNT_DIREBOAR"));
+
+        // Mounts are treated as non-quality items for clean AODP lookups
+        assert!(!item_supports_quality("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_quality("T6_MOUNT_DIREWOLF"));
 
         // Fallback catalog includes minerals/ores for immediate ES/EN search
         let fallback = ItemCatalog::default();
@@ -1282,6 +1601,7 @@ mod tests {
     fn enforces_real_albion_enchantment_and_kit_quality_rules() {
         // Non-enchantable items
         assert!(!item_supports_enchantment("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_enchantment("T6_MOUNT_DIREWOLF"));
         assert!(!item_supports_enchantment("T8_MOUNT_MAMMOTH_TRANSPORT"));
         assert!(!item_supports_enchantment("T8_2H_TOOL_TRACKING"));
         assert!(!item_supports_enchantment("T6_TOOL_REPAIRKIT"));
@@ -1294,13 +1614,12 @@ mod tests {
         assert!(!item_supports_enchantment("T8_SOUL"));
         assert!(!item_supports_enchantment("T8_RELIC"));
 
-        // Kits/tools also do not support quality
+        // Kits/tools & mounts do not support quality filtering
         assert!(!item_supports_quality("T8_2H_TOOL_TRACKING"));
         assert!(!item_supports_quality("T6_TOOL_REPAIRKIT"));
         assert!(!item_supports_quality("T8_JOURNAL_WARRIOR_EMPTY"));
-
-        // Mounts still support quality even though non-enchantable
-        assert!(item_supports_quality("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_quality("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_quality("T6_MOUNT_DIREWOLF"));
 
         // Enchantable gear and resources
         assert!(item_supports_enchantment("T8_2H_CLEAVER_HELL"));
@@ -1329,5 +1648,122 @@ mod tests {
         let (en, es) = fallback.resolve_display_names("T8_ORE_LEVEL2@2");
         assert_eq!(en, "Adamantium Ore .2");
         assert_eq!(es, "Mineral de adamantio .2");
+    }
+
+    #[test]
+    fn builds_and_sanitizes_enchanted_resource_vs_gear_ids() {
+        // Enchantable raw & refined resources MUST use _LEVEL{e}@{e}
+        assert_eq!(build_enchanted_item_id("T5_ORE", 0), "T5_ORE");
+        assert_eq!(build_enchanted_item_id("T5_ORE", 1), "T5_ORE_LEVEL1@1");
+        assert_eq!(build_enchanted_item_id("T6_METALBAR", 2), "T6_METALBAR_LEVEL2@2");
+        assert_eq!(build_enchanted_item_id("T7_WOOD", 3), "T7_WOOD_LEVEL3@3");
+        assert_eq!(build_enchanted_item_id("T8_PLANKS", 4), "T8_PLANKS_LEVEL4@4");
+        assert_eq!(build_enchanted_item_id("T4_FIBER", 1), "T4_FIBER_LEVEL1@1");
+        assert_eq!(build_enchanted_item_id("T5_CLOTH", 2), "T5_CLOTH_LEVEL2@2");
+        assert_eq!(build_enchanted_item_id("T6_HIDE", 3), "T6_HIDE_LEVEL3@3");
+        assert_eq!(build_enchanted_item_id("T8_LEATHER", 4), "T8_LEATHER_LEVEL4@4");
+
+        // Re-enchanting an already enchanted resource switches cleanly without doubling suffixes
+        assert_eq!(build_enchanted_item_id("T5_ORE_LEVEL1@1", 2), "T5_ORE_LEVEL2@2");
+        assert_eq!(build_enchanted_item_id("T5_ORE_LEVEL1@1", 0), "T5_ORE");
+
+        // Regular gear, bags, capes, food, potions use @{e}
+        assert_eq!(build_enchanted_item_id("T8_2H_CLEAVER_HELL", 0), "T8_2H_CLEAVER_HELL");
+        assert_eq!(build_enchanted_item_id("T8_2H_CLEAVER_HELL", 1), "T8_2H_CLEAVER_HELL@1");
+        assert_eq!(build_enchanted_item_id("T8_2H_CLEAVER_HELL", 2), "T8_2H_CLEAVER_HELL@2");
+        assert_eq!(build_enchanted_item_id("T8_BAG", 3), "T8_BAG@3");
+        assert_eq!(build_enchanted_item_id("T8_CAPEITEM_FW_MARTLOCK", 1), "T8_CAPEITEM_FW_MARTLOCK@1");
+        assert_eq!(build_enchanted_item_id("T8_POTION_REVIVE", 1), "T8_POTION_REVIVE@1");
+        assert_eq!(build_enchanted_item_id("T8_MEAL_STEW", 3), "T8_MEAL_STEW@3");
+
+        // Non-enchantable items strip enchantment completely
+        assert_eq!(build_enchanted_item_id("T6_MOUNT_DIREWOLF", 2), "T6_MOUNT_DIREWOLF");
+        assert_eq!(build_enchanted_item_id("T8_2H_TOOL_TRACKING", 3), "T8_2H_TOOL_TRACKING");
+        assert_eq!(build_enchanted_item_id("T6_ROCK", 1), "T6_ROCK");
+        assert_eq!(build_enchanted_item_id("T6_STONEBLOCK", 2), "T6_STONEBLOCK");
+        assert_eq!(build_enchanted_item_id("T3_ORE", 1), "T3_ORE");
+
+        // Sanitizer repairs buggy T5_ORE@1 / T6_METALBAR@2 / bare _LEVEL1 inputs into canonical AODP IDs
+        assert_eq!(sanitize_market_item_id("T5_ORE@1"), "T5_ORE_LEVEL1@1");
+        assert_eq!(sanitize_market_item_id("T6_METALBAR@2"), "T6_METALBAR_LEVEL2@2");
+        assert_eq!(sanitize_market_item_id("T5_ORE_LEVEL1"), "T5_ORE_LEVEL1@1");
+        assert_eq!(sanitize_market_item_id("T5_ORE_LEVEL2@2"), "T5_ORE_LEVEL2@2");
+        assert_eq!(sanitize_market_item_id("T8_2H_CLEAVER_HELL@2"), "T8_2H_CLEAVER_HELL@2");
+        assert_eq!(sanitize_market_item_id("T8_2H_CLEAVER_HELL@0"), "T8_2H_CLEAVER_HELL");
+
+        // Searching explicit T5_ORE@1 promotes canonical T5_ORE_LEVEL1@1
+        let fallback = ItemCatalog::default();
+        let ore_ench = fallback.search("T5_ORE@1", None, 5);
+        assert_eq!(ore_ench[0].item_id, "T5_ORE_LEVEL1@1");
+    }
+
+    #[test]
+    fn filters_nontradable_junk_and_ranks_clean_spanish_and_english_queries() {
+        let noisy_json = r#"[
+            { "UniqueName": "QUESTITEM_MINERAL_SAMPLE", "LocalizedNames": { "EN-US": "Mineral Quest Sample", "ES-ES": "Mineral de prueba" } },
+            { "UniqueName": "T4_TREASURE_MINERAL_RELIC", "LocalizedNames": { "EN-US": "Mineral Treasure", "ES-ES": "Mineral tesoro" } },
+            { "UniqueName": "T2_LABOURER_CONTRACT_MINER", "LocalizedNames": { "EN-US": "Mineral Labourer Contract", "ES-ES": "Mineral contrato" } },
+            { "UniqueName": "T5_ORE", "LocalizedNames": { "EN-US": "Titanium Ore", "ES-ES": "Mineral de titanio" } },
+            { "UniqueName": "T5_ORE_LEVEL1@1", "LocalizedNames": { "EN-US": "Uncommon Titanium Ore", "ES-ES": "Mineral de titanio poco común" } },
+            { "UniqueName": "T4_ORE", "LocalizedNames": { "EN-US": "Iron Ore", "ES-ES": "Mineral de hierro" } },
+            { "UniqueName": "SKIN_MOUNT_DIREWOLF_GHOST", "LocalizedNames": { "EN-US": "Direwolf Ghost Skin", "ES-ES": "Huargo fantasmal" } },
+            { "UniqueName": "UNIQUE_UNLOCK_MOUNT_DIREWOLF_01", "LocalizedNames": { "EN-US": "Direwolf Unlock", "ES-ES": "Huargo desbloqueo" } },
+            { "UniqueName": "T6_MOUNT_DIREWOLF_NONTRADABLE", "LocalizedNames": { "EN-US": "Saddled Direwolf", "ES-ES": "Huargo ensillado" } },
+            { "UniqueName": "T6_MOUNT_DIREWOLF", "LocalizedNames": { "EN-US": "Saddled Direwolf", "ES-ES": "Huargo ensillado" } },
+            { "UniqueName": "T6_FARM_DIREWOLF_BABY", "LocalizedNames": { "EN-US": "Direwolf Pup", "ES-ES": "Cachorro de huargo" } },
+            { "UniqueName": "TEST_2H_CLEAVER_HELL", "LocalizedNames": { "EN-US": "Carving Sword", "ES-ES": "Espada tallada" } },
+            { "UniqueName": "T8_2H_CLEAVER_HELL", "LocalizedNames": { "EN-US": "Elder's Carving Sword", "ES-ES": "Espada tallada del anciano" } },
+            { "UniqueName": "T6_2H_CLEAVER_HELL", "LocalizedNames": { "EN-US": "Master's Carving Sword", "ES-ES": "Espada tallada del maestro" } },
+            { "UniqueName": "T4_2H_TOOL_TRACKING_DUMMY", "LocalizedNames": { "EN-US": "Tracking Toolkit Dummy", "ES-ES": "Kit de rastreo" } },
+            { "UniqueName": "T4_2H_TOOL_TRACKING", "LocalizedNames": { "EN-US": "Adept's Tracking Toolkit", "ES-ES": "Kit de rastreo del adepto" } },
+            { "UniqueName": "T8_2H_TOOL_TRACKING", "LocalizedNames": { "EN-US": "Elder's Tracking Toolkit", "ES-ES": "Kit de rastreo del anciano" } },
+            { "UniqueName": "T8_2H_SWORD_DEV", "LocalizedNames": { "EN-US": "[TEST] Dev Sword", "ES-ES": "Espada tallada [TEST]" } }
+        ]"#;
+
+        let parsed = parse_ao_items_json(noisy_json).expect("parse noisy catalog");
+        let ids: Vec<&str> = parsed.iter().map(|i| i.item_id.as_str()).collect();
+        assert!(!ids.contains(&"QUESTITEM_MINERAL_SAMPLE"));
+        assert!(!ids.contains(&"T4_TREASURE_MINERAL_RELIC"));
+        assert!(!ids.contains(&"T2_LABOURER_CONTRACT_MINER"));
+        assert!(!ids.contains(&"T5_ORE_LEVEL1@1"));
+        assert!(!ids.contains(&"SKIN_MOUNT_DIREWOLF_GHOST"));
+        assert!(!ids.contains(&"UNIQUE_UNLOCK_MOUNT_DIREWOLF_01"));
+        assert!(!ids.contains(&"T6_MOUNT_DIREWOLF_NONTRADABLE"));
+        assert!(!ids.contains(&"TEST_2H_CLEAVER_HELL"));
+        assert!(!ids.contains(&"T4_2H_TOOL_TRACKING_DUMMY"));
+        assert!(!ids.contains(&"T8_2H_SWORD_DEV"));
+
+        let catalog = ItemCatalog::new_in_memory(parsed, CatalogSource::Live);
+
+        // 1. "mineral" -> clean ores at the top
+        let mineral_hits = catalog.search("mineral", None, 10);
+        assert_eq!(mineral_hits.len(), 2);
+        assert!(mineral_hits.iter().all(|h| h.item_id.ends_with("_ORE")));
+
+        // 2. "espada tallada" -> clean carving swords at the top
+        let carving_hits = catalog.search("espada tallada", None, 10);
+        assert_eq!(carving_hits.len(), 2);
+        assert_eq!(carving_hits[0].item_id, "T8_2H_CLEAVER_HELL");
+        assert_eq!(carving_hits[1].item_id, "T6_2H_CLEAVER_HELL");
+
+        // 3. "huargo" -> tradable T6_MOUNT_DIREWOLF at the top, ahead of pup, with skins/unlocks removed
+        let wolf_hits = catalog.search("huargo", None, 10);
+        assert!(!wolf_hits.is_empty());
+        assert_eq!(wolf_hits[0].item_id, "T6_MOUNT_DIREWOLF");
+        assert!(!wolf_hits[0].supports_quality);
+        assert!(!wolf_hits[0].supports_enchantment);
+
+        // 4. "kit de rastreo" -> clean tracking toolkits at the top
+        let track_hits = catalog.search("kit de rastreo", None, 10);
+        assert_eq!(track_hits.len(), 2);
+        assert!(track_hits.iter().all(|h| h.item_id.ends_with("_2H_TOOL_TRACKING")));
+        assert!(track_hits.iter().all(|h| !h.supports_quality && !h.supports_enchantment));
+
+        // Bundled offline fallback catalog also serves all 4 queries cleanly
+        let fallback = ItemCatalog::default();
+        assert!(fallback.search("mineral", None, 5)[0].item_id.ends_with("_ORE"));
+        assert!(fallback.search("espada tallada", None, 5)[0].item_id.ends_with("_2H_CLEAVER_HELL"));
+        assert_eq!(fallback.search("huargo", None, 5)[0].item_id, "T6_MOUNT_DIREWOLF");
+        assert!(fallback.search("kit de rastreo", None, 5)[0].item_id.ends_with("_2H_TOOL_TRACKING"));
     }
 }

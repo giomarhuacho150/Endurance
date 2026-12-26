@@ -4,8 +4,8 @@ import {
   Home,
   LogOut,
   Settings,
-  ShieldCheck,
   Skull,
+  Store,
   Swords,
   TrendingUp,
 } from "lucide-react";
@@ -25,7 +25,7 @@ export type ActiveTab =
   | "combatloot"
   | "pvp"
   | "market"
-  | "regears"
+  | "marketplace"
   | "settings";
 
 interface SidebarProps {
@@ -94,7 +94,7 @@ export function Sidebar({
     { id: "combatloot", label: t.navCombatLoot, icon: Swords },
     { id: "pvp", label: t.navPvpHistory, icon: Skull },
     { id: "market", label: t.navMarket, icon: TrendingUp },
-    { id: "regears", label: t.navRegears, icon: ShieldCheck },
+    { id: "marketplace", label: t.navMarketplace, icon: Store },
   ];
 
   const playerName = playerSnapshot?.name ?? config.player_name ?? null;

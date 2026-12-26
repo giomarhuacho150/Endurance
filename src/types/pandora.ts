@@ -18,8 +18,6 @@ export type AuditItemStatus =
   | "resolved"
   | "missing";
 
-export type RegearStatus = "pending" | "approved" | "rejected" | "paid";
-
 export interface RegionPlayerSession {
   player_name: string;
   player_id: string;
@@ -429,6 +427,8 @@ export interface CatalogStatus {
 export interface CityPriceQuote {
   city: string;
   quality: number;
+  sell_quality?: number;
+  buy_quality?: number;
   sell_price_min: number;
   sell_price_min_date: string;
   buy_price_max: number;
@@ -447,9 +447,12 @@ export interface ItemMarketComparison {
   quotes: CityPriceQuote[];
   cheapest_sell_city: string | null;
   cheapest_sell_price: number;
+  cheapest_sell_quality?: number;
   highest_buy_city: string | null;
   highest_buy_price: number;
+  highest_buy_quality?: number;
   black_market_buy_price: number;
+  black_market_buy_quality?: number;
   black_market_sell_price: number;
   arbitrage_profit_silver: number;
 }
@@ -535,32 +538,6 @@ export interface PlayerProfileSnapshot {
   latest_equipment: KillboardEquipment;
   combats: PlayerCombatEntry[];
   synced_at_utc: string;
-}
-
-export interface RegearReviewRecord {
-  id: string;
-  guild_profile_id: string | null;
-  kill_event_id: number;
-  server: AlbionServer;
-  victim_name: string;
-  guild_name: string;
-  event_time_utc: string;
-  assists_count: number;
-  is_gank_alert: boolean;
-  detected_role: string;
-  item_power: number;
-  estimated_regear_silver: number;
-  status: RegearStatus;
-  reviewer_notes: string;
-  payload_json: string;
-  updated_at: string;
-}
-
-export interface RegearFetchResponse {
-  reviews: RegearReviewRecord[];
-  fetched_events: number;
-  matched_deaths: number;
-  warning: string | null;
 }
 
 export interface AuditSessionRecord {

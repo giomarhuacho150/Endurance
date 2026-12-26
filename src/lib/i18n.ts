@@ -149,6 +149,7 @@ export function roleLabel(role: string, lang: Language): string {
 
 export function qualityLabel(quality: number, lang: Language): string {
   const map: Record<number, { es: string; en: string }> = {
+    0: { es: "Todas", en: "All" },
     1: { es: "Normal", en: "Normal" },
     2: { es: "Bueno", en: "Good" },
     3: { es: "Sobresaliente", en: "Outstanding" },
@@ -156,6 +157,17 @@ export function qualityLabel(quality: number, lang: Language): string {
     5: { es: "Obra maestra", en: "Masterpiece" },
   };
   return map[quality]?.[lang] ?? String(quality);
+}
+
+export function qualityShortLabel(quality: number, lang: Language): string {
+  const map: Record<number, { es: string; en: string }> = {
+    1: { es: "Normal", en: "Normal" },
+    2: { es: "Bueno", en: "Good" },
+    3: { es: "Sobres.", en: "Outst." },
+    4: { es: "Excel.", en: "Excel." },
+    5: { es: "Obra M.", en: "Master." },
+  };
+  return map[quality]?.[lang] ?? "";
 }
 
 /**
@@ -210,9 +222,9 @@ export const TEXT = {
     navPvpHistory: "Historial PvP",
     navCombats: "Combates",
     navMarket: "Mercado",
+    navMarketplace: "Marketplace",
     navAudit: "Cofre",
     navSplits: "Reparto",
-    navRegears: "Regears",
     navSettings: "Ajustes",
     activeProfile: "Gremio activo",
     copied: "Copiado",
@@ -330,16 +342,18 @@ export const TEXT = {
 
     // Market View
     marketTitle: "Mercado",
-    marketTabSearch: "Buscador",
-    marketTabMarketplace: "Marketplace",
+    marketplaceLocalNote:
+      "Los anuncios y ofertas se guardan localmente en este PC hasta que se añada sincronización online.",
+    marketEmptyServer: "Sin cotizaciones recientes en este servidor",
     searchItemPlaceholder: "Buscar objeto o recurso...",
     tierLabel: "Tier",
     tierAll: "Todos",
     searchAllTiersHint: "Todos los tiers",
     tierNarrowingPrefix: "Tier",
     qualityLabel: "Calidad",
+    qualityAll: "Todas",
     qualityFixedNote: "Calidad fija (Normal)",
-    enchantLabel: "Encantamiento",
+    enchantLabel: "Enc.",
     enchantLockedNote: "No encantable (.0)",
     forceRefresh: "Actualizar",
     fetchPricesBtn: "Consultar",
@@ -365,29 +379,9 @@ export const TEXT = {
     newProfileBtn: "Nuevo",
     exportProfileBtn: "Exportar",
     importProfileBtn: "Importar",
-
-    // Regears View
-    regearsTitle: "Regears",
-    guildSearchPlaceholder: "Buscar gremio...",
-    searchGuildBtn: "Buscar",
-    noGuildSelectedHelper: "Elige un gremio arriba",
-    utcPresetsLabel: "Ventana UTC",
     guildIdLabel: "Código gremio",
     guildNameLabel: "Gremio",
-    utcStartLabel: "Inicio UTC",
-    utcEndLabel: "Fin UTC",
     assistThresholdLabel: "Ayudas mín.",
-    fetchKillboardBtn: "Cargar bajas",
-    importKillboardJsonBtn: "Importar",
-    gankAlertTag: "Posible gank",
-    ctaVerifiedTag: "CTA válido",
-    statusPending: "Pendiente",
-    statusApproved: "Aprobado",
-    statusRejected: "Rechazado",
-    statusPaid: "Pagado",
-    allRoles: "Todos",
-    allStatuses: "Todos",
-    kpiEstRegearCost: "Coste est.",
 
     // Settings View
     settingsTitle: "Ajustes",
@@ -401,9 +395,9 @@ export const TEXT = {
     navPvpHistory: "PvP History",
     navCombats: "Combats",
     navMarket: "Market",
+    navMarketplace: "Marketplace",
     navAudit: "Chest",
     navSplits: "Loot Split",
-    navRegears: "Regears",
     navSettings: "Settings",
     activeProfile: "Active guild",
     copied: "Copied",
@@ -521,16 +515,18 @@ export const TEXT = {
 
     // Market View
     marketTitle: "Market",
-    marketTabSearch: "Search",
-    marketTabMarketplace: "Marketplace",
+    marketplaceLocalNote:
+      "Listings and offers are currently saved locally on this PC until online sync is added.",
+    marketEmptyServer: "No recent quotes on this server",
     searchItemPlaceholder: "Search item or resource...",
     tierLabel: "Tier",
     tierAll: "All",
     searchAllTiersHint: "All tiers",
     tierNarrowingPrefix: "Tier",
     qualityLabel: "Quality",
+    qualityAll: "All",
     qualityFixedNote: "Fixed quality (Normal)",
-    enchantLabel: "Enchantment",
+    enchantLabel: "Ench.",
     enchantLockedNote: "Not enchantable (.0)",
     forceRefresh: "Refresh",
     fetchPricesBtn: "Check",
@@ -556,29 +552,9 @@ export const TEXT = {
     newProfileBtn: "New",
     exportProfileBtn: "Export",
     importProfileBtn: "Import",
-
-    // Regears View
-    regearsTitle: "Regears",
-    guildSearchPlaceholder: "Search guild...",
-    searchGuildBtn: "Search",
-    noGuildSelectedHelper: "Pick a guild above",
-    utcPresetsLabel: "UTC window",
     guildIdLabel: "Guild code",
     guildNameLabel: "Guild",
-    utcStartLabel: "UTC Start",
-    utcEndLabel: "UTC End",
     assistThresholdLabel: "Min assists",
-    fetchKillboardBtn: "Load deaths",
-    importKillboardJsonBtn: "Import",
-    gankAlertTag: "Possible gank",
-    ctaVerifiedTag: "Valid CTA",
-    statusPending: "Pending",
-    statusApproved: "Approved",
-    statusRejected: "Rejected",
-    statusPaid: "Paid",
-    allRoles: "All",
-    allStatuses: "All",
-    kpiEstRegearCost: "Est. cost",
 
     // Settings View
     settingsTitle: "Settings",

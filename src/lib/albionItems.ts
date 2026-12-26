@@ -145,8 +145,29 @@ export function parseItemTier(itemId: string): number {
   return m ? Number(m[1]) : 0;
 }
 
+export function parseEnchantmentFromItemId(itemId: string): number {
+  const upper = itemId.trim().toUpperCase();
+  const atMatch = upper.match(/@([1-4])$/);
+  if (atMatch) return Number(atMatch[1]);
+  const lvlMatch = upper.match(/_LEVEL([1-4])$/);
+  if (lvlMatch) return Number(lvlMatch[1]);
+  return 0;
+}
+
+export function stripEnchantmentFromItemId(itemId: string): string {
+  const upper = itemId.trim().toUpperCase();
+  const noAt = upper.split("@")[0];
+  return noAt.replace(/_LEVEL[1-4]$/, "");
+}
+
+export function replaceItemTier(itemId: string, newTier: number): string | null {
+  const clean = stripEnchantmentFromItemId(itemId);
+  if (!/^T[1-8]_/.test(clean) || newTier < 1 || newTier > 8) return null;
+  return `T${newTier}_${clean.slice(3)}`;
+}
+
 export function stripTierPrefix(baseId: string): string {
-  const upper = baseId.trim().toUpperCase().split("@")[0];
+  const upper = stripEnchantmentFromItemId(baseId);
   return /^T[1-8]_/.test(upper) ? upper.slice(3) : upper;
 }
 
@@ -197,7 +218,7 @@ export function itemSupportsEnchantment(itemId: string): boolean {
 
 /**
  * Returns false for non-quality Albion items:
- * resources, refined materials, consumables, kits/tools, runes/souls/relics,
+ * resources, refined materials, consumables, mounts, kits/tools, runes/souls/relics,
  * artifacts, journals, books/tomes, tokens, farmables.
  */
 export function itemSupportsQuality(itemId: string): boolean {
@@ -219,6 +240,9 @@ export function itemSupportsQuality(itemId: string): boolean {
   }
 
   if (
+    rest === "MOUNT" ||
+    rest.includes("MOUNT_") ||
+    rest.includes("_MOUNT") ||
     rest.includes("TOOL_") ||
     rest.includes("_TOOL") ||
     rest.includes("REPAIRKIT") ||
@@ -250,22 +274,23 @@ export function buildEnchantedItemId(
   baseId: string,
   enchantment: number,
 ): string {
-  const clean = baseId.trim().toUpperCase();
-  if (!clean) return "";
+  const cleanBase = stripEnchantmentFromItemId(baseId);
+  if (!cleanBase) return "";
 
-  if (!itemSupportsEnchantment(clean)) {
-    return clean.split("@")[0].replace(/_LEVEL[1-4]$/, "");
+  if (!itemSupportsEnchantment(cleanBase)) {
+    return cleanBase;
   }
 
-  if (enchantment <= 0 || clean.includes("@") || clean.includes("_LEVEL")) {
-    return clean;
+  const ench = Math.min(4, Math.max(0, Math.trunc(enchantment)));
+  if (ench === 0) {
+    return cleanBase;
   }
 
-  const rest = stripTierPrefix(clean);
+  const rest = stripTierPrefix(cleanBase);
   if (ENCHANTABLE_RESOURCE_STEMS.has(rest)) {
-    return `${clean}_LEVEL${enchantment}@${enchantment}`;
+    return `${cleanBase}_LEVEL${ench}@${ench}`;
   }
-  return `${clean}@${enchantment}`;
+  return `${cleanBase}@${ench}`;
 }
 
 /**

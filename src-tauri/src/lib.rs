@@ -116,6 +116,10 @@ fn default_history_days() -> usize {
 }
 
 fn default_quality() -> u8 {
+    0
+}
+
+fn default_listing_quality() -> u8 {
     1
 }
 
@@ -190,7 +194,7 @@ pub struct CreateMarketplaceListingPayload {
     pub item_name_en: String,
     #[serde(default)]
     pub enchantment: u8,
-    #[serde(default = "default_quality")]
+    #[serde(default = "default_listing_quality")]
     pub quality: u8,
     #[serde(default = "default_true")]
     pub supports_quality: bool,
@@ -663,6 +667,11 @@ fn cmd_search_market_catalog(
 }
 
 #[tauri::command]
+fn cmd_lookup_catalog_item(state: State<'_, AppState>, item_id: String) -> Option<CatalogItem> {
+    state.catalog.get_by_id(&item_id)
+}
+
+#[tauri::command]
 fn cmd_get_market_catalog_status(state: State<'_, AppState>) -> CatalogStatus {
     state.catalog.status(None)
 }
@@ -1069,6 +1078,7 @@ pub fn run() {
             cmd_list_ping_splits,
             cmd_delete_ping_split,
             cmd_search_market_catalog,
+            cmd_lookup_catalog_item,
             cmd_get_market_catalog_status,
             cmd_ensure_market_catalog,
             cmd_fetch_market_prices,

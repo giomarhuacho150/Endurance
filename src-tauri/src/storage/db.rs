@@ -1,0 +1,657 @@
+use std::path::Path;
+use std::sync::Mutex;
+
+use chrono::Utc;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::core::config::{AlbionServer, AppConfig};
+use crate::core::guild_profile::GuildProfile;
+use crate::storage::migrations::run_migrations;
+
+#[derive(Debug, Error)]
+pub enum StorageError {
+    #[error("Error de SQLite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("Error de serialización JSON: {0}")]
+    Serde(#[from] serde_json::Error),
+    #[error("No se pudo adquirir lock de base de datos")]
+    LockPoisoned,
+    #[error("No se pudo crear directorio de datos: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditSessionRecord {
+    pub id: String,
+    pub guild_profile_id: Option<String>,
+    pub title: String,
+    pub activity_type: String,
+    pub status: String,
+    pub raw_chest_logs: String,
+    pub raw_loot_logs: String,
+    pub summary_json: String,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditItemDbRow {
+    pub id: String,
+    pub session_id: String,
+    pub player_name: String,
+    pub item_name: String,
+    pub item_id: Option<String>,
+    pub enchantment: u8,
+    pub quantity_looted: i64,
+    pub quantity_deposited: i64,
+    pub quantity_lost: i64,
+    pub quantity_resolved: i64,
+    pub quantity_missing: i64,
+    pub estimated_unit_value: i64,
+    pub status: String,
+    pub caller_source: Option<String>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SplitDbRecord {
+    pub id: String,
+    pub session_id: Option<String>,
+    pub guild_profile_id: Option<String>,
+    pub title: String,
+    pub activity_type: String,
+    pub gross_silver: i64,
+    pub valuation_mode: String,
+    pub tab_discount_bps: u32,
+    pub expenses_silver: i64,
+    pub guild_tax_silver: i64,
+    pub net_distributable_silver: i64,
+    pub input_json: String,
+    pub result_json: String,
+    pub discord_markdown: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegearReviewRecord {
+    pub id: String,
+    pub guild_profile_id: Option<String>,
+    pub kill_event_id: i64,
+    pub server: AlbionServer,
+    pub victim_name: String,
+    pub guild_name: String,
+    pub event_time_utc: String,
+    pub assists_count: u32,
+    pub is_gank_alert: bool,
+    pub detected_role: String,
+    pub item_power: i64,
+    pub estimated_regear_silver: i64,
+    pub status: String,
+    pub reviewer_notes: String,
+    pub payload_json: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriceCacheEntry {
+    pub server: AlbionServer,
+    pub item_id: String,
+    pub city: String,
+    pub quality: u8,
+    pub sell_price_min: i64,
+    pub sell_price_min_date: String,
+    pub buy_price_max: i64,
+    pub buy_price_max_date: String,
+    pub fetched_at: i64,
+}
+
+pub struct Database {
+    conn: Mutex<Connection>,
+}
+
+impl Database {
+    pub fn open(path: &Path) -> Result<Self, StorageError> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let mut conn = Connection::open(path)?;
+        run_migrations(&mut conn)?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.ensure_defaults()?;
+        Ok(db)
+    }
+
+    pub fn open_in_memory() -> Result<Self, StorageError> {
+        let mut conn = Connection::open_in_memory()?;
+        run_migrations(&mut conn)?;
+        let db = Self {
+            conn: Mutex::new(conn),
+        };
+        db.ensure_defaults()?;
+        Ok(db)
+    }
+
+    fn ensure_defaults(&self) -> Result<(), StorageError> {
+        let profiles = self.list_guild_profiles()?;
+        if profiles.is_empty() {
+            let default_profile = GuildProfile::default_profile();
+            self.upsert_guild_profile(&default_profile, true)?;
+            let mut config = self.get_app_config()?;
+            config.active_profile_id = Some(default_profile.id);
+            self.save_app_config(&config)?;
+        }
+        Ok(())
+    }
+
+    pub fn get_app_config(&self) -> Result<AppConfig, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'app_config'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json)?),
+            None => Ok(AppConfig::default()),
+        }
+    }
+
+    pub fn save_app_config(&self, config: &AppConfig) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let json = serde_json::to_string(config)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES ('app_config', ?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![json, now],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_guild_profiles(&self) -> Result<Vec<GuildProfile>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT profile_json FROM guild_profiles ORDER BY is_active DESC, updated_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut profiles = Vec::new();
+        for row in rows {
+            let json = row?;
+            let profile: GuildProfile = serde_json::from_str(&json)?;
+            profiles.push(profile);
+        }
+        Ok(profiles)
+    }
+
+    pub fn get_active_guild_profile(&self) -> Result<GuildProfile, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let raw: Option<String> = conn
+            .query_row(
+                "SELECT profile_json FROM guild_profiles ORDER BY is_active DESC, updated_at DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match raw {
+            Some(json) => Ok(serde_json::from_str(&json)?),
+            None => Ok(GuildProfile::default_profile()),
+        }
+    }
+
+    pub fn upsert_guild_profile(
+        &self,
+        profile: &GuildProfile,
+        set_active: bool,
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        if set_active {
+            tx.execute("UPDATE guild_profiles SET is_active = 0", [])?;
+        }
+        let now = Utc::now().to_rfc3339();
+        let json = serde_json::to_string(profile)?;
+        tx.execute(
+            "INSERT INTO guild_profiles (id, name, server, guild_id, profile_json, is_active, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               server = excluded.server,
+               guild_id = excluded.guild_id,
+               profile_json = excluded.profile_json,
+               is_active = CASE WHEN ?6 = 1 THEN 1 ELSE guild_profiles.is_active END,
+               updated_at = excluded.updated_at",
+            params![
+                profile.id,
+                profile.name,
+                profile.server.as_str(),
+                profile.guild_id,
+                json,
+                i32::from(set_active),
+                now,
+                now,
+            ],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn set_active_guild_profile(&self, profile_id: &str) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        tx.execute("UPDATE guild_profiles SET is_active = 0", [])?;
+        tx.execute(
+            "UPDATE guild_profiles SET is_active = 1 WHERE id = ?1",
+            params![profile_id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn delete_guild_profile(&self, profile_id: &str) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "DELETE FROM guild_profiles WHERE id = ?1",
+            params![profile_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn save_audit_session(
+        &self,
+        session: &AuditSessionRecord,
+        items: &[AuditItemDbRow],
+    ) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        tx.execute(
+            "INSERT INTO audit_sessions (
+                id, guild_profile_id, title, activity_type, status,
+                raw_chest_logs, raw_loot_logs, summary_json, created_at, updated_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                activity_type = excluded.activity_type,
+                status = excluded.status,
+                raw_chest_logs = excluded.raw_chest_logs,
+                raw_loot_logs = excluded.raw_loot_logs,
+                summary_json = excluded.summary_json,
+                updated_at = excluded.updated_at",
+            params![
+                session.id,
+                session.guild_profile_id,
+                session.title,
+                session.activity_type,
+                session.status,
+                session.raw_chest_logs,
+                session.raw_loot_logs,
+                session.summary_json,
+                session.created_at,
+                session.updated_at,
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM audit_items WHERE session_id = ?1",
+            params![session.id],
+        )?;
+        for item in items {
+            tx.execute(
+                "INSERT INTO audit_items (
+                    id, session_id, player_name, item_name, item_id, enchantment,
+                    quantity_looted, quantity_deposited, quantity_lost, quantity_resolved,
+                    quantity_missing, estimated_unit_value, status, caller_source, notes
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
+                params![
+                    if item.id.is_empty() {
+                        Uuid::new_v4().to_string()
+                    } else {
+                        item.id.clone()
+                    },
+                    session.id,
+                    item.player_name,
+                    item.item_name,
+                    item.item_id,
+                    i32::from(item.enchantment),
+                    item.quantity_looted,
+                    item.quantity_deposited,
+                    item.quantity_lost,
+                    item.quantity_resolved,
+                    item.quantity_missing,
+                    item.estimated_unit_value,
+                    item.status,
+                    item.caller_source,
+                    item.notes,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_audit_sessions(&self, limit: usize) -> Result<Vec<AuditSessionRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, guild_profile_id, title, activity_type, status,
+                    raw_chest_logs, raw_loot_logs, summary_json, created_at, updated_at
+             FROM audit_sessions
+             ORDER BY updated_at DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(AuditSessionRecord {
+                id: row.get(0)?,
+                guild_profile_id: row.get(1)?,
+                title: row.get(2)?,
+                activity_type: row.get(3)?,
+                status: row.get(4)?,
+                raw_chest_logs: row.get(5)?,
+                raw_loot_logs: row.get(6)?,
+                summary_json: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn save_split_record(&self, record: &SplitDbRecord) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO split_records (
+                id, session_id, guild_profile_id, title, activity_type,
+                gross_silver, valuation_mode, tab_discount_bps, expenses_silver,
+                guild_tax_silver, net_distributable_silver, input_json,
+                result_json, discord_markdown, created_at
+             ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             ON CONFLICT(id) DO UPDATE SET
+                title = excluded.title,
+                gross_silver = excluded.gross_silver,
+                result_json = excluded.result_json,
+                discord_markdown = excluded.discord_markdown",
+            params![
+                record.id,
+                record.session_id,
+                record.guild_profile_id,
+                record.title,
+                record.activity_type,
+                record.gross_silver,
+                record.valuation_mode,
+                record.tab_discount_bps,
+                record.expenses_silver,
+                record.guild_tax_silver,
+                record.net_distributable_silver,
+                record.input_json,
+                record.result_json,
+                record.discord_markdown,
+                record.created_at,
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_split_records(&self, limit: usize) -> Result<Vec<SplitDbRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut stmt = conn.prepare(
+            "SELECT id, session_id, guild_profile_id, title, activity_type,
+                    gross_silver, valuation_mode, tab_discount_bps, expenses_silver,
+                    guild_tax_silver, net_distributable_silver, input_json,
+                    result_json, discord_markdown, created_at
+             FROM split_records
+             ORDER BY created_at DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            Ok(SplitDbRecord {
+                id: row.get(0)?,
+                session_id: row.get(1)?,
+                guild_profile_id: row.get(2)?,
+                title: row.get(3)?,
+                activity_type: row.get(4)?,
+                gross_silver: row.get(5)?,
+                valuation_mode: row.get(6)?,
+                tab_discount_bps: row.get(7)?,
+                expenses_silver: row.get(8)?,
+                guild_tax_silver: row.get(9)?,
+                net_distributable_silver: row.get(10)?,
+                input_json: row.get(11)?,
+                result_json: row.get(12)?,
+                discord_markdown: row.get(13)?,
+                created_at: row.get(14)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn upsert_regear_reviews(&self, records: &[RegearReviewRecord]) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        for rec in records {
+            tx.execute(
+                "INSERT INTO regear_reviews (
+                    id, guild_profile_id, kill_event_id, server, victim_name, guild_name,
+                    event_time_utc, assists_count, is_gank_alert, detected_role, item_power,
+                    estimated_regear_silver, status, reviewer_notes, payload_json, updated_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+                 ON CONFLICT(kill_event_id) DO UPDATE SET
+                    assists_count = excluded.assists_count,
+                    is_gank_alert = excluded.is_gank_alert,
+                    detected_role = excluded.detected_role,
+                    item_power = excluded.item_power,
+                    payload_json = excluded.payload_json,
+                    updated_at = excluded.updated_at",
+                params![
+                    rec.id,
+                    rec.guild_profile_id,
+                    rec.kill_event_id,
+                    rec.server.as_str(),
+                    rec.victim_name,
+                    rec.guild_name,
+                    rec.event_time_utc,
+                    rec.assists_count,
+                    i32::from(rec.is_gank_alert),
+                    rec.detected_role,
+                    rec.item_power,
+                    rec.estimated_regear_silver,
+                    rec.status,
+                    rec.reviewer_notes,
+                    rec.payload_json,
+                    rec.updated_at,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn list_regear_reviews(
+        &self,
+        server: Option<AlbionServer>,
+        limit: usize,
+    ) -> Result<Vec<RegearReviewRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let sql = if server.is_some() {
+            "SELECT id, guild_profile_id, kill_event_id, server, victim_name, guild_name,
+                    event_time_utc, assists_count, is_gank_alert, detected_role, item_power,
+                    estimated_regear_silver, status, reviewer_notes, payload_json, updated_at
+             FROM regear_reviews
+             WHERE server = ?1
+             ORDER BY event_time_utc DESC
+             LIMIT ?2"
+        } else {
+            "SELECT id, guild_profile_id, kill_event_id, server, victim_name, guild_name,
+                    event_time_utc, assists_count, is_gank_alert, detected_role, item_power,
+                    estimated_regear_silver, status, reviewer_notes, payload_json, updated_at
+             FROM regear_reviews
+             ORDER BY event_time_utc DESC
+             LIMIT ?1"
+        };
+
+        let mut stmt = conn.prepare(sql)?;
+        let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<RegearReviewRecord> {
+            let server_str: String = row.get(3)?;
+            Ok(RegearReviewRecord {
+                id: row.get(0)?,
+                guild_profile_id: row.get(1)?,
+                kill_event_id: row.get(2)?,
+                server: AlbionServer::from_code(&server_str),
+                victim_name: row.get(4)?,
+                guild_name: row.get(5)?,
+                event_time_utc: row.get(6)?,
+                assists_count: row.get(7)?,
+                is_gank_alert: row.get::<_, i32>(8)? != 0,
+                detected_role: row.get(9)?,
+                item_power: row.get(10)?,
+                estimated_regear_silver: row.get(11)?,
+                status: row.get(12)?,
+                reviewer_notes: row.get(13)?,
+                payload_json: row.get(14)?,
+                updated_at: row.get(15)?,
+            })
+        };
+
+        let rows = if let Some(srv) = server {
+            stmt.query_map(params![srv.as_str(), limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        } else {
+            stmt.query_map(params![limit as i64], map_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        Ok(rows)
+    }
+
+    pub fn update_regear_review(
+        &self,
+        kill_event_id: i64,
+        status: &str,
+        reviewer_notes: &str,
+        estimated_regear_silver: i64,
+    ) -> Result<bool, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let affected = conn.execute(
+            "UPDATE regear_reviews
+             SET status = ?1, reviewer_notes = ?2, estimated_regear_silver = ?3, updated_at = ?4
+             WHERE kill_event_id = ?5",
+            params![
+                status,
+                reviewer_notes,
+                estimated_regear_silver,
+                Utc::now().to_rfc3339(),
+                kill_event_id,
+            ],
+        )?;
+        Ok(affected > 0)
+    }
+
+    pub fn get_cached_prices(
+        &self,
+        server: AlbionServer,
+        item_ids: &[String],
+    ) -> Result<Vec<PriceCacheEntry>, StorageError> {
+        if item_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let placeholders = (0..item_ids.len())
+            .map(|idx| format!("?{}", idx + 2))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "SELECT server, item_id, city, quality, sell_price_min, sell_price_min_date,
+                    buy_price_max, buy_price_max_date, fetched_at
+             FROM price_cache
+             WHERE server = ?1 AND item_id IN ({placeholders})"
+        );
+        let mut stmt = conn.prepare(&sql)?;
+        let mut params_vec: Vec<rusqlite::types::Value> = Vec::with_capacity(item_ids.len() + 1);
+        params_vec.push(rusqlite::types::Value::Text(server.as_str().to_string()));
+        for id in item_ids {
+            params_vec.push(rusqlite::types::Value::Text(id.clone()));
+        }
+
+        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
+            let srv: String = row.get(0)?;
+            Ok(PriceCacheEntry {
+                server: AlbionServer::from_code(&srv),
+                item_id: row.get(1)?,
+                city: row.get(2)?,
+                quality: row.get::<_, i32>(3)? as u8,
+                sell_price_min: row.get(4)?,
+                sell_price_min_date: row.get(5)?,
+                buy_price_max: row.get(6)?,
+                buy_price_max_date: row.get(7)?,
+                fetched_at: row.get(8)?,
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+    }
+
+    pub fn upsert_cached_prices(&self, entries: &[PriceCacheEntry]) -> Result<(), StorageError> {
+        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let tx = conn.transaction()?;
+        for entry in entries {
+            tx.execute(
+                "INSERT INTO price_cache (
+                    server, item_id, city, quality, sell_price_min,
+                    sell_price_min_date, buy_price_max, buy_price_max_date, fetched_at
+                 ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                 ON CONFLICT(server, item_id, city, quality) DO UPDATE SET
+                    sell_price_min = excluded.sell_price_min,
+                    sell_price_min_date = excluded.sell_price_min_date,
+                    buy_price_max = excluded.buy_price_max,
+                    buy_price_max_date = excluded.buy_price_max_date,
+                    fetched_at = excluded.fetched_at",
+                params![
+                    entry.server.as_str(),
+                    entry.item_id,
+                    entry.city,
+                    i32::from(entry.quality),
+                    entry.sell_price_min,
+                    entry.sell_price_min_date,
+                    entry.buy_price_max,
+                    entry.buy_price_max_date,
+                    entry.fetched_at,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migrations_and_crud_work_in_memory() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let profiles = db.list_guild_profiles().expect("list profiles");
+        assert_eq!(profiles.len(), 1);
+        assert_eq!(profiles[0].name, "WhiteLedger Guild");
+
+        let entry = PriceCacheEntry {
+            server: AlbionServer::Europe,
+            item_id: "T8_BAG".to_string(),
+            city: "Caerleon".to_string(),
+            quality: 1,
+            sell_price_min: 185_000,
+            sell_price_min_date: "2026-01-01T00:00:00".to_string(),
+            buy_price_max: 170_000,
+            buy_price_max_date: "2026-01-01T00:00:00".to_string(),
+            fetched_at: 1_700_000_000,
+        };
+        db.upsert_cached_prices(&[entry]).expect("upsert price");
+        let fetched = db
+            .get_cached_prices(AlbionServer::Europe, &["T8_BAG".to_string()])
+            .expect("get cached prices");
+        assert_eq!(fetched.len(), 1);
+        assert_eq!(fetched[0].sell_price_min, 185_000);
+    }
+}

@@ -1,0 +1,411 @@
+export type Language = "es" | "en";
+
+export type AlbionServer = "americas" | "europe" | "asia";
+
+export type ActivityProfile =
+  | "world_boss"
+  | "avalonian"
+  | "ganking"
+  | "tracking"
+  | "static_dungeon"
+  | "zvz";
+
+export type FineDestination = "guild_fund" | "redistribute_to_party";
+
+export type AuditItemStatus =
+  | "deposited"
+  | "lost_on_death"
+  | "resolved"
+  | "missing";
+
+export type RegearStatus = "pending" | "approved" | "rejected" | "paid";
+
+export interface AppConfig {
+  language: Language;
+  active_server: AlbionServer;
+  active_profile_id: string | null;
+  price_cache_ttl_secs: number;
+  cta_min_assists: number;
+  dedupe_window_secs: number;
+}
+
+export interface ActivityPreset {
+  activity: ActivityProfile;
+  guild_tax_bps: number;
+  tab_discount_bps: number;
+  default_scout_fixed_pay: number;
+  caller_weight_bps: number;
+  fine_destination: FineDestination;
+}
+
+export interface GuildEconomyRules {
+  default_activity: ActivityProfile;
+  default_guild_tax_bps: number;
+  tab_discount_bps: number;
+  default_scout_fixed_pay: number;
+  default_fine_destination: FineDestination;
+  presets: ActivityPreset[];
+}
+
+export interface RegearRules {
+  cta_min_assists: number;
+  min_item_power: number;
+  role_allowances: Record<string, number>;
+}
+
+export interface GuildProfile {
+  schema_version: number;
+  id: string;
+  name: string;
+  guild_id: string | null;
+  alliance_tag: string | null;
+  server: AlbionServer;
+  language: Language;
+  economy: GuildEconomyRules;
+  regear: RegearRules;
+  members: string[];
+  updated_at: string;
+}
+
+export interface BootstrapPayload {
+  config: AppConfig;
+  active_profile: GuildProfile;
+  profiles: GuildProfile[];
+  default_presets: ActivityPreset[];
+}
+
+export interface ChestLogEntry {
+  timestamp: string;
+  player: string;
+  item_name: string;
+  enchantment: number;
+  quality: number;
+  amount: number;
+  kind: "deposit" | "withdrawal";
+  raw_line: number;
+}
+
+export interface ChestParseResult {
+  entries: ChestLogEntry[];
+  detected_language: Language | null;
+  total_deposits: number;
+  total_withdrawals: number;
+  warnings: string[];
+}
+
+export interface GuildMemberEntry {
+  name: string;
+  rank: string | null;
+}
+
+export interface ExternalLootEvent {
+  timestamp: string;
+  epoch_secs: number | null;
+  player: string;
+  player_guild: string | null;
+  player_alliance: string | null;
+  item_id: string | null;
+  item_name: string;
+  enchantment: number;
+  quantity: number;
+  looted_from: string | null;
+  estimated_value: number;
+  caller_source: string;
+}
+
+export interface ExternalLootParseResult {
+  events: ExternalLootEvent[];
+  detected_format: string;
+  warnings: string[];
+}
+
+export interface CallerLootBatch {
+  caller_name: string;
+  events: ExternalLootEvent[];
+}
+
+export interface DeathLossEntry {
+  player: string;
+  item_id: string | null;
+  item_name: string;
+  enchantment: number;
+  quantity: number;
+  kill_event_id: number | null;
+}
+
+export interface ManualResolution {
+  player: string;
+  item_key: string;
+  quantity: number;
+  note: string;
+}
+
+export interface AuditInput {
+  caller_batches: CallerLootBatch[];
+  chest_entries: ChestLogEntry[];
+  death_losses: DeathLossEntry[];
+  resolutions: ManualResolution[];
+  guild_members: string[];
+  price_overrides: Record<string, number>;
+  dedupe_window_secs: number;
+}
+
+export interface MergeSummary {
+  total_raw_events: number;
+  deduplicated_events: number;
+  merged_events_count: number;
+  callers: string[];
+}
+
+export interface AuditItemRecord {
+  item_key: string;
+  player_name: string;
+  item_name: string;
+  item_id: string | null;
+  enchantment: number;
+  quantity_looted: number;
+  quantity_deposited: number;
+  quantity_withdrawn: number;
+  quantity_lost_on_death: number;
+  quantity_resolved: number;
+  quantity_missing: number;
+  estimated_unit_value: number;
+  estimated_missing_value: number;
+  status: AuditItemStatus;
+  caller_sources: string[];
+  notes: string | null;
+}
+
+export interface SuspiciousWithdrawal {
+  player_name: string;
+  item_name: string;
+  enchantment: number;
+  net_withdrawn: number;
+  timestamp: string;
+}
+
+export interface PlayerAuditSummary {
+  player_name: string;
+  in_guild_roster: boolean;
+  total_looted: number;
+  total_deposited: number;
+  total_lost_on_death: number;
+  total_resolved: number;
+  total_missing: number;
+  estimated_missing_silver: number;
+  suspicious_withdrawals_count: number;
+  status: AuditItemStatus;
+}
+
+export interface AuditStatusCounts {
+  deposited: number;
+  lost_on_death: number;
+  resolved: number;
+  missing: number;
+}
+
+export interface AuditReport {
+  merge_summary: MergeSummary;
+  items: AuditItemRecord[];
+  players: PlayerAuditSummary[];
+  suspicious_withdrawals: SuspiciousWithdrawal[];
+  counts_by_status: AuditStatusCounts;
+  total_estimated_missing_silver: number;
+}
+
+export interface AuditExportResponse {
+  discord_markdown: string;
+  csv: string;
+  json: string;
+}
+
+export type ValuationMode =
+  | {
+      mode: "tab_discount";
+      estimated_tab_silver: number;
+      discount_bps: number;
+    }
+  | {
+      mode: "manual_closed_price";
+      closed_silver: number;
+    };
+
+export type TaxBase = "after_expenses" | "effective_gross";
+
+export interface SplitExpense {
+  label: string;
+  amount_silver: number;
+  reimburse_to: string | null;
+}
+
+export type ParticipantPayMode =
+  | {
+      kind: "weighted_share";
+      weight_bps: number;
+      minutes_played: number;
+    }
+  | {
+      kind: "fixed_pay";
+      amount_silver: number;
+    };
+
+export interface ParticipantFine {
+  reason: string;
+  amount_silver: number;
+}
+
+export interface SplitParticipantInput {
+  player_name: string;
+  role: string;
+  pay_mode: ParticipantPayMode;
+  fines: ParticipantFine[];
+}
+
+export interface SplitInput {
+  session_title: string;
+  activity: ActivityProfile;
+  valuation: ValuationMode;
+  expenses: SplitExpense[];
+  guild_tax_bps: number;
+  tax_base: TaxBase;
+  fine_destination: FineDestination;
+  participants: SplitParticipantInput[];
+}
+
+export interface ParticipantPayout {
+  player_name: string;
+  role: string;
+  is_fixed_pay: boolean;
+  weight_bps: number;
+  minutes_played: number;
+  share_ratio_bps: number;
+  base_payout_silver: number;
+  fine_bonus_silver: number;
+  fines_applied_silver: number;
+  unpaid_fine_debt_silver: number;
+  net_payout_silver: number;
+  fine_reasons: string[];
+}
+
+export interface SplitResult {
+  session_title: string;
+  activity: ActivityProfile;
+  raw_estimated_silver: number;
+  tab_discount_silver: number;
+  tab_discount_bps: number;
+  effective_gross_silver: number;
+  expenses_total_silver: number;
+  guild_tax_bps: number;
+  guild_tax_silver: number;
+  fixed_pay_total_silver: number;
+  weighted_pool_silver: number;
+  fines_collected_silver: number;
+  fines_to_guild_silver: number;
+  fines_redistributed_silver: number;
+  rounding_remainder_silver: number;
+  total_guild_silver: number;
+  total_players_payout_silver: number;
+  fine_destination: FineDestination;
+  payouts: ParticipantPayout[];
+  warnings: string[];
+}
+
+export interface SplitComputationResponse {
+  result: SplitResult;
+  discord_markdown: string;
+  csv: string;
+  json: string;
+}
+
+export interface SplitDbRecord {
+  id: string;
+  session_id: string | null;
+  guild_profile_id: string | null;
+  title: string;
+  activity_type: string;
+  gross_silver: number;
+  valuation_mode: string;
+  tab_discount_bps: number;
+  expenses_silver: number;
+  guild_tax_silver: number;
+  net_distributable_silver: number;
+  input_json: string;
+  result_json: string;
+  discord_markdown: string;
+  created_at: string;
+}
+
+export interface CatalogItem {
+  item_id: string;
+  name_en: string;
+  name_es: string;
+  category: string;
+  tier: number;
+}
+
+export interface CityPriceQuote {
+  city: string;
+  quality: number;
+  sell_price_min: number;
+  sell_price_min_date: string;
+  buy_price_max: number;
+  buy_price_max_date: string;
+  fetched_at: number;
+  is_stale: boolean;
+}
+
+export interface ItemMarketComparison {
+  item_id: string;
+  display_name_en: string;
+  display_name_es: string;
+  quality: number;
+  quotes: CityPriceQuote[];
+  cheapest_sell_city: string | null;
+  cheapest_sell_price: number;
+  highest_buy_city: string | null;
+  highest_buy_price: number;
+  black_market_buy_price: number;
+  black_market_sell_price: number;
+  arbitrage_profit_silver: number;
+}
+
+export interface MarketQueryResponse {
+  server: AlbionServer;
+  items: ItemMarketComparison[];
+  from_cache_only: boolean;
+  fetched_live_count: number;
+  warning: string | null;
+}
+
+export interface GuildSearchHit {
+  id: string;
+  name: string;
+  alliance_name: string | null;
+  kill_fame: number;
+}
+
+export interface RegearReviewRecord {
+  id: string;
+  guild_profile_id: string | null;
+  kill_event_id: number;
+  server: AlbionServer;
+  victim_name: string;
+  guild_name: string;
+  event_time_utc: string;
+  assists_count: number;
+  is_gank_alert: boolean;
+  detected_role: string;
+  item_power: number;
+  estimated_regear_silver: number;
+  status: RegearStatus;
+  reviewer_notes: string;
+  payload_json: string;
+  updated_at: string;
+}
+
+export interface RegearFetchResponse {
+  reviews: RegearReviewRecord[];
+  fetched_events: number;
+  matched_deaths: number;
+  warning: string | null;
+}

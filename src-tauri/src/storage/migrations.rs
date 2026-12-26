@@ -1,0 +1,146 @@
+use chrono::Utc;
+use rusqlite::{params, Connection};
+
+const MIGRATION_V1_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS guild_profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    server TEXT NOT NULL,
+    guild_id TEXT,
+    profile_json TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_sessions (
+    id TEXT PRIMARY KEY,
+    guild_profile_id TEXT,
+    title TEXT NOT NULL,
+    activity_type TEXT NOT NULL,
+    status TEXT NOT NULL,
+    raw_chest_logs TEXT NOT NULL,
+    raw_loot_logs TEXT NOT NULL,
+    summary_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (guild_profile_id) REFERENCES guild_profiles(id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS audit_items (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    player_name TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    item_id TEXT,
+    enchantment INTEGER NOT NULL DEFAULT 0,
+    quantity_looted INTEGER NOT NULL,
+    quantity_deposited INTEGER NOT NULL,
+    quantity_lost INTEGER NOT NULL,
+    quantity_resolved INTEGER NOT NULL DEFAULT 0,
+    quantity_missing INTEGER NOT NULL,
+    estimated_unit_value INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL,
+    caller_source TEXT,
+    notes TEXT,
+    FOREIGN KEY (session_id) REFERENCES audit_sessions(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_audit_items_session ON audit_items(session_id);
+CREATE INDEX IF NOT EXISTS idx_audit_items_status ON audit_items(status);
+
+CREATE TABLE IF NOT EXISTS split_records (
+    id TEXT PRIMARY KEY,
+    session_id TEXT,
+    guild_profile_id TEXT,
+    title TEXT NOT NULL,
+    activity_type TEXT NOT NULL,
+    gross_silver INTEGER NOT NULL,
+    valuation_mode TEXT NOT NULL,
+    tab_discount_bps INTEGER NOT NULL,
+    expenses_silver INTEGER NOT NULL,
+    guild_tax_silver INTEGER NOT NULL,
+    net_distributable_silver INTEGER NOT NULL,
+    input_json TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    discord_markdown TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES audit_sessions(id) ON DELETE SET NULL,
+    FOREIGN KEY (guild_profile_id) REFERENCES guild_profiles(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_split_records_created ON split_records(created_at DESC);
+
+CREATE TABLE IF NOT EXISTS regear_reviews (
+    id TEXT PRIMARY KEY,
+    guild_profile_id TEXT,
+    kill_event_id INTEGER NOT NULL UNIQUE,
+    server TEXT NOT NULL,
+    victim_name TEXT NOT NULL,
+    guild_name TEXT NOT NULL,
+    event_time_utc TEXT NOT NULL,
+    assists_count INTEGER NOT NULL,
+    is_gank_alert INTEGER NOT NULL DEFAULT 0,
+    detected_role TEXT NOT NULL,
+    item_power INTEGER NOT NULL DEFAULT 0,
+    estimated_regear_silver INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    reviewer_notes TEXT NOT NULL DEFAULT '',
+    payload_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    FOREIGN KEY (guild_profile_id) REFERENCES guild_profiles(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_regear_reviews_time ON regear_reviews(event_time_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_regear_reviews_server ON regear_reviews(server, guild_name);
+
+CREATE TABLE IF NOT EXISTS price_cache (
+    server TEXT NOT NULL,
+    item_id TEXT NOT NULL,
+    city TEXT NOT NULL,
+    quality INTEGER NOT NULL,
+    sell_price_min INTEGER NOT NULL,
+    sell_price_min_date TEXT NOT NULL,
+    buy_price_max INTEGER NOT NULL,
+    buy_price_max_date TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    PRIMARY KEY (server, item_id, city, quality)
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_cache_lookup ON price_cache(server, item_id);
+"#;
+
+pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
+    conn.execute_batch(
+        "PRAGMA foreign_keys = ON;
+         PRAGMA journal_mode = WAL;
+         CREATE TABLE IF NOT EXISTS schema_migrations (
+             version INTEGER PRIMARY KEY,
+             applied_at TEXT NOT NULL
+         );",
+    )?;
+
+    let current_version: i64 = conn.query_row(
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if current_version < 1 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V1_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![1_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    Ok(())
+}

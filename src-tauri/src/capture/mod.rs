@@ -1,3 +1,4 @@
+pub mod debug;
 pub mod helper;
 pub mod opcodes;
 pub mod photon;
@@ -19,6 +20,7 @@ use chrono::Utc;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::broadcast;
 
+use crate::api::aodp::AodpClient;
 use crate::api::catalog::ItemCatalog;
 use crate::capture::opcodes::PhotonEventsConfig;
 use crate::capture::photon::PhotonDecoder;
@@ -116,6 +118,7 @@ impl CaptureManager {
             adapter_label: None,
             packets_seen: 0,
             events_decoded: 0,
+            loot_events: 0,
             last_packet_at_ms: None,
             diagnostic: Some(build_permission_diagnostic(false)),
             error_message: None,
@@ -216,10 +219,38 @@ impl CaptureManager {
     }
 
     pub fn set_server(&self, server: AlbionServer) {
-        self.tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .set_server(server);
+        let delta = {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            if tracker.server() == server {
+                return;
+            }
+            let delta = tracker.drain_farming_delta(Utc::now().timestamp_millis(), true);
+            tracker.set_server(server);
+            delta
+        };
+        if let Some(delta) = delta {
+            let _ = self.db.record_farming_delta(&delta);
+        }
+        self.status
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .detected_player_name = None;
+        self.emit_all();
+    }
+
+    /// Coalesce bursts into one request using Mercado's shared cache, rate limit
+    /// and in-flight deduplication. Never wait for HTTP on the capture thread.
+    pub fn start_loot_pricing(self: &Arc<Self>, aodp: Arc<AodpClient>) {
+        let weak = Arc::downgrade(self);
+        tauri::async_runtime::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(manager) = weak.upgrade() else { break };
+                if refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await {
+                    manager.emit_all();
+                }
+            }
+        });
     }
 
     pub fn set_local_player_hint(&self, name: Option<String>) {
@@ -691,6 +722,7 @@ fn run_capture_loop_with_source(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .debug_log_enabled;
 
+                let mut loot_events = 0;
                 let (session_changed, combat_changed, detected_player_update, debug_lines) = {
                     let mut guard = tracker
                         .lock()
@@ -711,6 +743,7 @@ fn run_capture_loop_with_source(
                             }
                         }
                         let diff = guard.process_message(msg, now_ms, &catalog, &db);
+                        loot_events += u64::from(diff.loot_changed);
                         s_changed |= diff.session_changed;
                         c_changed |= diff.combat_loot_changed;
                         d_changed |= diff.detected_player_changed;
@@ -751,7 +784,9 @@ fn run_capture_loop_with_source(
                     }
                     st.state = ListenerConnectionState::Connected;
                     st.packets_seen = st.packets_seen.saturating_add(1);
-                    st.events_decoded = st.events_decoded.saturating_add(messages.len() as u64);
+                    let events = messages.iter().filter(|m| matches!(m, photon::PhotonMessage::EventData { .. })).count();
+                    st.events_decoded = st.events_decoded.saturating_add(events as u64);
+                    st.loot_events = st.loot_events.saturating_add(loot_events);
                     st.last_packet_at_ms = Some(now_ms);
                     player_changed
                         || prev_state != ListenerConnectionState::Connected
@@ -865,6 +900,39 @@ fn run_capture_loop_with_source(
     }
 
     flush_farming_to_db(&tracker, &db, Utc::now().timestamp_millis(), true);
+}
+
+async fn refresh_loot_prices(
+    tracker: &Mutex<SessionTracker>,
+    db: &Database,
+    aodp: &AodpClient,
+) -> bool {
+    let (server, keys) = {
+        let mut guard = tracker.lock().unwrap_or_else(|e| e.into_inner());
+        (
+            guard.server(),
+            guard.due_prices(Utc::now().timestamp_millis()),
+        )
+    };
+    if keys.is_empty() {
+        return false;
+    }
+    let ids: Vec<_> = keys.iter().map(|(id, _)| id.clone()).collect();
+    // Even on HTTP errors another concurrent market request may have populated SQLite.
+    let _ = aodp
+        .fetch_catalog_slice_prices(db, server, &ids, 60, false)
+        .await;
+    let mut changed = false;
+    for (id, quality) in keys {
+        let unit = db.estimate_item_silver(server, &id, quality);
+        if unit > 0 {
+            changed |= tracker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .apply_price(server, (id, quality), unit);
+        }
+    }
+    changed
 }
 
 fn flush_farming_to_db(

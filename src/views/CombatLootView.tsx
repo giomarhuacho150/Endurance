@@ -232,6 +232,13 @@ function formatCompactStat(val: number): string {
   return String(Math.trunc(val));
 }
 
+function formatLootName(name: string, enchantment: number): string {
+  const clean = name.trimEnd();
+  return enchantment > 0 && !clean.endsWith(`.${enchantment}`)
+    ? `${clean} .${enchantment}`
+    : clean;
+}
+
 function buildItemIdWithEnchant(
   baseId: string | null | undefined,
   enchantment: number,
@@ -685,7 +692,10 @@ export function CombatLootView({
   );
 
   useEffect(() => {
-    if (!rawChestLog.trim() && liveLootEvents.length === 0) return;
+    if (!rawChestLog.trim() && liveLootEvents.length === 0) {
+      setAuditReport(null);
+      return;
+    }
     const timer = setTimeout(() => {
       void recomputeContent({
         chestRaw: rawChestLog,
@@ -1341,9 +1351,9 @@ export function CombatLootView({
             {isEs ? "Plata/h" : "Silver/h"}
           </div>
           <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-zinc-100 xl:text-4xl">
-            {silverPerHour > 0
-              ? `${formatCompactSilver(silverPerHour, language)}/h`
-              : "0/h"}
+            {effectiveElapsedMs < 60_000
+              ? "—"
+              : `${formatCompactSilver(silverPerHour, language)}/h`}
           </div>
         </div>
 
@@ -2106,8 +2116,7 @@ export function CombatLootView({
                   className="tabular-nums rounded-md border border-[#D9535F]/30 bg-[#09090B]/85 px-2 py-0.5 text-[12px] text-zinc-100"
                 >
                   <strong className="text-[#D9535F]">{w.player_name}</strong> ·{" "}
-                  {w.item_name}
-                  {w.enchantment > 0 ? ` .${w.enchantment}` : ""} (-
+                  {formatLootName(w.item_name, w.enchantment)} (-
                   {w.net_withdrawn})
                 </span>
               ))}
@@ -2324,10 +2333,7 @@ export function CombatLootView({
                                   />
                                   <div className="min-w-0">
                                     <div className="truncate text-[12.5px] font-semibold text-zinc-50">
-                                      {item.item_name}
-                                      {item.enchantment > 0
-                                        ? ` .${item.enchantment}`
-                                        : ""}
+                                      {formatLootName(item.item_name, item.enchantment)}
                                     </div>
                                     <div className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
                                       {isEs ? "Falta" : "Missing"} ×
@@ -2378,8 +2384,7 @@ export function CombatLootView({
                                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D9535F]" />
                                 <span className="tabular-nums">
                                   {isEs ? "Retiró" : "Withdrew"} ×
-                                  {w.net_withdrawn} {w.item_name}
-                                  {w.enchantment > 0 ? ` .${w.enchantment}` : ""}
+                                  {w.net_withdrawn} {formatLootName(w.item_name, w.enchantment)}
                                 </span>
                               </div>
                             ))}

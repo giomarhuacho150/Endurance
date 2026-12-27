@@ -13,6 +13,8 @@ pub struct JoinResponseMapping {
     pub op_codes: Vec<i32>,
     #[serde(default)]
     pub local_object_id_keys: Vec<u8>,
+    #[serde(default = "inventory_guid_keys")]
+    pub inventory_guid_keys: Vec<u8>,
     #[serde(default)]
     pub player_name_keys: Vec<u8>,
     #[serde(default)]
@@ -112,6 +114,37 @@ pub struct InventoryPutItemMapping {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct InventoryBatchMapping {
+    pub move_op_codes: Vec<i32>,
+    pub source_guid_key: u8,
+    pub destination_guid_key: u8,
+    pub requested_ids_key: u8,
+    pub state_event_codes: Vec<i32>,
+    pub state_ids_key: u8,
+    pub state_guid_key: u8,
+    pub attach_guid_key: u8,
+    pub private_guid_key: u8,
+}
+
+fn inventory_guid_keys() -> Vec<u8> {
+    vec![54]
+}
+
+fn default_inventory_batch() -> InventoryBatchMapping {
+    InventoryBatchMapping {
+        move_op_codes: vec![39],
+        source_guid_key: 0,
+        destination_guid_key: 2,
+        requested_ids_key: 4,
+        state_event_codes: vec![28],
+        state_ids_key: 0,
+        state_guid_key: 2,
+        attach_guid_key: 1,
+        private_guid_key: 2,
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HarvestFinishedMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -128,11 +161,31 @@ pub struct HarvestFinishedMapping {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct TakeSilverMapping {
+    pub event_codes: Vec<i32>,
+    pub object_id_keys: Vec<u8>,
+    pub amount_keys: Vec<u8>,
+    pub tax_keys: Vec<u8>,
+}
+
+// Existing override files predate TakeSilver.
+fn default_take_silver() -> TakeSilverMapping {
+    TakeSilverMapping {
+        event_codes: vec![62],
+        object_id_keys: vec![0],
+        amount_keys: vec![3],
+        tax_keys: vec![4, 5, 6],
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OtherGrabbedLootMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
     #[serde(default)]
     pub looted_from_keys: Vec<u8>,
+    #[serde(default)]
+    pub looter_id_keys: Vec<u8>,
     #[serde(default)]
     pub looter_name_keys: Vec<u8>,
     #[serde(default)]
@@ -247,7 +300,11 @@ pub struct PhotonEventsConfig {
     pub new_simple_item: NewSimpleItemMapping,
     pub new_equipment_item: NewEquipmentItemMapping,
     pub inventory_put_item: InventoryPutItemMapping,
+    #[serde(default = "default_inventory_batch")]
+    pub inventory_batch: InventoryBatchMapping,
     pub harvest_finished: HarvestFinishedMapping,
+    #[serde(default = "default_take_silver")]
+    pub take_silver: TakeSilverMapping,
     pub other_grabbed_loot: OtherGrabbedLootMapping,
     pub new_loot: NewLootMapping,
     pub attach_item_container: AttachItemContainerMapping,
@@ -277,7 +334,9 @@ impl Default for PhotonEventsConfig {
             new_simple_item: NewSimpleItemMapping::default(),
             new_equipment_item: NewEquipmentItemMapping::default(),
             inventory_put_item: InventoryPutItemMapping::default(),
+            inventory_batch: default_inventory_batch(),
             harvest_finished: HarvestFinishedMapping::default(),
+            take_silver: default_take_silver(),
             other_grabbed_loot: OtherGrabbedLootMapping::default(),
             new_loot: NewLootMapping::default(),
             attach_item_container: AttachItemContainerMapping::default(),

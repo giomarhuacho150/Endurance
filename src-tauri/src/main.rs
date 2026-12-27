@@ -4,6 +4,9 @@ fn main() -> std::process::ExitCode {
     if std::env::args().nth(1).as_deref() == Some("--capture-helper") {
         return pandora_lib::capture::helper::run_capture_helper_cli();
     }
+    if std::env::args().nth(1).as_deref() == Some("--debug-capture") {
+        return pandora_lib::capture::debug::run();
+    }
     pandora_lib::run();
     std::process::ExitCode::SUCCESS
 }

@@ -62,7 +62,7 @@ use crate::storage::db::{
 
 pub struct AppState {
     pub db: Arc<Database>,
-    pub aodp: AodpClient,
+    pub aodp: Arc<AodpClient>,
     pub battles: BattlesClient,
     pub catalog: Arc<ItemCatalog>,
     pub recipes: Arc<RecipeCatalog>,
@@ -360,6 +360,7 @@ fn cmd_logout_region(
     cfg.clear_region_session(server);
     let clean = cfg.sanitized()?;
     state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    state.capture.set_local_player_hint(clean.player_name.clone());
     let _ = state.db.delete_setting_raw(&region_snapshot_cache_key(server));
     if let Some(legacy) = state
         .db
@@ -393,7 +394,10 @@ fn save_guild_profile(
         cfg.active_server = profile.server;
         cfg.language = profile.language;
         cfg.cta_min_assists = profile.regear.cta_min_assists;
+        let cfg = cfg.sanitized()?;
         state.db.save_app_config(&cfg).map_err(|e| e.to_string())?;
+        state.capture.set_server(cfg.active_server);
+        state.capture.set_local_player_hint(cfg.player_name);
     }
     Ok(profile)
 }
@@ -415,7 +419,10 @@ fn set_active_guild_profile(
     cfg.active_profile_id = Some(active.id.clone());
     cfg.active_server = active.server;
     cfg.language = active.language;
+    let cfg = cfg.sanitized()?;
     state.db.save_app_config(&cfg).map_err(|e| e.to_string())?;
+    state.capture.set_server(cfg.active_server);
+    state.capture.set_local_player_hint(cfg.player_name);
     Ok(active)
 }
 
@@ -1486,6 +1493,8 @@ pub fn run() {
                 initial_adapter: initial_cfg.capture_adapter.clone(),
                 initial_debug_log: initial_cfg.capture_debug_log,
             }));
+            let aodp = Arc::new(AodpClient::new());
+            capture.start_loot_pricing(Arc::clone(&aodp));
             let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
             let supporters_http = reqwest::Client::builder()
                 .user_agent("Pandora-Albion-Companion/1.0")
@@ -1498,7 +1507,7 @@ pub fn run() {
             }
             app.manage(AppState {
                 db,
-                aodp: AodpClient::new(),
+                aodp,
                 battles: BattlesClient::new(),
                 catalog,
                 recipes,

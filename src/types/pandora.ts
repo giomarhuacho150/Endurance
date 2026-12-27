@@ -818,6 +818,7 @@ export interface ListenerStatusPayload {
   adapter_label: string | null;
   packets_seen: number;
   events_decoded: number;
+  loot_events: number;
   last_packet_at_ms: number | null;
   diagnostic: PermissionDiagnostic | null;
   error_message: string | null;

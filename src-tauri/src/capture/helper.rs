@@ -1,4 +1,6 @@
-use std::io::{self, Read, Write};
+#[cfg(target_os = "linux")]
+use std::io::BufReader;
+use std::io::{self, BufWriter, Read, Write};
 #[cfg(target_os = "linux")]
 use std::process::{Child, ChildStdout, Command, Stdio};
 use std::process::ExitCode;
@@ -11,12 +13,15 @@ pub const HELPER_MAGIC: &[u8; 4] = b"PND1";
 pub const FRAME_HEARTBEAT: u8 = 0x00;
 pub const FRAME_DATAGRAM: u8 = 0x01;
 pub const FRAME_ERROR: u8 = 0xFF;
-const MAX_FRAME_PAYLOAD_LEN: usize = 65_535;
+const MAX_FRAME_PAYLOAD_LEN: usize = 262_144;
 const MAX_MESSAGE_LEN: usize = 4_096;
 
 /// Encodes a single `RawUdpDatagram` frame for the capture helper stdout pipe.
 pub fn encode_datagram_frame(dgram: &RawUdpDatagram, out: &mut impl Write) -> io::Result<()> {
-    let payload_len = dgram.payload.len().min(MAX_FRAME_PAYLOAD_LEN);
+    let payload_len = dgram.payload.len();
+    if payload_len > MAX_FRAME_PAYLOAD_LEN {
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "Oversized UDP frame"));
+    }
     out.write_all(&[FRAME_DATAGRAM])?;
     out.write_all(&dgram.src_port.to_le_bytes())?;
     out.write_all(&dgram.dst_port.to_le_bytes())?;
@@ -62,8 +67,8 @@ pub fn encode_handshake_err(msg: &str, out: &mut impl Write) -> io::Result<()> {
 }
 
 /// Decodes a single helper frame from `reader`.
-/// Returns `Ok(Some(datagram))` on datagram, `Ok(None)` on heartbeat or clean EOF,
-/// or `Err(...)` on error frame / malformed stream.
+/// Returns `Ok(Some(datagram))` on datagram, `Ok(None)` on heartbeat,
+/// or `Err(...)` on EOF, error frame or malformed stream.
 pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram>, CaptureSourceError> {
     let mut tag = [0u8; 1];
     match reader.read_exact(&mut tag) {
@@ -141,7 +146,6 @@ pub fn run_capture_helper_cli() -> ExitCode {
         let _ = writeln!(stdout, "PND1_HELPER_OK");
         return ExitCode::SUCCESS;
     }
-
     let mut adapter: Option<String> = None;
     let mut i = 1usize;
     while i < args.len() {
@@ -177,7 +181,7 @@ pub fn run_capture_helper_cli() -> ExitCode {
             }
         });
 
-    let mut stdout = io::stdout().lock();
+    let mut stdout = BufWriter::with_capacity(64 * 1024, io::stdout().lock());
     let mut source = match PcapPacketSource::open(adapter.as_deref()) {
         Ok(src) => src,
         Err(err) => {
@@ -220,7 +224,7 @@ pub struct HelperPacketSource {
     adapter_id: String,
     adapter_label: String,
     child: Child,
-    stdout: ChildStdout,
+    stdout: BufReader<ChildStdout>,
 }
 
 #[cfg(target_os = "linux")]
@@ -240,6 +244,19 @@ impl HelperPacketSource {
             cmd.arg("--adapter").arg(ad);
         }
         Self::spawn_command(cmd, false)
+    }
+
+    /// Temporary authorization for the standalone diagnostic. Only the binary
+    /// framing helper runs elevated, never the decoder, database or UI.
+    pub fn spawn_pkexec_native(adapter: Option<&str>) -> Result<Self, CaptureSourceError> {
+        let exe = std::env::current_exe()
+            .map_err(|e| CaptureSourceError::CaptureFailed(e.to_string()))?;
+        let mut cmd = Command::new("pkexec");
+        cmd.arg(exe).arg("--capture-helper");
+        if let Some(adapter) = adapter {
+            cmd.arg("--adapter").arg(adapter);
+        }
+        Self::spawn_command(cmd, true)
     }
 
     /// Spawns `pkexec env APPIMAGE_EXTRACT_AND_RUN=1 <APPIMAGE> --capture-helper` for read-only
@@ -286,11 +303,12 @@ impl HelperPacketSource {
             }
         })?;
 
-        let mut stdout = child.stdout.take().ok_or_else(|| {
+        let raw_stdout = child.stdout.take().ok_or_else(|| {
             let _ = child.kill();
             let _ = child.wait();
             CaptureSourceError::CaptureFailed("No se pudo leer el canal del lector de red".to_string())
         })?;
+        let mut stdout = BufReader::with_capacity(64 * 1024, raw_stdout);
 
         // Read handshake header `PND1` + status byte + u32 len + payload
         let mut magic = [0u8; 4];

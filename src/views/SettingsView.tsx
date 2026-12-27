@@ -618,19 +618,40 @@ export function SettingsView({
                       {captureFeedback}
                     </div>
                   )}
+                </div>
+              )}
 
+              <details className="bg-[#09090B] py-4">
+                <summary className="cursor-pointer text-[13.5px] font-medium text-zinc-300 hover:text-zinc-100">
+                  {isEs ? "Diagnóstico" : "Diagnostics"}
+                </summary>
+                <div className="mt-3 space-y-4">
+                  <dl className="flex flex-wrap gap-x-8 gap-y-2 text-[13px] text-zinc-400">
+                    {[
+                      [isEs ? "Paquetes UDP" : "UDP packets", listenerStatus?.packets_seen],
+                      [isEs ? "Eventos Photon" : "Photon events", listenerStatus?.events_decoded],
+                      [isEs ? "Eventos de botín" : "Loot events", listenerStatus?.loot_events],
+                    ].map(([label, count]) => (
+                      <div key={label} className="flex items-center gap-2">
+                        <dt>{label}</dt>
+                        <dd className="font-medium tabular-nums text-zinc-100">
+                          {(count ?? 0).toLocaleString(isEs ? "es-ES" : "en-US")}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
                   {diagnostic?.command_hint &&
                     !diagnostic.command_hint.startsWith("https://") && (
                       <div className="space-y-1.5">
                         {diagnostic.is_appimage && (
                           <div className="text-[12px] font-medium text-zinc-500">
                             {isEs
-                              ? "Opción permanente (extraer una vez y aplicar permiso):"
-                              : "Permanent option (extract once and grant capability):"}
+                              ? "Opción permanente (extraer una vez y aplicar permiso)"
+                              : "Permanent option (extract once and grant capability)"}
                           </div>
                         )}
                         <div className="flex items-center gap-2.5">
-                          <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
+                          <code className="code-mono min-w-0 flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
                             {diagnostic.command_hint}
                           </code>
                           <button
@@ -649,7 +670,7 @@ export function SettingsView({
                       </div>
                     )}
                 </div>
-              )}
+              </details>
 
               {/* Reset live session row */}
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">

@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 /// Maximum size for a single reassembled Photon fragmented message (2 MiB safety cap).
 const MAX_FRAGMENT_TOTAL_LEN: usize = 2 * 1024 * 1024;
@@ -6,8 +6,8 @@ const MAX_FRAGMENT_TOTAL_LEN: usize = 2 * 1024 * 1024;
 const MAX_ACTIVE_FRAGMENT_ASSEMBLIES: usize = 256;
 /// Expiry window for incomplete fragment buffers (30 seconds).
 const FRAGMENT_TTL_MS: i64 = 30_000;
-/// Maximum recursion depth for nested Protocol16 containers.
-const MAX_PROTOCOL16_DEPTH: usize = 16;
+/// Maximum recursion depth for nested Photon containers.
+const MAX_PROTOCOL_DEPTH: usize = 16;
 
 /// Decoded Photon Protocol16 value.
 #[derive(Debug, Clone, PartialEq)]
@@ -116,6 +116,7 @@ impl Protocol16Value {
 
     pub fn as_i64_list(&self) -> Option<Vec<i64>> {
         match self {
+            Self::ByteArray(bytes) => Some(bytes.iter().copied().map(i64::from).collect()),
             Self::IntArray(list) => Some(list.iter().map(|&v| i64::from(v)).collect()),
             Self::Array(items) => {
                 let vals: Vec<i64> = items.iter().filter_map(Self::as_i64).collect();
@@ -208,6 +209,7 @@ impl PhotonMessage {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct FragmentKey {
+    challenge: [u8; 4],
     src_port: u16,
     dst_port: u16,
     peer_id: u16,
@@ -218,14 +220,15 @@ struct FragmentKey {
 #[derive(Debug)]
 struct FragmentAssembly {
     fragment_count: usize,
-    received_indices: HashSet<usize>,
+    ranges: HashMap<usize, std::ops::Range<usize>>,
     buffer: Vec<u8>,
     created_at_ms: i64,
 }
 
-/// Pure-Rust stateful Photon eNet UDP + Protocol16 packet decoder with fragment reassembly.
+/// Pure-Rust stateful Photon eNet UDP + Protocol16/18 packet decoder with fragment reassembly.
 #[derive(Debug, Default)]
 pub struct PhotonDecoder {
+    pub commands_decoded: u64,
     fragments: HashMap<FragmentKey, FragmentAssembly>,
 }
 
@@ -242,7 +245,7 @@ impl PhotonDecoder {
         self.fragments.len()
     }
 
-    /// Decodes a single Photon UDP payload into zero or more Protocol16 messages.
+    /// Decodes a single Photon UDP payload into zero or more Photon messages.
     /// Malformed or encrypted packets are skipped safely without panicking.
     pub fn decode_udp_payload(
         &mut self,
@@ -266,6 +269,20 @@ impl PhotonDecoder {
         }
 
         let mut offset = 12usize;
+        if flags == 0xcc {
+            if payload.len() < 16 {
+                return out;
+            }
+            // Photon includes a zeroed CRC field and omits the final IEEE XOR.
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(&payload[..12]);
+            crc.update(&[0; 4]);
+            crc.update(&payload[16..]);
+            if (!crc.finalize()).to_be_bytes() != payload[12..16] {
+                return out;
+            }
+            offset = 16;
+        }
         for _ in 0..command_count {
             if offset + 12 > payload.len() {
                 break;
@@ -288,6 +305,7 @@ impl PhotonDecoder {
 
             let cmd_slice = &payload[offset..offset + cmd_len];
             offset += cmd_len;
+            self.commands_decoded = self.commands_decoded.saturating_add(1);
 
             match cmd_type {
                 // SendReliable: 12-byte command header + Photon message payload
@@ -337,6 +355,7 @@ impl PhotonDecoder {
 
                     if let Some(assembled) = self.ingest_fragment(
                         FragmentKey {
+                            challenge: payload[8..12].try_into().unwrap(),
                             src_port,
                             dst_port,
                             peer_id,
@@ -392,7 +411,13 @@ impl PhotonDecoder {
             return None;
         }
 
-        if self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES {
+        if data.is_empty() || frag_cnt > total_len {
+            return None;
+        }
+        if self.fragments.get(&key).is_some_and(|a| now_ms.saturating_sub(a.created_at_ms) > FRAGMENT_TTL_MS) {
+            self.fragments.remove(&key);
+        }
+        if !self.fragments.contains_key(&key) && self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES {
             self.fragments
                 .retain(|_, asm| now_ms.saturating_sub(asm.created_at_ms) <= FRAGMENT_TTL_MS);
             if self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES {
@@ -410,7 +435,7 @@ impl PhotonDecoder {
 
         let entry = self.fragments.entry(key).or_insert_with(|| FragmentAssembly {
             fragment_count: frag_cnt,
-            received_indices: HashSet::with_capacity(frag_cnt),
+            ranges: HashMap::with_capacity(frag_cnt),
             buffer: vec![0u8; total_len],
             created_at_ms: now_ms,
         });
@@ -420,23 +445,43 @@ impl PhotonDecoder {
             return None;
         }
 
-        entry.buffer[frag_off..frag_off + data.len()].copy_from_slice(data);
-        entry.received_indices.insert(frag_num);
+        let range = frag_off..frag_off + data.len();
+        if let Some(old) = entry.ranges.get(&frag_num) {
+            if old != &range || &entry.buffer[range] != data {
+                self.fragments.remove(&key);
+            }
+            return None;
+        }
+        entry.buffer[range.clone()].copy_from_slice(data);
+        entry.ranges.insert(frag_num, range);
 
-        if entry.received_indices.len() == entry.fragment_count {
+        if entry.ranges.len() == entry.fragment_count {
+            let mut end = 0;
+            for i in 0..frag_cnt {
+                let r = &entry.ranges[&i];
+                if r.start != end {
+                    self.fragments.remove(&key);
+                    return None;
+                }
+                end = r.end;
+            }
+            if end != total_len {
+                self.fragments.remove(&key);
+                return None;
+            }
             return self.fragments.remove(&key).map(|asm| asm.buffer);
         }
         None
     }
 }
 
-/// Decodes a Photon Protocol16 message payload starting with magic signature `0xF3` / `0xF1`.
+/// Require an exact table boundary so a Protocol16 count cannot look like empty Protocol18.
 pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
     if data.len() < 3 {
         return None;
     }
     let signature = data[0];
-    if signature != 0xF3 && signature != 0xF1 {
+    if !matches!(signature, 0xf3 | 0xf1 | 0) {
         return None;
     }
     let raw_msg_type = data[1];
@@ -444,14 +489,18 @@ pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
     if (raw_msg_type & 0x80) != 0 {
         return None;
     }
-    let msg_type = raw_msg_type & 0x7F;
-    let mut reader = Cursor::new(&data[2..]);
+    decode_body(raw_msg_type, &data[2..], true)
+        .or_else(|| decode_body(raw_msg_type, &data[2..], false))
+}
 
-    match msg_type {
+fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
+    let mut reader = Cursor::new(data);
+    let params = |r: &mut Cursor<'_>| if v18 { r.params18(0) } else { read_parameter_table(r, 0) };
+    let message = match msg_type {
         // OperationRequest / InternalOperationRequest
         2 | 6 => {
             let op_code = reader.read_u8()?;
-            let parameters = read_parameter_table(&mut reader, 0)?;
+            let parameters = params(&mut reader)?;
             let albion_code = parameters
                 .get(&253)
                 .and_then(Protocol16Value::as_i32)
@@ -465,10 +514,10 @@ pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
         // OperationResponse / InternalOperationResponse
         3 | 7 => {
             let op_code = reader.read_u8()?;
-            let return_code = reader.read_i16()?;
-            let debug_val = read_typed_value(&mut reader, 0)?;
+            let return_code = if v18 { reader.short18()? } else { reader.read_i16()? };
+            let debug_val = if v18 { reader.typed18(0)? } else { read_typed_value(&mut reader, 0)? };
             let debug_message = debug_val.as_str().map(ToOwned::to_owned);
-            let parameters = read_parameter_table(&mut reader, 0)?;
+            let parameters = params(&mut reader)?;
             let albion_code = parameters
                 .get(&253)
                 .and_then(Protocol16Value::as_i32)
@@ -484,7 +533,7 @@ pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
         // EventData
         4 => {
             let event_code = reader.read_u8()?;
-            let parameters = read_parameter_table(&mut reader, 0)?;
+            let parameters = params(&mut reader)?;
             let albion_code = parameters
                 .get(&252)
                 .and_then(Protocol16Value::as_i32)
@@ -496,7 +545,8 @@ pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
             })
         }
         _ => None,
-    }
+    }?;
+    (reader.remaining() == 0).then_some(message)
 }
 
 struct Cursor<'a> {
@@ -567,8 +617,10 @@ impl<'a> Cursor<'a> {
     }
 }
 
+mod protocol18;
+
 fn read_parameter_table(cursor: &mut Cursor<'_>, depth: usize) -> Option<ParameterMap> {
-    if depth > MAX_PROTOCOL16_DEPTH {
+    if depth > MAX_PROTOCOL_DEPTH {
         return None;
     }
     let count = usize::from(cursor.read_u16()?);
@@ -582,7 +634,7 @@ fn read_parameter_table(cursor: &mut Cursor<'_>, depth: usize) -> Option<Paramet
 }
 
 fn read_typed_value(cursor: &mut Cursor<'_>, depth: usize) -> Option<Protocol16Value> {
-    if depth > MAX_PROTOCOL16_DEPTH {
+    if depth > MAX_PROTOCOL_DEPTH {
         return None;
     }
     let type_code = cursor.read_u8()?;
@@ -594,7 +646,7 @@ fn read_value_of_type(
     type_code: u8,
     depth: usize,
 ) -> Option<Protocol16Value> {
-    if depth > MAX_PROTOCOL16_DEPTH {
+    if depth > MAX_PROTOCOL_DEPTH {
         return None;
     }
     match type_code {

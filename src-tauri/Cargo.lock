@@ -2415,6 +2415,7 @@ version = "1.0.0"
 dependencies = [
  "axum",
  "chrono",
+ "crc32fast",
  "csv",
  "local-ip-address",
  "pcap",

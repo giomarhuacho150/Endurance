@@ -269,7 +269,7 @@ impl PcapPacketSource {
         let mut capture = Capture::from_device(device)
             .map_err(classify_pcap_error)?
             .promisc(false)
-            .snaplen(65535)
+            .snaplen(262_144)
             .timeout(200)
             .immediate_mode(true)
             .open()
@@ -286,6 +286,24 @@ impl PcapPacketSource {
             datalink,
             capture,
         })
+    }
+
+    pub fn datalink_id(&self) -> i32 {
+        self.datalink.0
+    }
+}
+
+pub fn datalink_label(datalink: i32) -> &'static str {
+    match datalink {
+        0 => "DLT_NULL",
+        1 => "DLT_EN10MB",
+        12 | 101 => "DLT_RAW",
+        108 => "DLT_LOOP",
+        113 => "DLT_LINUX_SLL",
+        228 => "DLT_IPV4",
+        229 => "DLT_IPV6",
+        276 => "DLT_LINUX_SLL2",
+        _ => "DLT_UNKNOWN",
     }
 }
 
@@ -719,7 +737,7 @@ pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16
                 return None;
             }
             let et = u16::from_be_bytes([frame[14], frame[15]]);
-            (et, &frame[16..])
+            unwrap_vlan_tags(et, &frame[16..])?
         }
         // DLT_LINUX_SLL2 (Linux cooked v2, modern `any`)
         276 => {
@@ -727,7 +745,7 @@ pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16
                 return None;
             }
             let et = u16::from_be_bytes([frame[0], frame[1]]);
-            (et, &frame[20..])
+            unwrap_vlan_tags(et, &frame[20..])?
         }
         _ => return None,
     };
@@ -751,30 +769,31 @@ pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16
     if udp_len < 8 {
         return None;
     }
-    let payload_len = (udp_len - 8).min(udp_slice.len() - 8);
-    Some((src_port, dst_port, udp_slice[8..8 + payload_len].to_vec()))
+    Some((src_port, dst_port, udp_slice.get(8..udp_len)?.to_vec()))
 }
 
 fn parse_ethernet_payload(frame: &[u8]) -> Option<(u16, &[u8])> {
     if frame.len() < 14 {
         return None;
     }
-    let mut offset = 12usize;
-    let mut ethertype = u16::from_be_bytes([frame[offset], frame[offset + 1]]);
-    offset += 2;
-    // Unwrap up to 2 stacked 802.1Q / 802.1ad VLAN tags.
+    let ethertype = u16::from_be_bytes([frame[12], frame[13]]);
+    unwrap_vlan_tags(ethertype, &frame[14..])
+}
+
+fn unwrap_vlan_tags(mut ethertype: u16, mut slice: &[u8]) -> Option<(u16, &[u8])> {
+    // Unwrap up to 2 stacked 802.1Q / 802.1ad VLAN tags across Ethernet and Linux SLL/SLL2.
     for _ in 0..2 {
-        if ethertype == 0x8100 || ethertype == 0x88A8 {
-            if frame.len() < offset + 4 {
+        if matches!(ethertype, 0x8100 | 0x88A8 | 0x9100) {
+            if slice.len() < 4 {
                 return None;
             }
-            ethertype = u16::from_be_bytes([frame[offset + 2], frame[offset + 3]]);
-            offset += 4;
+            ethertype = u16::from_be_bytes([slice[2], slice[3]]);
+            slice = &slice[4..];
         } else {
             break;
         }
     }
-    Some((ethertype, &frame[offset..]))
+    Some((ethertype, slice))
 }
 
 fn parse_ipv4_udp(ip: &[u8]) -> Option<&[u8]> {
@@ -792,12 +811,11 @@ fn parse_ipv4_udp(ip: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let total_len = usize::from(u16::from_be_bytes([ip[2], ip[3]]));
-    let end = if total_len >= ihl {
-        total_len.min(ip.len())
-    } else {
-        ip.len()
-    };
-    Some(&ip[ihl..end])
+    // No IP reassembly here. Never forward a fragment as a complete UDP message.
+    if u16::from_be_bytes([ip[6], ip[7]]) & 0x3fff != 0 {
+        return None;
+    }
+    ip.get(ihl..total_len)
 }
 
 fn parse_ipv6_udp(ip: &[u8]) -> Option<&[u8]> {
@@ -805,10 +823,11 @@ fn parse_ipv6_udp(ip: &[u8]) -> Option<&[u8]> {
         return None;
     }
     let payload_len = usize::from(u16::from_be_bytes([ip[4], ip[5]]));
-    let end = (40 + payload_len).min(ip.len());
+    let end = 40 + payload_len;
+    ip.get(..end)?;
     let mut next_hdr = ip[6];
     let mut offset = 40usize;
-    for _ in 0..4 {
+    for _ in 0..=4 {
         match next_hdr {
             17 => return Some(&ip[offset..end]),
             // Hop-by-Hop (0), Routing (43), Destination Options (60)
@@ -825,7 +844,7 @@ fn parse_ipv6_udp(ip: &[u8]) -> Option<&[u8]> {
             }
             // Fragment header (44)
             44 => {
-                if offset + 8 > end {
+                if offset + 8 > end || ip[offset + 2..offset + 4] != [0, 0] {
                     return None;
                 }
                 next_hdr = ip[offset];

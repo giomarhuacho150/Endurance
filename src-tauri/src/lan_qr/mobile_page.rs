@@ -440,9 +440,9 @@ pub fn render_mobile_html(token: &str, language: Language) -> String {
         }}
         $("val-timer").textContent = fmtHms(elapsed);
         var silver = Number(s.estimatedSilver) || 0;
-        var perHr = silver <= 0 || elapsed <= 0 ? 0 : (elapsed < 60000 ? silver : Math.round(silver / (elapsed / 3600000)));
-        $("val-silver-hr").textContent = fmtCompact(perHr) + "/h";
-        $("val-loot-hr").textContent = fmtCompact(perHr) + "/h";
+        var perHr = elapsed < 60000 ? "—" : fmtCompact(Math.round(silver * 3600000 / elapsed)) + "/h";
+        $("val-silver-hr").textContent = perHr;
+        $("val-loot-hr").textContent = perHr;
       }}
 
       function renderLootListHtml(items) {{
@@ -531,7 +531,7 @@ pub fn render_mobile_html(token: &str, language: Language) -> String {
         $("pickups-list").innerHTML = lootHtml;
         $("loot-only-list").innerHTML = lootHtml;
 
-        var members = c.party_members || [];
+        var members = c.in_party ? c.party_members || [] : [];
         $("val-party-cnt").textContent = String(members.length);
         if (!members.length) {{
           $("party-list").innerHTML = '<div class="empty">' + esc(T.noParty) + '</div>';

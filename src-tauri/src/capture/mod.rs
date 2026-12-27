@@ -892,6 +892,7 @@ fn run_capture_loop_with_source(
                 let snap = build_snapshot_now(&tracker, &status, now_ms);
                 let _ = app_handle.emit(EVENT_LISTENER_STATUS, &snap.listener_status);
                 let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+                let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
                 let _ = snapshot_tx.send(snap);
                 std::thread::sleep(Duration::from_millis(500));
                 break;
@@ -920,11 +921,17 @@ async fn refresh_loot_prices(
     let ids: Vec<_> = keys.iter().map(|(id, _)| id.clone()).collect();
     // Even on HTTP errors another concurrent market request may have populated SQLite.
     let _ = aodp
-        .fetch_catalog_slice_prices(db, server, &ids, 60, false)
+        .fetch_catalog_slice_prices(
+            db,
+            server,
+            &ids,
+            crate::api::aodp::LOOT_PRICE_CACHE_TTL_SECS,
+            false,
+        )
         .await;
     let mut changed = false;
     for (id, quality) in keys {
-        let unit = db.estimate_item_silver(server, &id, quality);
+        let unit = aodp.resolve_unit_price(db, server, &id, quality);
         if unit > 0 {
             changed |= tracker
                 .lock()

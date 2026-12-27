@@ -314,9 +314,9 @@ fn tracker_registers_rough_stone_pickup_via_mock_source_and_deduplicates() {
     assert_eq!(session.recent_pickups[0].source, LootSource::Pickup);
 
     let combat = tracker.build_combat_loot_update(5_000);
-    assert_eq!(combat.party_members.len(), 1);
-    assert_eq!(combat.party_members[0].player_name, "Giomar");
-    assert_eq!(combat.party_members[0].looted_items[0].item_id, "T1_ROCK");
+    assert!(!combat.in_party);
+    assert_eq!(combat.party_member_count, 0);
+    assert!(combat.party_members.is_empty());
 }
 
 #[test]
@@ -756,6 +756,13 @@ fn tracker_drains_live_farming_deltas_and_persists_into_sqlite() {
             (6, Protocol16Value::Byte(3)),
         ],
     );
+    let attach_chest = encode_albion_event(
+        99,
+        &[
+            (0, Protocol16Value::Int(504)),
+            (3, Protocol16Value::IntArray(vec![805])),
+        ],
+    );
     let put_sword = encode_albion_event(26, &[(0, Protocol16Value::Int(805))]);
 
     let events = [
@@ -763,6 +770,7 @@ fn tracker_drains_live_farming_deltas_and_persists_into_sqlite() {
         (base_ms + 30_000, open_gold),
         (base_ms + 60_000, opened),
         (base_ms + 90_000, spawn_sword),
+        (base_ms + 95_000, attach_chest),
         (base_ms + 125_000, put_sword),
     ];
 
@@ -999,10 +1007,10 @@ fn solo_protocol18_mid_zone_bag_inventory_and_ground_silver_without_identity() {
         session.estimated_silver - session.recent_pickups[0].estimated_silver,
         6794
     );
-    assert_eq!(
-        tracker.build_combat_loot_update(10).party_members[0].looted_items[0].quantity,
-        2
-    );
+    assert!(tracker
+        .build_combat_loot_update(10)
+        .party_members
+        .is_empty());
 }
 
 #[test]
@@ -1037,10 +1045,11 @@ fn silver_taxes_fractions_equal_piles_and_known_foreign_actor() {
 
 #[test]
 fn mid_session_identical_stacks_from_different_slots_are_distinct() {
-    use Protocol16Value::{ByteArray, Int};
+    use Protocol16Value::{ByteArray, Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     let frames = [
+        encode_albion_event(98, &[(0, Int(4)), (3, String("Mob".into()))]),
         encode_albion_event(99, &[(0, Int(4)), (3, ByteArray(vec![1, 2]))]),
         encode_albion_event(32, &[(0, Int(1)), (1, Int(366))]),
         encode_albion_event(32, &[(0, Int(2)), (1, Int(366))]),
@@ -1193,6 +1202,7 @@ fn looted_by_is_key_two_and_party_loot_never_increases_individual_totals() {
                     5,
                     StringArray(vec!["giomarhuacho".into(), "Ex0ntxz".into()]),
                 ),
+                (9, Array(vec![Int(-1), Int(-1)])),
             ],
         ),
         event(29, [(0, Int(123)), (1, ally.clone())]),
@@ -1237,7 +1247,10 @@ fn looted_by_is_key_two_and_party_loot_never_increases_individual_totals() {
             .process_message(&pickup(local, ally), 22, &catalog, &db)
             .loot_changed
     );
-    assert_eq!(tracker.build_combat_loot_update(23).party_members.len(), 1);
+    assert!(tracker
+        .build_combat_loot_update(23)
+        .party_members
+        .is_empty());
 }
 
 #[test]
@@ -1336,10 +1349,10 @@ fn take_all_requires_requested_bag_objects_in_destination_inventory_state() {
     assert_eq!(session.recent_pickups[1].item_id, "T5_HEAD_PLATE_SET2");
     assert_eq!(session.recent_pickups[1].quality, 2);
     assert_eq!(session.estimated_silver, 480);
-    assert_eq!(
-        tracker.build_combat_loot_update(300).party_members[0].player_name,
-        "giomarhuacho"
-    );
+    assert!(tracker
+        .build_combat_loot_update(300)
+        .party_members
+        .is_empty());
 }
 
 #[tokio::test]
@@ -1349,6 +1362,7 @@ async fn late_market_quotes_reprice_loot_once_on_active_server_including_evicted
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     tracker.process_message(&local_join(), 0, &catalog, &db);
+    tracker.process_message(&event(232, [(2, String("Scout".into()))]), 1, &catalog, &db);
     let crossbow = "T5_2H_CROSSBOWLARGE@1";
     let quote = |server, id: &str, quality, sell_price_min| PriceCacheEntry {
         server,
@@ -1384,6 +1398,7 @@ async fn late_market_quotes_reprice_loot_once_on_active_server_including_evicted
         tracker.process_message(&pickup(&id, 1, 1), i, &catalog, &db);
     }
     for msg in [
+        event(98, [(0, Int(70)), (3, String("Morgana Mob".into()))]),
         event(
             30,
             [
@@ -1392,6 +1407,7 @@ async fn late_market_quotes_reprice_loot_once_on_active_server_including_evicted
                 (7, Byte(2)),
             ],
         ),
+        event(99, [(0, Int(70)), (3, Protocol16Value::IntArray(vec![71]))]),
         event(26, [(0, Int(71))]),
         pickup("T7_MEAL_OMELETTE", 3, 1),
         pickup("T7_MEAL_OMELETTE", 2, 1),
@@ -1512,6 +1528,1008 @@ fn reset_or_region_change_cannot_credit_an_old_quote_or_reuse_a_party() {
     assert_eq!(tracker.build_live_session_payload(60).estimated_silver, 100);
     let group = tracker.build_combat_loot_update(60);
     assert!(!group.in_party);
-    assert_eq!(group.party_members.len(), 1);
-    assert_eq!(group.party_members[0].player_name, "EuropePlayer");
+    assert!(group.party_members.is_empty());
+}
+
+#[test]
+fn update_fame_decodes_base_premium_and_satchel_and_carries_fractions() {
+    use Protocol16Value::{Bool, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    // Protocol18 kill with 4024.08 zone-adjusted fame. Key 1 is the lifetime
+    // total and neither the zone component (3) nor the float (6) is additive.
+    let base = vec![
+        243, 4, 1, 6, 0, 10, 254, 200, 4, 1, 10, 168, 186, 246, 221, 209, 177, 15, 2, 10, 192, 154,
+        176, 38, 3, 10, 128, 135, 250, 28, 6, 5, 10, 215, 163, 61, 252, 4, 82, 0,
+    ];
+    let bonus = encode_albion_event(
+        82,
+        &[
+            (0, Long(37439)),
+            (2, Long(100_000)),
+            (5, Bool(true)),
+            (10, Long(29_200)),
+        ],
+    );
+    for frame in [base, bonus] {
+        let msg = super::photon::decode_photon_message(&frame).unwrap();
+        assert!(
+            tracker
+                .process_message(&msg, 500, &catalog, &db)
+                .session_changed
+        );
+    }
+    for msg in [
+        event(82, [(0, Long(999)), (2, Long(500_000))]),
+        event(82, [(1, Long(999_999))]),
+    ] {
+        assert!(
+            !tracker
+                .process_message(&msg, 600, &catalog, &db)
+                .session_changed
+        );
+    }
+    let session = tracker.build_live_session_payload(59_999);
+    assert_eq!(session.total_fame, 4042);
+    assert_eq!(session.fame_per_hour, None);
+    assert_eq!(
+        tracker.build_live_session_payload(60_000).fame_per_hour,
+        Some(242_520)
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(120_000).fame_per_hour,
+        Some(121_260)
+    );
+    tracker.reset_session(120_000);
+    assert_eq!(tracker.build_live_session_payload(120_001).total_fame, 0);
+}
+
+#[test]
+fn party_lifecycle_uses_confirmed_guids_and_keeps_solo_combat_separate() {
+    use Protocol16Value::{ByteArray, Int, String, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    let hit = event(6, [(0, Int(300)), (2, Int(-200)), (6, Int(37439))]);
+    let heal = event(6, [(0, Int(37439)), (2, Int(75)), (6, Int(37439))]);
+    let check = |tracker: &SessionTracker, count| {
+        let update = tracker.build_combat_loot_update(2000);
+        assert_eq!(update.in_party, count > 0);
+        assert_eq!(update.party_member_count, count);
+        assert_eq!(update.party_members.len(), count);
+        update.party_members
+    };
+    for msg in [&hit, &heal] {
+        assert!(
+            tracker
+                .process_message(msg, 1000, &catalog, &db)
+                .session_changed
+        );
+    }
+    check(&tracker, 0);
+    let solo = tracker.build_live_session_payload(2000);
+    assert_eq!(
+        (solo.damage_dealt, solo.healing_done, solo.dps),
+        (200, 75, 100)
+    );
+    let ids = |ids: &[u8]| ByteArray(ids.iter().flat_map(|&id| [id; 16]).collect());
+    let joined = event(
+        230,
+        [
+            (0, Int(88)),
+            (8, ids(&[1, 2])),
+            (9, StringArray(vec!["giomarhuacho".into(), "Luna".into()])),
+        ],
+    );
+    tracker.process_message(&joined, 2100, &catalog, &db);
+    let roster = check(&tracker, 2);
+    assert_eq!(roster[0].damage, 0);
+    assert!(roster[1].player_id.is_some());
+    let join = event(232, [(1, ids(&[3])), (2, String("Sol".into()))]);
+    tracker.process_message(&join, 2200, &catalog, &db);
+    tracker.process_message(&join, 2201, &catalog, &db);
+    check(&tracker, 3);
+    tracker.process_message(&hit, 2300, &catalog, &db);
+    tracker.process_message(&event(233, [(1, ids(&[2, 3, 1]))]), 2400, &catalog, &db);
+    // Successful PartyMakeLeader response shares a number with PartyDisbanded.
+    let promote = encode_albion_op_response(231, 0, &[(0, ids(&[3]))]);
+    tracker.process_message(
+        &super::photon::decode_photon_message(&promote).unwrap(),
+        2401,
+        &catalog,
+        &db,
+    );
+    assert!(check(&tracker, 3)[1].is_leader);
+    tracker.process_message(&event(235, [(1, ids(&[2]))]), 2402, &catalog, &db);
+    let roster = check(&tracker, 3);
+    assert!(roster[0].is_leader);
+    assert_eq!(roster[2].damage, 200);
+    tracker.process_message(&event(234, [(1, ids(&[2]))]), 2500, &catalog, &db);
+    let roster = check(&tracker, 2);
+    assert_eq!(roster[0].player_name, "Sol");
+    tracker.process_message(&event(231, [(1, Int(77))]), 2550, &catalog, &db);
+    check(&tracker, 2);
+    tracker.process_message(&event(231, [(1, Int(88))]), 2600, &catalog, &db);
+    tracker.process_message(&hit, 2700, &catalog, &db);
+    check(&tracker, 0);
+    assert_eq!(tracker.build_live_session_payload(3000).damage_dealt, 600);
+    tracker.process_message(&joined, 3100, &catalog, &db);
+    tracker.process_message(&event(234, [(1, ids(&[1]))]), 3200, &catalog, &db);
+    check(&tracker, 0);
+}
+
+#[test]
+fn hideout_and_unknown_instance_ids_never_reach_session_or_party_labels() {
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let id = "a2389094-d08e-4e7a-b25b-485222ef1364";
+    for (raw, expected) in [
+        (format!("@HIDEOUT@4314@{id}"), Some("Escondite")),
+        (format!("@OTHER@{id}"), None),
+        (id.into(), None),
+        ("Lymhurst".into(), Some("Lymhurst")),
+    ] {
+        let frame = encode_albion_op_response(41, 0, &[(0, Protocol16Value::String(raw))]);
+        let msg = super::photon::decode_photon_message(&frame).unwrap();
+        tracker.process_message(&msg, 0, &catalog, &db);
+        assert_eq!(
+            tracker.build_live_session_payload(1).zone_name.as_deref(),
+            expected
+        );
+        assert_eq!(
+            tracker.build_combat_loot_update(1).zone_name.as_deref(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn cluster_transitions_sanitize_hideout_resolve_world_zones_and_preserve_on_join_followup() {
+    use Protocol16Value::{Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let uuid = "a2389094-d08e-4e7a-b25b-485222ef1364";
+    let hideout_raw = format!("@HIDEOUT@4314@{uuid}");
+
+    // 1. Transition into Hideout (even if parent cluster ID "4314" appears in key 2).
+    let enter_ho = encode_albion_op_response(
+        41,
+        0,
+        &[
+            (0, String(hideout_raw.clone())),
+            (2, String("4314".into())),
+        ],
+    );
+    tracker.process_message(
+        &super::photon::decode_photon_message(&enter_ho).unwrap(),
+        1_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(1_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+    assert_eq!(
+        tracker.build_combat_loot_update(1_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+
+    // Follow-up JoinResponse carrying only the instance UUID must NOT wipe "Escondite".
+    let join_ho = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Long(37439)),
+            (2, String("giomarhuacho".into())),
+            (8, String(uuid.into())),
+        ],
+    );
+    tracker.process_message(
+        &super::photon::decode_photon_message(&join_ho).unwrap(),
+        1_200,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(1_300).zone_name.as_deref(),
+        Some("Escondite")
+    );
+
+    // 2. Exit Hideout into Avalanche Ravine ("4314") with internal type token "OPENWORLD".
+    let enter_avalanche = encode_albion_op_response(
+        41,
+        0,
+        &[
+            (0, String("4314".into())),
+            (2, String("OPENWORLD".into())),
+        ],
+    );
+    tracker.process_message(
+        &super::photon::decode_photon_message(&enter_avalanche).unwrap(),
+        2_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+    assert_eq!(
+        tracker.build_combat_loot_update(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+
+    // JoinResponse in Avalanche Ravine ("4314") keeps "Avalanche Ravine".
+    let join_avalanche = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Long(37440)),
+            (2, String("giomarhuacho".into())),
+            (8, String("4314".into())),
+        ],
+    );
+    tracker.process_message(
+        &super::photon::decode_photon_message(&join_avalanche).unwrap(),
+        2_200,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(2_300).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+
+    // 3. Re-enter Hideout -> transitions cleanly back to "Escondite".
+    let reenter_ho = encode_albion_op_response(41, 0, &[(0, String(hideout_raw))]);
+    tracker.process_message(
+        &super::photon::decode_photon_message(&reenter_ho).unwrap(),
+        3_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker.build_live_session_payload(3_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+
+    // World JSON parser resolves cluster index strings and integers cleanly.
+    let parsed_world = crate::api::catalog::parse_ao_world_json(
+        r#"[
+            {"Index": "4314", "UniqueName": "Avalanche Ravine"},
+            {"Index": 1002, "UniqueName": "Lymhurst"}
+        ]"#,
+    )
+    .expect("parse world.json");
+    assert_eq!(
+        parsed_world.get("4314").map(std::string::String::as_str),
+        Some("Avalanche Ravine")
+    );
+    assert_eq!(
+        parsed_world.get("1002").map(std::string::String::as_str),
+        Some("Lymhurst")
+    );
+}
+
+#[test]
+fn own_corpse_self_loot_is_ignored_while_distinct_sources_record_duplicate_rows() {
+    use Protocol16Value::{Bool, Byte, ByteArray, Int, IntArray, Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 1_000, &catalog, &db);
+
+    let backpack = ByteArray(vec![1; 16]);
+    let own_corpse_guid = ByteArray(vec![9; 16]);
+
+    // Own corpse drops after /suicide: NewLoot + spawned gear + AttachItemContainer + put + OtherGrabbedLoot.
+    let own_corpse_events = [
+        event(
+            98,
+            [(0, Long(9100)), (3, String("GIOMARHUACHO".into()))],
+        ),
+        event(
+            30,
+            [
+                (0, Long(9101)),
+                (1, Int(9001)), // T8_2H_CLEAVER_HELL
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(
+            32,
+            [(0, Long(9102)), (1, Int(366)), (2, Int(5))], // T4_RUNE
+        ),
+        event(
+            99,
+            [
+                (0, Long(9100)),
+                (1, own_corpse_guid.clone()),
+                (3, IntArray(vec![9101, 9102])),
+            ],
+        ),
+        // Single-click recover from own corpse via InventoryPutItem
+        event(26, [(0, Long(9101)), (2, backpack.clone())]),
+        // OtherGrabbedLoot (case-insensitive looted_from == local_player) for items and silver
+        event(
+            278,
+            [
+                (1, String("GIOMARHUACHO".into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(false)),
+                (4, Int(9001)),
+                (5, Int(1)),
+                (6, Byte(3)),
+            ],
+        ),
+        event(
+            278,
+            [
+                (1, String("giomarhuacho".into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(false)),
+                (4, Int(366)),
+                (5, Int(5)),
+            ],
+        ),
+        event(
+            278,
+            [
+                (1, String("GiomarHuacho".into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(true)),
+                (5, Long(500_000)),
+            ],
+        ),
+    ];
+
+    for (idx, msg) in own_corpse_events.iter().enumerate() {
+        let flags = tracker.process_message(msg, 2_000 + (idx as i64) * 50, &catalog, &db);
+        assert!(
+            !flags.loot_changed,
+            "own corpse event {idx} must not register as loot"
+        );
+    }
+
+    let after_self_loot = tracker.build_live_session_payload(3_000);
+    assert_eq!(after_self_loot.estimated_silver, 0);
+    assert_eq!(after_self_loot.loot_bags.bags_opened, 0);
+    assert_eq!(after_self_loot.loot_bags.items_count, 0);
+    assert_eq!(after_self_loot.loot_bags.runes, 0);
+    assert!(after_self_loot.recent_pickups.is_empty());
+    assert!(after_self_loot.highlighted_loot.is_empty());
+
+    // Looting the same item type (T4_RUNE) from TWO different mobs/players must keep both chronological rows.
+    let mob_bag = event(
+        278,
+        [
+            (1, String("@MOB_MORGANA_ACOLYTE".into())),
+            (2, String("giomarhuacho".into())),
+            (3, Bool(false)),
+            (4, Int(366)),
+            (5, Int(1)),
+        ],
+    );
+    let enemy_bag = event(
+        278,
+        [
+            (1, String("EnemyGanker".into())),
+            (2, String("giomarhuacho".into())),
+            (3, Bool(false)),
+            (4, Int(366)),
+            (5, Int(1)),
+        ],
+    );
+    tracker.process_message(&mob_bag, 10_000, &catalog, &db);
+    tracker.process_message(&enemy_bag, 15_000, &catalog, &db);
+
+    let after_real_loot = tracker.build_live_session_payload(16_000);
+    assert_eq!(after_real_loot.recent_pickups.len(), 2);
+    assert_eq!(after_real_loot.recent_pickups[0].item_id, "T4_RUNE");
+    assert_eq!(after_real_loot.recent_pickups[1].item_id, "T4_RUNE");
+    assert_eq!(after_real_loot.loot_bags.bags_opened, 2);
+    assert_eq!(after_real_loot.loot_bags.runes, 2);
+    assert_eq!(after_real_loot.estimated_silver, 240);
+}
+
+#[test]
+fn batched_health_updates_track_solo_and_party_healing_and_damage() {
+    use Protocol16Value::{Array, Float, Int, IntArray, String, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 1_000, &catalog, &db);
+    tracker.process_message(
+        &event(29, [(0, Int(40001)), (1, String("AllyTank".into()))]),
+        1_100,
+        &catalog,
+        &db,
+    );
+    tracker.process_message(
+        &event(
+            230,
+            [(
+                5,
+                StringArray(vec!["giomarhuacho".into(), "AllyTank".into()]),
+            )],
+        ),
+        1_200,
+        &catalog,
+        &db,
+    );
+
+    // Event 7 (HealthUpdates): batched AoE heal + AoE damage + self-damage (must ignore self-damage)
+    let batch = event(
+        7,
+        [
+            (0, IntArray(vec![37439, 40001, 99999, 37439])),
+            (
+                2,
+                Array(vec![
+                    Float(420.0),  // self-heal
+                    Float(580.0),  // ally heal
+                    Float(-900.0), // damage on mob
+                    Float(-150.0), // self-damage (ignored)
+                ]),
+            ),
+            (6, Int(37439)),
+        ],
+    );
+    let flags = tracker.process_message(&batch, 2_000, &catalog, &db);
+    assert!(flags.session_changed);
+    assert!(flags.combat_loot_changed);
+
+    let session = tracker.build_live_session_payload(3_000);
+    assert_eq!(session.healing_done, 1_000);
+    assert_eq!(session.damage_dealt, 900);
+
+    let party = tracker.build_combat_loot_update(3_000);
+    let local = party
+        .party_members
+        .iter()
+        .find(|m| m.player_name == "giomarhuacho")
+        .expect("local member");
+    assert_eq!(local.healing, 1_000);
+    assert_eq!(local.damage, 900);
+}
+
+#[test]
+fn deterministic_pricing_cache_keeps_identical_items_consistent_within_session() {
+    use crate::api::aodp::AodpClient;
+    use crate::storage::db::estimate_deterministic_unit_price;
+    use Protocol16Value::{Bool, Int, String};
+
+    let (catalog, db) = build_test_catalog_and_db();
+    let quote = |city: &str, sell: i64, fetched_at: i64| PriceCacheEntry {
+        server: AlbionServer::Americas,
+        item_id: "T6_RUNE".into(),
+        city: city.into(),
+        quality: 1,
+        sell_price_min: sell,
+        sell_price_min_date: "2026-12-27T20:47:00".into(),
+        buy_price_max: sell.saturating_sub(10),
+        buy_price_max_date: "2026-12-27T20:47:00".into(),
+        fetched_at,
+    };
+
+    // Deterministic royal median ignores Black Market outliers and row ordering.
+    let initial_entries = vec![
+        quote("Lymhurst", 158, 1_750_000_000),
+        quote("Fort Sterling", 160, 1_750_000_000),
+        quote("Martlock", 156, 1_750_000_000),
+        quote("Black Market", 999, 1_750_000_000),
+    ];
+    let mut reversed_entries = initial_entries.clone();
+    reversed_entries.reverse();
+    assert_eq!(estimate_deterministic_unit_price(&initial_entries, 1), 158);
+    assert_eq!(estimate_deterministic_unit_price(&reversed_entries, 1), 158);
+
+    // Seed SQLite with 158 and verify AodpClient unit price cache stays stable across TTL.
+    db.upsert_cached_prices(&initial_entries)
+        .expect("seed T6_RUNE 158");
+    let client = AodpClient::new();
+    let t0 = 1_750_000_000;
+    assert_eq!(
+        client.resolve_unit_price_at(&db, AlbionServer::Americas, "T6_RUNE", 1, t0),
+        158
+    );
+
+    // Mutate SQLite 23 seconds later to 152 (simulating live market noise).
+    let updated_entries = vec![
+        quote("Lymhurst", 152, t0 + 23),
+        quote("Fort Sterling", 154, t0 + 23),
+        quote("Martlock", 150, t0 + 23),
+    ];
+    db.upsert_cached_prices(&updated_entries)
+        .expect("update T6_RUNE 152");
+
+    // Within TTL (23s later), AodpClient cache hit stays deterministic at 158.
+    assert_eq!(
+        client.resolve_unit_price_at(&db, AlbionServer::Americas, "T6_RUNE", 1, t0 + 23),
+        158
+    );
+    // After TTL expires (>600s), AodpClient refreshes deterministically to 152.
+    assert_eq!(
+        client.resolve_unit_price_at(&db, AlbionServer::Americas, "T6_RUNE", 1, t0 + 700),
+        152
+    );
+
+    // End-to-end SessionTracker check: looting T6_RUNE at t=0 and t=23s uses identical unit price.
+    db.upsert_cached_prices(&initial_entries)
+        .expect("reseed T6_RUNE 158");
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+
+    let loot_rune = |src: &str| {
+        event(
+            278,
+            [
+                (1, String(src.into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(false)),
+                (4, String("T6_RUNE".into())),
+                (5, Int(1)),
+            ],
+        )
+    };
+    tracker.process_message(&loot_rune("MobA"), 10_000, &catalog, &db);
+    // SQLite changes to 152 23 seconds later.
+    db.upsert_cached_prices(&updated_entries)
+        .expect("update T6_RUNE 152");
+    tracker.process_message(&loot_rune("MobB"), 33_000, &catalog, &db);
+
+    let session = tracker.build_live_session_payload(35_000);
+    assert_eq!(session.recent_pickups.len(), 2);
+    assert_eq!(session.recent_pickups[0].estimated_silver, 158);
+    assert_eq!(session.recent_pickups[1].estimated_silver, 158);
+    assert_eq!(session.estimated_silver, 316);
+
+    // After session TTL expires (>10m), a third pickup picks up 152 and reconciles coherently.
+    tracker.process_message(&loot_rune("MobC"), 700_000, &catalog, &db);
+    let reconciled = tracker.build_live_session_payload(705_000);
+    assert_eq!(reconciled.recent_pickups.len(), 3);
+    assert!(reconciled
+        .recent_pickups
+        .iter()
+        .all(|it| it.estimated_silver == 152));
+    assert_eq!(reconciled.estimated_silver, 456);
+}
+
+#[test]
+fn equipment_swaps_inventory_moves_and_market_or_trade_items_are_ignored() {
+    use Protocol16Value::{Byte, ByteArray, Int, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 1_000, &catalog, &db);
+
+    let backpack = ByteArray(vec![1; 16]);
+
+    // Unequipping own Redemption Staff (.2) twice + Mercenary Jacket + buying/trading items
+    // fires NewEquipmentItem (30) / NewSimpleItem (32) + InventoryPutItem (26) into backpack
+    // without any active NewLoot (98) or NewLootChest (392) container.
+    let non_loot_events = [
+        // Swap #1: unequip T8 weapon (T8_2H_CLEAVER_HELL priced at 1.25M in test DB)
+        event(
+            30,
+            [
+                (0, Long(50001)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(26, [(0, Long(50001)), (2, backpack.clone())]),
+        // Swap #2: unequip again with new object id
+        event(
+            30,
+            [
+                (0, Long(50002)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(26, [(0, Long(50002)), (2, backpack.clone())]),
+        // Unequip jacket (T6_ARMOR_LEATHER_SET3)
+        event(
+            30,
+            [
+                (0, Long(50003)),
+                (1, Int(4243)),
+                (2, Int(1)),
+                (7, Byte(2)),
+            ],
+        ),
+        event(26, [(0, Long(50003)), (2, backpack.clone())]),
+        // Market purchase or trade stack entering bag without NewLoot/NewLootChest
+        event(32, [(0, Long(50004)), (1, Int(378)), (2, Int(20))]),
+        event(26, [(0, Long(50004)), (2, backpack)]),
+    ];
+
+    for (idx, msg) in non_loot_events.iter().enumerate() {
+        let flags = tracker.process_message(msg, 2_000 + (idx as i64) * 100, &catalog, &db);
+        assert!(
+            !flags.loot_changed,
+            "non-loot inventory event {idx} must never count as loot"
+        );
+    }
+
+    let session = tracker.build_live_session_payload(5_000);
+    assert_eq!(session.estimated_silver, 0);
+    assert_eq!(session.loot_bags, Default::default());
+    assert!(session.recent_pickups.is_empty());
+    assert!(session.highlighted_loot.is_empty());
+    assert!(tracker.drain_farming_delta(5_000, false).is_none());
+}
+
+#[test]
+fn bank_and_hideout_chest_withdrawals_via_attach_container_are_ignored() {
+    use Protocol16Value::{Byte, ByteArray, Int, IntArray, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 1_000, &catalog, &db);
+
+    let backpack = ByteArray(vec![1; 16]);
+    let bank_chest_guid = ByteArray(vec![7; 16]);
+    let hideout_chest_guid = ByteArray(vec![8; 16]);
+    let private_owner_guid = ByteArray(vec![9; 16]);
+
+    // 1. Personal Bank Chest (with private GUID at key 2) -> AttachItemContainer (99) + InventoryPutItem (26)
+    let bank_events = [
+        event(
+            30,
+            [
+                (0, Long(60001)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(
+            99,
+            [
+                (0, Long(70001)), // NOT spawned via NewLoot (98) or NewLootChest (392)
+                (1, bank_chest_guid),
+                (2, private_owner_guid),
+                (3, IntArray(vec![60001])),
+            ],
+        ),
+        event(26, [(0, Long(60001)), (2, backpack.clone())]),
+    ];
+
+    // 2. Guild / Hideout Chest (without private GUID at key 2) -> AttachItemContainer (99) + single-click AND batch "Take All"
+    let hideout_chest_events = [
+        event(
+            30,
+            [
+                (0, Long(60002)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(32, [(0, Long(60003)), (1, Int(378)), (2, Int(10))]),
+        event(
+            99,
+            [
+                (0, Long(70002)), // NOT spawned via NewLoot (98) or NewLootChest (392)
+                (1, hideout_chest_guid.clone()),
+                (3, IntArray(vec![60002, 60003])),
+            ],
+        ),
+        event(26, [(0, Long(60002)), (2, backpack.clone())]),
+        PhotonMessage::OperationRequest {
+            op_code: 1,
+            albion_code: 39,
+            parameters: [
+                (0, hideout_chest_guid),
+                (2, backpack.clone()),
+                (4, IntArray(vec![60003])),
+            ]
+            .into(),
+        },
+        event(
+            28,
+            [(0, IntArray(vec![60002, 60003])), (2, backpack)],
+        ),
+    ];
+
+    for (idx, msg) in bank_events
+        .iter()
+        .chain(hideout_chest_events.iter())
+        .enumerate()
+    {
+        let flags = tracker.process_message(msg, 2_000 + (idx as i64) * 50, &catalog, &db);
+        assert!(
+            !flags.loot_changed,
+            "bank/hideout chest event {idx} must never count as loot"
+        );
+    }
+
+    let session = tracker.build_live_session_payload(5_000);
+    assert_eq!(session.estimated_silver, 0);
+    assert_eq!(session.loot_bags, Default::default());
+    assert_eq!(session.chests.total(), 0);
+    assert!(session.recent_pickups.is_empty());
+    assert!(session.highlighted_loot.is_empty());
+}
+
+#[test]
+fn take_all_from_real_mob_bag_and_loot_chest_records_cleanly_without_duplicates() {
+    use Protocol16Value::{Bool, Byte, ByteArray, Int, IntArray, Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 1_000, &catalog, &db);
+
+    let backpack = ByteArray(vec![1; 16]);
+    let mob_bag_guid = ByteArray(vec![2; 16]);
+    let chest_guid = ByteArray(vec![3; 16]);
+
+    // 1. Real mob NewLoot bag (container 80001) with "Coger todo" + duplicate Event 26 & Event 278 echoes
+    let mob_take_all = [
+        event(
+            98,
+            [(0, Long(80001)), (3, String("@MOB_MORGANA_BOSS".into()))],
+        ),
+        event(32, [(0, Long(80101)), (1, Int(366)), (2, Int(5))]), // T4_RUNE (5 * 120 = 600)
+        event(32, [(0, Long(80102)), (1, Int(372)), (2, Int(2))]), // T5_SOUL (2 * 480 = 960)
+        event(
+            99,
+            [
+                (0, Long(80001)),
+                (1, mob_bag_guid.clone()),
+                (3, IntArray(vec![80101, 80102])),
+            ],
+        ),
+        PhotonMessage::OperationRequest {
+            op_code: 1,
+            albion_code: 39,
+            parameters: [
+                (0, mob_bag_guid),
+                (2, backpack.clone()),
+                (4, IntArray(vec![80101, 80102])),
+            ]
+            .into(),
+        },
+        event(
+            28,
+            [(0, IntArray(vec![80101, 80102])), (2, backpack.clone())],
+        ),
+        // Duplicate Event 26 & Event 278 echoes must NOT double-count
+        event(26, [(0, Long(80101)), (2, backpack.clone())]),
+        event(
+            278,
+            [
+                (1, String("@MOB_MORGANA_BOSS".into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(false)),
+                (4, Int(366)),
+                (5, Int(5)),
+            ],
+        ),
+    ];
+
+    for (idx, msg) in mob_take_all.iter().enumerate() {
+        tracker.process_message(msg, 2_000 + (idx as i64) * 50, &catalog, &db);
+    }
+
+    // 2. Real NewLootChest (container 80002, Gold) with "Coger todo" + duplicate echoes + later gear swap
+    let chest_take_all = [
+        event(
+            392,
+            [
+                (0, Long(80002)),
+                (3, String("SOLO_CHEST_LEGENDARY_GOLD".into())),
+            ],
+        ),
+        event(393, [(0, Long(80002)), (1, Byte(7))]),
+        event(
+            30,
+            [
+                (0, Long(80201)),
+                (1, Int(9001)), // T8_2H_CLEAVER_HELL (1_250_000)
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(
+            99,
+            [
+                (0, Long(80002)),
+                (1, chest_guid.clone()),
+                (3, IntArray(vec![80201])),
+            ],
+        ),
+        PhotonMessage::OperationRequest {
+            op_code: 1,
+            albion_code: 39,
+            parameters: [
+                (0, chest_guid),
+                (2, backpack.clone()),
+                (4, IntArray(vec![80201])),
+            ]
+            .into(),
+        },
+        // Re-issued NewEquipmentItem before destination InventoryState
+        event(
+            30,
+            [
+                (0, Long(80201)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(28, [(0, IntArray(vec![80201])), (2, backpack.clone())]),
+        // Duplicate Event 26 & Event 278 echoes must NOT double-count
+        event(26, [(0, Long(80201)), (2, backpack.clone())]),
+        event(
+            278,
+            [
+                (1, String("SOLO_CHEST_LEGENDARY_GOLD".into())),
+                (2, String("giomarhuacho".into())),
+                (3, Bool(false)),
+                (4, Int(9001)),
+                (5, Int(1)),
+                (6, Byte(3)),
+            ],
+        ),
+        // Unequipping own gear 5 seconds later must still be ignored
+        event(
+            30,
+            [
+                (0, Long(80999)),
+                (1, Int(9001)),
+                (2, Int(1)),
+                (7, Byte(3)),
+            ],
+        ),
+        event(26, [(0, Long(80999)), (2, backpack)]),
+    ];
+
+    for (idx, msg) in chest_take_all.iter().enumerate() {
+        let ts = if idx >= 9 {
+            10_000 + (idx as i64) * 50
+        } else {
+            4_000 + (idx as i64) * 50
+        };
+        tracker.process_message(msg, ts, &catalog, &db);
+    }
+
+    let session = tracker.build_live_session_payload(12_000);
+    assert_eq!(session.loot_bags.bags_opened, 1);
+    assert_eq!(session.loot_bags.items_count, 7); // 5 runes + 2 souls
+    assert_eq!(session.loot_bags.runes, 5);
+    assert_eq!(session.loot_bags.souls, 2);
+    assert_eq!(session.chests.gold, 1);
+    assert_eq!(session.recent_pickups.len(), 3);
+    // 5*120 + 2*480 + 1_250_000 = 1_251_560
+    assert_eq!(session.estimated_silver, 1_251_560);
+    assert_eq!(session.recent_pickups[0].item_id, "T8_2H_CLEAVER_HELL");
+    assert_eq!(session.recent_pickups[0].source, LootSource::Chest);
+    assert_eq!(session.recent_pickups[0].chest_rarity, Some(ChestRarity::Gold));
+}
+
+#[test]
+fn initial_hideout_login_displays_escondite_and_first_exit_updates_to_avalanche_ravine() {
+    use Protocol16Value::{ByteArray, Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let uuid = "a2389094-d08e-4e7a-b25b-485222ef1364";
+
+    // Case A: Direct login inside Hideout where JoinResponse[8] is a bare UUID and a secondary
+    // cluster-type key carries "HIDEOUT", followed by Hideout exit ChangeCluster (OpCode 41) -> "4314".
+    let mut tracker_a = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let join_hideout_uuid = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Long(37439)),
+            (2, String("giomarhuacho".into())),
+            (8, String(uuid.into())),
+            (54, ByteArray(vec![1; 16])),
+            (71, String("HIDEOUT".into())),
+        ],
+    );
+    tracker_a.process_message(
+        &super::photon::decode_photon_message(&join_hideout_uuid).unwrap(),
+        1_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker_a.build_live_session_payload(1_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+    assert_eq!(
+        tracker_a.build_combat_loot_update(1_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+
+    // First exit from Hideout into Avalanche Ravine ("4314") via ChangeCluster (even if key 2 carries "BLACKZONE" / "HIDEOUT")
+    let exit_hideout = encode_albion_op_response(
+        41,
+        0,
+        &[
+            (0, String("4314".into())),
+            (2, String("BLACKZONE".into())),
+        ],
+    );
+    tracker_a.process_message(
+        &super::photon::decode_photon_message(&exit_hideout).unwrap(),
+        2_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker_a.build_live_session_payload(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+    assert_eq!(
+        tracker_a.build_combat_loot_update(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+
+    // Follow-up JoinResponse in Avalanche Ravine keeps "Avalanche Ravine".
+    let join_avalanche = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Long(37440)),
+            (2, String("giomarhuacho".into())),
+            (8, String("4314".into())),
+            (54, ByteArray(vec![1; 16])),
+        ],
+    );
+    tracker_a.process_message(
+        &super::photon::decode_photon_message(&join_avalanche).unwrap(),
+        2_200,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker_a.build_live_session_payload(2_300).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+
+    // Case B: Direct login inside Hideout with `@HIDEOUT@4314@<uuid>` in JoinResponse[8],
+    // followed by direct JoinResponse[8] = "4314" on first exit (without ChangeCluster 41).
+    let mut tracker_b = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let join_hideout_full = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Long(37439)),
+            (2, String("giomarhuacho".into())),
+            (8, String(format!("@HIDEOUT@4314@{uuid}"))),
+            (54, ByteArray(vec![1; 16])),
+        ],
+    );
+    tracker_b.process_message(
+        &super::photon::decode_photon_message(&join_hideout_full).unwrap(),
+        1_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker_b.build_live_session_payload(1_100).zone_name.as_deref(),
+        Some("Escondite")
+    );
+
+    // Exiting `@HIDEOUT@4314@<uuid>` directly to `"4314"` via JoinResponse must NOT treat `"4314"`
+    // as a same-instance followup and must immediately show "Avalanche Ravine".
+    tracker_b.process_message(
+        &super::photon::decode_photon_message(&join_avalanche).unwrap(),
+        2_000,
+        &catalog,
+        &db,
+    );
+    assert_eq!(
+        tracker_b.build_live_session_payload(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
+    assert_eq!(
+        tracker_b.build_combat_loot_update(2_100).zone_name.as_deref(),
+        Some("Avalanche Ravine")
+    );
 }

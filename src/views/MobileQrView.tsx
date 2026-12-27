@@ -12,7 +12,7 @@ import {
 import { Panel } from "../components/ui";
 import { formatCompactSilver } from "../lib/i18n";
 import {
-  computeSilverPerHour,
+  computeHourlyRate,
   formatDurationHms,
   loadLiveSession,
   normalizeLiveSession,
@@ -270,7 +270,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     session.status === "active" && session.startedAt
       ? Math.max(session.elapsedMs, nowMs - session.startedAt)
       : session.elapsedMs;
-  const silverPerHour = computeSilverPerHour(
+  const silverPerHour = computeHourlyRate(
     session.estimatedSilver,
     effectiveElapsedMs,
   );
@@ -283,7 +283,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     session.recentPickups.length > 0
       ? session.recentPickups
       : session.highlightedLoot;
-  const partyMembers = combatLoot?.party_members ?? [];
+  const partyMembers = combatLoot?.in_party ? combatLoot.party_members : [];
   const maxPartyDmg = Math.max(1, ...partyMembers.map((m) => m.damage));
   const maxPartyHeal = Math.max(1, ...partyMembers.map((m) => m.healing));
 
@@ -389,7 +389,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                           {isEs ? "Plata estimada" : "Estimated silver"}
                         </span>
                         <span className="tabular-nums text-[10.5px] font-medium text-zinc-400">
-                          {formatCompactSilver(silverPerHour, language)}/h
+                          {silverPerHour === null ? "—" : `${formatCompactSilver(silverPerHour, language)}/h`}
                         </span>
                       </div>
                       <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-[#D4B475]">
@@ -581,7 +581,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                           {isEs ? "Ritmo actual" : "Current rate"}
                         </div>
                         <div className="font-display tabular-nums mt-0.5 text-[18px] font-bold text-zinc-100">
-                          {formatCompactSilver(silverPerHour, language)}/h
+                          {silverPerHour === null ? "—" : `${formatCompactSilver(silverPerHour, language)}/h`}
                         </div>
                       </div>
                     </div>

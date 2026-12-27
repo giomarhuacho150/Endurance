@@ -1025,35 +1025,7 @@ impl Database {
             Ok(rows) if !rows.is_empty() => rows,
             _ => return 0,
         };
-
-        let pick_best = |exact_quality: Option<u8>| -> i64 {
-            let mut sells: Vec<i64> = entries
-                .iter()
-                .filter(|e| exact_quality.is_none_or(|q| e.quality == q) && e.sell_price_min > 0)
-                .map(|e| e.sell_price_min)
-                .collect();
-            if !sells.is_empty() {
-                sells.sort_unstable();
-                return sells[sells.len() / 2];
-            }
-            let mut buys: Vec<i64> = entries
-                .iter()
-                .filter(|e| exact_quality.is_none_or(|q| e.quality == q) && e.buy_price_max > 0)
-                .map(|e| e.buy_price_max)
-                .collect();
-            if !buys.is_empty() {
-                buys.sort_unstable();
-                return buys[buys.len() / 2];
-            }
-            0
-        };
-
-        let exact = pick_best(Some(quality.clamp(1, 5)));
-        if exact > 0 {
-            exact
-        } else {
-            pick_best(None)
-        }
+        estimate_deterministic_unit_price(&entries, quality)
     }
 
     pub fn save_marketplace_listing(
@@ -1705,6 +1677,82 @@ impl Database {
         )?;
         Ok(())
     }
+}
+
+/// Deterministically estimates a single item's unit silver value from market cache rows.
+/// Prioritizes Royal Cities (excluding Black Market) and computes the exact median across
+/// deduplicated city quotes so lookup results never oscillate with SQLite row order or
+/// partial Black Market outliers.
+pub fn estimate_deterministic_unit_price(entries: &[PriceCacheEntry], quality: u8) -> i64 {
+    if entries.is_empty() {
+        return 0;
+    }
+
+    let median_for = |exact_quality: Option<u8>, royal_only: bool, use_sell: bool| -> i64 {
+        let mut by_city: std::collections::BTreeMap<String, i64> =
+            std::collections::BTreeMap::new();
+        for entry in entries {
+            if exact_quality.is_some_and(|q| entry.quality != q) {
+                continue;
+            }
+            if royal_only && entry.city.eq_ignore_ascii_case("Black Market") {
+                continue;
+            }
+            let price = if use_sell {
+                entry.sell_price_min
+            } else {
+                entry.buy_price_max
+            };
+            if price <= 0 {
+                continue;
+            }
+            let city_key = entry.city.trim().to_ascii_lowercase();
+            if city_key.is_empty() {
+                continue;
+            }
+            by_city
+                .entry(city_key)
+                .and_modify(|existing| {
+                    if use_sell {
+                        *existing = (*existing).min(price);
+                    } else {
+                        *existing = (*existing).max(price);
+                    }
+                })
+                .or_insert(price);
+        }
+
+        if by_city.is_empty() {
+            return 0;
+        }
+        let mut prices: Vec<i64> = by_city.into_values().collect();
+        prices.sort_unstable();
+        let mid = prices.len() / 2;
+        if prices.len() % 2 == 1 {
+            prices[mid]
+        } else {
+            (i128::from(prices[mid - 1]) + i128::from(prices[mid]))
+                .div_euclid(2) as i64
+        }
+    };
+
+    let target_q = Some(quality.clamp(1, 5));
+    for (exact_q, royal_only, use_sell) in [
+        (target_q, true, true),
+        (target_q, true, false),
+        (None, true, true),
+        (None, true, false),
+        (target_q, false, true),
+        (target_q, false, false),
+        (None, false, true),
+        (None, false, false),
+    ] {
+        let price = median_for(exact_q, royal_only, use_sell);
+        if price > 0 {
+            return price;
+        }
+    }
+    0
 }
 
 #[cfg(test)]

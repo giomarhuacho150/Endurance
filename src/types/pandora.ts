@@ -840,6 +840,8 @@ export interface LiveLootedItem {
 }
 
 export interface LiveCombatPlayer {
+  player_id: string | null;
+  is_leader: boolean;
   player_name: string;
   weapon_id: string | null;
   damage: number;
@@ -850,6 +852,7 @@ export interface LiveCombatPlayer {
 export interface CombatLootLiveUpdate {
   connected: boolean;
   in_party: boolean;
+  party_member_count: number;
   zone_name: string | null;
   party_members: LiveCombatPlayer[];
   updated_at_ms: number;

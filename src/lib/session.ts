@@ -36,6 +36,11 @@ export interface LiveSessionState {
   elapsedMs: number;
   dungeonsCompleted: number;
   estimatedSilver: number;
+  totalFame: number;
+  famePerHour: number | null;
+  damageDealt: number;
+  healingDone: number;
+  dps: number;
   chests: Record<ChestRarity, number>;
   lootBags: LiveLootBagsSummary;
   highlightedLoot: LiveLootHighlight[];
@@ -57,6 +62,11 @@ export function createIdleLiveSession(): LiveSessionState {
     elapsedMs: 0,
     dungeonsCompleted: 0,
     estimatedSilver: 0,
+    totalFame: 0,
+    famePerHour: null,
+    damageDealt: 0,
+    healingDone: 0,
+    dps: 0,
     chests: {
       green: 0,
       blue: 0,
@@ -85,6 +95,7 @@ function clampNonNegInt(val: unknown): number {
 function normalizeLootList(
   rawList: unknown,
   sortByValue: boolean,
+  maxItems = sortByValue ? 12 : 200,
 ): LiveLootHighlight[] {
   if (!Array.isArray(rawList)) return [];
   const items = rawList
@@ -94,43 +105,61 @@ function normalizeLootList(
         typeof item.itemId === "string" &&
         item.itemId.trim().length > 0,
     )
-    .map((item, idx): LiveLootHighlight => ({
-      id:
-        typeof item.id === "string" && item.id.trim()
-          ? item.id
-          : `${item.itemId}-${idx}`,
-      itemId: item.itemId.trim().toUpperCase(),
-      nameEs:
-        typeof item.nameEs === "string" && item.nameEs.trim()
-          ? item.nameEs.trim()
-          : item.itemId,
-      nameEn:
-        typeof item.nameEn === "string" && item.nameEn.trim()
-          ? item.nameEn.trim()
-          : item.itemId,
-      quality: Math.min(5, Math.max(1, clampNonNegInt(item.quality) || 1)),
-      quantity: Math.max(1, clampNonNegInt(item.quantity) || 1),
-      estimatedSilver: clampNonNegInt(item.estimatedSilver),
-      source:
-        item.source === "bag"
-          ? "bag"
-          : item.source === "pickup"
-            ? "pickup"
-            : "chest",
-      chestRarity:
-        item.chestRarity === "green" ||
-        item.chestRarity === "blue" ||
-        item.chestRarity === "purple" ||
-        item.chestRarity === "gold"
-          ? item.chestRarity
-          : undefined,
-      pickedAtMs: clampNonNegInt(item.pickedAtMs) || undefined,
-    }));
+    .map(
+      (item, idx): LiveLootHighlight => ({
+        id:
+          typeof item.id === "string" && item.id.trim()
+            ? item.id
+            : `${item.itemId}-${idx}`,
+        itemId: item.itemId.trim().toUpperCase(),
+        nameEs:
+          typeof item.nameEs === "string" && item.nameEs.trim()
+            ? item.nameEs.trim()
+            : item.itemId,
+        nameEn:
+          typeof item.nameEn === "string" && item.nameEn.trim()
+            ? item.nameEn.trim()
+            : item.itemId,
+        quality: Math.min(5, Math.max(1, clampNonNegInt(item.quality) || 1)),
+        quantity: Math.max(1, clampNonNegInt(item.quantity) || 1),
+        estimatedSilver: clampNonNegInt(item.estimatedSilver),
+        source:
+          item.source === "bag"
+            ? "bag"
+            : item.source === "pickup"
+              ? "pickup"
+              : "chest",
+        chestRarity:
+          item.chestRarity === "green" ||
+          item.chestRarity === "blue" ||
+          item.chestRarity === "purple" ||
+          item.chestRarity === "gold"
+            ? item.chestRarity
+            : undefined,
+        pickedAtMs: clampNonNegInt(item.pickedAtMs) || undefined,
+      }),
+    );
 
   if (sortByValue) {
     items.sort((a, b) => b.estimatedSilver - a.estimatedSilver);
   }
-  return items.slice(0, 12);
+  return items.slice(0, maxItems);
+}
+
+// Sessions saved by earlier versions can contain raw instance identifiers.
+function storedZoneName(raw?: string | null): string | null {
+  const name = typeof raw === "string" ? raw.trim() : "";
+  if (!name) return null;
+  if (/HIDEOUT@/i.test(name) || /^HIDEOUT$/i.test(name)) return "Escondite";
+  if (/ISLAND@/i.test(name) || /^ISLAND$/i.test(name)) return "Isla";
+  if (/DUNGEON@/i.test(name)) return "Mazmorra";
+  if (/MISTS@/i.test(name)) return "Nieblas";
+  if (
+    /^\d+$/.test(name) ||
+    /@|[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}|[a-f0-9]{32}/i.test(name)
+  )
+    return null;
+  return name;
 }
 
 export function normalizeLiveSession(
@@ -157,6 +186,12 @@ export function normalizeLiveSession(
     elapsedMs: clampNonNegInt(raw.elapsedMs),
     dungeonsCompleted: clampNonNegInt(raw.dungeonsCompleted),
     estimatedSilver: clampNonNegInt(raw.estimatedSilver),
+    totalFame: clampNonNegInt(raw.totalFame),
+    famePerHour:
+      raw.famePerHour == null ? null : clampNonNegInt(raw.famePerHour),
+    damageDealt: clampNonNegInt(raw.damageDealt),
+    healingDone: clampNonNegInt(raw.healingDone),
+    dps: clampNonNegInt(raw.dps),
     chests: {
       green: clampNonNegInt(chests?.green),
       blue: clampNonNegInt(chests?.blue),
@@ -170,12 +205,9 @@ export function normalizeLiveSession(
       souls: clampNonNegInt(bags?.souls),
       relics: clampNonNegInt(bags?.relics),
     },
-    highlightedLoot: normalizeLootList(raw.highlightedLoot, true),
-    recentPickups: normalizeLootList(raw.recentPickups, false),
-    zoneName:
-      typeof raw.zoneName === "string" && raw.zoneName.trim().length > 0
-        ? raw.zoneName.trim()
-        : null,
+    highlightedLoot: normalizeLootList(raw.highlightedLoot, true, 12),
+    recentPickups: normalizeLootList(raw.recentPickups, false, 200),
+    zoneName: storedZoneName(raw.zoneName),
     detectedPlayerName:
       typeof raw.detectedPlayerName === "string" &&
       raw.detectedPlayerName.trim().length > 0
@@ -212,6 +244,9 @@ export function hasLiveSessionActivity(session: LiveSessionState): boolean {
     session.status === "active" ||
     session.dungeonsCompleted > 0 ||
     session.estimatedSilver > 0 ||
+    session.totalFame > 0 ||
+    session.damageDealt > 0 ||
+    session.healingDone > 0 ||
     totalChests > 0 ||
     session.lootBags.bagsOpened > 0 ||
     session.lootBags.itemsCount > 0 ||
@@ -290,9 +325,10 @@ export function formatDurationHms(elapsedMs: number): string {
   return [hh, mm, ss].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
-export function computeSilverPerHour(silver: number, elapsedMs: number): number {
-  if (silver <= 0 || elapsedMs <= 0) return 0;
-  if (elapsedMs < 60_000) return silver;
-  const hours = elapsedMs / 3_600_000;
-  return Math.round(silver / hours);
+export function computeHourlyRate(
+  total: number,
+  elapsedMs: number,
+): number | null {
+  if (elapsedMs < 60_000) return null;
+  return Math.round((total * 3_600_000) / elapsedMs);
 }

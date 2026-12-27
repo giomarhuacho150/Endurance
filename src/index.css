@@ -1,4 +1,13 @@
 @import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/space-grotesk";
+
+.combat-loot {
+  --font-ui: "Plus Jakarta Sans Variable", sans-serif;
+  --font-display: "Space Grotesk Variable", sans-serif;
+  font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
 
 @layer base {
   :root {

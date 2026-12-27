@@ -557,18 +557,33 @@ mod tests {
                 }],
                 zone_name: Some("Oakcopse".to_string()),
                 detected_player_name: Some("Giomar".to_string()),
+                ..LiveSessionPayload::default()
             },
             combat_loot: CombatLootLiveUpdate {
                 connected: true,
                 in_party: true,
+                party_member_count: 2,
                 zone_name: Some("Oakcopse".to_string()),
-                party_members: vec![LiveCombatPlayer {
-                    player_name: "Giomar".to_string(),
-                    weapon_id: Some("T8_2H_CLEAVER_HELL".to_string()),
-                    damage: 12_500,
-                    healing: 400,
-                    looted_items: vec![],
-                }],
+                party_members: vec![
+                    LiveCombatPlayer {
+                        player_id: None,
+                        is_leader: false,
+                        player_name: "Giomar".to_string(),
+                        weapon_id: Some("T8_2H_CLEAVER_HELL".to_string()),
+                        damage: 12_500,
+                        healing: 400,
+                        looted_items: vec![],
+                    },
+                    LiveCombatPlayer {
+                        player_id: None,
+                        is_leader: true,
+                        player_name: "Luna".to_string(),
+                        weapon_id: None,
+                        damage: 0,
+                        healing: 300,
+                        looted_items: vec![],
+                    },
+                ],
                 updated_at_ms: 1_750_000_120_000,
             },
             listener_status: ListenerStatusPayload {

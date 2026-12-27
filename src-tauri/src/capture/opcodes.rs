@@ -21,10 +21,16 @@ pub struct JoinResponseMapping {
     pub cluster_id_keys: Vec<u8>,
     #[serde(default)]
     pub cluster_name_keys: Vec<u8>,
+    #[serde(default = "default_join_cluster_type_keys")]
+    pub cluster_type_keys: Vec<u8>,
     #[serde(default)]
     pub guild_name_keys: Vec<u8>,
     #[serde(default)]
     pub equipment_keys: Vec<u8>,
+}
+
+fn default_join_cluster_type_keys() -> Vec<u8> {
+    vec![58, 59, 60, 62, 63, 68, 69, 70, 71, 72, 74, 75, 103]
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -61,6 +67,8 @@ pub struct NewCharacterMapping {
 pub struct HealthUpdateMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
+    #[serde(default = "default_health_batch_event_codes")]
+    pub batch_event_codes: Vec<i32>,
     #[serde(default)]
     pub target_id_keys: Vec<u8>,
     #[serde(default)]
@@ -69,6 +77,50 @@ pub struct HealthUpdateMapping {
     pub delta_keys: Vec<u8>,
     #[serde(default)]
     pub new_health_keys: Vec<u8>,
+}
+
+fn default_health_batch_event_codes() -> Vec<i32> {
+    vec![7]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateFameMapping {
+    pub event_codes: Vec<i32>,
+    pub object_id_key: u8,
+    pub base_key: u8,
+    pub premium_key: u8,
+    pub satchel_key: u8,
+}
+
+impl Default for UpdateFameMapping {
+    fn default() -> Self {
+        Self {
+            event_codes: vec![82],
+            object_id_key: 0,
+            base_key: 2,
+            premium_key: 5,
+            satchel_key: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PartyUpdatesMapping {
+    pub order_events: Vec<i32>,
+    pub leader_events: Vec<i32>,
+    pub make_leader_ops: Vec<i32>,
+    pub leave_ops: Vec<i32>,
+}
+
+impl Default for PartyUpdatesMapping {
+    fn default() -> Self {
+        Self {
+            order_events: vec![233],
+            leader_events: vec![235],
+            make_leader_ops: vec![231],
+            leave_ops: vec![229],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -296,6 +348,10 @@ pub struct PhotonEventsConfig {
     pub join_response: JoinResponseMapping,
     pub change_cluster: ChangeClusterMapping,
     pub new_character: NewCharacterMapping,
+    #[serde(default)]
+    pub update_fame: UpdateFameMapping,
+    #[serde(default)]
+    pub party_updates: PartyUpdatesMapping,
     pub health_update: HealthUpdateMapping,
     pub new_simple_item: NewSimpleItemMapping,
     pub new_equipment_item: NewEquipmentItemMapping,
@@ -330,6 +386,8 @@ impl Default for PhotonEventsConfig {
             join_response: JoinResponseMapping::default(),
             change_cluster: ChangeClusterMapping::default(),
             new_character: NewCharacterMapping::default(),
+            update_fame: UpdateFameMapping::default(),
+            party_updates: PartyUpdatesMapping::default(),
             health_update: HealthUpdateMapping::default(),
             new_simple_item: NewSimpleItemMapping::default(),
             new_equipment_item: NewEquipmentItemMapping::default(),
@@ -358,7 +416,18 @@ impl PhotonEventsConfig {
     pub fn load_from_dir(config_dir: &Path) -> (Self, PathBuf) {
         let path = config_dir.join(PHOTON_EVENTS_FILENAME);
         if let Ok(raw) = std::fs::read_to_string(&path) {
-            if let Ok(parsed) = serde_json::from_str::<Self>(&raw) {
+            if let Ok(mut parsed) = serde_json::from_str::<Self>(&raw) {
+                // Older overrides used only the pre-1.32 roster slots.
+                if parsed.party_joined.member_ids_keys == [4]
+                    && parsed.party_joined.member_names_keys == [5]
+                {
+                    parsed.party_joined.member_ids_keys.insert(0, 8);
+                    parsed.party_joined.member_names_keys.insert(0, 9);
+                }
+                // Older overrides used pre-1.32 ChangeCluster opcode 35 instead of 41.
+                if parsed.change_cluster.op_codes == [35] {
+                    parsed.change_cluster.op_codes = vec![41];
+                }
                 return (parsed, path);
             }
         }
@@ -426,6 +495,20 @@ pub fn first_i32_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<i32>> {
 pub fn first_i64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<i64>> {
     keys.iter()
         .find_map(|k| params.get(k).and_then(Protocol16Value::as_i64_list))
+}
+
+pub fn first_f64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<f64>> {
+    keys.iter().find_map(|k| match params.get(k)? {
+        Protocol16Value::Array(items) => {
+            let vals: Vec<f64> = items.iter().filter_map(Protocol16Value::as_f64).collect();
+            if vals.is_empty() && !items.is_empty() {
+                None
+            } else {
+                Some(vals)
+            }
+        }
+        _ => None,
+    })
 }
 
 /// Extracts either a string Albion Item UniqueName (e.g. `"T1_ROCK"`) or a numeric item index.

@@ -20,6 +20,8 @@ const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 5;
 const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 10;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
 const MAX_HISTORY_CACHE_ENTRIES: usize = 128;
+pub const LOOT_PRICE_CACHE_TTL_SECS: i64 = 600;
+const MAX_UNIT_PRICE_CACHE_ENTRIES: usize = 2048;
 const MAX_DEDUPE_RECENT_ENTRIES: usize = 512;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
 const MAX_CATALOG_SLICE_ITEMS: usize = 32;
@@ -358,8 +360,15 @@ struct ThrottleState {
 }
 
 type HistoryCacheKey = (AlbionServer, String, u8, u8, usize);
+type UnitPriceCacheKey = (AlbionServer, String, u8);
 type LivePriceDedupeKey = (AlbionServer, String, QueryQualityMode);
 type LiveHistoryDedupeKey = (AlbionServer, String, QueryQualityMode, u8, usize);
+
+#[derive(Debug, Clone, Copy)]
+struct CachedUnitPrice {
+    unit_silver: i64,
+    cached_at: i64,
+}
 
 #[derive(Debug, Clone)]
 struct CachedHistoryEntry {
@@ -406,6 +415,7 @@ pub struct AodpClient {
     http: Client,
     throttle: Mutex<ThrottleState>,
     history_cache: Mutex<HashMap<HistoryCacheKey, CachedHistoryEntry>>,
+    unit_price_cache: Mutex<HashMap<UnitPriceCacheKey, CachedUnitPrice>>,
     price_dedupe: Mutex<DedupeState<LivePriceDedupeKey>>,
     history_dedupe: Mutex<DedupeState<LiveHistoryDedupeKey>>,
 }
@@ -872,9 +882,126 @@ impl AodpClient {
             http,
             throttle: Mutex::new(ThrottleState::default()),
             history_cache: Mutex::new(HashMap::new()),
+            unit_price_cache: Mutex::new(HashMap::new()),
             price_dedupe: Mutex::new(DedupeState::default()),
             history_dedupe: Mutex::new(DedupeState::default()),
         }
+    }
+
+    pub fn get_cached_unit_price(
+        &self,
+        server: AlbionServer,
+        item_id: &str,
+        quality: u8,
+    ) -> Option<i64> {
+        self.get_cached_unit_price_at(server, item_id, quality, Utc::now().timestamp())
+    }
+
+    pub fn get_cached_unit_price_at(
+        &self,
+        server: AlbionServer,
+        item_id: &str,
+        quality: u8,
+        now_secs: i64,
+    ) -> Option<i64> {
+        let id = sanitize_market_item_id(item_id);
+        if id.is_empty() {
+            return None;
+        }
+        let key = (server, id, quality.clamp(1, 5));
+        let guard = self
+            .unit_price_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.get(&key).and_then(|entry| {
+            (entry.unit_silver > 0 && now_secs - entry.cached_at <= LOOT_PRICE_CACHE_TTL_SECS)
+                .then_some(entry.unit_silver)
+        })
+    }
+
+    pub fn cache_unit_price_at(
+        &self,
+        server: AlbionServer,
+        item_id: &str,
+        quality: u8,
+        unit_silver: i64,
+        now_secs: i64,
+    ) {
+        let id = sanitize_market_item_id(item_id);
+        if id.is_empty() || unit_silver <= 0 {
+            return;
+        }
+        let key = (server, id, quality.clamp(1, 5));
+        let mut guard = self
+            .unit_price_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.len() >= MAX_UNIT_PRICE_CACHE_ENTRIES && !guard.contains_key(&key) {
+            guard.retain(|_, v| now_secs - v.cached_at <= LOOT_PRICE_CACHE_TTL_SECS);
+            if guard.len() >= MAX_UNIT_PRICE_CACHE_ENTRIES {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.cached_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest);
+                }
+            }
+        }
+        guard.insert(
+            key,
+            CachedUnitPrice {
+                unit_silver,
+                cached_at: now_secs,
+            },
+        );
+    }
+
+    pub fn invalidate_unit_prices_for_item(&self, server: AlbionServer, item_id: &str) {
+        let id = sanitize_market_item_id(item_id);
+        if id.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .unit_price_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.retain(|(srv, cached_id, _), _| *srv != server || cached_id != &id);
+    }
+
+    /// Resolves a deterministic unit silver price for `(server, item_id, quality)`,
+    /// serving the in-memory TTL cache first so repeated lookups within minutes never oscillate.
+    pub fn resolve_unit_price(
+        &self,
+        db: &Database,
+        server: AlbionServer,
+        item_id: &str,
+        quality: u8,
+    ) -> i64 {
+        self.resolve_unit_price_at(db, server, item_id, quality, Utc::now().timestamp())
+    }
+
+    pub fn resolve_unit_price_at(
+        &self,
+        db: &Database,
+        server: AlbionServer,
+        item_id: &str,
+        quality: u8,
+        now_secs: i64,
+    ) -> i64 {
+        let id = sanitize_market_item_id(item_id);
+        if id.is_empty() {
+            return 0;
+        }
+        let q = quality.clamp(1, 5);
+        if let Some(cached) = self.get_cached_unit_price_at(server, &id, q, now_secs) {
+            return cached;
+        }
+        let unit = db.estimate_item_silver(server, &id, q);
+        if unit > 0 {
+            self.cache_unit_price_at(server, &id, q, unit, now_secs);
+        }
+        unit
     }
 
     fn remaining_prices_cooldown_secs(&self) -> Option<u64> {
@@ -1113,6 +1240,11 @@ impl AodpClient {
                                             fetched_live_count += new_entries.len();
                                             if !new_entries.is_empty() {
                                                 db.upsert_cached_prices(&new_entries)?;
+                                            }
+                                            if force_refresh {
+                                                for id in chunk {
+                                                    self.invalidate_unit_prices_for_item(server, id);
+                                                }
                                             }
 
                                             for entry in new_entries {

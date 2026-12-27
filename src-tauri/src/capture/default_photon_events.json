@@ -8,6 +8,7 @@
     "player_name_keys": [2],
     "cluster_id_keys": [8],
     "cluster_name_keys": [9],
+    "cluster_type_keys": [58, 59, 60, 62, 63, 68, 69, 70, 71, 72, 74, 75, 103],
     "guild_name_keys": [57],
     "equipment_keys": [40]
   },
@@ -15,7 +16,7 @@
     "event_codes": [],
     "op_codes": [41],
     "cluster_id_keys": [0, 8],
-    "cluster_name_keys": [1, 2, 9],
+    "cluster_name_keys": [1, 9],
     "cluster_type_keys": [2, 3],
     "dungeon_keywords": [
       "DUNGEON",
@@ -38,8 +39,16 @@
     "guild_name_keys": [8],
     "equipment_keys": [40, 38]
   },
+  "update_fame": {
+    "event_codes": [82],
+    "object_id_key": 0,
+    "base_key": 2,
+    "premium_key": 5,
+    "satchel_key": 10
+  },
   "health_update": {
     "event_codes": [6],
+    "batch_event_codes": [7],
     "target_id_keys": [0],
     "causer_id_keys": [6],
     "delta_keys": [2],
@@ -128,11 +137,17 @@
     "template_name_keys": [1, 3],
     "rarity_keys": [2, 4]
   },
+  "party_updates": {
+    "order_events": [233],
+    "leader_events": [235],
+    "make_leader_ops": [231],
+    "leave_ops": [229]
+  },
   "party_joined": {
     "event_codes": [230],
-    "member_ids_keys": [4],
-    "member_names_keys": [5],
-    "leader_name_keys": [6]
+    "member_ids_keys": [8, 4],
+    "member_names_keys": [9, 5],
+    "leader_name_keys": []
   },
   "party_disbanded": {
     "event_codes": [231]

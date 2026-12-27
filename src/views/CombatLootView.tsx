@@ -10,8 +10,6 @@ import {
   Coins,
   Copy,
   Eye,
-  Flame,
-  Heart,
   History,
   MapPin,
   RotateCcw,
@@ -23,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import { ChestIcon } from "../components/ChestIcon";
+import { CombatLootSession } from "../components/CombatLootSession";
 import {
   LootSplitWizard,
   pingRecordToCardData,
@@ -31,13 +29,8 @@ import {
   SplitSummaryCard,
   type MissingPlayerAlert,
 } from "../components/LootSplitWizard";
+import { InlineEmptyState, Panel, SubTabBar } from "../components/ui";
 import {
-  InlineEmptyState,
-  Panel,
-  SubTabBar,
-} from "../components/ui";
-import {
-  ACTIVITY_PARTY_CAP,
   activityLabel,
   defaultPartySizeForActivity,
   formatCompactSilver,
@@ -46,9 +39,7 @@ import {
 } from "../lib/i18n";
 import { formatReceiptDiscordText } from "../lib/splitReceipt";
 import {
-  computeSilverPerHour,
   createIdleLiveSession,
-  formatDurationHms,
   hasLiveSessionActivity,
   loadLiveSession,
   normalizeLiveSession,
@@ -56,7 +47,6 @@ import {
   subscribeCombatLootUpdates,
   subscribeListenerStatus,
   subscribeLiveSessionUpdates,
-  type ChestRarity,
   type LiveSessionState,
 } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
@@ -95,99 +85,8 @@ interface CombatLootViewProps {
 
 type CombatLootSubTab = "solo" | "party";
 
-interface PlayerCombatMetrics {
-  weaponId?: string;
-  role?: string;
-  damage: number;
-  healing: number;
-}
-
 type TimePreset = "2h" | "4h" | "8h" | "manual" | "all";
 type RowFilter = "all" | "missing" | "clear";
-
-interface ChestMeta {
-  key: ChestRarity;
-  labelEs: string;
-  labelEn: string;
-  rarityEs: string;
-  rarityEn: string;
-  barCls: string;
-  textCls: string;
-  tileActiveCls: string;
-  badgeCls: string;
-}
-
-const CHEST_RARITIES: ChestMeta[] = [
-  {
-    key: "green",
-    labelEs: "Verde",
-    labelEn: "Green",
-    rarityEs: "Poco común",
-    rarityEn: "Uncommon",
-    barCls: "bg-[#52B788]/75",
-    textCls: "text-zinc-200",
-    tileActiveCls:
-      "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
-  },
-  {
-    key: "blue",
-    labelEs: "Azul",
-    labelEn: "Blue",
-    rarityEs: "Raro",
-    rarityEn: "Rare",
-    barCls: "bg-zinc-400",
-    textCls: "text-zinc-200",
-    tileActiveCls:
-      "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
-  },
-  {
-    key: "purple",
-    labelEs: "Morado",
-    labelEn: "Purple",
-    rarityEs: "Épico",
-    rarityEn: "Epic",
-    barCls: "bg-zinc-300",
-    textCls: "text-zinc-200",
-    tileActiveCls:
-      "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
-  },
-  {
-    key: "gold",
-    labelEs: "Dorado",
-    labelEn: "Gold",
-    rarityEs: "Legendario",
-    rarityEn: "Legendary",
-    barCls: "bg-[#D4B475]",
-    textCls: "text-[#D4B475]",
-    tileActiveCls:
-      "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
-  },
-];
-
-const ARTIFACT_RELIC_ITEMS = [
-  {
-    key: "runes" as const,
-    itemId: "T4_RUNE",
-    tint: "text-zinc-300",
-    frameCls: "border-white/[0.08] bg-[#111113]",
-  },
-  {
-    key: "souls" as const,
-    itemId: "T4_SOUL",
-    tint: "text-zinc-300",
-    frameCls: "border-white/[0.08] bg-[#111113]",
-  },
-  {
-    key: "relics" as const,
-    itemId: "T4_RELIC",
-    tint: "text-zinc-300",
-    frameCls: "border-white/[0.08] bg-[#111113]",
-  },
-];
 
 const ACTIVITIES: ActivityProfile[] = [
   "world_boss",
@@ -208,29 +107,6 @@ const QUICK_UTC_HOURS = [
   "21:00",
   "22:00",
 ] as const;
-
-const FALLBACK_WEAPON_POOL = [
-  "T8_2H_CLEAVER_HELL",
-  "T8_MAIN_MACE_HELL",
-  "T8_2H_HOLYSTAFF_HELL",
-  "T8_2H_LONGBOW",
-  "T8_MAIN_CURSEDSTAFF_AVALON",
-  "T8_2H_ENIGMATICORB_MORGANA",
-];
-
-function hashPlayerIndex(name: string): number {
-  let acc = 0;
-  for (let i = 0; i < name.length; i += 1) {
-    acc = (acc * 31 + name.charCodeAt(i)) >>> 0;
-  }
-  return acc % FALLBACK_WEAPON_POOL.length;
-}
-
-function formatCompactStat(val: number): string {
-  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
-  if (val >= 1_000) return `${(val / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
-  return String(Math.trunc(val));
-}
 
 function formatLootName(name: string, enchantment: number): string {
   const clean = name.trimEnd();
@@ -253,10 +129,6 @@ function buildItemIdWithEnchant(
 
 interface UnifiedPlayerRow {
   playerName: string;
-  weaponId: string;
-  role?: string;
-  damage: number;
-  healing: number;
   lootedItems: AuditItemRecord[];
   depositedItems: AuditItemRecord[];
   missingItems: AuditItemRecord[];
@@ -378,7 +250,11 @@ export function CombatLootView({
   }, []);
 
   useEffect(() => {
-    if (subTab !== "solo" || session.status !== "active" || !session.startedAt) {
+    if (
+      subTab !== "solo" ||
+      session.status !== "active" ||
+      !session.startedAt
+    ) {
       return;
     }
     setNowMs(Date.now());
@@ -433,15 +309,6 @@ export function CombatLootView({
     isSessionActive && session.startedAt
       ? Math.max(session.elapsedMs, nowMs - session.startedAt)
       : session.elapsedMs;
-  const silverPerHour = computeSilverPerHour(
-    session.estimatedSilver,
-    effectiveElapsedMs,
-  );
-  const totalChests =
-    session.chests.green +
-    session.chests.blue +
-    session.chests.purple +
-    session.chests.gold;
   const sessionHasData = hasLiveSessionActivity(session);
 
   // ── TAB 2: Grupo (Party & Reparto) ────────────────────────────────────────
@@ -463,9 +330,6 @@ export function CombatLootView({
   );
   const [deathLosses, setDeathLosses] = useState<DeathLossEntry[]>([]);
   const [resolutions, setResolutions] = useState<ManualResolution[]>([]);
-  const [combatMetrics, setCombatMetrics] = useState<
-    Record<string, PlayerCombatMetrics>
-  >({});
   const [liveCombatLoot, setLiveCombatLoot] =
     useState<CombatLootLiveUpdate | null>(null);
 
@@ -478,8 +342,12 @@ export function CombatLootView({
 
   const [rowFilter, setRowFilter] = useState<RowFilter>("all");
   const [chestModalOpen, setChestModalOpen] = useState(false);
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [wizardKey, setWizardKey] = useState(0);
+  const [split, setSplit] = useState<{
+    names: string[];
+    silver: number;
+    missing: MissingPlayerAlert[];
+  } | null>(null);
+  const wizardOpen = split !== null;
   const [busy, setBusy] = useState(false);
   const [enablingCapture, setEnablingCapture] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -556,29 +424,31 @@ export function CombatLootView({
     };
   }, []);
 
-  useEffect(() => {
-    if (!liveCombatLoot) return;
-    setCombatMetrics((prev) => {
-      const next: Record<string, PlayerCombatMetrics> = { ...prev };
-      for (const member of liveCombatLoot.party_members) {
-        const key = member.player_name.toLowerCase();
-        const existing = next[key];
-        next[key] = {
-          weaponId: member.weapon_id ?? existing?.weaponId,
-          role: existing?.role,
-          damage: member.damage,
-          healing: member.healing,
-        };
-      }
-      return next;
-    });
+  // Photon membership is authoritative. A pasted chest may contain former
+  // members or other guild players and must never change this roster.
+  const partyRows = useMemo(() => {
+    if (!liveCombatLoot?.in_party || liveCombatLoot.party_member_count < 2)
+      return [];
+    return liveCombatLoot.party_members.map((member) => ({
+      member,
+      quantity: member.looted_items.reduce(
+        (sum, item) => sum + item.quantity,
+        0,
+      ),
+      silver: member.looted_items.reduce(
+        (sum, item) => sum + item.quantity * item.estimated_unit_value,
+        0,
+      ),
+    }));
   }, [liveCombatLoot]);
+  const partyCount = partyRows.length;
+  const partySilver = partyRows.reduce((sum, row) => sum + row.silver, 0);
 
   const liveLootEvents = useMemo<ExternalLootEvent[]>(() => {
-    if (!liveCombatLoot) return [];
+    if (!partyRows.length) return [];
     const sourceLabel = isEs ? "En vivo" : "Live";
     const events: ExternalLootEvent[] = [];
-    for (const member of liveCombatLoot.party_members) {
+    for (const { member } of partyRows) {
       for (const item of member.looted_items) {
         events.push({
           timestamp: item.timestamp_utc,
@@ -597,7 +467,7 @@ export function CombatLootView({
       }
     }
     return events;
-  }, [liveCombatLoot, isEs]);
+  }, [partyRows, isEs]);
 
   const liveLootSignature = useMemo(
     () =>
@@ -606,7 +476,7 @@ export function CombatLootView({
           (e) =>
             `${e.player}:${e.item_id ?? e.item_name}:${e.quantity}:${e.estimated_value}`,
         )
-        .join("|"),
+        .join("\n"),
     [liveLootEvents],
   );
 
@@ -635,7 +505,7 @@ export function CombatLootView({
     }) => {
       const hasChest = params.chestRaw.trim().length > 0;
       const liveEvs = params.liveEvents ?? liveLootEvents;
-      if (!hasChest && liveEvs.length === 0) {
+      if (!hasChest) {
         setChestPreview(null);
         setAuditReport(null);
         return;
@@ -643,17 +513,11 @@ export function CombatLootView({
 
       setBusy(true);
       try {
-        const chestRes = hasChest
-          ? await api.parseChestLog(params.chestRaw, params.filter)
-          : {
-              entries: [],
-              detected_language: null,
-              total_deposits: 0,
-              total_withdrawals: 0,
-              warnings: [],
-              time_filter: null,
-            };
-        setChestPreview(hasChest ? chestRes : null);
+        const chestRes = await api.parseChestLog(
+          params.chestRaw,
+          params.filter,
+        );
+        setChestPreview(chestRes);
 
         const parsedBatches: CallerLootBatch[] = [];
         if (liveEvs.length > 0) {
@@ -692,7 +556,7 @@ export function CombatLootView({
   );
 
   useEffect(() => {
-    if (!rawChestLog.trim() && liveLootEvents.length === 0) {
+    if (!rawChestLog.trim()) {
       setAuditReport(null);
       return;
     }
@@ -768,9 +632,7 @@ export function CombatLootView({
         manualRes: resolutions,
         filter: activeTimeFilter,
       });
-      onNotify(
-        isEs ? "Cofre pegado y revisado." : "Chest pasted and checked.",
-      );
+      onNotify(isEs ? "Cofre pegado y revisado." : "Chest pasted and checked.");
     }
     window.addEventListener("paste", handleWindowPaste);
     return () => window.removeEventListener("paste", handleWindowPaste);
@@ -832,7 +694,6 @@ export function CombatLootView({
     setChestPreview(null);
     setDeathLosses([]);
     setResolutions([]);
-    setCombatMetrics({});
     setAuditReport(null);
     setRowFilter("all");
     void api
@@ -904,7 +765,6 @@ export function CombatLootView({
   const playerRows = useMemo<UnifiedPlayerRow[]>(() => {
     const itemsByPlayer = new Map<string, AuditItemRecord[]>();
     const withdrawalsByPlayer = new Map<string, SuspiciousWithdrawal[]>();
-    const seenKeys = new Set<string>();
     const rows: UnifiedPlayerRow[] = [];
 
     if (auditReport) {
@@ -924,26 +784,8 @@ export function CombatLootView({
 
       for (const p of auditReport.players) {
         const key = p.player_name.toLowerCase();
-        seenKeys.add(key);
         const items = itemsByPlayer.get(key) ?? [];
         const withdrawals = withdrawalsByPlayer.get(key) ?? [];
-        const metrics = combatMetrics[key];
-
-        const isSelf =
-          playerSnapshot &&
-          playerSnapshot.name.toLowerCase() === key &&
-          playerSnapshot.latest_equipment.MainHand?.Type;
-
-        const firstItemIcon = items
-          .map((it) => resolveIconForItem(it))
-          .find((id) => id.length > 0);
-
-        const weaponId =
-          metrics?.weaponId ||
-          (isSelf ? playerSnapshot!.latest_equipment.MainHand!.Type : "") ||
-          firstItemIcon ||
-          FALLBACK_WEAPON_POOL[hashPlayerIndex(p.player_name)];
-
         const lootedItems = items.filter((i) => i.quantity_looted > 0);
         const depositedItems = items.filter((i) => i.quantity_deposited > 0);
         const missingItems = items.filter((i) => i.quantity_missing > 0);
@@ -951,10 +793,6 @@ export function CombatLootView({
 
         rows.push({
           playerName: p.player_name,
-          weaponId,
-          role: metrics?.role,
-          damage: metrics?.damage ?? 0,
-          healing: metrics?.healing ?? 0,
           lootedItems,
           depositedItems,
           missingItems,
@@ -968,62 +806,8 @@ export function CombatLootView({
       }
     }
 
-    if (liveCombatLoot) {
-      for (const member of liveCombatLoot.party_members) {
-        const key = member.player_name.toLowerCase();
-        if (seenKeys.has(key)) continue;
-        seenKeys.add(key);
-        const isSelf =
-          playerSnapshot &&
-          playerSnapshot.name.toLowerCase() === key &&
-          playerSnapshot.latest_equipment.MainHand?.Type;
-        const weaponId =
-          member.weapon_id ||
-          (isSelf ? playerSnapshot!.latest_equipment.MainHand!.Type : "") ||
-          FALLBACK_WEAPON_POOL[hashPlayerIndex(member.player_name)];
-
-        rows.push({
-          playerName: member.player_name,
-          weaponId,
-          role: undefined,
-          damage: member.damage,
-          healing: member.healing,
-          lootedItems: [],
-          depositedItems: [],
-          missingItems: [],
-          withdrawals: [],
-          totalLooted: 0,
-          totalDeposited: 0,
-          totalMissing: 0,
-          missingSilver: 0,
-          hasIssue: false,
-        });
-      }
-    }
-
-    return rows.sort((a, b) => {
-      if (a.hasIssue !== b.hasIssue) return a.hasIssue ? -1 : 1;
-      if (b.missingSilver !== a.missingSilver) {
-        return b.missingSilver - a.missingSilver;
-      }
-      return b.damage + b.healing - (a.damage + a.healing);
-    });
-  }, [
-    auditReport,
-    combatMetrics,
-    liveCombatLoot,
-    playerSnapshot,
-    resolveIconForItem,
-  ]);
-
-  const maxDamage = useMemo(
-    () => Math.max(1, ...playerRows.map((r) => r.damage)),
-    [playerRows],
-  );
-  const maxHealing = useMemo(
-    () => Math.max(1, ...playerRows.map((r) => r.healing)),
-    [playerRows],
-  );
+    return rows.sort((a, b) => b.missingSilver - a.missingSilver);
+  }, [auditReport]);
 
   const visibleRows = useMemo(() => {
     if (rowFilter === "missing") return playerRows.filter((r) => r.hasIssue);
@@ -1034,7 +818,8 @@ export function CombatLootView({
   const activeChestSilver = useMemo(() => {
     if (auditReport) {
       const depositedSum = auditReport.items.reduce(
-        (sum, item) => sum + item.quantity_deposited * item.estimated_unit_value,
+        (sum, item) =>
+          sum + item.quantity_deposited * item.estimated_unit_value,
         0,
       );
       if (depositedSum > 0) return depositedSum;
@@ -1044,18 +829,8 @@ export function CombatLootView({
       );
       if (lootedSum > 0) return lootedSum;
     }
-    if (!liveCombatLoot) return 0;
-    return liveCombatLoot.party_members.reduce(
-      (partySum, member) =>
-        partySum +
-        member.looted_items.reduce(
-          (itemSum, item) =>
-            itemSum + item.quantity * item.estimated_unit_value,
-          0,
-        ),
-      0,
-    );
-  }, [auditReport, liveCombatLoot]);
+    return 0;
+  }, [auditReport]);
 
   const missingPlayersAlert = useMemo<MissingPlayerAlert[]>(() => {
     return playerRows
@@ -1070,15 +845,6 @@ export function CombatLootView({
   }, [playerRows]);
 
   const filterSummary = chestPreview?.time_filter ?? null;
-  const partyCap = ACTIVITY_PARTY_CAP[activity];
-  const partyCount = playerRows.length;
-  const isAtCap = partyCap !== null && partyCount === partyCap;
-  const isOverCap = partyCap !== null && partyCount > partyCap;
-  const partyFillPct =
-    partyCap !== null && partyCap > 0
-      ? Math.min(100, Math.round((partyCount / partyCap) * 100))
-      : 0;
-
   const filteredPings = useMemo(() => {
     if (pingFilter === "all") return pingHistory;
     return pingHistory.filter((p) => p.activity_type === pingFilter);
@@ -1109,9 +875,7 @@ export function CombatLootView({
         onOpenSettings();
       } else {
         onNotify(
-          isEs
-            ? "Detección en vivo activada."
-            : "Live detection enabled.",
+          isEs ? "Detección en vivo activada." : "Live detection enabled.",
         );
       }
     } catch (err) {
@@ -1123,6 +887,24 @@ export function CombatLootView({
     } finally {
       setEnablingCapture(false);
     }
+  }
+
+  async function copySummary(lines: string[]) {
+    if (!(await copyToClipboard(lines.join("\n")))) return;
+    setCopiedSummary(true);
+    onNotify(t.copied);
+    setTimeout(() => setCopiedSummary(false), 1800);
+  }
+
+  function copyLiveSummary() {
+    return copySummary([
+      contentTitle,
+      ...partyRows.map(
+        ({ member, silver }) =>
+          `${member.player_name} · ${formatSilver(member.damage, language)} ${isEs ? "de daño" : "damage"} · ${formatSilver(member.healing, language)} ${isEs ? "de curación" : "healing"} · ${formatSilver(silver, language)} ${isEs ? "plata" : "silver"}`,
+      ),
+      `Total · ${formatSilver(partySilver, language)} ${isEs ? "plata" : "silver"}`,
+    ]);
   }
 
   async function handleCopyPartySummary() {
@@ -1138,8 +920,7 @@ export function CombatLootView({
           (sum, it) => sum + it.quantity_deposited * it.estimated_unit_value,
           0,
         );
-        const displaySilver =
-          lootedSilver > 0 ? lootedSilver : depositedSilver;
+        const displaySilver = lootedSilver > 0 ? lootedSilver : depositedSilver;
         const itemCount =
           row.totalLooted > 0 ? row.totalLooted : row.totalDeposited;
         return { row, displaySilver, itemCount };
@@ -1169,7 +950,9 @@ export function CombatLootView({
       const parts: string[] = [];
       if (itemCount > 0) parts.push(itemLabel);
       if (displaySilver > 0) {
-        parts.push(`~${formatCompactSilver(displaySilver, language)} ${currency}`);
+        parts.push(
+          `~${formatCompactSilver(displaySilver, language)} ${currency}`,
+        );
       }
       if (row.totalMissing > 0) {
         const missingNote =
@@ -1178,7 +961,10 @@ export function CombatLootView({
             : `${isEs ? "Faltan" : "Missing"} ${row.totalMissing}`;
         parts.push(missingNote);
       } else if (row.withdrawals.length > 0) {
-        const wdTotal = row.withdrawals.reduce((s, w) => s + w.net_withdrawn, 0);
+        const wdTotal = row.withdrawals.reduce(
+          (s, w) => s + w.net_withdrawn,
+          0,
+        );
         parts.push(
           isEs
             ? `Retiros sin devolver: ${wdTotal}`
@@ -1198,16 +984,23 @@ export function CombatLootView({
       );
     }
 
-    const ok = await copyToClipboard(lines.join("\n"));
-    if (!ok) return;
-    setCopiedSummary(true);
-    onNotify(t.copied);
-    setTimeout(() => setCopiedSummary(false), 1800);
+    await copySummary(lines);
   }
 
-  function openSplitWizard() {
-    setWizardKey((k) => k + 1);
-    setWizardOpen(true);
+  function openSplitWizard(fromParty: boolean) {
+    // Freeze the handoff so later pickups or departures cannot edit an open split.
+    const names = fromParty
+      ? partyRows.map(({ member }) => member.player_name)
+      : playerRows.map((row) => row.playerName);
+    setSplit({
+      names,
+      silver: fromParty ? partySilver : activeChestSilver,
+      missing: fromParty
+        ? missingPlayersAlert.filter((p) =>
+            names.some((n) => n.toLowerCase() === p.playerName.toLowerCase()),
+          )
+        : missingPlayersAlert,
+    });
   }
 
   function handleSplitSaved(record: PingSplitRecord) {
@@ -1252,12 +1045,13 @@ export function CombatLootView({
   // ── SOLO TAB RENDERERS ────────────────────────────────────────────────────
 
   function renderLiveStatusCluster(showSoloReset: boolean) {
+    const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
     return (
       <div className="flex flex-wrap items-center gap-2">
-        {session.zoneName && (
+        {!showSoloReset && activeZone && (
           <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400">
             <MapPin className="h-3.5 w-3.5 text-zinc-500" />
-            <span className="max-w-[220px] truncate">{session.zoneName}</span>
+            <span className="max-w-[220px] truncate">{activeZone}</span>
           </span>
         )}
 
@@ -1315,374 +1109,129 @@ export function CombatLootView({
     );
   }
 
-  function renderSoloKpiStrip() {
-    return (
-      <section className="wl-animate-card grid grid-cols-2 gap-y-5 border-b border-white/[0.08] py-4 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.08]">
-        <div className="pr-4 sm:pr-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {isEs ? "Tiempo" : "Time"}
-          </div>
-          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white xl:text-4xl">
-            {formatDurationHms(effectiveElapsedMs)}
-          </div>
-        </div>
-
-        <div className="pr-4 sm:px-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {t.homeSessionSilver}
-          </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span
-              title={formatSilver(session.estimatedSilver, language)}
-              className="font-display tabular-nums text-3xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-4xl"
+  function renderLiveParty() {
+    if (!partyCount) {
+      return (
+        <section className="flex min-h-64 flex-col items-center justify-center gap-2 border-b border-white/[0.08] px-5 text-center">
+          <Users size={26} strokeWidth={1.5} className="mb-1 text-zinc-500" />
+          <h2 className="text-[17px] font-semibold tracking-tight">
+            {isEs ? "Sin grupo" : "No party"}
+          </h2>
+          <p className="text-[13px] text-zinc-400">
+            {isEs
+              ? "Cuando te unas a un grupo en Albion, Pandora registrará automáticamente el daño, la curación y el botín de cada miembro."
+              : "Join a party in Albion to automatically track each member’s damage, healing and loot."}
+          </p>
+          {(isListenerDisabled || needsPermission) && (
+            <button
+              type="button"
+              disabled={enablingCapture}
+              onClick={() => void handleEnableLiveDetection()}
+              className="wl-btn-primary mt-3 rounded-md px-4 py-2 text-[13px]"
             >
-              {session.estimatedSilver >= 1_000_000
-                ? formatCompactSilver(session.estimatedSilver, language)
-                : formatSilver(session.estimatedSilver, language)}
-            </span>
-            <span className="text-[12.5px] font-medium text-zinc-500">
-              {isEs ? "plata" : "silver"}
-            </span>
-          </div>
-        </div>
-
-        <div className="pr-4 sm:px-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {isEs ? "Plata/h" : "Silver/h"}
-          </div>
-          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-zinc-100 xl:text-4xl">
-            {effectiveElapsedMs < 60_000
-              ? "—"
-              : `${formatCompactSilver(silverPerHour, language)}/h`}
-          </div>
-        </div>
-
-        <div className="sm:pl-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {isEs ? "Mazmorras" : "Dungeons"}
-          </div>
-          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-zinc-100 xl:text-4xl">
-            {session.dungeonsCompleted}
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  function renderSoloChestsCard() {
-    return (
-      <section className="wl-animate-card space-y-3.5">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-baseline gap-2.5">
-            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
-              {t.homeChestsTitle}
-            </h3>
-            <span className="tabular-nums text-[12.5px] font-medium text-zinc-500">
-              {totalChests}
-            </span>
-          </div>
-
-          {totalChests > 0 && (
-            <div className="flex h-1.5 w-44 overflow-hidden rounded-full bg-white/[0.08]">
-              {CHEST_RARITIES.map((rarity) => {
-                const count = session.chests[rarity.key];
-                if (count === 0) return null;
-                const pct = (count / totalChests) * 100;
-                return (
-                  <div
-                    key={rarity.key}
-                    className={`wl-animate-bar wl-bar-smooth h-full ${rarity.barCls}`}
-                    style={{ width: `${pct}%` }}
-                  />
-                );
-              })}
-            </div>
+              {isEs ? "Activar detección" : "Enable detection"}
+            </button>
           )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          {CHEST_RARITIES.map((rarity) => {
-            const count = session.chests[rarity.key];
-            const sharePct =
-              totalChests > 0 ? Math.round((count / totalChests) * 100) : 0;
-            const label = isEs ? rarity.labelEs : rarity.labelEn;
-            const raritySub = isEs ? rarity.rarityEs : rarity.rarityEn;
-
-            return (
-              <div
-                key={rarity.key}
-                className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-4 transition-colors ${
-                  count > 0
-                    ? rarity.tileActiveCls
-                    : "border-white/[0.08] bg-[#111113] hover:border-white/[0.15]"
-                }`}
+        </section>
+      );
+    }
+    return (
+      <section>
+        <header className="flex items-center justify-between gap-3 pb-3.5">
+          <h2 className="text-[17px] font-semibold tracking-tight">
+            {partyCount} {isEs ? "en grupo" : "in party"}
+          </h2>
+          <button
+            type="button"
+            onClick={() => void copyLiveSummary()}
+            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100"
+          >
+            {copiedSummary ? <Check size={14} /> : <Copy size={14} />}
+            {isEs ? "Copiar resumen" : "Copy summary"}
+          </button>
+          <span className="font-display ml-auto text-base font-semibold text-[#D4B475]">
+            {formatSilver(partySilver, language)} {isEs ? "plata" : "silver"}
+          </span>
+          <button
+            type="button"
+            onClick={() => openSplitWizard(true)}
+            className="wl-btn-primary inline-flex items-center gap-2 rounded-md px-4 py-2 text-[13px]"
+          >
+            <Coins size={15} />
+            {isEs ? "Enviar a Repartir Loot" : "Send to Split Loot"}
+          </button>
+        </header>
+        <table className="w-full border-y border-white/[0.08] text-right text-[13px]">
+          <thead className="bg-[#0D0D10] text-xs text-zinc-400">
+            <tr className="[&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium">
+              <th className="text-left">{t.colPlayer}</th>
+              <th>{isEs ? "Daño" : "Damage"}</th>
+              <th>{isEs ? "Curación" : "Healing"}</th>
+              <th>{isEs ? "Botín" : "Loot"}</th>
+              <th>{isEs ? "Valor en plata" : "Silver value"}</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-white/[0.08]">
+            {partyRows.map(({ member, silver, quantity }) => (
+              <tr
+                key={member.player_id ?? member.player_name}
+                className="hover:bg-[#161619] [&>td]:px-4 [&>td]:py-2.5"
               >
-                <div className="flex items-center gap-4">
-                  <ChestIcon rarity={rarity.key} size={62} alt={label} />
-
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span
-                        className={`truncate text-[13.5px] font-semibold leading-tight ${rarity.textCls}`}
-                      >
-                        {label}
-                      </span>
-                      {totalChests > 0 && count > 0 && (
-                        <span className="tabular-nums shrink-0 text-[11.5px] font-medium text-zinc-400">
-                          {sharePct}%
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                      {raritySub}
-                    </div>
-                    <div
-                      className={`font-display tabular-nums mt-2 text-2xl font-semibold leading-none tracking-[-0.02em] xl:text-[28px] ${
-                        count > 0 ? "text-white" : "text-zinc-400"
-                      }`}
-                    >
-                      {count}
-                    </div>
-                  </div>
-                </div>
-
-                {count > 0 && (
-                  <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                    <div
-                      className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${rarity.barCls}`}
-                      style={{ width: `${sharePct}%` }}
+                <td className="text-left">
+                  <div className="flex items-center gap-2.5">
+                    <AlbionItemIcon
+                      itemId={member.weapon_id ?? ""}
+                      size={30}
+                      fallbackIcon={User}
+                      alt=""
                     />
+                    <span className="font-semibold">{member.player_name}</span>
+                    {member.is_leader && (
+                      <span className="text-xs text-zinc-400">
+                        {isEs ? "Líder" : "Leader"}
+                      </span>
+                    )}
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      </section>
-    );
-  }
-
-  function renderSoloBagsCard() {
-    return (
-      <section className="wl-animate-card space-y-3.5 border-t border-white/[0.08] pt-5">
-        <div className="flex items-center justify-between">
-          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
-            {t.homeLootBagsTitle}
-          </h3>
-        </div>
-
-        <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
-          {/* Bags & Total Items */}
-          <div className="grid grid-cols-2 divide-x divide-white/[0.08] border-b border-white/[0.08]">
-            <div className="px-4 py-3.5">
-              <div className="text-[12px] font-medium text-zinc-400">
-                {t.homeBagsOpened}
-              </div>
-              <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
-                {session.lootBags.bagsOpened}
-              </div>
-            </div>
-
-            <div className="px-4 py-3.5">
-              <div className="text-[12px] font-medium text-zinc-400">
-                {t.homeBagItems}
-              </div>
-              <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
-                {session.lootBags.itemsCount}
-              </div>
-            </div>
-          </div>
-
-          {/* Hairline-separated Rune / Soul / Relic Counters */}
-          <div className="grid grid-cols-3 divide-x divide-white/[0.08]">
-            {ARTIFACT_RELIC_ITEMS.map((entry) => {
-              const label =
-                entry.key === "runes"
-                  ? t.homeRunes
-                  : entry.key === "souls"
-                    ? t.homeSouls
-                    : t.homeRelics;
-              const value = session.lootBags[entry.key];
-
-              return (
-                <div
-                  key={entry.key}
-                  className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.02]"
+                </td>
+                <td className="font-display text-sm">
+                  {formatSilver(member.damage, language)}
+                </td>
+                <td className="font-display text-sm">
+                  {formatSilver(member.healing, language)}
+                </td>
+                <td
+                  title={member.looted_items
+                    .map(
+                      (item) =>
+                        `${isEs ? item.name_es : item.name_en} ×${item.quantity}`,
+                    )
+                    .join("\n")}
                 >
-                  <AlbionItemIcon
-                    itemId={entry.itemId}
-                    size={36}
-                    alt={label}
-                    className="shrink-0 !border-0 !bg-transparent"
-                  />
-                  <div className="min-w-0">
-                    <div
-                      className={`truncate text-[11.5px] font-medium ${entry.tint}`}
-                    >
-                      {label}
-                    </div>
-                    <div
-                      className={`font-display tabular-nums mt-1 text-xl font-semibold leading-none tracking-[-0.02em] ${
-                        value > 0 ? "text-zinc-100" : "text-zinc-500"
-                      }`}
-                    >
-                      {value}
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+                  <span className="flex items-center justify-end gap-1">
+                    {member.looted_items.slice(-3).map((item) => (
+                      <AlbionItemIcon
+                        key={`${item.item_id}-${item.quality}`}
+                        itemId={item.item_id}
+                        quality={item.quality}
+                        size={26}
+                        alt={isEs ? item.name_es : item.name_en}
+                      />
+                    ))}
+                    <span className="font-display ml-1 text-sm">
+                      {formatSilver(quantity, language)}
+                    </span>
+                  </span>
+                </td>
+                <td className="font-display text-sm font-medium text-[#D4B475]">
+                  {formatSilver(silver, language)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
     );
   }
-
-  function renderSoloLootColumns() {
-    return (
-      <div className="grid h-full grid-cols-1 gap-5 md:grid-cols-2">
-        {/* Recent Pickups Feed */}
-        <Panel className="flex min-h-[380px] flex-col overflow-hidden">
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
-            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
-              {t.homeRecentPickupsTitle}
-            </h3>
-            <span className="tabular-nums text-[12px] font-medium text-zinc-500">
-              {session.recentPickups.length}
-            </span>
-          </div>
-
-          {session.recentPickups.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center px-5 py-12 text-center text-[13px] text-zinc-500">
-              {isEs ? "Sin objetos recogidos aún." : "No pickups yet."}
-            </div>
-          ) : (
-            <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto">
-              {session.recentPickups.map((item) => {
-                const itemName = isEs ? item.nameEs : item.nameEn;
-                const sourceLabel =
-                  item.source === "chest"
-                    ? t.homeSourceChest
-                    : item.source === "bag"
-                      ? t.homeSourceBag
-                      : t.homeSourcePickup;
-
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.025]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="relative shrink-0">
-                        <AlbionItemIcon
-                          itemId={item.itemId}
-                          quality={item.quality}
-                          size={38}
-                          alt={itemName}
-                        />
-                        <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
-                          ×{item.quantity}
-                        </span>
-                      </div>
-
-                      <div className="min-w-0">
-                        <div
-                          title={itemName}
-                          className="truncate text-[13px] font-medium text-zinc-100"
-                        >
-                          {itemName}
-                        </div>
-                        <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                          {sourceLabel}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="tabular-nums shrink-0 text-right text-[13px] font-semibold text-[#D4B475]">
-                      {item.estimatedSilver > 0
-                        ? formatCompactSilver(item.estimatedSilver, language)
-                        : "—"}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Panel>
-
-        {/* Highlighted / Top Drops Feed */}
-        <Panel className="flex min-h-[380px] flex-col overflow-hidden">
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
-            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
-              {t.homeHighlightedLootTitle}
-            </h3>
-            <span className="tabular-nums text-[12px] font-medium text-zinc-500">
-              {session.highlightedLoot.length}
-            </span>
-          </div>
-
-          {session.highlightedLoot.length === 0 ? (
-            <div className="flex flex-1 items-center justify-center px-5 py-12 text-center text-[13px] text-zinc-500">
-              {t.homeHighlightedLootEmpty}
-            </div>
-          ) : (
-            <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto">
-              {session.highlightedLoot.map((item) => {
-                const itemName = isEs ? item.nameEs : item.nameEn;
-                const sourceLabel =
-                  item.source === "chest"
-                    ? t.homeSourceChest
-                    : item.source === "bag"
-                      ? t.homeSourceBag
-                      : t.homeSourcePickup;
-
-                return (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.025]"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="relative shrink-0">
-                        <AlbionItemIcon
-                          itemId={item.itemId}
-                          quality={item.quality}
-                          size={40}
-                          alt={itemName}
-                        />
-                        {item.quantity > 1 && (
-                          <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
-                            ×{item.quantity}
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="min-w-0">
-                        <div
-                          title={itemName}
-                          className="truncate text-[13px] font-medium text-zinc-100"
-                        >
-                          {itemName}
-                        </div>
-                        <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                          {sourceLabel}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="tabular-nums shrink-0 text-right text-[13.5px] font-semibold text-[#D4B475]">
-                      {formatCompactSilver(item.estimatedSilver, language)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </Panel>
-      </div>
-    );
-  }
-
-  // ── PARTY TAB RENDERERS ───────────────────────────────────────────────────
 
   function renderPartyTopBar() {
     return (
@@ -1860,16 +1409,22 @@ export function CombatLootView({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={openSplitWizard}
-              className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px] font-semibold"
-            >
-              <Coins className="h-4 w-4 text-zinc-900" />
-              <span>{t.splitLootBtn}</span>
-            </button>
+            {(!partyCount || chestPreview) && (
+              <button
+                type="button"
+                onClick={() => openSplitWizard(false)}
+                className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+              >
+                <Coins size={15} />
+                {partyCount
+                  ? isEs
+                    ? "Repartir cofre"
+                    : "Split chest"
+                  : t.splitLootBtn}
+              </button>
+            )}
 
-            {playerRows.length > 0 && (
+            {(playerRows.length > 0 || partyCount > 0) && (
               <button
                 type="button"
                 onClick={handleClearContent}
@@ -1921,126 +1476,18 @@ export function CombatLootView({
     );
   }
 
-  function renderPartyKpiStrip() {
-    return (
-      <section className="wl-animate-card grid grid-cols-1 gap-y-5 border-b border-white/[0.08] pb-5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.08]">
-        {/* KPI 1: Plata acumulada (strictly read-only calculated total) */}
-        <div className="sm:pr-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {t.accumulatedSilver}
-          </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
-            <span className="font-display tabular-nums text-2xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-3xl">
-              {formatSilver(activeChestSilver, language)}
-            </span>
-            <span className="text-[12.5px] font-medium text-zinc-500">
-              {isEs ? "plata" : "silver"}
-            </span>
-          </div>
-        </div>
-
-        {/* KPI 2: Participantes */}
-        <div className="sm:px-6">
-          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-400">
-            <span>{t.participantsLabel}</span>
-            {isOverCap ? (
-              <span className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
-                +{partyCount - partyCap} {isEs ? "extra" : "over"}
-              </span>
-            ) : isAtCap ? (
-              <span className="text-[11.5px] font-semibold text-zinc-200">
-                {isEs ? "Completo" : "Full"}
-              </span>
-            ) : partyCap === null ? (
-              <span className="text-[11.5px] text-zinc-500">
-                {isEs ? "Abierto" : "Open"}
-              </span>
-            ) : null}
-          </div>
-          <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-none">
-            <span
-              className={`font-display text-2xl font-semibold tracking-[-0.02em] xl:text-3xl ${
-                isOverCap ? "text-[#D9535F]" : "text-white"
-              }`}
-            >
-              {partyCount}
-            </span>
-            {partyCap !== null && (
-              <span className="text-[15px] font-medium text-zinc-500">
-                / {partyCap}
-              </span>
-            )}
-            {chestPreview && (
-              <span className="ml-1 truncate text-[12px] font-medium text-zinc-400">
-                · +{chestPreview.total_deposits}{" "}
-                {isEs ? "en cofre" : "in chest"}
-              </span>
-            )}
-          </div>
-          {partyCap !== null && partyCount > 0 && (
-            <div className="mt-2.5 h-1 w-full max-w-[260px] overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className={`wl-bar-smooth h-full rounded-full ${
-                  isOverCap ? "bg-[#D9535F]" : "bg-zinc-200"
-                }`}
-                style={{ width: `${partyFillPct}%` }}
-              />
-            </div>
-          )}
-        </div>
-
-        {/* KPI 3: Faltantes */}
-        <div className="sm:pl-6">
-          <div className="text-[12px] font-medium text-zinc-400">
-            {t.missingLabel}
-          </div>
-          <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-none">
-            {missingPlayersAlert.length > 0 ? (
-              <>
-                <span className="font-display text-2xl font-semibold tracking-[-0.02em] text-[#D9535F] xl:text-3xl">
-                  {missingPlayersAlert.length}
-                </span>
-                <span className="truncate text-[12.5px] font-medium text-[#D9535F]/85">
-                  {isEs
-                    ? missingPlayersAlert.length === 1
-                      ? "pendiente"
-                      : "pendientes"
-                    : "pending"}
-                </span>
-              </>
-            ) : (
-              <span className="font-display text-2xl font-semibold tracking-[-0.02em] text-zinc-100 xl:text-3xl">
-                {playerRows.length > 0
-                  ? isEs
-                    ? "Al día"
-                    : "All clear"
-                  : "—"}
-              </span>
-            )}
-          </div>
-        </div>
-      </section>
-    );
-  }
-
-  function renderPartyRosterCard() {
-    const isLiveDetectionOn = Boolean(
-      listenerStatus?.enabled && !isListenerDisabled && !needsPermission,
-    );
-
+  function renderChestAudit() {
     return (
       <div className="relative flex flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-[15px] font-semibold text-zinc-100">
-              {isEs ? "Resumen por jugador" : "Player summary"}
+              {isEs ? "Revisión del cofre" : "Chest audit"}
             </h3>
-            {liveCombatLoot?.connected && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#52B788]/30 bg-[#52B788]/10 px-2 py-0.5 text-[11.5px] font-semibold text-[#52B788]">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#52B788]" />
-                <span>{isEs ? "En vivo" : "Live"}</span>
-              </span>
-            )}
+            <span className="font-display text-sm text-[#D4B475]">
+              {formatSilver(activeChestSilver, language)}{" "}
+              {isEs ? "plata" : "silver"}
+            </span>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
@@ -2124,66 +1571,21 @@ export function CombatLootView({
           </div>
         )}
 
-        {playerRows.length === 0 ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
-            {isLiveDetectionOn ? (
-              <div className="flex items-center gap-2.5 text-[14px] font-medium text-zinc-300">
-                <span className="inline-flex h-2 w-2 rounded-full bg-[#52B788] ring-2 ring-[#52B788]/25" />
-                <span>
-                  {isEs
-                    ? "Esperando botín del grupo..."
-                    : "Waiting for party loot..."}
-                </span>
-              </div>
-            ) : (
-              <>
-                <p className="max-w-sm text-[14px] font-medium text-zinc-200">
-                  {isEs
-                    ? "Activa la detección para registrar el botín del grupo en tiempo real"
-                    : "Enable detection to track party loot in real time"}
-                </p>
-                <button
-                  type="button"
-                  disabled={enablingCapture}
-                  onClick={() => void handleEnableLiveDetection()}
-                  className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
-                >
-                  {isEs ? "Activar detección" : "Enable detection"}
-                </button>
-                <p className="text-[12px] text-zinc-500">
-                  {isEs
-                    ? "Usa «Pegar Cofre» arriba para comparar con el cofre del gremio."
-                    : "Use «Paste Chest» above to compare against the guild chest."}
-                </p>
-              </>
-            )}
-          </div>
-        ) : (
+        {playerRows.length > 0 && (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead>
                 <tr className="border-b border-white/[0.09] bg-white/[0.025] text-[12px] font-medium text-zinc-300">
                   <th className="py-2.5 pr-3 pl-5">{t.colPlayer}</th>
-                  <th className="px-3 py-2.5">{t.colDamageHeal}</th>
-                  <th className="px-3 py-2.5">{t.colLooted}</th>
+                  <th className="px-3 py-2.5">
+                    {isEs ? "Botín" : t.colLooted}
+                  </th>
                   <th className="px-3 py-2.5">{t.colDeposited}</th>
                   <th className="py-2.5 pr-5 pl-3">{t.colMissing}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/[0.07]">
                 {visibleRows.map((row) => {
-                  const dmgPct =
-                    row.damage > 0
-                      ? Math.max(8, Math.round((row.damage / maxDamage) * 100))
-                      : 0;
-                  const healPct =
-                    row.healing > 0
-                      ? Math.max(
-                          8,
-                          Math.round((row.healing / maxHealing) * 100),
-                        )
-                      : 0;
-
                   return (
                     <tr
                       key={row.playerName}
@@ -2193,71 +1595,9 @@ export function CombatLootView({
                           : "hover:bg-white/[0.025]"
                       }`}
                     >
-                      <td className="py-3 pr-3 pl-5">
-                        <div className="flex items-center gap-2.5">
-                          <AlbionItemIcon
-                            itemId={row.weaponId}
-                            size={36}
-                            alt={row.playerName}
-                          />
-                          <div className="min-w-0">
-                            <div
-                              className={`truncate text-[13.5px] font-semibold ${
-                                row.hasIssue ? "text-[#D9535F]" : "text-zinc-50"
-                              }`}
-                            >
-                              {row.playerName}
-                            </div>
-                            {row.role && (
-                              <span className="mt-0.5 inline-block rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
-                                {row.role}
-                              </span>
-                            )}
-                          </div>
-                        </div>
+                      <td className="py-3 pr-3 pl-5 font-semibold">
+                        {row.playerName}
                       </td>
-
-                      <td className="px-3 py-3">
-                        {row.damage > 0 || row.healing > 0 ? (
-                          <div className="w-36 space-y-1.5">
-                            {row.damage > 0 && (
-                              <div>
-                                <div className="tabular-nums flex items-center justify-between text-[12px]">
-                                  <span className="inline-flex items-center gap-1 text-zinc-200">
-                                    <Flame className="h-3 w-3 text-zinc-400" />
-                                    {formatCompactStat(row.damage)}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                                  <div
-                                    className="h-full rounded-full bg-zinc-200"
-                                    style={{ width: `${dmgPct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                            {row.healing > 0 && (
-                              <div>
-                                <div className="tabular-nums flex items-center justify-between text-[12px]">
-                                  <span className="inline-flex items-center gap-1 text-zinc-300">
-                                    <Heart className="h-3 w-3 text-zinc-500" />
-                                    {formatCompactStat(row.healing)}
-                                  </span>
-                                </div>
-                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                                  <div
-                                    className="h-full rounded-full bg-zinc-500"
-                                    style={{ width: `${healPct}%` }}
-                                  />
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          <span className="text-[12.5px] text-zinc-400">—</span>
-                        )}
-                      </td>
-
                       <td className="px-3 py-3">
                         {row.lootedItems.length === 0 ? (
                           <span className="text-[12.5px] text-zinc-400">—</span>
@@ -2333,7 +1673,10 @@ export function CombatLootView({
                                   />
                                   <div className="min-w-0">
                                     <div className="truncate text-[12.5px] font-semibold text-zinc-50">
-                                      {formatLootName(item.item_name, item.enchantment)}
+                                      {formatLootName(
+                                        item.item_name,
+                                        item.enchantment,
+                                      )}
                                     </div>
                                     <div className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
                                       {isEs ? "Falta" : "Missing"} ×
@@ -2384,7 +1727,8 @@ export function CombatLootView({
                                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D9535F]" />
                                 <span className="tabular-nums">
                                   {isEs ? "Retiró" : "Withdrew"} ×
-                                  {w.net_withdrawn} {formatLootName(w.item_name, w.enchantment)}
+                                  {w.net_withdrawn}{" "}
+                                  {formatLootName(w.item_name, w.enchantment)}
                                 </span>
                               </div>
                             ))}
@@ -2520,7 +1864,11 @@ export function CombatLootView({
                         )}
                         {ping.bank_repair_silver > 0 && (
                           <span className="tabular-nums text-zinc-500">
-                            · −{formatCompactSilver(ping.bank_repair_silver, language)}{" "}
+                            · −
+                            {formatCompactSilver(
+                              ping.bank_repair_silver,
+                              language,
+                            )}{" "}
                             {isEs ? "reparación" : "repair"}
                           </span>
                         )}
@@ -2531,12 +1879,8 @@ export function CombatLootView({
                       <button
                         type="button"
                         onClick={() => setViewingPing(ping)}
-                        title={
-                          isEs ? "Ver comprobante" : "View receipt"
-                        }
-                        aria-label={
-                          isEs ? "Ver comprobante" : "View receipt"
-                        }
+                        title={isEs ? "Ver comprobante" : "View receipt"}
+                        aria-label={isEs ? "Ver comprobante" : "View receipt"}
                         className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
                       >
                         <Eye className="h-3.5 w-3.5" />
@@ -2621,57 +1965,63 @@ export function CombatLootView({
   }
 
   return (
-    <div className="space-y-5 pb-8">
-      <SubTabBar<CombatLootSubTab>
-        activeTab={subTab}
-        onChange={setSubTab}
-        tabs={[
-          {
-            id: "solo",
-            label: t.combatTabSolo,
-            icon: User,
-            badge: isSessionActive ? (isEs ? "En vivo" : "Live") : undefined,
-            badgeTone: "emerald",
-          },
-          {
-            id: "party",
-            label: t.combatTabParty,
-            icon: Users,
-            badge:
-              missingPlayersAlert.length > 0
-                ? missingPlayersAlert.length
-                : partyCount > 0
-                  ? partyCount
-                  : undefined,
-            badgeTone: missingPlayersAlert.length > 0 ? "rose" : "neutral",
-          },
-        ]}
-        right={renderLiveStatusCluster(subTab === "solo")}
-      />
+    <div
+      className={`combat-loot tabular-nums ${
+        subTab === "solo"
+          ? "flex h-[calc(100vh-106px)] min-h-[460px] flex-col"
+          : ""
+      }`}
+    >
+      <div className="shrink-0">
+        <SubTabBar<CombatLootSubTab>
+          activeTab={subTab}
+          onChange={setSubTab}
+          tabs={[
+            {
+              id: "solo",
+              label: t.combatTabSolo,
+              icon: User,
+            },
+            {
+              id: "party",
+              label: t.combatTabParty,
+              icon: Users,
+              badge: partyCount || undefined,
+            },
+          ]}
+          right={renderLiveStatusCluster(subTab === "solo")}
+        />
+      </div>
 
       {subTab === "solo" ? (
-        <div className="space-y-6">
-          {renderSoloKpiStrip()}
-          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
-            <div className="space-y-6 xl:col-span-5">
-              {renderSoloChestsCard()}
-              {renderSoloBagsCard()}
-            </div>
-            <div className="xl:col-span-7">{renderSoloLootColumns()}</div>
-          </div>
-        </div>
+        <CombatLootSession
+          session={session}
+          elapsedMs={effectiveElapsedMs}
+          language={language}
+        />
       ) : (
-        <div className="space-y-6">
-          {renderPartyTopBar()}
-          {renderPartyKpiStrip()}
-          <div className="grid min-h-[calc(100vh-290px)] grid-cols-1 items-stretch gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(380px,0.85fr)]">
-            <Panel className="flex min-w-0 flex-col overflow-hidden">
-              {renderPartyRosterCard()}
-            </Panel>
-            <Panel className="flex min-w-0 flex-col overflow-hidden">
+        <div className="space-y-5 pt-4">
+          {renderLiveParty()}
+          {partyCount > 0 || chestPreview ? (
+            renderPartyTopBar()
+          ) : (
+            <details>
+              <summary className="mb-3 cursor-pointer text-[13px] font-medium text-zinc-400 hover:text-zinc-100">
+                {isEs
+                  ? "Revisar cofre o repartir botín manualmente"
+                  : "Check chest or split loot manually"}
+              </summary>
+              {renderPartyTopBar()}
+            </details>
+          )}
+          {auditReport && (
+            <Panel className="overflow-hidden">{renderChestAudit()}</Panel>
+          )}
+          {pingHistory.length > 0 && (
+            <Panel className="overflow-hidden">
               {renderPartyHistoryCard()}
             </Panel>
-          </div>
+          )}
         </div>
       )}
 
@@ -2827,28 +2177,27 @@ export function CombatLootView({
       )}
 
       {/* Step-by-step Repartir Loot Wizard */}
-      <LootSplitWizard
-        key={wizardKey}
-        open={wizardOpen}
-        language={language}
-        server={server ?? playerSnapshot?.server ?? activeProfile?.server}
-        contentTitle={contentTitle}
-        activity={activity}
-        initialChestSilver={activeChestSilver}
-        initialParticipants={
-          playerRows.length > 0
-            ? playerRows.length
-            : defaultPartySizeForActivity(activity)
-        }
-        initialParticipantNames={playerRows.map((row) => row.playerName)}
-        defaultScoutFixedPay={
-          activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000
-        }
-        missingPlayers={missingPlayersAlert}
-        onClose={() => setWizardOpen(false)}
-        onNotify={onNotify}
-        onSplitSaved={handleSplitSaved}
-      />
+      {split && (
+        <LootSplitWizard
+          open
+          language={language}
+          server={server ?? playerSnapshot?.server ?? activeProfile?.server}
+          contentTitle={contentTitle}
+          activity={activity}
+          initialChestSilver={split.silver}
+          initialParticipants={
+            split.names.length || defaultPartySizeForActivity(activity)
+          }
+          initialParticipantNames={split.names}
+          defaultScoutFixedPay={
+            activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000
+          }
+          missingPlayers={split.missing}
+          onClose={() => setSplit(null)}
+          onNotify={onNotify}
+          onSplitSaved={handleSplitSaved}
+        />
+      )}
     </div>
   );
 }

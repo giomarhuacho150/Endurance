@@ -165,25 +165,25 @@ export const TopNav = memo(function TopNav({
   );
 
   return (
-    <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between border-b border-white/[0.08] bg-[#09090B]/95 px-5 backdrop-blur-md xl:px-7">
+    <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between gap-3 border-b border-white/[0.08] bg-[#09090B]/95 px-5 backdrop-blur-md xl:gap-4 xl:px-7">
       {/* LEFT: Pandora Mark + Primary Navigation Tabs */}
-      <div className="flex min-w-0 items-stretch gap-1 lg:gap-2">
+      <div className="flex min-w-0 flex-1 items-stretch gap-1 xl:gap-2">
         <button
           type="button"
           onClick={() => onSelectTab("home")}
-          className="group mr-2 flex items-center gap-2.5 pr-2.5 text-left transition-opacity hover:opacity-90"
+          className="group mr-1 flex shrink-0 items-center gap-2 pr-1.5 text-left transition-opacity hover:opacity-90 xl:mr-2 xl:gap-2.5 xl:pr-2.5"
         >
           <PandoraShieldMark size={30} />
-          <span className="font-display hidden text-[16px] font-semibold tracking-tight text-zinc-100 sm:inline">
+          <span className="font-display hidden text-[15px] font-semibold tracking-tight text-zinc-100 sm:inline xl:text-[16px]">
             Pandora
           </span>
         </button>
 
-        <div className="my-3 hidden w-[1px] bg-white/[0.08] sm:block" />
+        <div className="my-3 hidden w-[1px] shrink-0 bg-white/[0.08] sm:block" />
 
         <nav
           aria-label="Primary"
-          className="flex items-stretch overflow-x-auto"
+          className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
           {navItems.map((item) => {
             const Icon = item.icon;
@@ -193,7 +193,7 @@ export const TopNav = memo(function TopNav({
                 key={item.id}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`group relative flex items-center gap-2 whitespace-nowrap px-3 text-[13.5px] transition-colors lg:px-3.5 ${
+                className={`group relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition-colors xl:gap-2 xl:px-3 xl:text-[13.5px] 2xl:px-3.5 ${
                   active
                     ? "font-semibold text-white"
                     : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
@@ -210,7 +210,7 @@ export const TopNav = memo(function TopNav({
                 {active && (
                   <span
                     aria-hidden="true"
-                    className="absolute right-2.5 bottom-0 left-2.5 h-[2px] rounded-full bg-zinc-100"
+                    className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-zinc-100 xl:right-2.5 xl:left-2.5"
                   />
                 )}
               </button>
@@ -220,16 +220,16 @@ export const TopNav = memo(function TopNav({
       </div>
 
       {/* RIGHT UTILITY CLUSTER: Minimal Region Button + Bell + Profile Chip + Settings */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5 xl:gap-2">
         {/* Crisp Minimal Region Selector (Name + Chevron only) */}
         <button
           type="button"
           onClick={onOpenServerSelector}
           title={isEs ? "Cambiar de servidor" : "Switch server"}
-          className="group inline-flex h-[34px] items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-3 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white"
+          className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
         >
           <span>{serverLabel(activeServer, language)}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-500 transition-colors group-hover:text-zinc-300" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-colors group-hover:text-zinc-300" />
         </button>
 
         {/* Clean Monochrome Notifications Bell Dropdown */}
@@ -354,7 +354,7 @@ export const TopNav = memo(function TopNav({
               setProfileMenuOpen((prev) => !prev);
             }}
             aria-expanded={profileMenuOpen}
-            className={`group flex h-[34px] items-center gap-2 rounded-md border pr-2.5 pl-1 transition-colors ${
+            className={`group flex h-[34px] shrink-0 items-center gap-1.5 rounded-md border pr-2 pl-1 transition-colors xl:gap-2 xl:pr-2.5 ${
               profileMenuOpen
                 ? "border-white/[0.2] bg-white/[0.12]"
                 : "border-white/[0.08] bg-white/[0.04] hover:border-white/[0.16] hover:bg-white/[0.09]"
@@ -366,10 +366,10 @@ export const TopNav = memo(function TopNav({
               frame={avatarFrame}
               size={28}
             />
-            <span className="hidden max-w-[120px] truncate text-[12.5px] font-medium text-zinc-100 md:inline">
+            <span className="hidden max-w-[104px] truncate text-[12.5px] font-medium text-zinc-100 md:inline xl:max-w-[132px]">
               {playerName ?? (isEs ? "Jugador" : "Player")}
             </span>
-            <ChevronDown className="h-3 w-3 text-zinc-500 transition-colors group-hover:text-zinc-300" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500 transition-colors group-hover:text-zinc-300" />
           </button>
 
           {profileMenuOpen && (

@@ -12,8 +12,11 @@ use crate::economy::chest_parser::normalize_key;
 
 pub const AO_ITEMS_URL: &str =
     "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/items.json";
+pub const AO_WORLD_URL: &str =
+    "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/formatted/world.json";
 const CATALOG_CACHE_FILENAME: &str = "item_catalog_v1.json";
 const ITEM_INDEX_CACHE_FILENAME: &str = "item_index_map_v1.json";
+const WORLD_ZONES_CACHE_FILENAME: &str = "world_zones_v1.json";
 const CATALOG_CACHE_VERSION: u32 = 1;
 const CATALOG_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
@@ -113,6 +116,31 @@ struct RawAoItem {
     localized_names: Option<RawLocalizedNames>,
 }
 
+#[derive(Debug, Deserialize)]
+struct RawAoWorldCluster {
+    #[serde(rename = "Index", default, deserialize_with = "deserialize_optional_string")]
+    index: Option<String>,
+    #[serde(rename = "UniqueName", default)]
+    unique_name: Option<String>,
+    #[serde(rename = "DisplayString", default)]
+    display_string: Option<String>,
+}
+
+fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let opt = Option::<serde_json::Value>::deserialize(deserializer)?;
+    let Some(val) = opt else {
+        return Ok(None);
+    };
+    match val {
+        serde_json::Value::String(s) => Ok(Some(s)),
+        serde_json::Value::Number(n) => Ok(Some(n.to_string())),
+        _ => Ok(None),
+    }
+}
+
 fn deserialize_optional_i32<'de, D>(deserializer: D) -> Result<Option<i32>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -140,6 +168,7 @@ struct CatalogInner {
     entries: Vec<IndexedCatalogItem>,
     by_id: HashMap<String, usize>,
     by_index: HashMap<i32, String>,
+    world_zones: HashMap<String, String>,
     source: CatalogSource,
     updated_at: Option<i64>,
 }
@@ -148,6 +177,7 @@ impl CatalogInner {
     fn from_items(
         items: Vec<CatalogItem>,
         by_index: HashMap<i32, String>,
+        world_zones: HashMap<String, String>,
         source: CatalogSource,
         updated_at: Option<i64>,
     ) -> Self {
@@ -214,6 +244,7 @@ impl CatalogInner {
             entries,
             by_id,
             by_index,
+            world_zones,
             source,
             updated_at,
         }
@@ -223,6 +254,7 @@ impl CatalogInner {
 pub struct ItemCatalog {
     cache_path: Option<PathBuf>,
     index_cache_path: Option<PathBuf>,
+    world_zones_cache_path: Option<PathBuf>,
     http: Client,
     inner: RwLock<CatalogInner>,
 }
@@ -237,6 +269,7 @@ impl ItemCatalog {
     pub fn open(app_data_dir: &Path) -> Self {
         let cache_path = app_data_dir.join(CATALOG_CACHE_FILENAME);
         let index_cache_path = app_data_dir.join(ITEM_INDEX_CACHE_FILENAME);
+        let world_zones_cache_path = app_data_dir.join(WORLD_ZONES_CACHE_FILENAME);
         let http = Client::builder()
             .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(25))
@@ -247,13 +280,23 @@ impl ItemCatalog {
             .filter(|m| !m.is_empty())
             .unwrap_or_else(bundled_fallback_item_indices);
 
+        let mut world_zones = bundled_fallback_world_zones();
+        if let Some(cached_zones) = load_world_zones_cache_file(&world_zones_cache_path) {
+            world_zones.extend(cached_zones);
+        }
+
         let inner = match load_cache_file(&cache_path) {
-            Some((items, updated_at)) if !items.is_empty() => {
-                CatalogInner::from_items(items, by_index, CatalogSource::Cached, Some(updated_at))
-            }
+            Some((items, updated_at)) if !items.is_empty() => CatalogInner::from_items(
+                items,
+                by_index,
+                world_zones,
+                CatalogSource::Cached,
+                Some(updated_at),
+            ),
             _ => CatalogInner::from_items(
                 bundled_fallback_catalog(),
                 by_index,
+                world_zones,
                 CatalogSource::Fallback,
                 None,
             ),
@@ -262,6 +305,7 @@ impl ItemCatalog {
         Self {
             cache_path: Some(cache_path),
             index_cache_path: Some(index_cache_path),
+            world_zones_cache_path: Some(world_zones_cache_path),
             http,
             inner: RwLock::new(inner),
         }
@@ -276,10 +320,12 @@ impl ItemCatalog {
         Self {
             cache_path: None,
             index_cache_path: None,
+            world_zones_cache_path: None,
             http,
             inner: RwLock::new(CatalogInner::from_items(
                 items,
                 bundled_fallback_item_indices(),
+                bundled_fallback_world_zones(),
                 source,
                 None,
             )),
@@ -300,9 +346,34 @@ impl ItemCatalog {
         Self {
             cache_path: None,
             index_cache_path: None,
+            world_zones_cache_path: None,
             http,
-            inner: RwLock::new(CatalogInner::from_items(items, by_index, source, None)),
+            inner: RwLock::new(CatalogInner::from_items(
+                items,
+                by_index,
+                bundled_fallback_world_zones(),
+                source,
+                None,
+            )),
         }
+    }
+
+    /// Resolves an Albion world cluster index (e.g. `"4314"` -> `"Avalanche Ravine"`)
+    /// from the synced `world.json` table or bundled fallback map.
+    pub fn resolve_cluster_name(&self, cluster_id: &str) -> Option<String> {
+        let key = cluster_id.trim();
+        if key.is_empty() {
+            return None;
+        }
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard
+            .world_zones
+            .get(key)
+            .or_else(|| guard.world_zones.get(&key.to_ascii_uppercase()))
+            .cloned()
     }
 
     /// Resolves a numeric Albion item index (as sent over live game network packets) to its UniqueName.
@@ -338,6 +409,9 @@ impl ItemCatalog {
         if self.index_cache_path.is_some() && guard.by_index.len() < 100 {
             return true;
         }
+        if self.world_zones_cache_path.is_some() && guard.world_zones.len() < 100 {
+            return true;
+        }
         let now = Utc::now().timestamp();
         match guard.updated_at {
             Some(ts) => (now - ts) > CATALOG_TTL_SECS,
@@ -345,10 +419,57 @@ impl ItemCatalog {
         }
     }
 
-    /// Ensures the full ao-bin-dumps ES/EN catalog is fetched and cached locally.
+    fn items_need_refresh(&self) -> bool {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.source == CatalogSource::Fallback {
+            return true;
+        }
+        if self.index_cache_path.is_some() && guard.by_index.len() < 100 {
+            return true;
+        }
+        let now = Utc::now().timestamp();
+        match guard.updated_at {
+            Some(ts) => (now - ts) > CATALOG_TTL_SECS,
+            None => true,
+        }
+    }
+
+    async fn refresh_world_zones(&self) {
+        if let Ok(resp) = self.http.get(AO_WORLD_URL).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    if let Ok(parsed) = parse_ao_world_json(&body) {
+                        if !parsed.is_empty() {
+                            if let Some(ref path) = self.world_zones_cache_path {
+                                let _ = save_world_zones_cache_file(path, &parsed);
+                            }
+                            let mut merged = bundled_fallback_world_zones();
+                            merged.extend(parsed);
+                            let mut guard = self
+                                .inner
+                                .write()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner());
+                            guard.world_zones = merged;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Ensures the full ao-bin-dumps ES/EN catalog and world zone map are fetched and cached locally.
     /// Gracefully preserves the cached or bundled fallback catalog when offline.
     pub async fn ensure_loaded(&self, force_refresh: bool) -> CatalogStatus {
         if !force_refresh && !self.is_stale_or_fallback() {
+            return self.status(None);
+        }
+
+        self.refresh_world_zones().await;
+
+        if !force_refresh && !self.items_need_refresh() {
             return self.status(None);
         }
 
@@ -372,9 +493,11 @@ impl ItemCatalog {
                             .inner
                             .write()
                             .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        let world_zones = guard.world_zones.clone();
                         *guard = CatalogInner::from_items(
                             items,
                             merged_indices,
+                            world_zones,
                             CatalogSource::Live,
                             Some(now),
                         );
@@ -1801,6 +1924,88 @@ fn save_index_cache_file(path: &Path, map: &HashMap<i32, String>) -> std::io::Re
     std::fs::write(&tmp_path, json)?;
     std::fs::rename(tmp_path, path)?;
     Ok(())
+}
+
+fn load_world_zones_cache_file(path: &Path) -> Option<HashMap<String, String>> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_world_zones_cache_file(
+    path: &Path,
+    map: &HashMap<String, String>,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp_path = path.with_extension("json.tmp");
+    let json = serde_json::to_string(map)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp_path, json)?;
+    std::fs::rename(tmp_path, path)?;
+    Ok(())
+}
+
+/// Parses Albion Online `formatted/world.json` from ao-bin-dumps into a cluster ID -> display name map.
+pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, serde_json::Error> {
+    let raw_clusters: Vec<RawAoWorldCluster> = serde_json::from_str(raw_json)?;
+    let mut map = HashMap::with_capacity(raw_clusters.len());
+    for cluster in raw_clusters {
+        let Some(index) = cluster
+            .index
+            .map(|s| s.trim().to_ascii_uppercase())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let label = cluster
+            .display_string
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| {
+                cluster
+                    .unique_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+            });
+        if let Some(name) = label {
+            map.insert(index, name.to_string());
+        }
+    }
+    Ok(map)
+}
+
+/// Offline world cluster fallback for cities, portals, and common zones before the full
+/// remote `world.json` finishes syncing.
+pub fn bundled_fallback_world_zones() -> HashMap<String, String> {
+    HashMap::from([
+        ("0000".to_string(), "Swamp Cross".to_string()),
+        ("0007".to_string(), "Thetford".to_string()),
+        ("0301".to_string(), "Thetford Portal".to_string()),
+        ("1000".to_string(), "Forest Cross".to_string()),
+        ("1002".to_string(), "Lymhurst".to_string()),
+        ("1301".to_string(), "Lymhurst Portal".to_string()),
+        ("2000".to_string(), "Steppe Cross".to_string()),
+        ("2004".to_string(), "Bridgewatch".to_string()),
+        ("2301".to_string(), "Bridgewatch Portal".to_string()),
+        ("3000".to_string(), "Highland Cross".to_string()),
+        ("3003".to_string(), "Black Market".to_string()),
+        ("3005".to_string(), "Caerleon".to_string()),
+        ("3008".to_string(), "Martlock".to_string()),
+        ("3301".to_string(), "Martlock Portal".to_string()),
+        ("4000".to_string(), "Mountain Cross".to_string()),
+        ("4002".to_string(), "Fort Sterling".to_string()),
+        ("4301".to_string(), "Fort Sterling Portal".to_string()),
+        ("4313".to_string(), "Avalanche Incline".to_string()),
+        ("4314".to_string(), "Avalanche Ravine".to_string()),
+        ("4315".to_string(), "Cathedral of Light".to_string()),
+        ("4316".to_string(), "Driftwood Glen".to_string()),
+        ("4317".to_string(), "Unhallowed Cloister".to_string()),
+        ("5000".to_string(), "Brecilien".to_string()),
+        ("5003".to_string(), "Brecilien".to_string()),
+    ])
 }
 
 /// Small offline index fallback for starter resources & artifact drops before the full remote

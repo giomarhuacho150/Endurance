@@ -302,7 +302,7 @@ export function MarketPriceChart({
         background: { type: ColorType.Solid, color: "#111113" },
         textColor: "#A1A1AA",
         fontFamily:
-          '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         fontSize: 11,
         attributionLogo: false,
       },

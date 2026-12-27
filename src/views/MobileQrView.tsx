@@ -9,7 +9,7 @@ import {
   Smartphone,
   Sun,
 } from "lucide-react";
-import { PageHeader, Panel } from "../components/ui";
+import { Panel } from "../components/ui";
 import { formatCompactSilver } from "../lib/i18n";
 import {
   computeSilverPerHour,
@@ -243,21 +243,12 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   ];
 
   return (
-    <div className="mx-auto max-w-5xl space-y-5 pb-10">
-      <PageHeader
-        title={isEs ? "Segunda pantalla móvil" : "Mobile second screen"}
-        subtitle={
-          isEs
-            ? "Sigue tu farmeo, grupo y botín en vivo desde el navegador de tu teléfono."
-            : "Track live farming, party combat, and loot drops from your phone browser."
-        }
-      />
-
-      {/* Balanced 2-Column Matte-Black Layout */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+    <div className="w-full space-y-6 pt-1 pb-10">
+      {/* Spacious Full-Width 2-Column Matte-Black Layout */}
+      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 xl:gap-10">
         {/* LEFT COLUMN (5 cols): Live Smartphone OLED Preview */}
         <div className="flex flex-col items-center lg:col-span-5">
-          <div className="w-full max-w-[332px] rounded-[36px] border-[5px] border-zinc-800/95 bg-[#050506] p-3 shadow-[0_24px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]">
+          <div className="w-full max-w-[356px] rounded-[36px] border-[5px] border-zinc-800/95 bg-[#050506] p-3 shadow-[0_24px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]">
             {/* Subtle hardware speaker pill */}
             <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-zinc-800" />
 

@@ -7,7 +7,6 @@ import {
   RefreshCw,
   X,
 } from "lucide-react";
-import { PageHeader } from "../components/ui";
 import { formatHumanTimestamp } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type { AlbionNewsItem, Language, NewsBodyBlock } from "../types/pandora";
@@ -87,21 +86,27 @@ const BROWSER_FALLBACK_NEWS: readonly AlbionNewsItem[] = [
   },
 ];
 
-function localizeCategoryLabel(raw: string, language: Language): string {
+function distinctCategoryBadge(raw: string, language: Language): string | null {
   const clean = raw.trim();
-  if (!clean) return language === "es" ? "Noticia" : "News";
-  if (language !== "es") return clean;
-  switch (clean.toLowerCase()) {
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (lower === "news" || lower === "noticia" || lower === "noticias") {
+    return null;
+  }
+  switch (lower) {
     case "patch notes":
-      return "Notas de parche";
+    case "parches":
+    case "parche":
+      return language === "es" ? "Parche" : "Patch";
     case "dev talk":
-      return "Charla dev";
+    case "charla dev":
+      return "Dev Talk";
     case "season":
-      return "Temporada";
+    case "temporada":
+      return language === "es" ? "Temporada" : "Season";
     case "event":
-      return "Evento";
-    case "news":
-      return "Noticia";
+    case "evento":
+      return language === "es" ? "Evento" : "Event";
     default:
       return clean;
   }
@@ -260,6 +265,8 @@ function NewsArticleReaderModal({
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
+  const categoryBadge = distinctCategoryBadge(item.category, language);
+  const alreadyNativeSpanish = item.url.toLowerCase().includes("/es/news/");
   const displayedTitle =
     showTranslated && translatedData ? translatedData.title : item.title;
   const blocks: NewsBodyBlock[] =
@@ -279,20 +286,24 @@ function NewsArticleReaderModal({
         {/* Sticky Reader Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-400">
-            <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
-              {localizeCategoryLabel(item.category, language)}
-            </span>
+            {categoryBadge && (
+              <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
+                {categoryBadge}
+              </span>
+            )}
             {dateInfo && dateInfo.label !== "—" && (
               <span title={dateInfo.exactUtc} className="tabular-nums">
                 {dateInfo.label}
               </span>
             )}
-            <span className="text-zinc-600">·</span>
+            {dateInfo && dateInfo.label !== "—" && (
+              <span className="text-zinc-600">·</span>
+            )}
             <span className="truncate text-zinc-500">{item.source}</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {isEs && (
+            {isEs && !alreadyNativeSpanish && (
               <button
                 type="button"
                 disabled={translating}
@@ -453,14 +464,15 @@ function FeaturedNewsHero({
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
+  const categoryBadge = distinctCategoryBadge(item.category, language);
 
   return (
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-animate-card group relative block w-full overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left transition-colors hover:border-white/[0.2]"
+      className="wl-animate-card group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left transition-colors hover:border-white/[0.2] lg:grid-cols-12"
     >
-      <div className="relative aspect-[16/9] max-h-[420px] w-full overflow-hidden bg-[#161619]">
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#161619] lg:col-span-7 lg:aspect-auto lg:min-h-[340px] xl:min-h-[380px]">
         {imgUrl && !imgFailed ? (
           <img
             src={imgUrl}
@@ -474,46 +486,40 @@ function FeaturedNewsHero({
             <Newspaper className="h-12 w-12 text-zinc-700" />
           </div>
         )}
+      </div>
 
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              "linear-gradient(180deg, rgba(9,9,11,0.05) 0%, rgba(9,9,11,0.12) 45%, rgba(9,9,11,0.82) 78%, rgba(9,9,11,0.97) 100%)",
-          }}
-        />
-
-        <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8">
-          <div className="flex flex-wrap items-center gap-2 text-[12px] text-zinc-300">
-            <span className="rounded border border-white/[0.16] bg-[#09090B]/75 px-2 py-0.5 font-medium text-zinc-100 backdrop-blur-sm">
-              {localizeCategoryLabel(item.category, language)}
-            </span>
+      <div className="flex flex-col justify-between gap-5 p-6 lg:col-span-5 lg:border-l lg:border-white/[0.08] xl:p-8">
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
+            {categoryBadge && (
+              <span className="rounded border border-white/[0.14] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
+                {categoryBadge}
+              </span>
+            )}
             {dateInfo && dateInfo.label !== "—" && (
-              <span
-                title={dateInfo.exactUtc}
-                className="tabular-nums text-zinc-300"
-              >
+              <span title={dateInfo.exactUtc} className="tabular-nums">
                 {dateInfo.label}
               </span>
             )}
-            <span className="text-zinc-500">·</span>
-            <span className="text-zinc-400">{item.source}</span>
+            {dateInfo && dateInfo.label !== "—" && (
+              <span className="text-zinc-600">·</span>
+            )}
+            <span className="text-zinc-500">{item.source}</span>
           </div>
 
-          <h2 className="font-display mt-2.5 max-w-3xl text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[28px]">
+          <h2 className="font-display text-2xl font-semibold leading-snug tracking-[-0.02em] text-white xl:text-[30px]">
             {item.title}
           </h2>
 
           {item.summary && (
-            <p className="mt-2 line-clamp-2 max-w-2xl text-[13.5px] leading-relaxed text-zinc-300">
+            <p className="line-clamp-4 text-[14px] leading-relaxed text-zinc-400">
               {item.summary}
             </p>
           )}
+        </div>
 
-          <div className="mt-4 inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-zinc-100 transition-transform group-hover:translate-x-0.5">
-            <span>{isEs ? "Leer artículo" : "Read article"}</span>
-          </div>
+        <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-zinc-100 transition-transform group-hover:translate-x-0.5">
+          <span>{isEs ? "Leer artículo" : "Read article"}</span>
         </div>
       </div>
     </button>
@@ -540,6 +546,7 @@ function NewsGridCard({
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
+  const categoryBadge = distinctCategoryBadge(item.category, language);
 
   return (
     <button
@@ -565,16 +572,17 @@ function NewsGridCard({
       </div>
 
       <div className="flex flex-1 flex-col justify-between gap-3 p-4">
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
-            <span className="truncate font-medium text-zinc-400">
-              {localizeCategoryLabel(item.category, language)}
-            </span>
-            <span
-              title={dateInfo?.exactUtc}
-              className="tabular-nums shrink-0"
-            >
-              {dateInfo && dateInfo.label !== "—" ? dateInfo.label : item.source}
+            {categoryBadge ? (
+              <span className="truncate rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 font-medium text-zinc-300">
+                {categoryBadge}
+              </span>
+            ) : (
+              <span className="truncate text-zinc-500">{item.source}</span>
+            )}
+            <span title={dateInfo?.exactUtc} className="tabular-nums shrink-0">
+              {dateInfo && dateInfo.label !== "—" ? dateInfo.label : ""}
             </span>
           </div>
 
@@ -651,44 +659,35 @@ export function NewsView({ language }: NewsViewProps) {
 
   return (
     <div className="space-y-5 pb-8">
-      <PageHeader
-        title={isEs ? "Noticias" : "News"}
-        subtitle={
-          isEs
-            ? "Anuncios oficiales, notas de parche y eventos de Albion Online."
-            : "Official announcements, patch notes, and Albion Online events."
-        }
-        actions={
-          <>
-            <button
-              type="button"
-              disabled={portalCooldown}
-              onClick={() => void handleOpenPortalGuarded()}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
-            >
-              <span>albiononline.com</span>
-              <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
-            </button>
-            <button
-              type="button"
-              disabled={loading}
-              onClick={() => void loadNews(true)}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin" : ""}`}
-              />
-              <span>{isEs ? "Actualizar" : "Refresh"}</span>
-            </button>
-          </>
-        }
-      />
+      {/* Slim Action Bar (no redundant Noticias H1 title) */}
+      <div className="flex items-center justify-end gap-2 border-b border-white/[0.08] pb-3">
+        <button
+          type="button"
+          disabled={portalCooldown}
+          onClick={() => void handleOpenPortalGuarded()}
+          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
+        >
+          <span>albiononline.com</span>
+          <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+        </button>
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void loadNews(true)}
+          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
+        >
+          <RefreshCw
+            className={`h-3.5 w-3.5 text-zinc-400 ${loading ? "animate-spin" : ""}`}
+          />
+          <span>{isEs ? "Actualizar" : "Refresh"}</span>
+        </button>
+      </div>
 
       {loading && items.length === 0 ? (
         <div className="space-y-5">
-          <div className="h-[340px] w-full animate-pulse rounded-xl border border-white/[0.08] bg-[#111113]" />
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {Array.from({ length: 6 }, (_, i) => (
+          <div className="h-[360px] w-full animate-pulse rounded-xl border border-white/[0.08] bg-[#111113]" />
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            {Array.from({ length: 8 }, (_, i) => (
               <div
                 key={`sk-${i}`}
                 className="h-[270px] animate-pulse rounded-xl border border-white/[0.08] bg-[#111113]"
@@ -697,7 +696,7 @@ export function NewsView({ language }: NewsViewProps) {
           </div>
         </div>
       ) : (
-        <div className="space-y-5">
+        <div className="space-y-6">
           {featured && (
             <FeaturedNewsHero
               item={featured}
@@ -707,7 +706,7 @@ export function NewsView({ language }: NewsViewProps) {
           )}
 
           {rest.length > 0 && (
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
               {rest.map((item) => (
                 <NewsGridCard
                   key={item.id}

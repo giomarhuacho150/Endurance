@@ -545,6 +545,24 @@ export interface MarketQueryResponse {
   cooldown_secs: number;
 }
 
+export interface CatalogSlicePriceQuote {
+  item_id: string;
+  best_sell_price: number;
+  best_sell_city: string | null;
+  best_buy_price: number;
+  best_buy_city: string | null;
+  from_cache: boolean;
+}
+
+export interface CatalogSlicePricesResponse {
+  server: AlbionServer;
+  quotes: CatalogSlicePriceQuote[];
+  from_cache_only: boolean;
+  fetched_live_count: number;
+  rate_limited: boolean;
+  cooldown_secs: number;
+}
+
 export interface GuildSearchHit {
   id: string;
   name: string;

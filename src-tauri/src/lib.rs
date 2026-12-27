@@ -14,8 +14,8 @@ use tauri::{Manager, State};
 use uuid::Uuid;
 
 use crate::api::aodp::{
-    default_history_time_scale, AodpClient, MarketHistoryRequest, MarketHistoryResponse,
-    MarketPriceRequest, MarketQueryResponse,
+    default_history_time_scale, AodpClient, CatalogSlicePricesResponse, MarketHistoryRequest,
+    MarketHistoryResponse, MarketPriceRequest, MarketQueryResponse,
 };
 use crate::api::battles::{
     BattleDetail, BattleListResponse, BattleNotableKillsResponse, BattlesClient,
@@ -123,6 +123,14 @@ pub struct MarketFetchPayload {
     pub quality: u8,
     #[serde(default)]
     pub force_refresh: bool,
+    #[serde(default)]
+    pub cache_only: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CatalogSlicePricesPayload {
+    pub server: AlbionServer,
+    pub item_ids: Vec<String>,
     #[serde(default)]
     pub cache_only: bool,
 }
@@ -782,6 +790,25 @@ async fn cmd_fetch_crafting_prices(
 }
 
 #[tauri::command]
+async fn cmd_fetch_catalog_slice_prices(
+    state: State<'_, AppState>,
+    payload: CatalogSlicePricesPayload,
+) -> Result<CatalogSlicePricesResponse, String> {
+    let config = state.db.get_app_config().map_err(|e| e.to_string())?;
+    state
+        .aodp
+        .fetch_catalog_slice_prices(
+            &state.db,
+            payload.server,
+            &payload.item_ids,
+            config.price_cache_ttl_secs,
+            payload.cache_only,
+        )
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn cmd_get_crafting_recipe(
     state: State<'_, AppState>,
     item_id: String,
@@ -1286,7 +1313,10 @@ async fn cmd_translate_news_text(
     state: State<'_, AppState>,
     payload: TranslateNewsPayload,
 ) -> Result<TranslateNewsResult, String> {
-    state.news.translate_texts(&payload).await
+    state
+        .news
+        .translate_texts_with_db(Some(&state.db), &payload)
+        .await
 }
 
 #[tauri::command]
@@ -1449,6 +1479,7 @@ pub fn run() {
             cmd_ensure_market_catalog,
             cmd_fetch_market_prices,
             cmd_fetch_crafting_prices,
+            cmd_fetch_catalog_slice_prices,
             cmd_get_crafting_recipe,
             cmd_ensure_crafting_recipes,
             cmd_calculate_crafting_profit,

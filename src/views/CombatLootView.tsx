@@ -34,7 +34,6 @@ import {
 import { SilverInput } from "../components/SilverInput";
 import {
   InlineEmptyState,
-  PageHeader,
   Panel,
   SubTabBar,
 } from "../components/ui";
@@ -1089,154 +1088,149 @@ export function CombatLootView({
     if (viewingPing?.id === id) {
       setViewingPing(null);
     }
-    onNotify(isEs ? "Ping eliminado." : "Ping deleted.");
+    onNotify(isEs ? "Pago eliminado." : "Payout deleted.");
   }
 
-  // ── SOLO TAB CARD RENDERERS ───────────────────────────────────────────────
+  // ── SOLO TAB RENDERERS ────────────────────────────────────────────────────
 
-  function renderSoloOverviewCard() {
+  function renderLiveStatusCluster(showSoloReset: boolean) {
     return (
-      <div className="relative">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
-              {t.homeLiveSessionTitle}
-            </h3>
+      <div className="flex flex-wrap items-center gap-2">
+        {session.zoneName && (
+          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400">
+            <MapPin className="h-3.5 w-3.5 text-zinc-500" />
+            <span className="max-w-[220px] truncate">{session.zoneName}</span>
+          </span>
+        )}
 
-            {needsPermission && onOpenSettings ? (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="wl-btn-secondary inline-flex items-center gap-2 rounded-md px-3 py-1 text-[12px]"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-                <span>{isEs ? "Activar detección" : "Enable detection"}</span>
-              </button>
-            ) : (
+        {needsPermission && onOpenSettings ? (
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="wl-btn-secondary inline-flex items-center gap-2 rounded-md px-3 py-1 text-[12px]"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+            <span>{isEs ? "Activar detección" : "Enable detection"}</span>
+          </button>
+        ) : (
+          <span
+            className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-medium ${
+              isSessionActive
+                ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
+                : "border-white/[0.08] bg-[#111113] text-zinc-400"
+            }`}
+          >
+            <span className="relative flex h-2 w-2">
+              {isSessionActive && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
+              )}
               <span
-                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-0.5 text-[12px] font-medium ${
+                className={`relative inline-flex h-2 w-2 rounded-full ${
                   isSessionActive
-                    ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
-                    : "border-white/[0.08] bg-[#161619] text-zinc-300"
+                    ? "bg-[#52B788]"
+                    : isListenerDisabled
+                      ? "bg-zinc-600"
+                      : "bg-zinc-400"
                 }`}
-              >
-                <span className="relative flex h-2 w-2">
-                  {isSessionActive && (
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
-                  )}
-                  <span
-                    className={`relative inline-flex h-2 w-2 rounded-full ${
-                      isSessionActive
-                        ? "bg-[#52B788]"
-                        : isListenerDisabled
-                          ? "bg-zinc-600"
-                          : "bg-zinc-400"
-                    }`}
-                  />
-                </span>
-                <span>
-                  {isSessionActive
-                    ? t.homeInMatch
-                    : needsPermission
-                      ? isEs
-                        ? "Activar detección"
-                        : "Enable detection"
-                      : isListenerDisabled
-                        ? t.homeDetectionPaused
-                        : t.homeWaitingAlbion}
-                </span>
-              </span>
-            )}
+              />
+            </span>
+            <span>
+              {isSessionActive
+                ? t.homeInMatch
+                : needsPermission
+                  ? isEs
+                    ? "Activar detección"
+                    : "Enable detection"
+                  : isListenerDisabled
+                    ? t.homeDetectionPaused
+                    : t.homeWaitingAlbion}
+            </span>
+          </span>
+        )}
 
-            {session.zoneName && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#161619] px-2.5 py-0.5 text-[12px] font-medium text-zinc-300">
-                <MapPin className="h-3.5 w-3.5 text-zinc-500" />
-                <span className="max-w-[220px] truncate">{session.zoneName}</span>
-              </span>
-            )}
-          </div>
-
-          {sessionHasData && (
-            <button
-              type="button"
-              onClick={() => void handleResetSoloSession()}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-              <span>{t.homeResetSession}</span>
-            </button>
-          )}
-        </div>
-
-        {/* Bold, crisp telemetry strip */}
-        <div className="grid grid-cols-2 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#0D0D10]/55 lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-          <div className="flex flex-col justify-center px-5 py-4 lg:col-span-3">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {isEs ? "Tiempo" : "Time"}
-            </div>
-            <div className="font-display tabular-nums mt-1.5 text-[28px] font-bold leading-none tracking-tight text-white sm:text-[32px]">
-              {formatDurationHms(effectiveElapsedMs)}
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center px-5 py-4 lg:col-span-4">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {t.homeSessionSilver}
-            </div>
-            <div className="mt-1.5 flex items-baseline gap-2">
-              <span
-                title={formatSilver(session.estimatedSilver, language)}
-                className="font-display tabular-nums text-[28px] font-bold leading-none tracking-tight text-[#D4B475] sm:text-[32px]"
-              >
-                {session.estimatedSilver >= 1_000_000
-                  ? formatCompactSilver(session.estimatedSilver, language)
-                  : formatSilver(session.estimatedSilver, language)}
-              </span>
-              <span className="text-[12px] font-medium text-zinc-500">
-                {isEs ? "plata" : "silver"}
-              </span>
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center px-5 py-4 lg:col-span-3">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {isEs ? "Plata/h" : "Silver/h"}
-            </div>
-            <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
-              {silverPerHour > 0
-                ? `${formatCompactSilver(silverPerHour, language)}/h`
-                : "0/h"}
-            </div>
-          </div>
-
-          <div className="flex flex-col justify-center px-5 py-4 lg:col-span-2">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {isEs ? "Mazmorras" : "Dungeons"}
-            </div>
-            <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
-              {session.dungeonsCompleted}
-            </div>
-          </div>
-        </div>
+        {showSoloReset && sessionHasData && (
+          <button
+            type="button"
+            onClick={() => void handleResetSoloSession()}
+            className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+            <span>{t.homeResetSession}</span>
+          </button>
+        )}
       </div>
+    );
+  }
+
+  function renderSoloKpiStrip() {
+    return (
+      <section className="wl-animate-card grid grid-cols-2 gap-y-5 border-b border-white/[0.08] py-4 sm:grid-cols-4 sm:gap-0 sm:divide-x sm:divide-white/[0.08]">
+        <div className="pr-4 sm:pr-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {isEs ? "Tiempo" : "Time"}
+          </div>
+          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white xl:text-4xl">
+            {formatDurationHms(effectiveElapsedMs)}
+          </div>
+        </div>
+
+        <div className="pr-4 sm:px-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {t.homeSessionSilver}
+          </div>
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span
+              title={formatSilver(session.estimatedSilver, language)}
+              className="font-display tabular-nums text-3xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-4xl"
+            >
+              {session.estimatedSilver >= 1_000_000
+                ? formatCompactSilver(session.estimatedSilver, language)
+                : formatSilver(session.estimatedSilver, language)}
+            </span>
+            <span className="text-[12.5px] font-medium text-zinc-500">
+              {isEs ? "plata" : "silver"}
+            </span>
+          </div>
+        </div>
+
+        <div className="pr-4 sm:px-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {isEs ? "Plata/h" : "Silver/h"}
+          </div>
+          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-zinc-100 xl:text-4xl">
+            {silverPerHour > 0
+              ? `${formatCompactSilver(silverPerHour, language)}/h`
+              : "0/h"}
+          </div>
+        </div>
+
+        <div className="sm:pl-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {isEs ? "Mazmorras" : "Dungeons"}
+          </div>
+          <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-zinc-100 xl:text-4xl">
+            {session.dungeonsCompleted}
+          </div>
+        </div>
+      </section>
     );
   }
 
   function renderSoloChestsCard() {
     return (
-      <div className="relative flex h-full flex-col px-5 py-3.5">
+      <section className="wl-animate-card space-y-3.5">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+          <div className="flex items-baseline gap-2.5">
+            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
               {t.homeChestsTitle}
             </h3>
-            <span className="tabular-nums rounded border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11.5px] font-semibold text-zinc-300">
+            <span className="tabular-nums text-[12.5px] font-medium text-zinc-500">
               {totalChests}
             </span>
           </div>
 
           {totalChests > 0 && (
-            <div className="flex h-1.5 w-36 overflow-hidden rounded-full bg-white/[0.08]">
+            <div className="flex h-1.5 w-44 overflow-hidden rounded-full bg-white/[0.08]">
               {CHEST_RARITIES.map((rarity) => {
                 const count = session.chests[rarity.key];
                 if (count === 0) return null;
@@ -1253,7 +1247,7 @@ export function CombatLootView({
           )}
         </div>
 
-        <div className="mt-3 grid flex-1 grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-2 gap-3">
           {CHEST_RARITIES.map((rarity) => {
             const count = session.chests[rarity.key];
             const sharePct =
@@ -1264,36 +1258,34 @@ export function CombatLootView({
             return (
               <div
                 key={rarity.key}
-                className={`relative flex flex-col justify-center overflow-hidden rounded-lg border p-3 transition-colors ${
+                className={`relative flex flex-col justify-between overflow-hidden rounded-lg border p-4 transition-colors ${
                   count > 0
                     ? rarity.tileActiveCls
-                    : "border-white/[0.07] bg-[#161619]/70 hover:border-white/[0.14]"
+                    : "border-white/[0.08] bg-[#111113] hover:border-white/[0.15]"
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <ChestIcon rarity={rarity.key} size={42} alt={label} />
+                <div className="flex items-center gap-3.5">
+                  <ChestIcon rarity={rarity.key} size={50} alt={label} />
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
                       <span
-                        className={`truncate text-[13px] font-semibold leading-tight ${rarity.textCls}`}
+                        className={`truncate text-[13.5px] font-semibold leading-tight ${rarity.textCls}`}
                       >
                         {label}
                       </span>
                       {totalChests > 0 && count > 0 && (
-                        <span
-                          className={`tabular-nums shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-semibold leading-none ${rarity.badgeCls}`}
-                        >
+                        <span className="tabular-nums shrink-0 text-[11.5px] font-medium text-zinc-400">
                           {sharePct}%
                         </span>
                       )}
                     </div>
-                    <div className="mt-0.5 text-[11px] text-zinc-500">
+                    <div className="mt-0.5 text-[11.5px] text-zinc-500">
                       {raritySub}
                     </div>
                     <div
-                      className={`tabular-nums mt-1 text-xl font-bold leading-none tracking-tight ${
-                        count > 0 ? "text-zinc-100" : "text-zinc-400"
+                      className={`font-display tabular-nums mt-2 text-2xl font-semibold leading-none tracking-[-0.02em] xl:text-[28px] ${
+                        count > 0 ? "text-white" : "text-zinc-400"
                       }`}
                     >
                       {count}
@@ -1302,7 +1294,7 @@ export function CombatLootView({
                 </div>
 
                 {count > 0 && (
-                  <div className="mt-2.5 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
                     <div
                       className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${rarity.barCls}`}
                       style={{ width: `${sharePct}%` }}
@@ -1313,110 +1305,106 @@ export function CombatLootView({
             );
           })}
         </div>
-      </div>
+      </section>
     );
   }
 
   function renderSoloBagsCard() {
     return (
-      <div className="relative flex h-full flex-col justify-between gap-3 px-5 py-3.5">
+      <section className="wl-animate-card space-y-3.5 border-t border-white/[0.08] pt-5">
         <div className="flex items-center justify-between">
-          <h3 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+          <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
             {t.homeLootBagsTitle}
           </h3>
         </div>
 
-        {/* Bags & Total Items */}
-        <div className="grid grid-cols-2 divide-x divide-white/[0.08] rounded-lg border border-white/[0.08] bg-[#161619]">
-          <div className="px-3.5 py-3">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {t.homeBagsOpened}
+        <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
+          {/* Bags & Total Items */}
+          <div className="grid grid-cols-2 divide-x divide-white/[0.08] border-b border-white/[0.08]">
+            <div className="px-4 py-3.5">
+              <div className="text-[12px] font-medium text-zinc-400">
+                {t.homeBagsOpened}
+              </div>
+              <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
+                {session.lootBags.bagsOpened}
+              </div>
             </div>
-            <div className="tabular-nums mt-1 text-xl font-bold leading-none tracking-tight text-zinc-100">
-              {session.lootBags.bagsOpened}
+
+            <div className="px-4 py-3.5">
+              <div className="text-[12px] font-medium text-zinc-400">
+                {t.homeBagItems}
+              </div>
+              <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
+                {session.lootBags.itemsCount}
+              </div>
             </div>
           </div>
 
-          <div className="px-3.5 py-3">
-            <div className="text-[11.5px] font-medium text-zinc-400">
-              {t.homeBagItems}
-            </div>
-            <div className="tabular-nums mt-1 text-xl font-bold leading-none tracking-tight text-zinc-100">
-              {session.lootBags.itemsCount}
-            </div>
-          </div>
-        </div>
+          {/* Hairline-separated Rune / Soul / Relic Counters */}
+          <div className="grid grid-cols-3 divide-x divide-white/[0.08]">
+            {ARTIFACT_RELIC_ITEMS.map((entry) => {
+              const label =
+                entry.key === "runes"
+                  ? t.homeRunes
+                  : entry.key === "souls"
+                    ? t.homeSouls
+                    : t.homeRelics;
+              const value = session.lootBags[entry.key];
 
-        {/* Compact Rune / Soul / Relic Counters */}
-        <div className="grid grid-cols-3 gap-2">
-          {ARTIFACT_RELIC_ITEMS.map((entry) => {
-            const label =
-              entry.key === "runes"
-                ? t.homeRunes
-                : entry.key === "souls"
-                  ? t.homeSouls
-                  : t.homeRelics;
-            const value = session.lootBags[entry.key];
-
-            return (
-              <div
-                key={entry.key}
-                className="flex items-center gap-2.5 rounded-lg border border-white/[0.07] bg-[#161619] px-2.5 py-2.5 transition-colors hover:border-white/[0.14]"
-              >
+              return (
                 <div
-                  className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${entry.frameCls}`}
+                  key={entry.key}
+                  className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-white/[0.02]"
                 >
                   <AlbionItemIcon
                     itemId={entry.itemId}
-                    size={32}
+                    size={36}
                     alt={label}
-                    className="!border-0 !bg-transparent"
+                    className="shrink-0 !border-0 !bg-transparent"
                   />
-                </div>
-                <div className="min-w-0">
-                  <div
-                    className={`truncate text-[11px] font-semibold ${entry.tint}`}
-                  >
-                    {label}
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate text-[11.5px] font-medium ${entry.tint}`}
+                    >
+                      {label}
+                    </div>
+                    <div
+                      className={`font-display tabular-nums mt-1 text-xl font-semibold leading-none tracking-[-0.02em] ${
+                        value > 0 ? "text-zinc-100" : "text-zinc-500"
+                      }`}
+                    >
+                      {value}
+                    </div>
                   </div>
-                  <div
-                    className={`tabular-nums mt-0.5 text-lg font-bold leading-none tracking-tight ${
-                      value > 0 ? "text-zinc-100" : "text-zinc-400"
-                    }`}
-                  >
-                    {value}
-                  </div>
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </section>
     );
   }
 
-  function renderSoloLootCard() {
+  function renderSoloLootColumns() {
     return (
-      <div className="relative grid grid-cols-1 divide-y divide-white/[0.08] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-        {/* Recent Pickups Strip */}
-        <div className="px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+      <div className="grid h-full grid-cols-1 gap-5 md:grid-cols-2">
+        {/* Recent Pickups Feed */}
+        <Panel className="flex min-h-[380px] flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
+            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
               {t.homeRecentPickupsTitle}
             </h3>
-            {session.recentPickups.length > 0 && (
-              <span className="tabular-nums text-[12px] font-medium text-zinc-400">
-                {session.recentPickups.length}
-              </span>
-            )}
+            <span className="tabular-nums text-[12px] font-medium text-zinc-500">
+              {session.recentPickups.length}
+            </span>
           </div>
 
           {session.recentPickups.length === 0 ? (
-            <p className="mt-2 text-[13px] text-zinc-500">
+            <div className="flex flex-1 items-center justify-center px-5 py-12 text-center text-[13px] text-zinc-500">
               {isEs ? "Sin objetos recogidos aún." : "No pickups yet."}
-            </p>
+            </div>
           ) : (
-            <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
+            <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto">
               {session.recentPickups.map((item) => {
                 const itemName = isEs ? item.nameEs : item.nameEn;
                 const sourceLabel =
@@ -1429,64 +1417,63 @@ export function CombatLootView({
                 return (
                   <div
                     key={item.id}
-                    className="flex w-[198px] shrink-0 items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161619] p-2 transition-colors hover:border-white/[0.16]"
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.025]"
                   >
-                    <div className="relative shrink-0">
-                      <AlbionItemIcon
-                        itemId={item.itemId}
-                        quality={item.quality}
-                        size={38}
-                        alt={itemName}
-                      />
-                      <span className="tabular-nums absolute -right-1.5 -bottom-1.5 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
-                        ×{item.quantity}
-                      </span>
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="relative shrink-0">
+                        <AlbionItemIcon
+                          itemId={item.itemId}
+                          quality={item.quality}
+                          size={38}
+                          alt={itemName}
+                        />
+                        <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
+                          ×{item.quantity}
+                        </span>
+                      </div>
+
+                      <div className="min-w-0">
+                        <div
+                          title={itemName}
+                          className="truncate text-[13px] font-medium text-zinc-100"
+                        >
+                          {itemName}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                          {sourceLabel}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div
-                        title={itemName}
-                        className="truncate text-[12.5px] font-semibold text-zinc-100"
-                      >
-                        {itemName}
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-zinc-400">
-                          {sourceLabel}
-                        </span>
-                        {item.estimatedSilver > 0 && (
-                          <span className="tabular-nums text-[12px] font-semibold text-[#D4B475]">
-                            {formatCompactSilver(item.estimatedSilver, language)}
-                          </span>
-                        )}
-                      </div>
+                    <div className="tabular-nums shrink-0 text-right text-[13px] font-semibold text-[#D4B475]">
+                      {item.estimatedSilver > 0
+                        ? formatCompactSilver(item.estimatedSilver, language)
+                        : "—"}
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </Panel>
 
-        {/* Highlighted / Top Drops */}
-        <div className="px-5 py-3.5">
-          <div className="flex items-center gap-2">
-            <h3 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+        {/* Highlighted / Top Drops Feed */}
+        <Panel className="flex min-h-[380px] flex-col overflow-hidden">
+          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
+            <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
               {t.homeHighlightedLootTitle}
             </h3>
-            {session.highlightedLoot.length > 0 && (
-              <span className="tabular-nums text-[12px] font-medium text-zinc-400">
-                {session.highlightedLoot.length}
-              </span>
-            )}
+            <span className="tabular-nums text-[12px] font-medium text-zinc-500">
+              {session.highlightedLoot.length}
+            </span>
           </div>
 
           {session.highlightedLoot.length === 0 ? (
-            <p className="mt-2 text-[13px] text-zinc-500">
+            <div className="flex flex-1 items-center justify-center px-5 py-12 text-center text-[13px] text-zinc-500">
               {t.homeHighlightedLootEmpty}
-            </p>
+            </div>
           ) : (
-            <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
+            <div className="max-h-[480px] flex-1 divide-y divide-white/[0.06] overflow-y-auto">
               {session.highlightedLoot.map((item) => {
                 const itemName = isEs ? item.nameEs : item.nameEn;
                 const sourceLabel =
@@ -1499,44 +1486,45 @@ export function CombatLootView({
                 return (
                   <div
                     key={item.id}
-                    className="flex w-[206px] shrink-0 items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#161619] p-2 transition-colors hover:border-white/[0.16]"
+                    className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.025]"
                   >
-                    <div className="relative shrink-0">
-                      <AlbionItemIcon
-                        itemId={item.itemId}
-                        quality={item.quality}
-                        size={42}
-                        alt={itemName}
-                      />
-                      {item.quantity > 1 && (
-                        <span className="tabular-nums absolute -right-1.5 -bottom-1.5 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
-                          ×{item.quantity}
-                        </span>
-                      )}
+                    <div className="flex min-w-0 items-center gap-3">
+                      <div className="relative shrink-0">
+                        <AlbionItemIcon
+                          itemId={item.itemId}
+                          quality={item.quality}
+                          size={40}
+                          alt={itemName}
+                        />
+                        {item.quantity > 1 && (
+                          <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
+                            ×{item.quantity}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="min-w-0">
+                        <div
+                          title={itemName}
+                          className="truncate text-[13px] font-medium text-zinc-100"
+                        >
+                          {itemName}
+                        </div>
+                        <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                          {sourceLabel}
+                        </div>
+                      </div>
                     </div>
 
-                    <div className="min-w-0 flex-1">
-                      <div
-                        title={itemName}
-                        className="truncate text-[12.5px] font-semibold text-zinc-100"
-                      >
-                        {itemName}
-                      </div>
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="tabular-nums text-[13px] font-semibold text-[#D4B475]">
-                          {formatCompactSilver(item.estimatedSilver, language)}
-                        </span>
-                        <span className="text-[11px] text-zinc-400">
-                          {sourceLabel}
-                        </span>
-                      </div>
+                    <div className="tabular-nums shrink-0 text-right text-[13.5px] font-semibold text-[#D4B475]">
+                      {formatCompactSilver(item.estimatedSilver, language)}
                     </div>
                   </div>
                 );
               })}
             </div>
           )}
-        </div>
+        </Panel>
       </div>
     );
   }
@@ -2087,7 +2075,7 @@ export function CombatLootView({
                         {row.lootedItems.length === 0 ? (
                           <span className="text-[12.5px] text-zinc-400">—</span>
                         ) : (
-                          <div className="flex max-w-[260px] flex-wrap gap-1.5">
+                          <div className="flex max-w-[380px] flex-wrap gap-1.5">
                             {row.lootedItems.map((item) => (
                               <div
                                 key={`loot-${item.item_key}-${item.player_name}`}
@@ -2114,7 +2102,7 @@ export function CombatLootView({
                         {row.depositedItems.length === 0 ? (
                           <span className="text-[12.5px] text-zinc-400">—</span>
                         ) : (
-                          <div className="flex max-w-[260px] flex-wrap gap-1.5">
+                          <div className="flex max-w-[380px] flex-wrap gap-1.5">
                             {row.depositedItems.map((item) => (
                               <div
                                 key={`dep-${item.item_key}-${item.player_name}`}
@@ -2238,11 +2226,18 @@ export function CombatLootView({
           <div className="flex flex-wrap items-center gap-2.5">
             <History className="h-4 w-4 text-zinc-400" />
             <h3 className="text-[15px] font-semibold text-zinc-100">
-              {isEs ? "Historial de Pings" : "Ping History"}
+              {isEs ? "Historial de Pagos" : "Payout History"}
             </h3>
             <span className="tabular-nums text-[12px] font-medium text-zinc-400">
               {filteredPings.length}{" "}
-              {filteredPings.length === 1 ? "ping" : "pings"} ·{" "}
+              {filteredPings.length === 1
+                ? isEs
+                  ? "pago"
+                  : "payout"
+                : isEs
+                  ? "pagos"
+                  : "payouts"}{" "}
+              ·{" "}
               <span className="text-[#D4B475]">
                 {formatCompactSilver(totalFilteredPingSilver, language)} silver
               </span>
@@ -2286,8 +2281,8 @@ export function CombatLootView({
                   ? "Sin repartos guardados todavía."
                   : "No saved splits yet."
                 : isEs
-                  ? "Sin pings para este tipo de contenido."
-                  : "No pings for this activity type."
+                  ? "Sin pagos para este tipo de contenido."
+                  : "No payouts for this activity type."
             }
           />
         ) : (
@@ -2438,9 +2433,7 @@ export function CombatLootView({
   }
 
   return (
-    <div className="space-y-4 pb-6">
-      <PageHeader title={t.navCombatLoot} />
-
+    <div className="space-y-5 pb-8">
       <SubTabBar<CombatLootSubTab>
         activeTab={subTab}
         onChange={setSubTab}
@@ -2465,25 +2458,22 @@ export function CombatLootView({
             badgeTone: missingPlayersAlert.length > 0 ? "rose" : "neutral",
           },
         ]}
+        right={renderLiveStatusCluster(subTab === "solo")}
       />
 
       {subTab === "solo" ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-          <Panel className="overflow-hidden lg:col-span-12">
-            {renderSoloOverviewCard()}
-          </Panel>
-          <Panel className="h-full overflow-hidden lg:col-span-7">
-            {renderSoloChestsCard()}
-          </Panel>
-          <Panel className="h-full overflow-hidden lg:col-span-5">
-            {renderSoloBagsCard()}
-          </Panel>
-          <Panel className="overflow-hidden lg:col-span-12">
-            {renderSoloLootCard()}
-          </Panel>
+        <div className="space-y-6">
+          {renderSoloKpiStrip()}
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+            <div className="space-y-6 xl:col-span-5">
+              {renderSoloChestsCard()}
+              {renderSoloBagsCard()}
+            </div>
+            <div className="xl:col-span-7">{renderSoloLootColumns()}</div>
+          </div>
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-5">
           <Panel className="relative z-20">{renderPartySessionCard()}</Panel>
           <Panel className="overflow-hidden">{renderPartyRosterCard()}</Panel>
           <Panel className="overflow-hidden">{renderPartyHistoryCard()}</Panel>

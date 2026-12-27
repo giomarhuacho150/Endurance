@@ -18,6 +18,7 @@ import type {
   CacheStats,
   CatalogBrowseResponse,
   CatalogItem,
+  CatalogSlicePricesResponse,
   CatalogStatus,
   ChestParseResult,
   ChestTimeFilter,
@@ -179,6 +180,15 @@ export const api = {
     force_refresh: boolean;
     cache_only?: boolean;
   }) => invoke<MarketQueryResponse>("cmd_fetch_crafting_prices", { payload }),
+
+  fetchCatalogSlicePrices: (payload: {
+    server: AlbionServer;
+    item_ids: string[];
+    cache_only?: boolean;
+  }) =>
+    invoke<CatalogSlicePricesResponse>("cmd_fetch_catalog_slice_prices", {
+      payload,
+    }),
 
   getCraftingRecipe: (itemId: string, enchantment?: number | null) =>
     invoke<CraftingRecipe | null>("cmd_get_crafting_recipe", {

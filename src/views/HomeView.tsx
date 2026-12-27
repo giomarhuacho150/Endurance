@@ -670,13 +670,6 @@ export function HomeView({
 
   const recentKills = playerSnapshot?.recent_kills ?? recentSummary.kills;
   const recentDeaths = playerSnapshot?.recent_deaths ?? recentSummary.deaths;
-  const recentTotal = recentKills + recentDeaths;
-  const kdValue =
-    recentTotal === 0
-      ? "—"
-      : recentDeaths === 0
-        ? `${recentKills}.00`
-        : (recentKills / recentDeaths).toFixed(2);
 
   const avgIpDisplay =
     recentSummary.avgIp > 0 ? formatSilver(recentSummary.avgIp, language) : "—";
@@ -748,16 +741,16 @@ export function HomeView({
   );
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-6">
       {/* ====================================================================
           COMMANDING FULL-BLEED HERO PROFILE BANNER (fades seamlessly into #09090B)
          ==================================================================== */}
-      <section className="group/hero wl-animate-fade relative -mx-4 -mt-5 min-h-[256px] overflow-hidden sm:min-h-[276px] lg:-mx-8">
+      <section className="group/hero wl-animate-fade relative -mx-6 -mt-5 min-h-[256px] overflow-hidden sm:min-h-[280px] xl:-mx-8">
         <img
           src={bannerUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.84]"
+          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.82]"
         />
 
         {/* Smooth full-bleed matte-black fades into #09090B on bottom & edges */}
@@ -766,7 +759,7 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(92deg, rgba(9,9,11,0.93) 0%, rgba(9,9,11,0.56) 44%, rgba(9,9,11,0.8) 100%)",
+              "linear-gradient(92deg, rgba(9,9,11,0.94) 0%, rgba(9,9,11,0.58) 42%, rgba(9,9,11,0.88) 100%)",
           }}
         />
         <div
@@ -774,12 +767,12 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(9,9,11,0.28) 0%, rgba(9,9,11,0.06) 36%, rgba(9,9,11,0.72) 78%, #09090B 100%)",
+              "linear-gradient(180deg, rgba(9,9,11,0.28) 0%, rgba(9,9,11,0.08) 36%, rgba(9,9,11,0.78) 78%, #09090B 100%)",
           }}
         />
 
         {/* Hero Content */}
-        <div className="relative z-10 mx-auto flex min-h-[256px] w-full max-w-[1380px] flex-col justify-between gap-6 px-4 pt-5 pb-7 sm:min-h-[276px] lg:px-8">
+        <div className="relative z-10 mx-auto flex min-h-[256px] w-full max-w-[1840px] flex-col justify-between gap-6 px-6 pt-5 pb-8 sm:min-h-[280px] xl:px-8">
           {/* Top-right quiet ghost banner chip & minimal icon-only refresh */}
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -807,9 +800,9 @@ export function HomeView({
             </button>
           </div>
 
-          {/* Main Identity Row + Prominent 5-Stat Strip */}
-          <div className="flex flex-col justify-between gap-6 xl:flex-row xl:items-end">
-            {/* Left: Enlarged Avatar (112–124px) + Bold Player Name + Verification Badge + Guild */}
+          {/* Main Identity Row + Large Unboxed Core Stats */}
+          <div className="flex flex-col justify-between gap-8 xl:flex-row xl:items-end">
+            {/* Left: Enlarged Avatar + Bold Player Name + Verification Badge + Guild */}
             <div className="flex min-w-0 items-center gap-5 sm:gap-6">
               <button
                 type="button"
@@ -878,7 +871,7 @@ export function HomeView({
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="font-display truncate text-4xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.8)]">
+                    <h1 className="font-display truncate text-4xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.8)] xl:text-[42px]">
                       {displayName}
                     </h1>
                     <button
@@ -968,58 +961,46 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Right: Larger, High-Contrast 5-Stat Strip */}
-            <div className="grid shrink-0 grid-cols-2 divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/[0.12] bg-[#111113]/92 shadow-[0_12px_34px_rgba(0,0,0,0.55)] backdrop-blur-md sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+            {/* Right: Large, Unboxed Typographic Core Stats (Fama PvP, Fama PvE, IP Medio, Ratio) */}
+            <div className="grid shrink-0 grid-cols-2 gap-x-8 gap-y-5 sm:flex sm:flex-wrap sm:items-end sm:gap-0">
               <div
                 title={formatSilver(killFame, language)}
-                className="px-4 py-3.5 sm:min-w-[122px]"
+                className="sm:pr-7 xl:pr-9"
               >
-                <div className="text-[11.5px] font-medium text-zinc-400">
+                <div className="text-[12px] font-medium text-zinc-400">
                   {t.homePvpFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
                   {formatCompactFame(killFame)}
                 </div>
               </div>
 
               <div
-                title={formatSilver(pveFame, language)}
-                className="px-4 py-3.5 sm:min-w-[122px]"
+                title={pveTooltip}
+                className="sm:border-l sm:border-white/[0.12] sm:px-7 xl:px-9"
               >
-                <div className="text-[11.5px] font-medium text-zinc-400">
+                <div className="text-[12px] font-medium text-zinc-400">
                   {t.homePveFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
                   {formatCompactFame(pveFame)}
                 </div>
               </div>
 
-              <div className="px-4 py-3.5 sm:min-w-[112px]">
-                <div className="text-[11.5px] font-medium text-zinc-400">
+              <div className="sm:border-l sm:border-white/[0.12] sm:px-7 xl:px-9">
+                <div className="text-[12px] font-medium text-zinc-400">
                   {isEs ? "IP Medio" : "Avg IP"}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
                   {avgIpDisplay}
                 </div>
               </div>
 
-              <div
-                title={`${recentKills}K / ${recentDeaths}D`}
-                className="px-4 py-3.5 sm:min-w-[104px]"
-              >
-                <div className="text-[11.5px] font-medium text-zinc-400">
-                  K/D
-                </div>
-                <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
-                  {kdValue}
-                </div>
-              </div>
-
-              <div className="col-span-2 px-4 py-3.5 sm:col-span-1 sm:min-w-[104px]">
-                <div className="text-[11.5px] font-medium text-zinc-400">
+              <div className="sm:border-l sm:border-white/[0.12] sm:pl-7 xl:pl-9">
+                <div className="text-[12px] font-medium text-zinc-400">
                   {isEs ? "Ratio" : "Ratio"}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
                   {fameRatio.toFixed(2)}
                 </div>
               </div>
@@ -1029,22 +1010,22 @@ export function HomeView({
       </section>
 
       {/* ====================================================================
-          FULL-WIDTH HORIZONTAL TRAYECTORIA EN ALBION (Real LifetimeStatistics)
+          STREAMLINED FULL-WIDTH TRAYECTORIA EN ALBION (Unboxed Hairline Bar)
          ==================================================================== */}
-      <section className="wl-animate-card overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-[#0D0D10] px-5 py-2.5">
-          <div className="flex items-center gap-2">
-            <h2 className="font-display text-[13.5px] font-semibold tracking-tight text-zinc-100">
+      <section className="wl-animate-card border-y border-white/[0.08] py-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-[13.5px] font-semibold tracking-[-0.01em] text-zinc-100">
               {isEs ? "Trayectoria en Albion" : "Albion progression"}
             </h2>
-            <span className="text-[11.5px] text-zinc-500">
-              · {isEs ? "Progreso histórico total" : "All-time lifetime fame"}
+            <span className="text-[12px] text-zinc-500">
+              {isEs ? "Progreso histórico total" : "All-time lifetime fame"}
             </span>
           </div>
           {playerSnapshot && (
-            <span className="tabular-nums text-[11.5px] text-zinc-500">
+            <span className="tabular-nums text-[12px] text-zinc-500">
               {isEs ? "Fama total" : "Total fame"}{" "}
-              <strong className="font-display font-semibold text-[#D4B475]">
+              <strong className="font-display ml-1 font-semibold text-[#D4B475]">
                 {formatCompactFame(
                   killFame +
                     pveFame +
@@ -1057,93 +1038,55 @@ export function HomeView({
           )}
         </div>
 
-        <div className="grid grid-cols-2 divide-y divide-white/[0.07] lg:grid-cols-12 lg:divide-x lg:divide-y-0">
-          {/* PvE Total + Breakdown Pills */}
-          <div
-            title={pveTooltip}
-            className="col-span-2 px-5 py-3.5 lg:col-span-5"
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[11.5px] font-medium text-zinc-400">
-                {isEs ? "PvE total" : "Total PvE"}
-              </span>
-              <span className="tabular-nums text-[11px] text-zinc-500">
-                {formatSilver(pveFame, language)}
-              </span>
-            </div>
-            <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-white">
-              {formatCompactFame(pveFame)}
-            </div>
-            {pveBreakdownPills.length > 0 && (
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {pveBreakdownPills.map((pill) => (
-                  <span
-                    key={pill.key}
-                    title={`${pill.label}: ${formatSilver(pill.value, language)}`}
-                    className="tabular-nums inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#161619] px-1.5 py-0.5 text-[10.5px] text-zinc-400"
-                  >
-                    <span>{pill.label}</span>
-                    <strong className="font-semibold text-zinc-200">
-                      {formatCompactFame(pill.value)}
-                    </strong>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-
+        <div className="mt-4 grid grid-cols-2 gap-y-4 sm:grid-cols-3 lg:grid-cols-12 lg:gap-0 lg:divide-x lg:divide-white/[0.08]">
           {/* Recolección */}
           <div
             title={`${isEs ? "Recolección" : "Gathering"}: ${formatSilver(gatheringFame, language)}`}
-            className="px-5 py-3.5 lg:col-span-2"
+            className="pr-4 lg:col-span-2 lg:pr-6"
           >
-            <div className="text-[11.5px] font-medium text-zinc-400">
+            <div className="text-[12px] font-medium text-zinc-400">
               {isEs ? "Recolección" : "Gathering"}
             </div>
-            <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
+            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
               {formatCompactFame(gatheringFame)}
             </div>
-            <div className="tabular-nums mt-2 text-[11px] text-zinc-500">
+            <div className="tabular-nums mt-1.5 text-[11.5px] text-zinc-500">
               {gatheringFame > 0
                 ? formatSilver(gatheringFame, language)
-                : isEs
-                  ? "Sin fama registrada"
-                  : "No fame recorded"}
+                : "—"}
             </div>
           </div>
 
           {/* Crafteo */}
           <div
             title={`${isEs ? "Crafteo" : "Crafting"}: ${formatSilver(craftingFame, language)}`}
-            className="px-5 py-3.5 lg:col-span-2"
+            className="pr-4 lg:col-span-2 lg:px-6"
           >
-            <div className="text-[11.5px] font-medium text-zinc-400">
+            <div className="text-[12px] font-medium text-zinc-400">
               {isEs ? "Crafteo" : "Crafting"}
             </div>
-            <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
+            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
               {formatCompactFame(craftingFame)}
             </div>
-            <div className="tabular-nums mt-2 text-[11px] text-zinc-500">
+            <div className="tabular-nums mt-1.5 text-[11.5px] text-zinc-500">
               {craftingFame > 0
                 ? formatSilver(craftingFame, language)
-                : isEs
-                  ? "Sin fama registrada"
-                  : "No fame recorded"}
+                : "—"}
             </div>
           </div>
 
-          {/* Pesca / Agricultura */}
+          {/* Pesca y Agricultura */}
           <div
             title={`${isEs ? "Pesca" : "Fishing"}: ${formatSilver(fishingFame, language)}\n${isEs ? "Agricultura" : "Farming"}: ${formatSilver(farmingFame, language)}`}
-            className="col-span-2 px-5 py-3.5 lg:col-span-3"
+            className="col-span-2 sm:col-span-1 lg:col-span-3 lg:px-6"
           >
-            <div className="text-[11.5px] font-medium text-zinc-400">
+            <div className="text-[12px] font-medium text-zinc-400">
               {isEs ? "Pesca y Agricultura" : "Fishing & Farming"}
             </div>
-            <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
+            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
               {formatCompactFame(fishingFarmingTotal)}
             </div>
-            <div className="tabular-nums mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
+            <div className="tabular-nums mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-500">
               <span>
                 {isEs ? "Pesca" : "Fishing"}{" "}
                 <strong className="font-medium text-zinc-300">
@@ -1158,6 +1101,38 @@ export function HomeView({
                 </strong>
               </span>
             </div>
+          </div>
+
+          {/* Clean Inline PvE Zone Breakdown (no repeated PvE total, no boxed sub-pills) */}
+          <div
+            title={pveTooltip}
+            className="col-span-2 sm:col-span-3 lg:col-span-5 lg:pl-6"
+          >
+            <div className="text-[12px] font-medium text-zinc-400">
+              {isEs ? "Desglose PvE por zona" : "PvE breakdown by zone"}
+            </div>
+            {pveBreakdownPills.length > 0 ? (
+              <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-2">
+                {pveBreakdownPills.map((zone) => (
+                  <div
+                    key={zone.key}
+                    title={`${zone.label}: ${formatSilver(zone.value, language)}`}
+                    className="flex flex-col"
+                  >
+                    <span className="text-[11px] text-zinc-500">
+                      {zone.label}
+                    </span>
+                    <span className="font-display tabular-nums mt-0.5 text-[16px] font-semibold leading-tight text-zinc-100">
+                      {formatCompactFame(zone.value)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-2 text-[12.5px] text-zinc-500">
+                {isEs ? "Sin fama PvE registrada por zona" : "No zone PvE fame recorded"}
+              </div>
+            )}
           </div>
         </div>
       </section>
@@ -1186,11 +1161,11 @@ export function HomeView({
       )}
 
       {/* ====================================================================
-          BALANCED 2-COLUMN DESKTOP LAYOUT (8 cols PvP History | 4 cols Weapons & Recent Summary)
+          WIDE 2-COLUMN DESKTOP LAYOUT (Fluid PvP History | Crisp 360-400px Right Rail)
          ==================================================================== */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_350px] xl:grid-cols-[minmax(0,1fr)_400px]">
         {/* LEFT MAIN COLUMN: Historial PvP */}
-        <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113] lg:col-span-8">
+        <section className="wl-animate-card min-w-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3 sm:px-5">
             <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100">
               {t.navPvpHistory}
@@ -1376,15 +1351,15 @@ export function HomeView({
                         </div>
 
                         {/* Inline Gear Strip + Estimated Silver Value + Fame */}
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-3.5">
                           {inlineGear.length > 0 && (
-                            <div className="hidden items-center gap-1 xl:flex">
+                            <div className="hidden items-center gap-1 lg:flex">
                               {inlineGear.map((slot, idx) => (
                                 <AlbionItemIcon
                                   key={`${combat.event_id}-${idx}-${slot.Type}`}
                                   itemId={slot.Type}
                                   quality={slot.Quality || 1}
-                                  size={24}
+                                  size={26}
                                   alt={isEs ? "Equipo" : "Gear"}
                                 />
                               ))}
@@ -1479,8 +1454,8 @@ export function HomeView({
           )}
         </section>
 
-        {/* RIGHT COLUMN: Armas más usadas + Resumen PvP reciente */}
-        <div className="space-y-4 lg:col-span-4">
+        {/* RIGHT RAIL: Armas más usadas, Batallas del gremio y Sesiones locales */}
+        <div className="min-w-0 space-y-5">
           {/* Card 1: Armas más usadas */}
           <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">

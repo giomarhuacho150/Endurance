@@ -18,7 +18,6 @@ import {
 } from "../components/AppFooter";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { PandoraShieldMark } from "../components/TopNav";
-import { PageHeader } from "../components/ui";
 import {
   resolvePlayerAvatar,
   resolvePlayerAvatarFrame,
@@ -218,8 +217,8 @@ export function SettingsView({
       await loadStats();
       onNotify(
         isEs
-          ? `Caché limpiada (${removed} registros).`
-          : `Cache cleared (${removed} entries).`,
+          ? `Precios guardados borrados (${removed}).`
+          : `Saved prices cleared (${removed}).`,
       );
     } catch (err) {
       onNotify(String(err));
@@ -302,12 +301,13 @@ export function SettingsView({
   ];
 
   return (
-    <div className="w-full space-y-6 pb-12">
-      <PageHeader title={t.settingsTitle} />
-
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-[232px_minmax(0,1fr)] lg:gap-10">
+    <div className="w-full space-y-6 pt-1 pb-12">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-[232px_minmax(0,1fr)] lg:gap-12">
         {/* Left Flat Section Anchor Navigation (PC Client Pattern) */}
         <aside className="min-w-0">
+          <div className="mb-3 hidden px-3 text-[12px] font-semibold tracking-tight text-zinc-500 md:block">
+            {t.settingsTitle}
+          </div>
           <nav
             aria-label={t.settingsTitle}
             className="flex gap-1 overflow-x-auto md:sticky md:top-5 md:flex-col"
@@ -578,12 +578,12 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-4 py-4">
                 <div>
                   <div className="text-[13.5px] font-medium text-zinc-100">
-                    {isEs ? "Caché de precios" : "Price cache"}
+                    {isEs ? "Precios guardados" : "Saved prices"}
                   </div>
                   <div className="mt-0.5 text-[12.5px] text-zinc-500">
                     {isEs
-                      ? "Borra las cotizaciones guardadas localmente para forzar consultas nuevas."
-                      : "Clear locally cached quotes to fetch fresh prices."}
+                      ? "Borra los precios guardados para consultar cotizaciones nuevas."
+                      : "Clear saved quotes to fetch fresh market prices."}
                   </div>
                 </div>
 
@@ -594,7 +594,9 @@ export function SettingsView({
                   className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
                 >
                   <Trash2 className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>{isEs ? "Limpiar caché" : "Clear cache"}</span>
+                  <span>
+                    {isEs ? "Borrar precios guardados" : "Clear saved prices"}
+                  </span>
                 </button>
               </div>
             </div>
@@ -614,8 +616,8 @@ export function SettingsView({
                 </div>
                 <div className="mt-0.5 text-[12px] text-zinc-500">
                   {isEs
-                    ? "Adaptador de red, registro de calibración y vigencia de caché."
-                    : "Network adapter, calibration log, and cache TTL."}
+                    ? "Diagnóstico y mantenimiento"
+                    : "Diagnostics and maintenance"}
                 </div>
               </div>
               <ChevronDown
@@ -669,18 +671,18 @@ export function SettingsView({
                   </div>
                 </div>
 
-                {/* Calibration Log */}
+                {/* Diagnostic Record */}
                 <div className="space-y-2.5 py-4">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] font-medium text-zinc-200">
-                      {isEs ? "Registro de calibración" : "Calibration log"}
+                      {isEs ? "Registro de diagnóstico" : "Diagnostic record"}
                     </span>
 
                     <button
                       type="button"
                       role="switch"
                       aria-label={
-                        isEs ? "Registro de calibración" : "Calibration log"
+                        isEs ? "Registro de diagnóstico" : "Diagnostic record"
                       }
                       aria-checked={debugLogEnabled}
                       disabled={captureBusy}
@@ -729,23 +731,29 @@ export function SettingsView({
                   )}
                 </div>
 
-                {/* Cache TTL & Counts */}
+                {/* Saved Price Freshness & Counts */}
                 <div className="flex flex-wrap items-center justify-between gap-4 py-4">
                   <div>
                     <div className="text-[13px] font-medium text-zinc-200">
-                      {isEs ? "Vigencia de caché" : "Cache freshness"}
+                      {isEs
+                        ? "Vigencia de precios guardados"
+                        : "Saved price freshness"}
                     </div>
                     <div className="tabular-nums mt-0.5 text-[12px] text-zinc-500">
                       {formatSilver(catalogStatus?.total_items ?? 0, language)}{" "}
                       {isEs ? "objetos" : "items"} ·{" "}
                       {formatSilver(cacheStats?.price_cache_rows ?? 0, language)}{" "}
-                      {isEs ? "precios guardados" : "cached prices"}
+                      {isEs ? "precios guardados" : "saved prices"}
                     </div>
                   </div>
 
                   <select
                     value={config.price_cache_ttl_secs}
-                    aria-label={isEs ? "Vigencia de caché" : "Cache freshness"}
+                    aria-label={
+                      isEs
+                        ? "Vigencia de precios guardados"
+                        : "Saved price freshness"
+                    }
                     onChange={(e) =>
                       void handleCacheDurationChange(Number(e.target.value))
                     }
@@ -778,21 +786,18 @@ export function SettingsView({
               <div className="flex min-w-0 items-start gap-3.5">
                 <PandoraShieldMark size={38} />
                 <div className="min-w-0 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex flex-wrap items-baseline gap-2.5">
                     <span className="text-[16px] font-semibold tracking-tight text-zinc-100">
                       Pandora
                     </span>
-                    <span className="code-mono rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
-                      v1.0
-                    </span>
-                    <span className="code-mono rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[11px] font-medium text-zinc-500">
-                      GPL-3.0
+                    <span className="text-[11.5px] text-zinc-500">
+                      {isEs ? "Versión 1.0 · GPL-3.0" : "Version 1.0 · GPL-3.0"}
                     </span>
                   </div>
                   <p className="text-[12.5px] leading-relaxed text-zinc-400">
                     {isEs
-                      ? "Compañero open-source de escritorio para Albion Online · No afiliado a Sandbox Interactive GmbH."
-                      : "Open-source desktop companion for Albion Online · Not affiliated with Sandbox Interactive GmbH."}
+                      ? "Compañero de escritorio para Albion Online · No afiliado a Sandbox Interactive GmbH."
+                      : "Desktop companion for Albion Online · Not affiliated with Sandbox Interactive GmbH."}
                   </p>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-[12.5px]">
                     <button

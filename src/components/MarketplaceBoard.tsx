@@ -877,59 +877,17 @@ export function MarketplaceBoard({
 
   return (
     <div className="relative min-h-[calc(100vh-140px)] pb-8">
-      {/* Large Semitransparent Matte Overlay (En desarrollo · Próximamente en v1.1) */}
-      <div className="wl-animate-fade absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-[#09090B]/62 p-4 backdrop-blur-[2px] sm:p-8">
-        <div className="wl-animate-gate w-full max-w-xl rounded-2xl border border-white/[0.12] bg-[#111113]/92 px-7 py-9 text-center shadow-[0_28px_80px_rgba(0,0,0,0.78)] backdrop-blur-md sm:px-10 sm:py-11">
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#D4B475]/30 bg-[#D4B475]/10 px-3 py-1 text-[11.5px] font-semibold tracking-wide text-[#D4B475]">
-            <span className="h-1.5 w-1.5 rounded-full bg-[#D4B475]" />
-            <span>
-              {isEs ? "Próximamente en v1.1" : "Coming in v1.1"}
-            </span>
-          </div>
-
-          <h2 className="font-display mt-4 text-[30px] font-bold leading-tight tracking-tight text-white sm:text-[34px]">
-            {isEs ? "En desarrollo" : "In development"}
-          </h2>
-
-          <p className="mx-auto mt-3 max-w-md text-[14px] leading-relaxed text-zinc-400">
-            {isEs
-              ? "El escaparate visual y el foro de negociación en vivo entre jugadores abrirán en la versión 1.1. Podrás publicar equipo, monturas y tabs de loot, recibir ofertas y cerrar tratos directamente en tu servidor."
-              : "The visual storefront and live player negotiation forum will open in v1.1. You will be able to list gear, mounts, and loot tabs, receive offers, and close trades directly on your server."}
-          </p>
-
-          <div className="mt-7 grid grid-cols-1 gap-2 border-t border-white/[0.08] pt-6 text-left sm:grid-cols-3">
-            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
-              <div className="text-[12px] font-semibold text-zinc-100">
-                {isEs ? "Escaparate visual" : "Visual storefront"}
-              </div>
-              <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                {isEs ? "Filtros por tier, ciudad y encantamiento" : "Filters by tier, city, and enchant"}
-              </div>
-            </div>
-            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
-              <div className="text-[12px] font-semibold text-zinc-100">
-                {isEs ? "Foro de ofertas" : "Live offers forum"}
-              </div>
-              <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                {isEs ? "Negociación directa entre jugadores" : "Direct player-to-player offers"}
-              </div>
-            </div>
-            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
-              <div className="text-[12px] font-semibold text-zinc-100">
-                {isEs ? "Tabs de loot" : "Loot tabs"}
-              </div>
-              <div className="mt-0.5 text-[11.5px] text-zinc-500">
-                {isEs ? "Compra y venta por servidor" : "Buy and sell per server"}
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* Radical Minimalism Overlay */}
+      <div className="wl-animate-fade absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-[#09090B]/68 backdrop-blur-[3px]">
+        <h2 className="font-display text-3xl font-semibold tracking-[-0.02em] text-zinc-100 sm:text-4xl">
+          {isEs ? "En desarrollo" : "In development"}
+        </h2>
       </div>
 
-      {/* Rendered Steam-Style Storefront Underneath (blurred, dimmed, non-interactive) */}
+      {/* Rendered Storefront Underneath (blurred, dimmed, non-interactive) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none space-y-4 opacity-45 blur-sm"
+        className="pointer-events-none select-none space-y-4 opacity-40 blur-sm"
       >
       <PageHeader
         title={t.navMarketplace}
@@ -1202,7 +1160,7 @@ export function MarketplaceBoard({
               />
             </Panel>
           ) : (
-            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5">
               {storefrontCards.map((listing) => {
                 const isSell = listing.kind === "sell";
                 const isClosed = listing.status === "closed";

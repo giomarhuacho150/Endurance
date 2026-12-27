@@ -91,57 +91,47 @@ const SELL_CITIES = [
   "Brecilien",
 ] as const;
 
-const QUICK_CRAFTABLE_ITEMS: readonly {
+const CRAFTING_RECENTS_STORAGE_KEY = "pandora.crafting.recents.v1";
+const MAX_RECENT_CRAFT_ITEMS = 8;
+
+interface RecentCraftItem {
   baseId: string;
+  enchantment: number;
   nameEs: string;
   nameEn: string;
-}[] = [
-  {
-    baseId: "T6_2H_CLEAVER_HELL",
-    nameEs: "Espada tallada",
-    nameEn: "Carving Sword",
-  },
-  {
-    baseId: "T6_ARMOR_CLOTH_SET2",
-    nameEs: "Túnica de clérigo",
-    nameEn: "Cleric Robe",
-  },
-  {
-    baseId: "T6_BAG",
-    nameEs: "Bolsa",
-    nameEn: "Bag",
-  },
-  {
-    baseId: "T6_CAPEITEM_FW_MARTLOCK",
-    nameEs: "Capa de Martlock",
-    nameEn: "Martlock Cape",
-  },
-  {
-    baseId: "T6_2H_AXE_AVALON",
-    nameEs: "Romperreinos",
-    nameEn: "Realmbreaker",
-  },
-  {
-    baseId: "T6_2H_HOLYSTAFF_HELL",
-    nameEs: "Bastón caído",
-    nameEn: "Fallen Staff",
-  },
-  {
-    baseId: "T6_2H_BOW_KEEPER",
-    nameEs: "Arco de Badon",
-    nameEn: "Bow of Badon",
-  },
-  {
-    baseId: "T8_MEAL_STEW",
-    nameEs: "Estofado de ternera",
-    nameEn: "Beef Stew",
-  },
-  {
-    baseId: "T6_POTION_HEAL",
-    nameEs: "Poción curativa mayor",
-    nameEn: "Major Healing Potion",
-  },
-];
+}
+
+function loadRecentCrafts(): RecentCraftItem[] {
+  try {
+    const raw = window.localStorage.getItem(CRAFTING_RECENTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (entry): entry is RecentCraftItem =>
+          Boolean(entry) &&
+          typeof entry.baseId === "string" &&
+          entry.baseId.trim().length > 0 &&
+          typeof entry.nameEs === "string" &&
+          typeof entry.nameEn === "string",
+      )
+      .slice(0, MAX_RECENT_CRAFT_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentCrafts(items: RecentCraftItem[]): void {
+  try {
+    window.localStorage.setItem(
+      CRAFTING_RECENTS_STORAGE_KEY,
+      JSON.stringify(items.slice(0, MAX_RECENT_CRAFT_ITEMS)),
+    );
+  } catch {
+    /* ignore quota/private-mode errors */
+  }
+}
 
 function computeLocalCraftingProfit(params: {
   recipe: CraftingRecipe;
@@ -394,16 +384,19 @@ export function CraftingCalculator({
   const [selectedBaseId, setSelectedBaseId] = useState<string>(
     initialItem?.baseId
       ? stripEnchantmentFromItemId(initialItem.baseId)
-      : "T6_2H_CLEAVER_HELL",
+      : "",
   );
   const [selectedNameEs, setSelectedNameEs] = useState<string>(
-    initialItem?.nameEs ?? "Espada tallada del maestro",
+    initialItem?.nameEs ?? "",
   );
   const [selectedNameEn, setSelectedNameEn] = useState<string>(
-    initialItem?.nameEn ?? "Master's Carving Sword",
+    initialItem?.nameEn ?? "",
   );
   const [enchantment, setEnchantment] = useState<number>(
     initialItem?.enchantment ?? 0,
+  );
+  const [recentCrafts, setRecentCrafts] = useState<RecentCraftItem[]>(() =>
+    loadRecentCrafts(),
   );
 
   // Crafting parameters
@@ -441,22 +434,63 @@ export function CraftingCalculator({
   const searchInputWrapRef = useRef<HTMLDivElement>(null);
   const dropdownPortalRef = useRef<HTMLDivElement>(null);
   const priceFetchSeqRef = useRef(0);
+  const selectedNamesRef = useRef({ es: selectedNameEs, en: selectedNameEn });
+  selectedNamesRef.current = { es: selectedNameEs, en: selectedNameEn };
   const onNotifyRef = useRef(onNotify);
   onNotifyRef.current = onNotify;
 
-  // Apply external pre-selection when user clicks "Calcular crafteo" from Precios y Flip
+  const recordRecentCraft = useCallback((entry: RecentCraftItem) => {
+    const cleanBase = stripEnchantmentFromItemId(entry.baseId);
+    if (!cleanBase) return;
+    const cleanEs = entry.nameEs.replace(/\s+\.[1-4]$/, "").trim();
+    const cleanEn = entry.nameEn.replace(/\s+\.[1-4]$/, "").trim();
+    if (!cleanEs && !cleanEn) return;
+    setRecentCrafts((prev) => {
+      const filtered = prev.filter((r) => r.baseId !== cleanBase);
+      const next = [
+        {
+          baseId: cleanBase,
+          enchantment: Math.max(0, Math.min(4, entry.enchantment || 0)),
+          nameEs: cleanEs || cleanEn,
+          nameEn: cleanEn || cleanEs,
+        },
+        ...filtered,
+      ].slice(0, MAX_RECENT_CRAFT_ITEMS);
+      saveRecentCrafts(next);
+      return next;
+    });
+  }, []);
+
+  const removeRecentCraft = useCallback((baseId: string) => {
+    setRecentCrafts((prev) => {
+      const next = prev.filter((r) => r.baseId !== baseId);
+      saveRecentCrafts(next);
+      return next;
+    });
+  }, []);
+
+  // Apply external pre-selection when user clicks "Crafteo" from Precios y Flip
   useEffect(() => {
     if (!initialItem?.baseId) return;
     const clean = stripEnchantmentFromItemId(initialItem.baseId);
+    const nextEnch = itemSupportsEnchantment(clean)
+      ? (initialItem.enchantment ?? 0)
+      : 0;
     setSelectedBaseId(clean);
     if (initialItem.nameEs) setSelectedNameEs(initialItem.nameEs);
     if (initialItem.nameEn) setSelectedNameEn(initialItem.nameEn);
-    setEnchantment(
-      itemSupportsEnchantment(clean) ? (initialItem.enchantment ?? 0) : 0,
-    );
+    setEnchantment(nextEnch);
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
-  }, [initialItem]);
+    if (initialItem.nameEs || initialItem.nameEn) {
+      recordRecentCraft({
+        baseId: clean,
+        enchantment: nextEnch,
+        nameEs: initialItem.nameEs ?? initialItem.nameEn ?? clean,
+        nameEn: initialItem.nameEn ?? initialItem.nameEs ?? clean,
+      });
+    }
+  }, [initialItem, recordRecentCraft]);
 
   // Silently ensure official ao-bin-dumps recipes are cached on disk
   useEffect(() => {
@@ -536,7 +570,7 @@ export function CraftingCalculator({
   }, []);
 
   const maxEnchant = useMemo(
-    () => maxEnchantmentForItem(selectedBaseId),
+    () => (selectedBaseId ? maxEnchantmentForItem(selectedBaseId) : 0),
     [selectedBaseId],
   );
   const supportsEnchant = maxEnchant > 0;
@@ -544,16 +578,26 @@ export function CraftingCalculator({
     ? Math.min(enchantment, maxEnchant)
     : 0;
   const activeTier = useMemo(
-    () => parseItemTier(selectedBaseId),
+    () => (selectedBaseId ? parseItemTier(selectedBaseId) : 0),
     [selectedBaseId],
   );
   const targetItemId = useMemo(
-    () => buildEnchantedItemId(selectedBaseId, effectiveEnchantment, maxEnchant),
+    () =>
+      selectedBaseId
+        ? buildEnchantedItemId(selectedBaseId, effectiveEnchantment, maxEnchant)
+        : "",
     [selectedBaseId, effectiveEnchantment, maxEnchant],
   );
 
   // Fetch recipe from Rust whenever target item or enchantment changes
   useEffect(() => {
+    if (!selectedBaseId) {
+      setRecipe(null);
+      setRecipeLoading(false);
+      setQuotesByItemId({});
+      setLastUpdatedLabel("");
+      return;
+    }
     let active = true;
     setRecipeLoading(true);
     api
@@ -562,14 +606,24 @@ export function CraftingCalculator({
         if (!active) return;
         setRecipe(found);
         if (found) {
-          if (!isRawAlbionItemId(found.name_es)) {
-            setSelectedNameEs(found.name_es.replace(/\s+\.[1-4]$/, ""));
-          }
-          if (!isRawAlbionItemId(found.name_en)) {
-            setSelectedNameEn(found.name_en.replace(/\s+\.[1-4]$/, ""));
-          }
+          const nextEs = !isRawAlbionItemId(found.name_es)
+            ? found.name_es.replace(/\s+\.[1-4]$/, "")
+            : selectedNamesRef.current.es;
+          const nextEn = !isRawAlbionItemId(found.name_en)
+            ? found.name_en.replace(/\s+\.[1-4]$/, "")
+            : selectedNamesRef.current.en;
+          if (nextEs) setSelectedNameEs(nextEs);
+          if (nextEn) setSelectedNameEn(nextEn);
           if (found.bonus_city) {
             setCraftingCity(found.bonus_city);
+          }
+          if (nextEs || nextEn) {
+            recordRecentCraft({
+              baseId: selectedBaseId,
+              enchantment: effectiveEnchantment,
+              nameEs: nextEs || nextEn,
+              nameEn: nextEn || nextEs,
+            });
           }
         }
       })
@@ -582,7 +636,7 @@ export function CraftingCalculator({
     return () => {
       active = false;
     };
-  }, [selectedBaseId, effectiveEnchantment, recipesVersion]);
+  }, [selectedBaseId, effectiveEnchantment, recipesVersion, recordRecentCraft]);
 
   // Single batched AODP fetch for finished item + all materials (cache-first or force live)
   const fetchBatchedPrices = useCallback(
@@ -630,22 +684,18 @@ export function CraftingCalculator({
         setLastUpdatedLabel(
           res.rate_limited
             ? isEs
-              ? "Límite AODP · usando caché"
-              : "AODP pause · using cache"
-            : res.from_cache_only
-              ? isEs
-                ? `Caché local · ${nowTime}`
-                : `Local cache · ${nowTime}`
-              : isEs
-                ? `En vivo · ${nowTime}`
-                : `Live · ${nowTime}`,
+              ? "Pausa breve · precios recientes"
+              : "Brief pause · recent prices"
+            : isEs
+              ? `Actualizado · ${nowTime}`
+              : `Updated · ${nowTime}`,
         );
 
         if (forceRefresh && !res.rate_limited) {
           onNotifyRef.current(
             isEs
-              ? `Precios actualizados (${ids.length} objetos en 1 consulta).`
-              : `Prices updated (${ids.length} items in 1 batch).`,
+              ? `Precios actualizados (${ids.length} objetos).`
+              : `Prices updated (${ids.length} items).`,
           );
         }
       } catch (err) {
@@ -682,23 +732,35 @@ export function CraftingCalculator({
     return () => clearTimeout(timer);
   }, [cooldownRemaining]);
 
-  const selectCatalogItem = useCallback((item: CatalogItem) => {
-    const cleanBase = stripEnchantmentFromItemId(item.item_id);
-    const parsedEnch = parseEnchantmentFromItemId(item.item_id);
-    const enchOk =
-      item.supports_enchantment !== false &&
-      itemSupportsEnchantment(cleanBase);
-    setSelectedBaseId(cleanBase);
-    setSelectedNameEs(item.name_es.replace(/\s+\.[1-4]$/, ""));
-    setSelectedNameEn(item.name_en.replace(/\s+\.[1-4]$/, ""));
-    setEnchantment(enchOk ? parsedEnch : 0);
-    setSellPriceOverride(null);
-    setMaterialPriceOverrides({});
-    setRrrOverrideStr("");
-    setFocusOverrideStr("");
-    setSearchQuery("");
-    setDropdownOpen(false);
-  }, []);
+  const selectCatalogItem = useCallback(
+    (item: CatalogItem) => {
+      const cleanBase = stripEnchantmentFromItemId(item.item_id);
+      const parsedEnch = parseEnchantmentFromItemId(item.item_id);
+      const enchOk =
+        item.supports_enchantment !== false &&
+        itemSupportsEnchantment(cleanBase);
+      const cleanEs = item.name_es.replace(/\s+\.[1-4]$/, "");
+      const cleanEn = item.name_en.replace(/\s+\.[1-4]$/, "");
+      const nextEnch = enchOk ? parsedEnch : 0;
+      setSelectedBaseId(cleanBase);
+      setSelectedNameEs(cleanEs);
+      setSelectedNameEn(cleanEn);
+      setEnchantment(nextEnch);
+      setSellPriceOverride(null);
+      setMaterialPriceOverrides({});
+      setRrrOverrideStr("");
+      setFocusOverrideStr("");
+      setSearchQuery("");
+      setDropdownOpen(false);
+      recordRecentCraft({
+        baseId: cleanBase,
+        enchantment: nextEnch,
+        nameEs: cleanEs,
+        nameEn: cleanEn,
+      });
+    },
+    [recordRecentCraft],
+  );
 
   async function handleTierSwitch(nextTier: number) {
     const candidate = replaceItemTier(selectedBaseId, nextTier);
@@ -717,30 +779,18 @@ export function CraftingCalculator({
     }
   }
 
-  async function handleQuickPick(item: {
-    baseId: string;
-    nameEs: string;
-    nameEn: string;
-  }) {
+  function handleSelectRecent(item: RecentCraftItem) {
     setSelectedBaseId(item.baseId);
     setSelectedNameEs(item.nameEs);
     setSelectedNameEn(item.nameEn);
-    if (!itemSupportsEnchantment(item.baseId)) {
-      setEnchantment(0);
-    }
+    setEnchantment(
+      itemSupportsEnchantment(item.baseId) ? item.enchantment : 0,
+    );
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
     setRrrOverrideStr("");
     setFocusOverrideStr("");
-    try {
-      const hit = await api.lookupCatalogItem(item.baseId);
-      if (hit) {
-        setSelectedNameEs(hit.name_es.replace(/\s+\.[1-4]$/, ""));
-        setSelectedNameEn(hit.name_en.replace(/\s+\.[1-4]$/, ""));
-      }
-    } catch {
-      /* ignore */
-    }
+    recordRecentCraft(item);
   }
 
   async function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -973,40 +1023,160 @@ export function CraftingCalculator({
     profitReport?.silver_per_focus ?? 0,
   );
 
+  if (!selectedBaseId) {
+    return (
+      <div className="space-y-6 py-4">
+        <div className="w-full max-w-2xl space-y-4">
+          <div className="space-y-1">
+            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-zinc-100">
+              {isEs ? "Calculadora de crafteo" : "Crafting calculator"}
+            </h3>
+            <p className="text-[13px] text-zinc-400">
+              {isEs
+                ? "Busca cualquier objeto crafteable para consultar materiales, retorno por ciudad y ganancia neta."
+                : "Search any craftable item to calculate materials, city return rate, and net profit."}
+            </p>
+          </div>
+
+          <div ref={searchBoxRef} className="relative">
+            <div ref={searchInputWrapRef} className="relative">
+              <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-zinc-400" />
+              <input
+                value={searchQuery}
+                autoFocus
+                onFocus={() => {
+                  setDropdownOpen(true);
+                  updateDropdownPosition();
+                }}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setDropdownOpen(true);
+                }}
+                onKeyDown={(e) => void handleSearchKeyDown(e)}
+                placeholder={
+                  isEs
+                    ? "Buscar arma, armadura, bolsa, capa, comida o poción..."
+                    : "Search weapon, armor, bag, cape, food, or potion..."
+                }
+                className="wl-input w-full rounded-lg py-2.5 pr-9 pl-10 text-[14px]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDropdownOpen(false);
+                  }}
+                  aria-label={isEs ? "Limpiar búsqueda" : "Clear search"}
+                  className="absolute top-3 right-3 text-zinc-400 hover:text-zinc-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
+            </div>
+            {autocompletePortal}
+          </div>
+
+          {recentCrafts.length > 0 && (
+            <div className="space-y-2 pt-2">
+              <div className="text-[12px] font-medium text-zinc-500">
+                {isEs ? "Recientes" : "Recent"}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {recentCrafts.map((item) => {
+                  const label = isEs ? item.nameEs : item.nameEn;
+                  const iconId = buildEnchantedItemId(
+                    item.baseId,
+                    item.enchantment,
+                  );
+                  return (
+                    <div
+                      key={item.baseId}
+                      className="group inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#111113] py-1 pr-1.5 pl-1.5 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] hover:bg-[#161619]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSelectRecent(item)}
+                        className="inline-flex items-center gap-2 pr-1 text-left"
+                      >
+                        <AlbionItemIcon
+                          itemId={iconId}
+                          size={22}
+                          alt={label}
+                        />
+                        <span>{label}</span>
+                        {item.enchantment > 0 && (
+                          <span className="tabular-nums text-[11px] text-zinc-400">
+                            .{item.enchantment}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeRecentCraft(item.baseId)}
+                        aria-label={isEs ? `Quitar ${label}` : `Remove ${label}`}
+                        className="rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-4">
-      {/* Quick Craftable Picks Strip */}
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
-          {isEs ? "Recetas populares:" : "Popular recipes:"}
-        </span>
-        {QUICK_CRAFTABLE_ITEMS.map((item) => {
-          const isActive =
-            stripEnchantmentFromItemId(item.baseId).slice(3) ===
-            selectedBaseId.slice(3);
-          const label = isEs ? item.nameEs : item.nameEn;
-          return (
-            <button
-              key={item.baseId}
-              type="button"
-              onClick={() => void handleQuickPick(item)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border py-1 pr-2.5 pl-1.5 text-[12px] font-medium transition-colors ${
-                isActive
-                  ? "border-white/25 bg-[#161619] text-white"
-                  : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
-              }`}
-            >
-              <AlbionItemIcon itemId={item.baseId} size={20} alt={label} />
-              <span>{label}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* User's Own Recent Craft Chips (only populated from items the user opened) */}
+      {recentCrafts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+            {isEs ? "Recientes:" : "Recent:"}
+          </span>
+          {recentCrafts.map((item) => {
+            const isActive = item.baseId === selectedBaseId;
+            const label = isEs ? item.nameEs : item.nameEn;
+            const iconId = buildEnchantedItemId(item.baseId, item.enchantment);
+            return (
+              <div
+                key={item.baseId}
+                className={`group inline-flex items-center gap-1 rounded-lg border py-1 pr-1.5 pl-1.5 text-[12px] font-medium transition-colors ${
+                  isActive
+                    ? "border-white/25 bg-[#161619] text-white"
+                    : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => handleSelectRecent(item)}
+                  className="inline-flex items-center gap-1.5 pr-1"
+                >
+                  <AlbionItemIcon itemId={iconId} size={20} alt={label} />
+                  <span>{label}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => removeRecentCraft(item.baseId)}
+                  aria-label={isEs ? `Quitar ${label}` : `Remove ${label}`}
+                  className="rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-100"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
-      {/* Main 2-Column Analytical Workspace */}
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-        {/* LEFT COLUMN: Controls (5 cols) */}
-        <Panel className="space-y-4 p-4 lg:col-span-5">
+      {/* Main Full-Width 2-Column Analytical Workspace */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)]">
+        {/* LEFT COLUMN: Controls */}
+        <Panel className="space-y-4 p-5">
           {/* 1. Item Search */}
           <div className="space-y-1.5">
             <label className="text-[12px] font-medium text-zinc-400">
@@ -1380,8 +1550,8 @@ export function CraftingCalculator({
           </div>
         </Panel>
 
-        {/* RIGHT COLUMN: Live Breakdown (7 cols) */}
-        <div className="space-y-4 lg:col-span-7">
+        {/* RIGHT COLUMN: Live Breakdown */}
+        <div className="min-w-0 space-y-5">
           {/* Selected Item Header + Single-Batch Live Price Refresh */}
           <Panel className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
@@ -1478,8 +1648,8 @@ export function CraftingCalculator({
                   </div>
                   <p className="text-[13px] leading-relaxed text-zinc-400">
                     {isEs
-                      ? "Pandora nunca inventa cantidades de materiales. Este objeto puede no ser crafteable (recurso bruto, montura especial o reliquia) o pertenecer al catálogo extendido de ao-bin-dumps."
-                      : "Pandora never invents material quantities. This item may not be craftable (raw resource, special mount, or relic) or requires the full ao-bin-dumps catalog."}
+                      ? "Este objeto puede no ser crafteable (recurso bruto, montura especial o reliquia) o requerir sincronizar el catálogo completo de recetas."
+                      : "This item may not be craftable (raw resource, special mount, or relic) or may require syncing the full recipe catalog."}
                   </p>
                 </div>
               </div>
@@ -1877,7 +2047,7 @@ export function CraftingCalculator({
                   <span className="tabular-nums inline-flex items-center gap-1.5">
                     <Info className="h-3.5 w-3.5 text-zinc-500" />
                     <span>
-                      Item Value:{" "}
+                      {isEs ? "Valor base:" : "Item value:"}{" "}
                       <strong className="text-zinc-200">
                         {formatSilver(recipe.item_value, language)}
                       </strong>{" "}

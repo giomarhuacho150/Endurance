@@ -185,10 +185,7 @@ importers:
 
   .:
     dependencies:
-      '@fontsource/plus-jakarta-sans':
-        specifier: ^6.0.0
-        version: 6.0.0
-      '@fontsource/space-grotesk':
+      '@fontsource/inter':
         specifier: ^6.0.0
         version: 6.0.0
       '@tauri-apps/api':
@@ -476,11 +473,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@fontsource/plus-jakarta-sans@6.0.0':
-    resolution: {integrity: sha512-wvclWJ8jEtJmGTOdk2bh+VuZuihrk2ziyr+bHupgzIfiHloP5gSuSCs/fwNAMkYx6HOWb9eC0GaWi4vvyCI/Tw==}
-
-  '@fontsource/space-grotesk@6.0.0':
-    resolution: {integrity: sha512-vPGh03wfVOkIAm8FDcRx2pHdWeGcZAgMyNgs2+yPJYgKCFDtv+Dc6qJGe1yt4Iy5qD69S4GjfN8jjPdgwTRmbQ==}
+  '@fontsource/inter@6.0.0':
+    resolution: {integrity: sha512-Czbu4oqh7nsu/uczFIfuTZue8ErqDNBOeIAb88RxiXkmVIEI2SHxWH/aIMO0XXqKx8FNDvLBAoA6pEgJjMILDw==}
 
   '@jridgewell/gen-mapping@0.3.13':
     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
@@ -1490,9 +1484,7 @@ snapshots:
   '@esbuild/win32-x64@0.25.12':
     optional: true
 
-  '@fontsource/plus-jakarta-sans@6.0.0': {}
-
-  '@fontsource/space-grotesk@6.0.0': {}
+  '@fontsource/inter@6.0.0': {}
 
   '@jridgewell/gen-mapping@0.3.13':
     dependencies:

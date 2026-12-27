@@ -32,7 +32,7 @@ import {
   TIMEFRAME_OPTIONS,
   type MarketTimeframe,
 } from "../components/MarketPriceChart";
-import { PageHeader, Panel, SubTabBar } from "../components/ui";
+import { Panel, SubTabBar } from "../components/ui";
 import {
   buildEnchantedItemId,
   isRawAlbionItemId,
@@ -45,6 +45,7 @@ import {
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
 import {
+  formatCompactSilver,
   formatHumanTimestamp,
   formatSilver,
   qualityLabel,
@@ -57,6 +58,7 @@ import { api } from "../lib/tauri";
 import type {
   AlbionServer,
   CatalogItem,
+  CatalogSlicePriceQuote,
   CatalogStatus,
   Language,
   MarketBrowseBranch,
@@ -306,6 +308,15 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const [browseLoading, setBrowseLoading] = useState<boolean>(false);
   const [browseLoadingMore, setBrowseLoadingMore] = useState<boolean>(false);
   const browseSeqRef = useRef(0);
+
+  // Lightweight visible-slice prices keyed by `${server}:${effectiveItemId}`
+  const [slicePrices, setSlicePrices] = useState<
+    Record<string, CatalogSlicePriceQuote>
+  >({});
+  const slicePricesRef = useRef<Record<string, CatalogSlicePriceQuote>>({});
+  slicePricesRef.current = slicePrices;
+  const [slicePricesLoading, setSlicePricesLoading] = useState<boolean>(false);
+  const slicePriceSeqRef = useRef(0);
 
   // Never auto-load a hardcoded item on entry: show the structured Albion branch navigator first.
   const [focusedItem, setFocusedItem] = useState<FocusedItemRef | null>(null);
@@ -585,6 +596,116 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   }, [focusedItem, effectiveItemId]);
 
   const effectiveQuality = supportsQuality ? quality : 1;
+
+  // Compute effective item IDs for the currently visible catalog items (active server + tier/enchant)
+  const visibleSliceItemIds = useMemo(() => {
+    if (subTab !== "prices" || focusedItem) return [];
+    const allIds =
+      activeBranch === "pinned"
+        ? pinnedItems.map((p) => p.itemId)
+        : browseItems.map((item) => {
+            const ruleMax = maxEnchantmentForItem(item.item_id);
+            const itemMaxEnch =
+              item.supports_enchantment === false
+                ? 0
+                : item.max_enchantment !== undefined
+                  ? Math.min(ruleMax, item.max_enchantment)
+                  : ruleMax;
+            const appliedEnch =
+              itemMaxEnch > 0 ? Math.min(effectiveEnchantment, itemMaxEnch) : 0;
+            return buildEnchantedItemId(item.item_id, appliedEnch, itemMaxEnch);
+          });
+    // Only request items not already resolved in state for this server, capped to 1 single page slice (32)
+    return allIds
+      .filter((id) => !(`${server}:${id}` in slicePricesRef.current))
+      .slice(0, BROWSE_PAGE_SIZE);
+  }, [
+    subTab,
+    focusedItem,
+    activeBranch,
+    pinnedItems,
+    browseItems,
+    effectiveEnchantment,
+    server,
+  ]);
+
+  const visibleSliceSignature = useMemo(
+    () => `${server}|${visibleSliceItemIds.join(",")}`,
+    [server, visibleSliceItemIds],
+  );
+
+  // Visible-slice batch price loading:
+  // 1) Immediate SQLite cache paint (0 network calls on revisits)
+  // 2) Single batched AODP fetch for only missing/stale items in the visible slice
+  useEffect(() => {
+    if (visibleSliceItemIds.length === 0) {
+      setSlicePricesLoading(false);
+      return;
+    }
+
+    const seq = ++slicePriceSeqRef.current;
+    const ids = visibleSliceItemIds;
+    const targetServer = server;
+
+    // Phase 1: Paint any already-cached SQLite quotes instantaneously
+    api
+      .fetchCatalogSlicePrices({
+        server: targetServer,
+        item_ids: ids,
+        cache_only: true,
+      })
+      .then((res) => {
+        if (seq !== slicePriceSeqRef.current) return;
+        if (res.quotes.length === 0) return;
+        setSlicePrices((prev) => {
+          const next = { ...prev };
+          for (const q of res.quotes) {
+            if (q.best_sell_price > 0 || q.best_buy_price > 0) {
+              next[`${targetServer}:${q.item_id}`] = q;
+            }
+          }
+          return next;
+        });
+      })
+      .catch(() => {
+        /* ignore outside desktop runtime */
+      });
+
+    // Phase 2: Polite 160ms debounce -> 1 single batched live request for stale/uncached slice items
+    setSlicePricesLoading(true);
+    const timer = setTimeout(() => {
+      api
+        .fetchCatalogSlicePrices({
+          server: targetServer,
+          item_ids: ids,
+          cache_only: false,
+        })
+        .then((res) => {
+          if (seq !== slicePriceSeqRef.current) return;
+          setSlicePrices((prev) => {
+            const next = { ...prev };
+            for (const q of res.quotes) {
+              next[`${targetServer}:${q.item_id}`] = q;
+            }
+            return next;
+          });
+        })
+        .catch(() => {
+          /* ignore outside desktop runtime */
+        })
+        .finally(() => {
+          if (seq === slicePriceSeqRef.current) {
+            setSlicePricesLoading(false);
+          }
+        });
+    }, 160);
+
+    return () => {
+      clearTimeout(timer);
+      slicePriceSeqRef.current += 1;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleSliceSignature]);
 
   const activeTimeframeMeta = useMemo(
     () =>
@@ -1239,9 +1360,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       : null;
 
   return (
-    <div className="space-y-4 pb-6">
-      <PageHeader title={t.marketTitle} />
-
+    <div className="space-y-4 pb-8">
       <SubTabBar<MarketSubTab>
         activeTab={subTab}
         onChange={setSubTab}
@@ -1269,7 +1388,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                 {isEs ? "Explorar catálogo" : "Explore catalog"}
               </span>
             </button>
-          ) : undefined
+          ) : (
+            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400">
+              <Globe className="h-3.5 w-3.5 text-zinc-500" />
+              <span>{serverLabel(server, language)}</span>
+            </span>
+          )
         }
       />
 
@@ -1652,14 +1776,25 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
               {/* Branch Results Grid */}
               {activeBranch === "pinned" ? (
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8">
+                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
                   {pinnedItems.map((pinned) => {
                     const label = isEs ? pinned.nameEs : pinned.nameEn;
                     const tier = parseItemTier(pinned.itemId);
+                    const priceQuote = slicePrices[`${server}:${pinned.itemId}`];
+                    const cardPrice =
+                      priceQuote && priceQuote.best_sell_price > 0
+                        ? priceQuote.best_sell_price
+                        : priceQuote && priceQuote.best_buy_price > 0
+                          ? priceQuote.best_buy_price
+                          : 0;
+                    const cardCity =
+                      priceQuote && priceQuote.best_sell_price > 0
+                        ? priceQuote.best_sell_city
+                        : priceQuote?.best_buy_city ?? null;
                     return (
                       <div
                         key={pinned.itemId}
-                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-2.5 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
+                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
                       >
                         <button
                           type="button"
@@ -1677,7 +1812,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           <div className="relative">
                             <AlbionItemIcon
                               itemId={pinned.itemId}
-                              size={52}
+                              size={54}
                               alt={label}
                             />
                             {tier > 0 && (
@@ -1689,8 +1824,24 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                               </span>
                             )}
                           </div>
-                          <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-200 group-hover:text-white">
+                          <span className="line-clamp-1 w-full text-[12px] font-medium text-zinc-200 group-hover:text-white">
                             {label}
+                          </span>
+                          <span
+                            title={
+                              cardPrice > 0
+                                ? `${formatSilver(cardPrice, language)} silver${cardCity ? ` · ${cardCity}` : ""}`
+                                : undefined
+                            }
+                            className={`tabular-nums text-[12px] font-semibold leading-none ${
+                              cardPrice > 0 ? "text-[#D4B475]" : "text-zinc-600"
+                            }`}
+                          >
+                            {cardPrice > 0
+                              ? formatCompactSilver(cardPrice, language)
+                              : slicePricesLoading && !priceQuote
+                                ? "…"
+                                : "—"}
                           </span>
                         </button>
                       </div>
@@ -1706,8 +1857,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           ? "Cargando catálogo..."
                           : "Loading catalog..."
                         : isEs
-                          ? `${browseTotal} objetos reales en el catálogo`
-                          : `${browseTotal} verified catalog items`}
+                          ? `${browseTotal} objetos en el catálogo`
+                          : `${browseTotal} catalog items`}
                     </span>
                     {!supportsEnchantment && (
                       <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500">
@@ -1722,11 +1873,11 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   </div>
 
                   {browseLoading && browseItems.length === 0 ? (
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8">
+                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
                       {Array.from({ length: 16 }).map((_, idx) => (
                         <div
                           key={idx}
-                          className="h-[92px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
+                          className="h-[112px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
                         />
                       ))}
                     </div>
@@ -1753,7 +1904,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     </Panel>
                   ) : (
                     <>
-                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8">
+                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
                         {browseItems.map((item) => {
                           const ruleMax = maxEnchantmentForItem(item.item_id);
                           const itemMaxEnch =
@@ -1775,19 +1926,33 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           const shortLabel =
                             compactCatalogTileName(fullName, language) ||
                             fullName;
+                          const priceQuote =
+                            slicePrices[`${server}:${previewId}`];
+                          const sellPrice = priceQuote?.best_sell_price ?? 0;
+                          const buyPrice = priceQuote?.best_buy_price ?? 0;
+                          const displayPrice =
+                            sellPrice > 0 ? sellPrice : buyPrice;
+                          const displayCity =
+                            sellPrice > 0
+                              ? priceQuote?.best_sell_city
+                              : priceQuote?.best_buy_city;
 
                           return (
                             <button
                               key={item.item_id}
                               type="button"
                               onClick={() => selectCatalogItem(item)}
-                              title={fullName}
-                              className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
+                              title={
+                                displayPrice > 0
+                                  ? `${fullName} · ${formatSilver(displayPrice, language)} silver${displayCity ? ` (${displayCity})` : ""}`
+                                  : fullName
+                              }
+                              className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-3 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
                             >
                               <div className="relative transition-transform duration-150 group-hover:scale-[1.06]">
                                 <AlbionItemIcon
                                   itemId={previewId}
-                                  size={52}
+                                  size={54}
                                   alt={shortLabel}
                                 />
                                 {item.tier > 0 && (
@@ -1797,9 +1962,31 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                   </span>
                                 )}
                               </div>
-                              <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-300 transition-colors group-hover:text-white">
+                              <span className="line-clamp-1 w-full text-[12px] font-medium text-zinc-200 transition-colors group-hover:text-white">
                                 {shortLabel}
                               </span>
+                              <div className="flex h-4 items-center justify-center">
+                                {displayPrice > 0 ? (
+                                  <span
+                                    className={`tabular-nums text-[12px] font-semibold leading-none ${
+                                      sellPrice > 0
+                                        ? "text-[#D4B475]"
+                                        : "text-zinc-400"
+                                    }`}
+                                  >
+                                    {formatCompactSilver(
+                                      displayPrice,
+                                      language,
+                                    )}
+                                  </span>
+                                ) : slicePricesLoading && !priceQuote ? (
+                                  <span className="h-2.5 w-11 animate-pulse rounded bg-white/[0.06]" />
+                                ) : (
+                                  <span className="text-[11.5px] text-zinc-600">
+                                    —
+                                  </span>
+                                )}
+                              </div>
                             </button>
                           );
                         })}

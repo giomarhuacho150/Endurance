@@ -151,7 +151,7 @@ export function TopNav({
   const unreadCount = notifications.filter((n) => !n.read).length;
 
   return (
-    <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between border-b border-white/[0.08] bg-[#09090B]/95 px-3 backdrop-blur-md lg:px-5">
+    <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between border-b border-white/[0.08] bg-[#09090B]/95 px-5 backdrop-blur-md xl:px-8">
       {/* LEFT: Pandora Mark + Primary Navigation Tabs */}
       <div className="flex min-w-0 items-stretch gap-1 lg:gap-2">
         <button

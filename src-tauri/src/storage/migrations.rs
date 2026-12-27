@@ -205,6 +205,16 @@ CREATE INDEX IF NOT EXISTS idx_daily_farming_stats_lookup
     ON daily_farming_stats(server, player_name_key, date_utc DESC);
 "#;
 
+const MIGRATION_V5_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS news_translations (
+    cache_key TEXT PRIMARY KEY,
+    target_lang TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    texts_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -257,6 +267,16 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![4_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 5 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V5_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![5_i64, Utc::now().to_rfc3339()],
         )?;
         tx.commit()?;
     }

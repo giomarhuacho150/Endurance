@@ -20,6 +20,8 @@ const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 5;
 const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 10;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
+const MAX_CATALOG_SLICE_ITEMS: usize = 32;
+const MAX_CATALOG_SLICE_IDS_CHARS: usize = 1600;
 const LIVE_FETCH_DEDUPE_WINDOW: Duration = Duration::from_secs(5);
 const LIVE_ERROR_DEDUPE_WINDOW: Duration = Duration::from_secs(2);
 const AODP_USER_AGENT: &str = "Pandora-Albion-Companion/0.1";
@@ -318,6 +320,28 @@ pub struct MarketQueryResponse {
     pub from_cache_only: bool,
     pub fetched_live_count: usize,
     pub warning: Option<String>,
+    #[serde(default)]
+    pub rate_limited: bool,
+    #[serde(default)]
+    pub cooldown_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CatalogSlicePriceQuote {
+    pub item_id: String,
+    pub best_sell_price: i64,
+    pub best_sell_city: Option<String>,
+    pub best_buy_price: i64,
+    pub best_buy_city: Option<String>,
+    pub from_cache: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CatalogSlicePricesResponse {
+    pub server: AlbionServer,
+    pub quotes: Vec<CatalogSlicePriceQuote>,
+    pub from_cache_only: bool,
+    pub fetched_live_count: usize,
     #[serde(default)]
     pub rate_limited: bool,
     #[serde(default)]
@@ -1889,6 +1913,258 @@ impl AodpClient {
             cooldown_secs,
         })
     }
+
+    /// Lightweight visible-slice batch price loader for Mercado catalog tiles.
+    /// Reads SQLite cache first, then fetches ONLY missing/stale items for the visible
+    /// slice (capped to `MAX_CATALOG_SLICE_ITEMS`) in AT MOST 1 single batched AODP request.
+    /// Never bulk-scrapes the catalog and degrades cleanly to cached quotes on 429/offline.
+    pub async fn fetch_catalog_slice_prices(
+        &self,
+        db: &Database,
+        server: AlbionServer,
+        item_ids: &[String],
+        ttl_secs: i64,
+        cache_only: bool,
+    ) -> Result<CatalogSlicePricesResponse, AodpError> {
+        let mut normalized_ids: Vec<String> = Vec::new();
+        for raw in item_ids {
+            let norm = sanitize_market_item_id(raw);
+            if !norm.is_empty() && !normalized_ids.contains(&norm) {
+                normalized_ids.push(norm);
+                if normalized_ids.len() >= MAX_CATALOG_SLICE_ITEMS {
+                    break;
+                }
+            }
+        }
+        if normalized_ids.is_empty() {
+            return Ok(CatalogSlicePricesResponse {
+                server,
+                quotes: Vec::new(),
+                from_cache_only: true,
+                fetched_live_count: 0,
+                rate_limited: false,
+                cooldown_secs: 0,
+            });
+        }
+
+        let target_cities: Vec<String> = MARKET_CITIES.iter().map(|c| (*c).to_string()).collect();
+        let now = Utc::now().timestamp();
+        let ttl = ttl_secs.max(60);
+
+        let cached_all = db.get_cached_prices(server, &normalized_ids)?;
+        let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
+        for entry in cached_all {
+            cache_by_item
+                .entry(entry.item_id.clone())
+                .or_default()
+                .push(entry);
+        }
+
+        let mut missing_ids: Vec<String> = Vec::new();
+        if !cache_only {
+            for id in &normalized_ids {
+                if !cache_is_fresh_for_mode(
+                    cache_by_item.get(id),
+                    QueryQualityMode::NoFilter,
+                    now,
+                    ttl,
+                ) {
+                    missing_ids.push(id.clone());
+                }
+            }
+        }
+
+        let mut fetched_live_count = 0usize;
+        let mut did_live_request = false;
+        let mut rate_limited = false;
+        let mut cooldown_secs = 0u64;
+        let mut live_updated_ids: std::collections::HashSet<String> =
+            std::collections::HashSet::new();
+
+        if !missing_ids.is_empty() {
+            if let Some(rem) = self.remaining_prices_cooldown_secs() {
+                rate_limited = true;
+                cooldown_secs = rem;
+            } else {
+                // Keep the single batched URL well below AODP's safe URL length budget.
+                let mut bounded_missing: Vec<String> = Vec::new();
+                let mut chars_used = 0usize;
+                for id in missing_ids {
+                    let add_len = id.len() + usize::from(!bounded_missing.is_empty());
+                    if !bounded_missing.is_empty()
+                        && chars_used + add_len > MAX_CATALOG_SLICE_IDS_CHARS
+                    {
+                        break;
+                    }
+                    chars_used += add_len;
+                    bounded_missing.push(id);
+                }
+
+                let candidate_keys: Vec<LivePriceDedupeKey> = bounded_missing
+                    .iter()
+                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter))
+                    .collect();
+
+                let (keys_to_fetch, inflight_guard, waited_for_inflight) =
+                    acquire_dedupe_slots(&self.price_dedupe, &candidate_keys).await;
+
+                if waited_for_inflight {
+                    let refreshed = db.get_cached_prices(server, &normalized_ids)?;
+                    cache_by_item.clear();
+                    for entry in refreshed {
+                        cache_by_item
+                            .entry(entry.item_id.clone())
+                            .or_default()
+                            .push(entry);
+                    }
+                }
+
+                if let Some(rem) = self.remaining_prices_cooldown_secs() {
+                    drop(inflight_guard);
+                    rate_limited = true;
+                    cooldown_secs = rem;
+                } else if !keys_to_fetch.is_empty() {
+                    let batch_ids: Vec<String> =
+                        keys_to_fetch.into_iter().map(|(_, id, _)| id).collect();
+                    let url = build_aodp_prices_url(server, &batch_ids, &target_cities, None);
+                    #[cfg(debug_assertions)]
+                    let started = Instant::now();
+
+                    match self.http.get(&url).send().await {
+                        Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
+                            let retry = parse_retry_after_secs(&resp);
+                            cooldown_secs = self.record_prices_rate_limit(retry);
+                            rate_limited = true;
+                        }
+                        Ok(resp) if resp.status().is_success() => {
+                            #[cfg(debug_assertions)]
+                            eprintln!(
+                                "[AODP-SLICE] GET {} items -> {} ({}ms)",
+                                batch_ids.len(),
+                                resp.status(),
+                                started.elapsed().as_millis()
+                            );
+                            did_live_request = true;
+                            record_recent_dedupe(
+                                &self.price_dedupe,
+                                batch_ids
+                                    .iter()
+                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                LIVE_FETCH_DEDUPE_WINDOW,
+                            );
+                            if let Ok(raw_prices) = resp.json::<Vec<AodpRawPrice>>().await {
+                                let new_entries: Vec<PriceCacheEntry> = raw_prices
+                                    .into_iter()
+                                    .map(|raw| PriceCacheEntry {
+                                        server,
+                                        item_id: raw.item_id.to_ascii_uppercase(),
+                                        city: raw.city,
+                                        quality: raw.quality,
+                                        sell_price_min: raw.sell_price_min.max(0),
+                                        sell_price_min_date: raw.sell_price_min_date,
+                                        buy_price_max: raw.buy_price_max.max(0),
+                                        buy_price_max_date: raw.buy_price_max_date,
+                                        fetched_at: now,
+                                    })
+                                    .collect();
+
+                                fetched_live_count += new_entries.len();
+                                if !new_entries.is_empty() {
+                                    db.upsert_cached_prices(&new_entries)?;
+                                }
+                                for entry in new_entries {
+                                    live_updated_ids.insert(entry.item_id.clone());
+                                    let list = cache_by_item
+                                        .entry(entry.item_id.clone())
+                                        .or_default();
+                                    if let Some(existing) = list.iter_mut().find(|e| {
+                                        e.city.eq_ignore_ascii_case(&entry.city)
+                                            && e.quality == entry.quality
+                                    }) {
+                                        *existing = entry;
+                                    } else {
+                                        list.push(entry);
+                                    }
+                                }
+                            }
+                        }
+                        Ok(_) | Err(_) => {
+                            record_recent_dedupe(
+                                &self.price_dedupe,
+                                batch_ids
+                                    .iter()
+                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                LIVE_ERROR_DEDUPE_WINDOW,
+                            );
+                        }
+                    }
+                    drop(inflight_guard);
+                } else {
+                    drop(inflight_guard);
+                }
+            }
+        }
+
+        let mut quotes = Vec::with_capacity(normalized_ids.len());
+        for id in &normalized_ids {
+            let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
+            let mut best_royal_sell: Option<(String, i64)> = None;
+            let mut best_any_sell: Option<(String, i64)> = None;
+            let mut best_buy: Option<(String, i64)> = None;
+
+            for entry in entries {
+                let is_bm = entry.city.eq_ignore_ascii_case("Black Market");
+                if entry.sell_price_min > 0 {
+                    match &best_any_sell {
+                        Some((_, cur)) if entry.sell_price_min >= *cur => {}
+                        _ => best_any_sell = Some((entry.city.clone(), entry.sell_price_min)),
+                    }
+                    if !is_bm {
+                        match &best_royal_sell {
+                            Some((_, cur)) if entry.sell_price_min >= *cur => {}
+                            _ => {
+                                best_royal_sell = Some((entry.city.clone(), entry.sell_price_min));
+                            }
+                        }
+                    }
+                }
+                if entry.buy_price_max > 0 {
+                    match &best_buy {
+                        Some((_, cur)) if entry.buy_price_max <= *cur => {}
+                        _ => best_buy = Some((entry.city.clone(), entry.buy_price_max)),
+                    }
+                }
+            }
+
+            let chosen_sell = best_royal_sell.or(best_any_sell);
+            let (best_sell_city, best_sell_price) = match chosen_sell {
+                Some((c, p)) => (Some(c), p),
+                None => (None, 0),
+            };
+            let (best_buy_city, best_buy_price) = match best_buy {
+                Some((c, p)) => (Some(c), p),
+                None => (None, 0),
+            };
+
+            quotes.push(CatalogSlicePriceQuote {
+                item_id: id.clone(),
+                best_sell_price,
+                best_sell_city,
+                best_buy_price,
+                best_buy_city,
+                from_cache: !live_updated_ids.contains(id),
+            });
+        }
+
+        Ok(CatalogSlicePricesResponse {
+            server,
+            quotes,
+            from_cache_only: !did_live_request,
+            fetched_live_count,
+            rate_limited,
+            cooldown_secs,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -2533,6 +2809,83 @@ mod tests {
         assert!(!resp.rate_limited);
         assert_eq!(resp.items[0].cheapest_sell_city.as_deref(), Some("Lymhurst"));
         assert_eq!(resp.items[0].cheapest_sell_price, 239_999);
+    }
+
+    #[tokio::test]
+    async fn catalog_slice_prices_serves_sqlite_cache_and_caps_batch_size() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let aodp = AodpClient::new();
+        let now = Utc::now().timestamp();
+
+        db.upsert_cached_prices(&[
+            PriceCacheEntry {
+                server: AlbionServer::Europe,
+                item_id: "T6_2H_CLEAVER_HELL@1".to_string(),
+                city: "Martlock".to_string(),
+                quality: 2,
+                sell_price_min: 315_000,
+                sell_price_min_date: "2026-12-27T09:00:00".to_string(),
+                buy_price_max: 270_000,
+                buy_price_max_date: "2026-12-27T09:00:00".to_string(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Europe,
+                item_id: "T6_2H_CLEAVER_HELL@1".to_string(),
+                city: "Lymhurst".to_string(),
+                quality: 3,
+                sell_price_min: 298_000,
+                sell_price_min_date: "2026-12-27T09:00:00".to_string(),
+                buy_price_max: 280_000,
+                buy_price_max_date: "2026-12-27T09:00:00".to_string(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Europe,
+                item_id: "T6_2H_CLEAVER_HELL@1".to_string(),
+                city: "Black Market".to_string(),
+                quality: 2,
+                sell_price_min: 180_000,
+                sell_price_min_date: "2026-12-27T09:00:00".to_string(),
+                buy_price_max: 330_000,
+                buy_price_max_date: "2026-12-27T09:00:00".to_string(),
+                fetched_at: now,
+            },
+        ])
+        .expect("seed cache");
+
+        // Fresh SQLite cache should satisfy cache_only=false with zero live HTTP calls,
+        // preferring lowest royal-city sell price (Lymhurst 298k) over Black Market sell.
+        let resp = aodp
+            .fetch_catalog_slice_prices(
+                &db,
+                AlbionServer::Europe,
+                &["T6_2H_CLEAVER_HELL@1".to_string()],
+                900,
+                false,
+            )
+            .await
+            .expect("slice query should succeed offline from fresh cache");
+
+        assert!(resp.from_cache_only);
+        assert_eq!(resp.fetched_live_count, 0);
+        assert_eq!(resp.quotes.len(), 1);
+        assert_eq!(resp.quotes[0].best_sell_price, 298_000);
+        assert_eq!(resp.quotes[0].best_sell_city.as_deref(), Some("Lymhurst"));
+        assert_eq!(resp.quotes[0].best_buy_price, 330_000);
+        assert_eq!(
+            resp.quotes[0].best_buy_city.as_deref(),
+            Some("Black Market")
+        );
+        assert!(resp.quotes[0].from_cache);
+
+        // Oversized slices are strictly capped at MAX_CATALOG_SLICE_ITEMS
+        let oversized: Vec<String> = (1..=50).map(|i| format!("T4_ITEM_{i}")).collect();
+        let capped = aodp
+            .fetch_catalog_slice_prices(&db, AlbionServer::Europe, &oversized, 900, true)
+            .await
+            .expect("capped cache_only query should succeed");
+        assert_eq!(capped.quotes.len(), MAX_CATALOG_SLICE_ITEMS);
     }
 
     #[tokio::test]

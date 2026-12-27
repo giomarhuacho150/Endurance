@@ -288,6 +288,15 @@ pub struct FarmingSummary {
     pub daily_series: Vec<DailyFarmingPoint>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewsTranslationRecord {
+    pub cache_key: String,
+    pub target_lang: String,
+    pub provider: String,
+    pub texts: Vec<String>,
+    pub created_at: String,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -1601,6 +1610,58 @@ impl Database {
             daily_series,
         })
     }
+
+    pub fn get_news_translation(
+        &self,
+        cache_key: &str,
+    ) -> Result<Option<NewsTranslationRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let row: Option<(String, String, String, String)> = conn
+            .query_row(
+                "SELECT target_lang, provider, texts_json, created_at
+                 FROM news_translations
+                 WHERE cache_key = ?1",
+                params![cache_key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?;
+        match row {
+            Some((target_lang, provider, texts_json, created_at)) => {
+                let texts: Vec<String> = serde_json::from_str(&texts_json)?;
+                Ok(Some(NewsTranslationRecord {
+                    cache_key: cache_key.to_string(),
+                    target_lang,
+                    provider,
+                    texts,
+                    created_at,
+                }))
+            }
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_news_translation(
+        &self,
+        cache_key: &str,
+        target_lang: &str,
+        provider: &str,
+        texts: &[String],
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let texts_json = serde_json::to_string(texts)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO news_translations (cache_key, target_lang, provider, texts_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(cache_key) DO UPDATE SET
+               target_lang = excluded.target_lang,
+               provider = excluded.provider,
+               texts_json = excluded.texts_json,
+               created_at = excluded.created_at",
+            params![cache_key, target_lang, provider, texts_json, now],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2051,5 +2112,29 @@ mod tests {
             .expect("dedupe case-insensitively");
         assert_eq!(verified_again.len(), 1);
         assert_eq!(verified_again[0].player_name, "giomar");
+    }
+
+    #[test]
+    fn news_translations_persist_and_reload_from_sqlite() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let texts = vec![
+            "Notas de parche: Reinos Divididos".to_string(),
+            "Ajustes de combate y botín.".to_string(),
+        ];
+        db.save_news_translation("es:steam-999:2", "es", "google-gtx", &texts)
+            .expect("save translation");
+
+        let loaded = db
+            .get_news_translation("es:steam-999:2")
+            .expect("query translation")
+            .expect("translation should exist");
+        assert_eq!(loaded.target_lang, "es");
+        assert_eq!(loaded.provider, "google-gtx");
+        assert_eq!(loaded.texts, texts);
+
+        assert!(db
+            .get_news_translation("es:missing:1")
+            .expect("missing key query")
+            .is_none());
     }
 }

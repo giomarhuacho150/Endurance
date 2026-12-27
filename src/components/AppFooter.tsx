@@ -103,8 +103,8 @@ export function PandoraInfoDialog({
             <>
               <p className="text-zinc-200">
                 {isEs
-                  ? "Pandora es 100% local (offline-first con SQLite en tu equipo) y de código abierto bajo licencia GPL-3.0."
-                  : "Pandora is 100% local (offline-first SQLite on your machine) and open-source under GPL-3.0."}
+                  ? "Pandora funciona de forma local en tu equipo y respeta tus datos."
+                  : "Pandora runs locally on your machine and respects your data."}
               </p>
               <ul className="list-disc space-y-2 pl-5 text-zinc-200">
                 <li>
@@ -119,8 +119,8 @@ export function PandoraInfoDialog({
                 </li>
                 <li>
                   {isEs
-                    ? "Solo consulta APIs públicas (Killboard oficial, Albion Data Project y noticias oficiales) y captura pasiva de solo lectura."
-                    : "Only queries public APIs (official Killboard, Albion Data Project, and official news) plus read-only passive traffic inspection."}
+                    ? "Solo consulta datos públicos de Albion Online (Killboard oficial, precios de mercado y noticias oficiales) y lectura pasiva."
+                    : "Only queries public Albion Online data (official Killboard, market prices, and official news) plus read-only passive detection."}
                 </li>
               </ul>
             </>

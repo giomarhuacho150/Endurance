@@ -101,6 +101,71 @@ interface RecentCraftItem {
   nameEn: string;
 }
 
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function searchMatchGroup(
+  item: CatalogItem,
+  normQuery: string,
+  language: Language,
+): number {
+  if (!normQuery) return 2;
+  const primary = normalizeSearchText(
+    language === "es" ? item.name_es : item.name_en,
+  );
+  const secondary = normalizeSearchText(
+    language === "es" ? item.name_en : item.name_es,
+  );
+  const idNorm = normalizeSearchText(item.item_id);
+
+  if (primary === normQuery || secondary === normQuery || idNorm === normQuery) {
+    return 0;
+  }
+  if (
+    primary.startsWith(normQuery) ||
+    secondary.startsWith(normQuery) ||
+    idNorm.startsWith(normQuery)
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+function sortCatalogMatchesByTier(
+  matches: CatalogItem[],
+  query: string,
+  language: Language,
+): CatalogItem[] {
+  const normQuery = normalizeSearchText(query);
+  return [...matches].sort((a, b) => {
+    const groupDiff =
+      searchMatchGroup(a, normQuery, language) -
+      searchMatchGroup(b, normQuery, language);
+    if (groupDiff !== 0) return groupDiff;
+
+    const tierA = a.tier > 0 ? a.tier : parseItemTier(a.item_id);
+    const tierB = b.tier > 0 ? b.tier : parseItemTier(b.item_id);
+    const ordTierA = tierA > 0 ? tierA : 99;
+    const ordTierB = tierB > 0 ? tierB : 99;
+    if (ordTierA !== ordTierB) return ordTierA - ordTierB;
+
+    const nameA = (language === "es" ? a.name_es : a.name_en).trim();
+    const nameB = (language === "es" ? b.name_es : b.name_en).trim();
+    const alphaDiff = nameA.localeCompare(nameB, language);
+    if (alphaDiff !== 0) return alphaDiff;
+
+    return (
+      parseEnchantmentFromItemId(a.item_id) -
+      parseEnchantmentFromItemId(b.item_id)
+    );
+  });
+}
+
 function loadRecentCrafts(): RecentCraftItem[] {
   try {
     const raw = window.localStorage.getItem(CRAFTING_RECENTS_STORAGE_KEY);
@@ -540,7 +605,9 @@ export function CraftingCalculator({
         .searchMarketCatalog(searchQuery, null, 12)
         .then((matches) => {
           if (!active) return;
-          setCatalogMatches(matches);
+          setCatalogMatches(
+            sortCatalogMatchesByTier(matches, searchQuery, language),
+          );
           setHighlightIdx(0);
         })
         .catch(() => {
@@ -551,7 +618,7 @@ export function CraftingCalculator({
       active = false;
       clearTimeout(timer);
     };
-  }, [searchQuery]);
+  }, [searchQuery, language]);
 
   const showAutocomplete = dropdownOpen && searchQuery.trim().length > 0;
 

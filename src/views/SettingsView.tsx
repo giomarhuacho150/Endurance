@@ -5,6 +5,7 @@ import {
   Copy,
   ExternalLink,
   Heart,
+  MessageCircle,
   Monitor,
   RefreshCw,
   RotateCcw,
@@ -63,6 +64,7 @@ type SettingsAnchor =
   | "profile"
   | "market"
   | "advanced"
+  | "guide"
   | "donations"
   | "about";
 
@@ -110,7 +112,13 @@ export function SettingsView({
   const [supportersData, setSupportersData] = useState<SupportersData>(
     DEFAULT_SUPPORTERS_DATA,
   );
-  const [copiedWhisper, setCopiedWhisper] = useState(false);
+  const [copiedDiscord, setCopiedDiscord] = useState(false);
+
+  const personalDiscord =
+    supportersData.personalDiscord?.trim() || "mrbackedmil";
+  const communityDiscordUrl = (
+    supportersData.communityDiscordUrl ?? ""
+  ).trim();
 
   const liveEnabled =
     listenerStatus?.enabled ?? config.live_capture_enabled ?? true;
@@ -240,16 +248,15 @@ export function SettingsView({
     }
   }
 
-  async function handleCopyWhisper() {
-    const whisperCmd = `/w ${supportersData.recipient} `;
-    if (await copyToClipboard(whisperCmd)) {
-      setCopiedWhisper(true);
+  async function handleCopyPersonalDiscord() {
+    if (await copyToClipboard(personalDiscord)) {
+      setCopiedDiscord(true);
       onNotify(
         isEs
-          ? `Susurro copiado: ${whisperCmd.trim()}`
-          : `Whisper copied: ${whisperCmd.trim()}`,
+          ? `Discord copiado: ${personalDiscord}`
+          : `Discord copied: ${personalDiscord}`,
       );
-      setTimeout(() => setCopiedWhisper(false), 1800);
+      setTimeout(() => setCopiedDiscord(false), 1800);
     }
   }
 
@@ -339,7 +346,14 @@ export function SettingsView({
     },
     { id: "profile", label: isEs ? "Perfil e idioma" : "Profile & language" },
     { id: "market", label: isEs ? "Datos de mercado" : "Market data" },
-    { id: "advanced", label: isEs ? "Avanzado" : "Advanced" },
+    {
+      id: "advanced",
+      label: isEs ? "Opciones avanzadas" : "Advanced options",
+    },
+    {
+      id: "guide",
+      label: isEs ? "Guía y privacidad" : "Guide & privacy",
+    },
     { id: "donations", label: isEs ? "Donaciones" : "Donations" },
     { id: "about", label: isEs ? "Acerca de Pandora" : "About Pandora" },
   ];
@@ -829,14 +843,67 @@ export function SettingsView({
             )}
           </section>
 
-          {/* 5. DONACIONES / MURO DE APOYO (Read-Only) */}
+          {/* 5. GUÍA Y PRIVACIDAD */}
+          <section id="settings-guide" className="py-8">
+            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Guía y privacidad" : "Guide & privacy"}
+            </h3>
+
+            <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-4 py-5">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[15px] font-medium text-zinc-100">
+                    {isEs ? "Guía de Windows" : "Windows Guide"}
+                  </div>
+                  <div className="text-[13.5px] text-zinc-400">
+                    {isEs
+                      ? "Pasos para Npcap y reglas de Firewall en red local."
+                      : "Npcap setup and local network Firewall steps."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfoDialog("windows")}
+                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+                >
+                  <Monitor className="h-4 w-4 text-zinc-400" />
+                  <span>{isEs ? "Abrir guía" : "Open guide"}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 py-5">
+                <div className="min-w-0 space-y-0.5">
+                  <div className="text-[15px] font-medium text-zinc-100">
+                    {isEs
+                      ? "Privacidad y Cumplimiento ToS"
+                      : "Privacy & ToS Compliance"}
+                  </div>
+                  <div className="text-[13.5px] text-zinc-400">
+                    {isEs
+                      ? "Tus datos se guardan en tu equipo y la lectura del juego es estrictamente de solo lectura."
+                      : "Your data is stored locally on your PC and game reading is strictly read-only."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfoDialog("privacy")}
+                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+                >
+                  <ShieldCheck className="h-4 w-4 text-zinc-400" />
+                  <span>{isEs ? "Ver detalles" : "View details"}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 6. DONACIONES / MURO DE APOYO (Read-Only) */}
           <section id="settings-donations" className="py-8">
             <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
               {isEs ? "Donaciones" : "Donations"}
             </h3>
 
             <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-              {/* Crisp 2-Line Voluntary Non-RMT Notice + Prominent In-Game Whisper Copy */}
+              {/* Crisp 2-Line Voluntary Non-RMT Notice + Prominent Personal Discord Copy */}
               <div className="space-y-4 border-b border-white/[0.08] p-5 sm:p-6">
                 <div className="space-y-1 text-[13.5px] leading-snug">
                   <p className="text-zinc-200">
@@ -851,46 +918,46 @@ export function SettingsView({
                   </p>
                 </div>
 
-                {/* In-Game Contact + 1-Click Whisper Copy */}
+                {/* Personal Discord Contact + 1-Click Copy */}
                 <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/25 bg-[#0D0D10] px-4 py-3.5">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-[15px]">
-                      <code className="code-mono rounded border border-[#D4B475]/25 bg-[#111113] px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
-                        /w {supportersData.recipient}
-                      </code>
-                      <span className="text-zinc-600">·</span>
-                      <span className="text-[13.5px] font-medium text-[#D4B475]">
-                        {supportersData.server}
+                      <span className="inline-flex items-center gap-2 rounded border border-[#D4B475]/25 bg-[#111113] px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
+                        <MessageCircle className="h-3.5 w-3.5 text-[#D4B475]" />
+                        <span>{personalDiscord}</span>
+                      </span>
+                      <span className="text-[12.5px] font-medium text-zinc-500">
+                        Discord
                       </span>
                     </div>
-                    <div className="text-[12px] text-zinc-500">
+                    <div className="text-[12.5px] text-zinc-400">
                       {isEs
-                        ? "Trato directo de objetos dentro del juego"
-                        : "Direct in-game item trade"}
+                        ? `Coordina el trato de objetos por Discord · Personaje: ${supportersData.recipient} (${supportersData.server})`
+                        : `Coordinate item trade on Discord · Character: ${supportersData.recipient} (${supportersData.server})`}
                     </div>
                   </div>
 
                   <button
                     type="button"
-                    onClick={() => void handleCopyWhisper()}
+                    onClick={() => void handleCopyPersonalDiscord()}
                     className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-[13.5px] font-semibold transition-colors ${
-                      copiedWhisper
+                      copiedDiscord
                         ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
                         : "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475] hover:border-[#D4B475]/55 hover:bg-[#D4B475]/16"
                     }`}
                   >
-                    {copiedWhisper ? (
+                    {copiedDiscord ? (
                       <>
                         <Check className="h-4 w-4" />
                         <span>
-                          {isEs ? "Susurro copiado" : "Whisper copied"}
+                          {isEs ? "Discord copiado" : "Discord copied"}
                         </span>
                       </>
                     ) : (
                       <>
                         <Copy className="h-4 w-4" />
                         <span>
-                          {isEs ? "Copiar susurro" : "Copy whisper"}
+                          {isEs ? "Copiar Discord" : "Copy Discord"}
                         </span>
                       </>
                     )}
@@ -979,15 +1046,15 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* 6. ACERCA DE PANDORA */}
+          {/* 7. ACERCA DE PANDORA (Closing Signature Showcase) */}
           <section id="settings-about" className="pt-8">
             <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
               {isEs ? "Acerca de Pandora" : "About Pandora"}
             </h3>
             <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
               {isEs
-                ? "Información de versión, guía del sistema y cumplimiento con Albion Online."
-                : "Version information, system guide, and Albion Online compliance details."}
+                ? "Información de versión, código abierto y comunidad de Pandora."
+                : "Version information, open-source repository, and Pandora community."}
             </p>
 
             {/* Bold 2-Column Showcase Card with Prominent Signature GIF */}
@@ -1022,6 +1089,22 @@ export function SettingsView({
                     </span>
                     <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
                   </button>
+
+                  {communityDiscordUrl.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void api.openExternalUrl(communityDiscordUrl)
+                      }
+                      className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+                    >
+                      <MessageCircle className="h-4 w-4 text-zinc-400" />
+                      <span>
+                        {isEs ? "Discord de la comunidad" : "Community Discord"}
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1032,53 +1115,6 @@ export function SettingsView({
                   draggable={false}
                   className="aspect-[16/10] w-full rounded-xl border border-white/10 bg-[#09090B] object-cover object-center sm:w-[280px] xl:w-[340px]"
                 />
-              </div>
-            </div>
-
-            {/* Clean Inline Triggers for Windows Guide & Privacy/ToS Modals */}
-            <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
-              <div className="flex flex-wrap items-center justify-between gap-4 py-5">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
-                    {isEs ? "Guía de Windows" : "Windows Guide"}
-                  </div>
-                  <div className="text-[13.5px] text-zinc-400">
-                    {isEs
-                      ? "Pasos para Npcap y reglas de Firewall en red local."
-                      : "Npcap setup and local network Firewall steps."}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setInfoDialog("windows")}
-                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                >
-                  <Monitor className="h-4 w-4 text-zinc-400" />
-                  <span>{isEs ? "Abrir guía" : "Open guide"}</span>
-                </button>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 py-5">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
-                    {isEs
-                      ? "Privacidad y Cumplimiento ToS"
-                      : "Privacy & ToS Compliance"}
-                  </div>
-                  <div className="text-[13.5px] text-zinc-400">
-                    {isEs
-                      ? "Tus datos se guardan en tu equipo y la lectura del juego es estrictamente de solo lectura."
-                      : "Your data is stored locally on your PC and game reading is strictly read-only."}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setInfoDialog("privacy")}
-                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                >
-                  <ShieldCheck className="h-4 w-4 text-zinc-400" />
-                  <span>{isEs ? "Ver detalles" : "View details"}</span>
-                </button>
               </div>
             </div>
           </section>

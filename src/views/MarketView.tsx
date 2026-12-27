@@ -194,6 +194,71 @@ const CONSUMABLE_TOOL_KINDS: readonly FilterPillOption[] = [
   { id: "tools", labelEs: "Herramientas", labelEn: "Tools" },
 ];
 
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function searchMatchGroup(
+  item: CatalogItem,
+  normQuery: string,
+  language: Language,
+): number {
+  if (!normQuery) return 2;
+  const primary = normalizeSearchText(
+    language === "es" ? item.name_es : item.name_en,
+  );
+  const secondary = normalizeSearchText(
+    language === "es" ? item.name_en : item.name_es,
+  );
+  const idNorm = normalizeSearchText(item.item_id);
+
+  if (primary === normQuery || secondary === normQuery || idNorm === normQuery) {
+    return 0;
+  }
+  if (
+    primary.startsWith(normQuery) ||
+    secondary.startsWith(normQuery) ||
+    idNorm.startsWith(normQuery)
+  ) {
+    return 1;
+  }
+  return 2;
+}
+
+function sortCatalogMatchesByTier(
+  matches: CatalogItem[],
+  query: string,
+  language: Language,
+): CatalogItem[] {
+  const normQuery = normalizeSearchText(query);
+  return [...matches].sort((a, b) => {
+    const groupDiff =
+      searchMatchGroup(a, normQuery, language) -
+      searchMatchGroup(b, normQuery, language);
+    if (groupDiff !== 0) return groupDiff;
+
+    const tierA = a.tier > 0 ? a.tier : parseItemTier(a.item_id);
+    const tierB = b.tier > 0 ? b.tier : parseItemTier(b.item_id);
+    const ordTierA = tierA > 0 ? tierA : 99;
+    const ordTierB = tierB > 0 ? tierB : 99;
+    if (ordTierA !== ordTierB) return ordTierA - ordTierB;
+
+    const nameA = (language === "es" ? a.name_es : a.name_en).trim();
+    const nameB = (language === "es" ? b.name_es : b.name_en).trim();
+    const alphaDiff = nameA.localeCompare(nameB, language);
+    if (alphaDiff !== 0) return alphaDiff;
+
+    return (
+      parseEnchantmentFromItemId(a.item_id) -
+      parseEnchantmentFromItemId(b.item_id)
+    );
+  });
+}
+
 function compactCatalogTileName(raw: string, language: Language): string {
   const clean = raw.trim();
   if (!clean) return "";
@@ -388,7 +453,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             query: searchQuery,
             tier: tierFilter,
           };
-          setCatalogMatches(matches);
+          setCatalogMatches(
+            sortCatalogMatchesByTier(matches, searchQuery, language),
+          );
           setHighlightIdx(0);
         })
         .catch(() => {
@@ -399,7 +466,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       active = false;
       clearTimeout(timer);
     };
-  }, [searchQuery, tierFilter, catalogStatus?.total_items]);
+  }, [searchQuery, tierFilter, catalogStatus?.total_items, language]);
 
   const showAutocomplete = dropdownOpen && searchQuery.trim().length > 0;
 
@@ -1088,10 +1155,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       }
 
       try {
-        const immediate = await api.searchMarketCatalog(
+        const immediate = sortCatalogMatchesByTier(
+          await api.searchMarketCatalog(trimmed, tierFilter, 12),
           trimmed,
-          tierFilter,
-          12,
+          language,
         );
         lastCatalogQueryRef.current = {
           query: searchQuery,
@@ -1332,8 +1399,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           ? effectiveQuality
                           : 1
                       }
-                      size={36}
+                      size={40}
                       alt={primary}
+                      className="!h-10 !w-10"
                     />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13.5px] font-medium">
@@ -1776,7 +1844,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
               {/* Branch Results Grid */}
               {activeBranch === "pinned" ? (
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
+                <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                   {pinnedItems.map((pinned) => {
                     const label = isEs ? pinned.nameEs : pinned.nameEn;
                     const tier = parseItemTier(pinned.itemId);
@@ -1794,7 +1862,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     return (
                       <div
                         key={pinned.itemId}
-                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
+                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3.5 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
                       >
                         <button
                           type="button"
@@ -1807,16 +1875,17 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         <button
                           type="button"
                           onClick={() => focusPinnedItem(pinned)}
-                          className="flex w-full flex-col items-center gap-1.5"
+                          className="flex w-full flex-col items-center gap-2"
                         >
                           <div className="relative">
                             <AlbionItemIcon
                               itemId={pinned.itemId}
-                              size={54}
+                              size={72}
                               alt={label}
+                              className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
                             />
                             {tier > 0 && (
-                              <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
+                              <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
                                 T{tier}
                                 {pinned.enchantment > 0
                                   ? `.${pinned.enchantment}`
@@ -1824,7 +1893,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                               </span>
                             )}
                           </div>
-                          <span className="line-clamp-1 w-full text-[12px] font-medium text-zinc-200 group-hover:text-white">
+                          <span className="line-clamp-1 w-full text-[13.5px] font-medium text-zinc-200 group-hover:text-white">
                             {label}
                           </span>
                           <span
@@ -1833,7 +1902,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                 ? `${formatSilver(cardPrice, language)} ${isEs ? "plata" : "silver"}${cardCity ? ` · ${cardCity}` : ""}`
                                 : undefined
                             }
-                            className={`tabular-nums text-[12px] font-semibold leading-none ${
+                            className={`tabular-nums text-[14px] font-semibold leading-none ${
                               cardPrice > 0 ? "text-[#D4B475]" : "text-zinc-600"
                             }`}
                           >
@@ -1873,11 +1942,11 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   </div>
 
                   {browseLoading && browseItems.length === 0 ? (
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
-                      {Array.from({ length: 16 }).map((_, idx) => (
+                    <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
+                      {Array.from({ length: 12 }).map((_, idx) => (
                         <div
                           key={idx}
-                          className="h-[112px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
+                          className="h-[144px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
                         />
                       ))}
                     </div>
@@ -1904,7 +1973,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     </Panel>
                   ) : (
                     <>
-                      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
+                      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
                         {browseItems.map((item) => {
                           const ruleMax = maxEnchantmentForItem(item.item_id);
                           const itemMaxEnch =
@@ -1947,28 +2016,29 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                   ? `${fullName} · ${formatSilver(displayPrice, language)} ${isEs ? "plata" : "silver"}${displayCity ? ` (${displayCity})` : ""}`
                                   : fullName
                               }
-                              className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-3 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
+                              className="wl-animate-card group flex flex-col items-center gap-2 rounded-lg border border-white/[0.07] bg-[#111113] p-3.5 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
                             >
                               <div className="relative transition-transform duration-150 group-hover:scale-[1.06]">
                                 <AlbionItemIcon
                                   itemId={previewId}
-                                  size={54}
+                                  size={72}
                                   alt={shortLabel}
+                                  className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
                                 />
                                 {item.tier > 0 && (
-                                  <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
+                                  <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
                                     T{item.tier}
                                     {appliedEnch > 0 ? `.${appliedEnch}` : ""}
                                   </span>
                                 )}
                               </div>
-                              <span className="line-clamp-1 w-full text-[12px] font-medium text-zinc-200 transition-colors group-hover:text-white">
+                              <span className="line-clamp-1 w-full text-[13.5px] font-medium text-zinc-200 transition-colors group-hover:text-white">
                                 {shortLabel}
                               </span>
-                              <div className="flex h-4 items-center justify-center">
+                              <div className="flex h-5 items-center justify-center">
                                 {displayPrice > 0 ? (
                                   <span
-                                    className={`tabular-nums text-[12px] font-semibold leading-none ${
+                                    className={`tabular-nums text-[14px] font-semibold leading-none ${
                                       sellPrice > 0
                                         ? "text-[#D4B475]"
                                         : "text-zinc-400"
@@ -1980,9 +2050,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                     )}
                                   </span>
                                 ) : slicePricesLoading && !priceQuote ? (
-                                  <span className="h-2.5 w-11 animate-pulse rounded bg-white/[0.06]" />
+                                  <span className="h-3 w-12 animate-pulse rounded bg-white/[0.06]" />
                                 ) : (
-                                  <span className="text-[11.5px] text-zinc-600">
+                                  <span className="text-[12px] text-zinc-600">
                                     —
                                   </span>
                                 )}

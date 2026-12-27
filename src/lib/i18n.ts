@@ -342,8 +342,8 @@ export function qualityLabel(quality: number, lang: Language): string {
     0: { es: "Todas", en: "All" },
     1: { es: "Normal", en: "Normal" },
     2: { es: "Bueno", en: "Good" },
-    3: { es: "Sobresaliente", en: "Outstanding" },
-    4: { es: "Excelente", en: "Excellent" },
+    3: { es: "Notable", en: "Outstanding" },
+    4: { es: "Sobresaliente", en: "Excellent" },
     5: { es: "Obra maestra", en: "Masterpiece" },
   };
   return map[quality]?.[lang] ?? String(quality);
@@ -353,8 +353,8 @@ export function qualityShortLabel(quality: number, lang: Language): string {
   const map: Record<number, { es: string; en: string }> = {
     1: { es: "Normal", en: "Normal" },
     2: { es: "Bueno", en: "Good" },
-    3: { es: "Sobres.", en: "Outst." },
-    4: { es: "Excel.", en: "Excel." },
+    3: { es: "Notable", en: "Outst." },
+    4: { es: "Sobres.", en: "Excel." },
     5: { es: "Obra M.", en: "Master." },
   };
   return map[quality]?.[lang] ?? "";

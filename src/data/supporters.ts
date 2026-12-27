@@ -11,6 +11,8 @@ export interface SupporterEntry {
 export interface SupportersData {
   recipient: string;
   server: string;
+  personalDiscord?: string;
+  communityDiscordUrl?: string;
   supporters: SupporterEntry[];
 }
 
@@ -20,6 +22,8 @@ export const SUPPORTERS_REMOTE_URL =
 export const DEFAULT_SUPPORTERS_DATA: SupportersData = {
   recipient: "giomarhuacho",
   server: "América",
+  personalDiscord: "mrbackedmil",
+  communityDiscordUrl: "",
   supporters: [],
 };
 
@@ -39,6 +43,15 @@ function normalizeSupportersPayload(raw: unknown): SupportersData | null {
     typeof record.server === "string" && record.server.trim().length > 0
       ? record.server.trim()
       : DEFAULT_SUPPORTERS_DATA.server;
+  const personalDiscord =
+    typeof record.personalDiscord === "string" &&
+    record.personalDiscord.trim().length > 0
+      ? record.personalDiscord.trim()
+      : DEFAULT_SUPPORTERS_DATA.personalDiscord;
+  const communityDiscordUrl =
+    typeof record.communityDiscordUrl === "string"
+      ? record.communityDiscordUrl.trim()
+      : "";
 
   const supporters: SupporterEntry[] = [];
   for (const entry of record.supporters) {
@@ -71,7 +84,13 @@ function normalizeSupportersPayload(raw: unknown): SupportersData | null {
   }
 
   supporters.sort((a, b) => b.silver - a.silver);
-  return { recipient, server, supporters };
+  return {
+    recipient,
+    server,
+    personalDiscord,
+    communityDiscordUrl,
+    supporters,
+  };
 }
 
 /**

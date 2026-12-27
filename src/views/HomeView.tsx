@@ -6,9 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
+  Fish,
+  Hammer,
   Image as ImageIcon,
   MessageCircle,
   Pencil,
+  Pickaxe,
   RefreshCw,
   Search,
   Shield,
@@ -612,36 +615,104 @@ export function HomeView({
   const farmingFame = lifetimeStats?.farming_fame ?? 0;
   const fishingFarmingTotal = fishingFame + farmingFame;
 
-  const pveBreakdownPills = useMemo(() => {
+  const pveZoneSegments = useMemo(() => {
     const entries = [
       {
         key: "outlands",
         label: isEs ? "Zona Negra" : "Outlands",
         value: pveOutlands,
+        barCls: "bg-[#D4B475]",
+        dotCls: "bg-[#D4B475]",
       },
       {
         key: "avalon",
         label: "Avalon",
         value: pveAvalon,
+        barCls: "bg-[#D4B475]/55",
+        dotCls: "bg-[#D4B475]/55",
       },
       {
         key: "mists",
         label: isEs ? "Nieblas" : "Mists",
         value: pveMists,
+        barCls: "bg-zinc-200",
+        dotCls: "bg-zinc-200",
       },
       {
         key: "hellgate",
         label: "Hellgate",
         value: pveHellgate,
+        barCls: "bg-zinc-400",
+        dotCls: "bg-zinc-400",
       },
       {
         key: "corrupted",
         label: isEs ? "Corruptas" : "Corrupted",
         value: pveCorrupted,
+        barCls: "bg-zinc-600",
+        dotCls: "bg-zinc-600",
       },
     ];
-    return entries.filter((e) => e.value > 0);
+    const total = entries.reduce((sum, e) => sum + Math.max(0, e.value), 0);
+    return entries
+      .filter((e) => e.value > 0)
+      .map((e) => {
+        const pct = total > 0 ? (e.value / total) * 100 : 0;
+        const pctLabel =
+          pct >= 1 ? `${Math.round(pct)}%` : pct > 0 ? "<1%" : "0%";
+        return { ...e, pct, pctLabel };
+      });
   }, [isEs, pveOutlands, pveAvalon, pveMists, pveHellgate, pveCorrupted]);
+
+  const economyProfessionRows = useMemo(() => {
+    const total = gatheringFame + craftingFame + fishingFarmingTotal;
+    const rows = [
+      {
+        key: "gathering",
+        label: isEs ? "Recolección" : "Gathering",
+        value: gatheringFame,
+        icon: Pickaxe,
+        barCls: "bg-[#D4B475]/85",
+        tooltip: `${isEs ? "Recolección" : "Gathering"}: ${formatSilver(gatheringFame, language)}`,
+        subDetail: null as string | null,
+      },
+      {
+        key: "crafting",
+        label: isEs ? "Crafteo" : "Crafting",
+        value: craftingFame,
+        icon: Hammer,
+        barCls: "bg-zinc-200/85",
+        tooltip: `${isEs ? "Crafteo" : "Crafting"}: ${formatSilver(craftingFame, language)}`,
+        subDetail: null as string | null,
+      },
+      {
+        key: "fishing_farming",
+        label: isEs ? "Pesca y Agricultura" : "Fishing & Farming",
+        value: fishingFarmingTotal,
+        icon: Fish,
+        barCls: "bg-zinc-400/80",
+        tooltip: `${isEs ? "Pesca" : "Fishing"}: ${formatSilver(fishingFame, language)}\n${isEs ? "Agricultura" : "Farming"}: ${formatSilver(farmingFame, language)}`,
+        subDetail:
+          fishingFarmingTotal > 0
+            ? `${isEs ? "Pesca" : "Fishing"} ${formatCompactFame(fishingFame)} · ${isEs ? "Agricultura" : "Farming"} ${formatCompactFame(farmingFame)}`
+            : null,
+      },
+    ];
+    return rows.map((row) => {
+      const pct = total > 0 ? (row.value / total) * 100 : 0;
+      const pctLabel =
+        pct >= 1 ? `${Math.round(pct)}%` : pct > 0 ? "<1%" : "0%";
+      return { ...row, pct, pctLabel };
+    });
+  }, [
+    isEs,
+    language,
+    gatheringFame,
+    craftingFame,
+    fishingFarmingTotal,
+    fishingFame,
+    farmingFame,
+  ]);
 
   const pveTooltip = useMemo(() => {
     const lines = [
@@ -1018,12 +1089,12 @@ export function HomeView({
       </section>
 
       {/* ====================================================================
-          STREAMLINED FULL-WIDTH TRAYECTORIA EN ALBION (Unboxed Hairline Bar)
+          VISUAL PROGRESSION STRIP — TRAYECTORIA EN ALBION
          ==================================================================== */}
-      <section className="wl-animate-card border-y border-white/[0.08] py-4">
+      <section className="wl-animate-card border-y border-white/[0.08] py-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
-            <h2 className="text-[13.5px] font-semibold tracking-[-0.01em] text-zinc-100">
+            <h2 className="font-display text-[15px] font-semibold tracking-[-0.02em] text-zinc-100">
               {isEs ? "Trayectoria en Albion" : "Albion progression"}
             </h2>
             <span className="text-[12px] text-zinc-500">
@@ -1031,7 +1102,7 @@ export function HomeView({
             </span>
           </div>
           {playerSnapshot && (
-            <span className="tabular-nums text-[12px] text-zinc-500">
+            <span className="tabular-nums text-[12.5px] text-zinc-500">
               {isEs ? "Fama total" : "Total fame"}{" "}
               <strong className="font-display ml-1 font-semibold text-[#D4B475]">
                 {formatCompactFame(
@@ -1046,91 +1117,126 @@ export function HomeView({
           )}
         </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-y-4 sm:grid-cols-3 lg:grid-cols-12 lg:gap-0 lg:divide-x lg:divide-white/[0.08]">
-          {/* Recolección */}
-          <div
-            title={`${isEs ? "Recolección" : "Gathering"}: ${formatSilver(gatheringFame, language)}`}
-            className="pr-4 lg:col-span-2 lg:pr-6"
-          >
-            <div className="text-[12px] font-medium text-zinc-400">
-              {isEs ? "Recolección" : "Gathering"}
+        <div className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+          {/* LEFT — Distribución PvE por zona */}
+          <div title={pveTooltip} className="flex flex-col justify-between">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-[12.5px] font-medium text-zinc-400">
+                {isEs ? "Distribución PvE por zona" : "PvE distribution by zone"}
+              </h3>
+              {pveFame > 0 && (
+                <span className="tabular-nums text-[12px] font-medium text-zinc-500">
+                  {formatCompactFame(pveFame)} {isEs ? "PvE" : "PvE"}
+                </span>
+              )}
             </div>
-            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
-              {formatCompactFame(gatheringFame)}
-            </div>
-          </div>
 
-          {/* Crafteo */}
-          <div
-            title={`${isEs ? "Crafteo" : "Crafting"}: ${formatSilver(craftingFame, language)}`}
-            className="pr-4 lg:col-span-2 lg:px-6"
-          >
-            <div className="text-[12px] font-medium text-zinc-400">
-              {isEs ? "Crafteo" : "Crafting"}
-            </div>
-            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
-              {formatCompactFame(craftingFame)}
-            </div>
-          </div>
+            {pveZoneSegments.length > 0 ? (
+              <div className="mt-3.5 space-y-4">
+                <div className="flex h-2.5 w-full gap-[2px] overflow-hidden rounded-full bg-white/[0.06]">
+                  {pveZoneSegments.map((zone) => (
+                    <div
+                      key={zone.key}
+                      title={`${zone.label}: ${formatSilver(zone.value, language)} (${zone.pctLabel})`}
+                      style={{ width: `${zone.pct}%` }}
+                      className={`wl-animate-bar wl-bar-smooth h-full min-w-[3px] first:rounded-l-full last:rounded-r-full ${zone.barCls}`}
+                    />
+                  ))}
+                </div>
 
-          {/* Pesca y Agricultura */}
-          <div
-            title={`${isEs ? "Pesca" : "Fishing"}: ${formatSilver(fishingFame, language)}\n${isEs ? "Agricultura" : "Farming"}: ${formatSilver(farmingFame, language)}`}
-            className="col-span-2 sm:col-span-1 lg:col-span-3 lg:px-6"
-          >
-            <div className="text-[12px] font-medium text-zinc-400">
-              {isEs ? "Pesca y Agricultura" : "Fishing & Farming"}
-            </div>
-            <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
-              {formatCompactFame(fishingFarmingTotal)}
-            </div>
-            <div className="tabular-nums mt-1.5 flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-500">
-              <span>
-                {isEs ? "Pesca" : "Fishing"}{" "}
-                <strong className="font-medium text-zinc-300">
-                  {formatCompactFame(fishingFame)}
-                </strong>
-              </span>
-              <span className="text-zinc-700">·</span>
-              <span>
-                {isEs ? "Agricultura" : "Farming"}{" "}
-                <strong className="font-medium text-zinc-300">
-                  {formatCompactFame(farmingFame)}
-                </strong>
-              </span>
-            </div>
-          </div>
-
-          {/* Clean Inline PvE Zone Breakdown (no repeated PvE total, no boxed sub-pills) */}
-          <div
-            title={pveTooltip}
-            className="col-span-2 sm:col-span-3 lg:col-span-5 lg:pl-6"
-          >
-            <div className="text-[12px] font-medium text-zinc-400">
-              {isEs ? "Desglose PvE por zona" : "PvE breakdown by zone"}
-            </div>
-            {pveBreakdownPills.length > 0 ? (
-              <div className="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-2">
-                {pveBreakdownPills.map((zone) => (
-                  <div
-                    key={zone.key}
-                    title={`${zone.label}: ${formatSilver(zone.value, language)}`}
-                    className="flex flex-col"
-                  >
-                    <span className="text-[11px] text-zinc-500">
-                      {zone.label}
-                    </span>
-                    <span className="font-display tabular-nums mt-0.5 text-[16px] font-semibold leading-tight text-zinc-100">
-                      {formatCompactFame(zone.value)}
-                    </span>
-                  </div>
-                ))}
+                <div className="flex flex-wrap items-start gap-x-7 gap-y-3">
+                  {pveZoneSegments.map((zone) => (
+                    <div
+                      key={zone.key}
+                      title={`${zone.label}: ${formatSilver(zone.value, language)} (${zone.pctLabel})`}
+                      className="min-w-[84px]"
+                    >
+                      <div className="flex items-center gap-1.5 text-[12px] text-zinc-400">
+                        <span
+                          aria-hidden="true"
+                          className={`h-2 w-2 shrink-0 rounded-full ${zone.dotCls}`}
+                        />
+                        <span>{zone.label}</span>
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1.5">
+                        <span className="font-display tabular-nums text-[16px] font-semibold leading-none tracking-[-0.02em] text-zinc-100">
+                          {formatCompactFame(zone.value)}
+                        </span>
+                        <span className="tabular-nums text-[11.5px] font-medium text-zinc-500">
+                          {zone.pctLabel}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             ) : (
-              <div className="mt-2 text-[12.5px] text-zinc-500">
-                {isEs ? "Sin fama PvE registrada por zona" : "No zone PvE fame recorded"}
+              <div className="mt-3.5 space-y-3">
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/[0.06]" />
+                <div className="text-[12.5px] text-zinc-500">
+                  {isEs
+                    ? "Sin fama PvE registrada por zona"
+                    : "No zone PvE fame recorded"}
+                </div>
               </div>
             )}
+          </div>
+
+          {/* RIGHT — Economía y oficios */}
+          <div className="border-t border-white/[0.08] pt-5 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-[12.5px] font-medium text-zinc-400">
+                {isEs ? "Economía y oficios" : "Economy & professions"}
+              </h3>
+              {gatheringFame + craftingFame + fishingFarmingTotal > 0 && (
+                <span className="tabular-nums text-[12px] font-medium text-zinc-500">
+                  {formatCompactFame(
+                    gatheringFame + craftingFame + fishingFarmingTotal,
+                  )}
+                </span>
+              )}
+            </div>
+
+            <div className="mt-3.5 space-y-3.5">
+              {economyProfessionRows.map((row) => {
+                const Icon = row.icon;
+                return (
+                  <div key={row.key} title={row.tooltip} className="space-y-1.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <Icon className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                        <span className="truncate text-[13px] font-medium text-zinc-300">
+                          {row.label}
+                        </span>
+                        {row.subDetail && (
+                          <span className="tabular-nums hidden truncate text-[11px] text-zinc-500 xl:inline">
+                            · {row.subDetail}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex shrink-0 items-baseline gap-2">
+                        <span className="font-display tabular-nums text-lg font-semibold leading-none tracking-[-0.02em] text-zinc-100">
+                          {formatCompactFame(row.value)}
+                        </span>
+                        <span className="tabular-nums w-8 text-right text-[11.5px] font-medium text-zinc-500">
+                          {row.pctLabel}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                      {row.value > 0 && (
+                        <div
+                          className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${row.barCls}`}
+                          style={{ width: `${Math.max(2, row.pct)}%` }}
+                        />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       </section>
@@ -1284,15 +1390,16 @@ export function HomeView({
                             isExpanded ? null : combat.event_id,
                           )
                         }
-                        className="flex w-full flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.03] sm:px-5"
+                        className="flex w-full flex-wrap items-center justify-between gap-3.5 px-4 py-3.5 text-left transition-colors hover:bg-white/[0.03] sm:px-5"
                       >
-                        <div className="flex min-w-0 flex-1 items-center gap-3">
+                        <div className="flex min-w-0 flex-1 items-center gap-3.5">
                           <div className="shrink-0">
                             <AlbionItemIcon
                               itemId={combat.player_weapon ?? ""}
                               quality={combat.player_weapon_quality}
                               size={36}
                               alt={playerWeaponName}
+                              className="!h-9 !w-9"
                             />
                           </div>
 

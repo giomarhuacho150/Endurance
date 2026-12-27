@@ -1673,18 +1673,18 @@ export function CombatLootView({
             />
           </div>
 
-          {/* Right: Paste Chest + Repartir Loot */}
+          {/* Right: Paste Chest (secondary) + Repartir Loot (primary CTA) */}
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.16] bg-zinc-50 text-[#08080A] shadow-sm">
+            <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.1] bg-white/[0.05] text-zinc-200 transition-colors hover:border-white/[0.18]">
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleQuickPasteChest()}
-                className="inline-flex items-center gap-2 px-3.5 py-1.5 text-[13px] font-semibold transition-colors hover:bg-white active:scale-[0.98]"
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] hover:text-white active:scale-[0.98] disabled:opacity-50"
               >
-                <ClipboardPaste className="h-4 w-4" />
+                <ClipboardPaste className="h-3.5 w-3.5 text-zinc-400" />
                 <span>{t.pasteChestBtn}</span>
-                <kbd className="hidden rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-bold sm:inline-block">
+                <kbd className="hidden rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-400 sm:inline-block">
                   Ctrl+V
                 </kbd>
               </button>
@@ -1696,7 +1696,7 @@ export function CombatLootView({
                     ? "Abrir editor y rango UTC del cofre"
                     : "Open chest paste & UTC window"
                 }
-                className="border-l border-black/12 px-2.5 py-1.5 text-[#08080A]/80 transition-colors hover:bg-black/10 hover:text-[#08080A]"
+                className="border-l border-white/[0.08] px-2.5 py-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
               >
                 <Clock className="h-3.5 w-3.5" />
               </button>
@@ -1705,9 +1705,9 @@ export function CombatLootView({
             <button
               type="button"
               onClick={openSplitWizard}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold text-zinc-100"
+              className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px] font-semibold"
             >
-              <Coins className="h-3.5 w-3.5 text-[#D4B475]" />
+              <Coins className="h-4 w-4 text-zinc-900" />
               <span>{t.splitLootBtn}</span>
             </button>
 
@@ -1963,8 +1963,8 @@ export function CombatLootView({
         )}
 
         {playerRows.length === 0 ? (
-          <div className="flex min-h-[290px] flex-col items-center justify-center gap-4 px-6 py-12 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
+          <div className="flex min-h-[290px] flex-col items-center justify-center gap-3.5 px-6 py-12 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
               <ClipboardPaste className="h-5 w-5" />
             </div>
             <div className="max-w-md space-y-1.5">
@@ -1979,18 +1979,21 @@ export function CombatLootView({
                   : "Paste your guild chest log or play with live detection to audit deposits and preload the loot split."}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleQuickPasteChest()}
-              className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
-            >
-              <ClipboardPaste className="h-4 w-4" />
-              <span>{t.pasteChestBtn}</span>
-              <kbd className="rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-bold">
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[12.5px] text-zinc-500">
+              <span>{isEs ? "Pulsa" : "Press"}</span>
+              <kbd className="rounded border border-white/[0.12] bg-[#0D0D10] px-2 py-0.5 font-mono text-[11.5px] font-semibold text-zinc-300">
                 Ctrl+V
               </kbd>
-            </button>
+              <span>{isEs ? "para pegar al instante o" : "to paste right away or"}</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setChestModalOpen(true)}
+                className="font-medium text-zinc-300 underline decoration-white/25 underline-offset-4 transition-colors hover:text-white disabled:opacity-50"
+              >
+                {isEs ? "abrir el editor del cofre" : "open chest editor"}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="overflow-x-auto">

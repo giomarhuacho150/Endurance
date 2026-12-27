@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { RefreshCw, Search, Users } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { KpiCard, PageHeader, Panel } from "../components/ui";
-import { formatSilver, serverLabel, TEXT } from "../lib/i18n";
+import { formatHumanTimestamp, formatSilver, serverLabel, TEXT } from "../lib/i18n";
 import type {
   AlbionServer,
   EquipmentSlot,
@@ -273,10 +273,17 @@ export function CombatsView({
                             )}
                           </div>
                           <div className="tabular-nums mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#8E8E93]">
-                            <span>
-                              {combat.timestamp.replace("T", " ").slice(0, 16)}{" "}
-                              UTC
-                            </span>
+                            {(() => {
+                              const humanTime = formatHumanTimestamp(
+                                combat.timestamp,
+                                language,
+                              );
+                              return (
+                                <span title={humanTime.exactUtc}>
+                                  {humanTime.label}
+                                </span>
+                              );
+                            })()}
                             <span className="text-white/20">·</span>
                             <span className="inline-flex items-center gap-1">
                               <Users className="h-3 w-3" />

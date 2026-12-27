@@ -103,6 +103,8 @@ pub struct MarketHistoryResponse {
     pub item_id: String,
     pub quality: u8,
     pub days: usize,
+    #[serde(default = "default_history_time_scale")]
+    pub time_scale: u8,
     pub series: Vec<CityPriceHistory>,
     pub aggregated: Vec<PriceHistoryPoint>,
     pub warning: Option<String>,
@@ -119,14 +121,43 @@ pub struct MarketHistoryRequest<'a> {
     pub locations: &'a [String],
     pub quality: u8,
     pub days: usize,
+    pub time_scale: u8,
+}
+
+pub fn default_history_time_scale() -> u8 {
+    24
+}
+
+pub fn normalize_history_time_scale(raw: u8) -> u8 {
+    match raw {
+        1 => 1,
+        6 => 6,
+        _ => 24,
+    }
+}
+
+pub fn max_history_points_for_scale(days: usize, time_scale: u8) -> usize {
+    match normalize_history_time_scale(time_scale) {
+        1 => (days.clamp(1, 7) * 24).clamp(24, 168),
+        6 => (days.clamp(1, 30) * 4).clamp(4, 120),
+        _ => days.clamp(1, 90),
+    }
 }
 
 pub fn parse_aodp_history_json(
     raw: &str,
     days: usize,
 ) -> Result<Vec<CityPriceHistory>, serde_json::Error> {
+    parse_aodp_history_json_with_scale(raw, days, 24)
+}
+
+pub fn parse_aodp_history_json_with_scale(
+    raw: &str,
+    days: usize,
+    time_scale: u8,
+) -> Result<Vec<CityPriceHistory>, serde_json::Error> {
     let raw_series: Vec<AodpRawHistorySeries> = serde_json::from_str(raw)?;
-    let max_points = days.clamp(1, 90);
+    let max_points = max_history_points_for_scale(days, time_scale);
     let mut result = Vec::new();
 
     for entry in raw_series {
@@ -162,20 +193,46 @@ pub fn parse_aodp_history_json(
     Ok(result)
 }
 
+fn history_bucket_key(timestamp: &str, time_scale: u8) -> String {
+    let trimmed = timestamp.trim();
+    match normalize_history_time_scale(time_scale) {
+        24 => {
+            if trimmed.len() >= 10 {
+                trimmed[..10].to_string()
+            } else {
+                trimmed.to_string()
+            }
+        }
+        _ => {
+            if trimmed.len() >= 13 {
+                format!("{}:00:00", &trimmed[..13])
+            } else {
+                trimmed.to_string()
+            }
+        }
+    }
+}
+
 pub fn aggregate_history_points(
     series: &[CityPriceHistory],
     days: usize,
 ) -> Vec<PriceHistoryPoint> {
-    // Group by date bucket (YYYY-MM-DD) using volume-weighted average price when item_count > 0.
-    let mut by_day: BTreeMap<String, (i128, i64, i64, i64)> = BTreeMap::new();
+    aggregate_history_points_with_scale(series, days, 24)
+}
+
+pub fn aggregate_history_points_with_scale(
+    series: &[CityPriceHistory],
+    days: usize,
+    time_scale: u8,
+) -> Vec<PriceHistoryPoint> {
+    let normalized_scale = normalize_history_time_scale(time_scale);
+    // Group by timestamp bucket (YYYY-MM-DD for daily, YYYY-MM-DDTHH:00:00 for 1h/6h)
+    // using volume-weighted average price when item_count > 0.
+    let mut by_bucket: BTreeMap<String, (i128, i64, i64, i64)> = BTreeMap::new();
     for city_series in series {
         for pt in &city_series.points {
-            let day_key = if pt.timestamp.len() >= 10 {
-                pt.timestamp[..10].to_string()
-            } else {
-                pt.timestamp.clone()
-            };
-            let entry = by_day.entry(day_key).or_insert((0, 0, 0, 0));
+            let bucket_key = history_bucket_key(&pt.timestamp, normalized_scale);
+            let entry = by_bucket.entry(bucket_key).or_insert((0, 0, 0, 0));
             let weight = pt.item_count.max(1);
             entry.0 += i128::from(pt.avg_price) * i128::from(weight);
             entry.1 += weight;
@@ -184,23 +241,23 @@ pub fn aggregate_history_points(
         }
     }
 
-    let mut aggregated: Vec<PriceHistoryPoint> = by_day
+    let mut aggregated: Vec<PriceHistoryPoint> = by_bucket
         .into_iter()
-        .map(|(day, (weighted_sum, total_weight, total_count, _))| {
+        .map(|(bucket, (weighted_sum, total_weight, total_count, _))| {
             let avg_price = if total_weight > 0 {
                 (weighted_sum / i128::from(total_weight)) as i64
             } else {
                 0
             };
             PriceHistoryPoint {
-                timestamp: day,
+                timestamp: bucket,
                 avg_price,
                 item_count: total_count,
             }
         })
         .collect();
 
-    let max_points = days.clamp(1, 90);
+    let max_points = max_history_points_for_scale(days, normalized_scale);
     if aggregated.len() > max_points {
         let start = aggregated.len() - max_points;
         aggregated = aggregated.split_off(start);
@@ -273,9 +330,9 @@ struct ThrottleState {
     history_cooldown_until: Option<Instant>,
 }
 
-type HistoryCacheKey = (AlbionServer, String, u8, usize);
+type HistoryCacheKey = (AlbionServer, String, u8, u8, usize);
 type LivePriceDedupeKey = (AlbionServer, String, QueryQualityMode);
-type LiveHistoryDedupeKey = (AlbionServer, String, QueryQualityMode, usize);
+type LiveHistoryDedupeKey = (AlbionServer, String, QueryQualityMode, u8, usize);
 
 #[derive(Debug, Clone)]
 struct CachedHistoryEntry {
@@ -422,22 +479,26 @@ pub fn build_aodp_prices_url(
     url
 }
 
-/// Builds a canonical AODP history URL with regional host, percent-encoded locations, and optional qualities.
+/// Builds a canonical AODP history URL with regional host, time-scale (`1`, `6`, `24`),
+/// percent-encoded locations, and optional qualities.
 pub fn build_aodp_history_url(
     server: AlbionServer,
     item_id: &str,
     locations: &[String],
     qualities_param: Option<&str>,
+    time_scale: u8,
 ) -> String {
+    let scale = normalize_history_time_scale(time_scale);
     let encoded_locations = locations
         .iter()
         .map(|city| encode_aodp_location(city))
         .collect::<Vec<_>>()
         .join(",");
     let mut url = format!(
-        "{}/api/v2/stats/history/{}.json?time-scale=24&locations={}",
+        "{}/api/v2/stats/history/{}.json?time-scale={}&locations={}",
         server.aodp_base_url(),
         item_id,
+        scale,
         encoded_locations
     );
     if let Some(q) = qualities_param {
@@ -575,6 +636,7 @@ pub fn aggregate_city_quotes(
 fn merge_history_series_by_city(
     series: Vec<CityPriceHistory>,
     days: usize,
+    time_scale: u8,
 ) -> Vec<CityPriceHistory> {
     let mut grouped: BTreeMap<String, Vec<CityPriceHistory>> = BTreeMap::new();
     for s in series {
@@ -586,7 +648,7 @@ fn merge_history_series_by_city(
         if city_series.len() == 1 {
             merged.extend(city_series);
         } else {
-            let points = aggregate_history_points(&city_series, days);
+            let points = aggregate_history_points_with_scale(&city_series, days, time_scale);
             if !points.is_empty() {
                 merged.push(CityPriceHistory {
                     city,
@@ -1199,20 +1261,23 @@ impl AodpClient {
         }
 
         let target_cities: Vec<String> = if req.locations.is_empty() {
-            MARKET_CITIES
-                .iter()
-                .filter(|c| **c != "Black Market")
-                .map(|c| (*c).to_string())
-                .collect()
+            MARKET_CITIES.iter().map(|c| (*c).to_string()).collect()
         } else {
             req.locations.to_vec()
         };
         let target_quality = effective_quality_for_item(&item_id, req.quality);
+        let time_scale = normalize_history_time_scale(req.time_scale);
         let days = req.days.clamp(1, 90);
         let now = Utc::now().timestamp();
-        let cache_key: HistoryCacheKey = (req.server, item_id.clone(), target_quality, days);
+        let cache_key: HistoryCacheKey = (
+            req.server,
+            item_id.clone(),
+            target_quality,
+            time_scale,
+            days,
+        );
 
-        // Serve fresh in-memory history cache first so item switches don't trigger extra AODP calls.
+        // Serve fresh in-memory history cache first so item/timeframe switches don't trigger extra AODP calls.
         let cached_entry = {
             let guard = self
                 .history_cache
@@ -1227,6 +1292,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series: cached.series.clone(),
                     aggregated: cached.aggregated.clone(),
                     warning: None,
@@ -1246,6 +1312,7 @@ impl AodpClient {
                 item_id,
                 quality: target_quality,
                 days,
+                time_scale,
                 series,
                 aggregated,
                 warning: None,
@@ -1255,7 +1322,13 @@ impl AodpClient {
         }
 
         let history_mode = query_quality_mode_for_item(&item_id, req.quality);
-        let dedupe_key: LiveHistoryDedupeKey = (req.server, item_id.clone(), history_mode, days);
+        let dedupe_key: LiveHistoryDedupeKey = (
+            req.server,
+            item_id.clone(),
+            history_mode,
+            time_scale,
+            days,
+        );
         let (keys_to_fetch, inflight_guard, waited_for_inflight) =
             acquire_dedupe_slots(&self.history_dedupe, std::slice::from_ref(&dedupe_key)).await;
 
@@ -1282,6 +1355,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series: cached.series,
                     aggregated: cached.aggregated,
                     warning,
@@ -1299,6 +1373,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series,
                     aggregated,
                     warning: None,
@@ -1316,6 +1391,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series,
                     aggregated,
                     warning: Some(
@@ -1334,6 +1410,7 @@ impl AodpClient {
             &item_id,
             &target_cities,
             qualities_param.as_deref(),
+            time_scale,
         );
         #[cfg(debug_assertions)]
         let started = Instant::now();
@@ -1361,6 +1438,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series,
                     aggregated,
                     warning: None,
@@ -1381,15 +1459,26 @@ impl AodpClient {
                     LIVE_FETCH_DEDUPE_WINDOW,
                 );
                 match resp.text().await {
-                    Ok(body) => match parse_aodp_history_json(&body, days) {
+                    Ok(body) => match parse_aodp_history_json_with_scale(&body, days, time_scale) {
                         Ok(raw_series) => {
                             let series = if target_quality == 0 || !item_supports_quality(&item_id)
                             {
-                                merge_history_series_by_city(raw_series, days)
+                                merge_history_series_by_city(raw_series, days, time_scale)
                             } else {
                                 raw_series
                             };
-                            let aggregated = aggregate_history_points(&series, days);
+                            let royal_series: Vec<CityPriceHistory> = series
+                                .iter()
+                                .filter(|s| !s.city.eq_ignore_ascii_case("Black Market"))
+                                .cloned()
+                                .collect();
+                            let agg_source = if royal_series.is_empty() {
+                                series.as_slice()
+                            } else {
+                                royal_series.as_slice()
+                            };
+                            let aggregated =
+                                aggregate_history_points_with_scale(agg_source, days, time_scale);
                             {
                                 let mut guard = self
                                     .history_cache
@@ -1417,6 +1506,7 @@ impl AodpClient {
                                 item_id,
                                 quality: target_quality,
                                 days,
+                                time_scale,
                                 series,
                                 aggregated,
                                 warning,
@@ -1429,6 +1519,7 @@ impl AodpClient {
                             item_id,
                             quality: target_quality,
                             days,
+                            time_scale,
                             series: Vec::new(),
                             aggregated: Vec::new(),
                             warning: Some(format!(
@@ -1443,6 +1534,7 @@ impl AodpClient {
                         item_id,
                         quality: target_quality,
                         days,
+                        time_scale,
                         series: Vec::new(),
                         aggregated: Vec::new(),
                         warning: Some(format!("Error leyendo respuesta histórica ({e}).")),
@@ -1473,6 +1565,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series: Vec::new(),
                     aggregated: Vec::new(),
                     warning: Some(format!(
@@ -1498,6 +1591,7 @@ impl AodpClient {
                     item_id,
                     quality: target_quality,
                     days,
+                    time_scale,
                     series: Vec::new(),
                     aggregated: Vec::new(),
                     warning: Some(format!(
@@ -1589,6 +1683,86 @@ mod tests {
         assert_eq!(clamped[0].points.len(), 2);
         assert_eq!(clamped[0].points[0].timestamp, "2026-03-03T00:00:00");
         assert_eq!(clamped[0].points[1].timestamp, "2026-03-04T00:00:00");
+    }
+
+    #[test]
+    fn parses_and_aggregates_multi_timescale_history_24h_7d_30d() {
+        let cities: Vec<String> = MARKET_CITIES.iter().map(|c| (*c).to_string()).collect();
+
+        // Verify URL construction across 24H (time-scale=1), 7D (time-scale=6), 30D (time-scale=24)
+        let url_24h = build_aodp_history_url(
+            AlbionServer::Americas,
+            "T8_2H_CLEAVER_HELL",
+            &cities,
+            Some("1,2,3,4,5"),
+            1,
+        );
+        assert!(url_24h.contains("time-scale=1&locations="));
+        assert!(url_24h.contains("Black%20Market"));
+
+        let url_7d = build_aodp_history_url(
+            AlbionServer::Europe,
+            "T8_2H_CLEAVER_HELL",
+            &cities,
+            None,
+            6,
+        );
+        assert!(url_7d.contains("time-scale=6&locations="));
+
+        let url_30d = build_aodp_history_url(
+            AlbionServer::Asia,
+            "T8_2H_CLEAVER_HELL",
+            &cities,
+            Some("2"),
+            99, // invalid time_scale normalizes to 24
+        );
+        assert!(url_30d.contains("time-scale=24&locations="));
+
+        // Hourly (time-scale=1) and 6-hour (time-scale=6) buckets must preserve intra-day timestamps
+        let intraday = r#"[
+            {
+                "location": "Caerleon",
+                "item_id": "T8_BAG",
+                "quality": 1,
+                "data": [
+                    { "item_count": 4, "avg_price": 200000, "timestamp": "2026-12-26T06:00:00" },
+                    { "item_count": 6, "avg_price": 210000, "timestamp": "2026-12-26T12:00:00" },
+                    { "item_count": 8, "avg_price": 220000, "timestamp": "2026-12-26T18:00:00" }
+                ]
+            },
+            {
+                "location": "Martlock",
+                "item_id": "T8_BAG",
+                "quality": 1,
+                "data": [
+                    { "item_count": 4, "avg_price": 220000, "timestamp": "2026-12-26T06:00:00" },
+                    { "item_count": 6, "avg_price": 230000, "timestamp": "2026-12-26T12:00:00" }
+                ]
+            }
+        ]"#;
+
+        let parsed_1h =
+            parse_aodp_history_json_with_scale(intraday, 1, 1).expect("1h history should parse");
+        assert_eq!(parsed_1h[0].points.len(), 3);
+        let agg_1h = aggregate_history_points_with_scale(&parsed_1h, 1, 1);
+        assert_eq!(agg_1h.len(), 3);
+        assert_eq!(agg_1h[0].timestamp, "2026-12-26T06:00:00");
+        assert_eq!(agg_1h[0].avg_price, 210_000);
+        assert_eq!(agg_1h[0].item_count, 8);
+        assert_eq!(agg_1h[1].timestamp, "2026-12-26T12:00:00");
+        assert_eq!(agg_1h[1].avg_price, 220_000);
+        assert_eq!(agg_1h[2].timestamp, "2026-12-26T18:00:00");
+        assert_eq!(agg_1h[2].avg_price, 220_000);
+
+        let parsed_6h =
+            parse_aodp_history_json_with_scale(intraday, 7, 6).expect("6h history should parse");
+        let agg_6h = aggregate_history_points_with_scale(&parsed_6h, 7, 6);
+        assert_eq!(agg_6h.len(), 3);
+
+        // Daily (time-scale=24) collapses same-day entries cleanly into YYYY-MM-DD
+        let agg_24h = aggregate_history_points_with_scale(&parsed_6h, 30, 24);
+        assert_eq!(agg_24h.len(), 1);
+        assert_eq!(agg_24h[0].timestamp, "2026-12-26");
     }
 
     #[test]

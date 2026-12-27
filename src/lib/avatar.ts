@@ -1,4 +1,4 @@
-import type { AppConfig } from "../types/pandora";
+import type { AppConfig, AvatarFrameId } from "../types/pandora";
 
 const ALLOWED_AVATAR_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
 const ALLOWED_BANNER_MIME = new Set([
@@ -11,6 +11,35 @@ const MAX_AVATAR_DIMENSION = 160;
 const MAX_BANNER_WIDTH = 1600;
 const MAX_BANNER_HEIGHT = 640;
 const MAX_GIF_BANNER_BYTES = 4_000_000;
+const LOCAL_FRAMES_STORAGE_KEY = "pandora_avatar_frames_v1";
+
+export interface AvatarFrameMeta {
+  id: AvatarFrameId;
+  labelEs: string;
+  labelEn: string;
+}
+
+export const AVATAR_FRAMES: readonly AvatarFrameMeta[] = [
+  { id: "none", labelEs: "Sin marco", labelEn: "No frame" },
+  { id: "crystal", labelEs: "Cristal", labelEn: "Crystal" },
+  { id: "top3", labelEs: "Top 3", labelEn: "Top 3" },
+  { id: "top2", labelEs: "Top 2", labelEn: "Top 2" },
+  { id: "top1", labelEs: "Top 1", labelEn: "Top 1" },
+  { id: "gold", labelEs: "Oro", labelEn: "Gold" },
+  { id: "crucible", labelEs: "Crisol", labelEn: "Crucible" },
+];
+
+const VALID_FRAME_IDS = new Set<string>(AVATAR_FRAMES.map((f) => f.id));
+
+export function normalizeAvatarFrame(
+  raw: string | null | undefined,
+): AvatarFrameId {
+  const clean = (raw ?? "").trim().toLowerCase();
+  if (VALID_FRAME_IDS.has(clean)) {
+    return clean as AvatarFrameId;
+  }
+  return "none";
+}
 
 export const ALBION_AVATARS: readonly string[] = Array.from(
   { length: 18 },
@@ -22,6 +51,75 @@ export const DEFAULT_PROFILE_BANNER = "/assets/default-banner.jpg";
 export function isBuiltinAlbionAvatar(src: string | null | undefined): boolean {
   if (!src) return false;
   return /^\/assets\/avatars\/avatar-(0[1-9]|1[0-8])\.png$/.test(src.trim());
+}
+
+/**
+ * Avatars 06..11 already include official Albion full-canvas rank rings around the portrait.
+ */
+export function isRingedAlbionAvatar(src: string | null | undefined): boolean {
+  if (!src) return false;
+  return /^\/assets\/avatars\/avatar-(0[6-9]|1[0-1])\.png$/.test(src.trim());
+}
+
+/**
+ * Avatars 01..05 and 12..18 are centered 128px circular faces inside a 256px transparent PNG.
+ */
+export function isPlainCircleAlbionAvatar(
+  src: string | null | undefined,
+): boolean {
+  return isBuiltinAlbionAvatar(src) && !isRingedAlbionAvatar(src);
+}
+
+function readLocalAvatarFrames(): Record<string, AvatarFrameId> {
+  try {
+    const raw = localStorage.getItem(LOCAL_FRAMES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object") return {};
+    const out: Record<string, AvatarFrameId> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof v === "string") {
+        const frame = normalizeAvatarFrame(v);
+        if (frame !== "none") out[k] = frame;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveLocalAvatarFrame(
+  playerName: string | null | undefined,
+  frame: AvatarFrameId,
+): void {
+  const key = normalizeAvatarKey(playerName);
+  if (!key) return;
+  try {
+    const current = readLocalAvatarFrames();
+    if (frame === "none") {
+      delete current[key];
+    } else {
+      current[key] = frame;
+    }
+    localStorage.setItem(LOCAL_FRAMES_STORAGE_KEY, JSON.stringify(current));
+  } catch {
+    /* ignore storage quota issues */
+  }
+}
+
+export function resolvePlayerAvatarFrame(
+  config: AppConfig,
+  playerName: string | null | undefined,
+): AvatarFrameId {
+  const key = normalizeAvatarKey(playerName);
+  if (!key) return "none";
+  const fromConfig = config.player_avatar_frames?.[key];
+  if (fromConfig) {
+    return normalizeAvatarFrame(fromConfig);
+  }
+  const localMap = readLocalAvatarFrames();
+  return localMap[key] ?? "none";
 }
 
 /**

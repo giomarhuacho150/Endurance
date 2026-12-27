@@ -19,12 +19,15 @@ import {
   processAvatarFile,
   resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
+  resolvePlayerAvatarFrame,
+  saveLocalAvatarFrame,
 } from "../lib/avatar";
 import { formatSilver, TEXT } from "../lib/i18n";
 import { subscribeListenerStatus } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppConfig,
+  AvatarFrameId,
   CacheStats,
   CatalogStatus,
   Language,
@@ -63,6 +66,7 @@ export function SettingsView({
 
   const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
   const currentAvatar = resolvePlayerAvatar(config, currentPlayerName);
+  const currentFrame = resolvePlayerAvatarFrame(config, currentPlayerName);
   const hasCustomAvatar = Boolean(
     resolveCustomPlayerAvatar(config, currentPlayerName),
   );
@@ -469,8 +473,8 @@ export function SettingsView({
               <PlayerAvatar
                 src={currentAvatar}
                 playerName={currentPlayerName}
-                size={48}
-                className="rounded-lg border border-white/[0.12]"
+                frame={currentFrame}
+                size={54}
               />
               <div className="min-w-0">
                 <div className="truncate text-[14.5px] font-semibold text-zinc-100">
@@ -526,8 +530,24 @@ export function SettingsView({
               language={language}
               playerName={currentPlayerName}
               currentAvatar={currentAvatar}
+              currentFrame={currentFrame}
               hasCustomSelection={hasCustomAvatar}
               onSelectAvatar={handleSelectAvatarValue}
+              onSelectFrame={(frame: AvatarFrameId) => {
+                const key = normalizeAvatarKey(currentPlayerName);
+                if (!key) return;
+                saveLocalAvatarFrame(currentPlayerName, frame);
+                const nextFrames = { ...(config.player_avatar_frames ?? {}) };
+                if (frame === "none") {
+                  delete nextFrames[key];
+                } else {
+                  nextFrames[key] = frame;
+                }
+                return onSaveConfig({
+                  ...config,
+                  player_avatar_frames: nextFrames,
+                });
+              }}
               onClose={() => setAvatarPickerOpen(false)}
             />
           )}

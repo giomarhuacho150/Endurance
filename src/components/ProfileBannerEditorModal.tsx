@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AtSign,
+  Check,
   Image as ImageIcon,
   MessageCircle,
   RotateCcw,
@@ -10,7 +11,10 @@ import {
   X,
 } from "lucide-react";
 import { DEFAULT_PROFILE_BANNER, processBannerFile } from "../lib/avatar";
-import type { PlayerShowcasePrefs } from "../lib/profileShowcase";
+import {
+  BUILTIN_PROFILE_BANNERS,
+  type PlayerShowcasePrefs,
+} from "../lib/profileShowcase";
 import type { Language } from "../types/pandora";
 
 interface ProfileBannerEditorModalProps {
@@ -36,6 +40,9 @@ export function ProfileBannerEditorModal({
   const [twitch, setTwitch] = useState(prefs.twitch);
   const [social, setSocial] = useState(prefs.social);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [brokenBanners, setBrokenBanners] = useState<Record<string, boolean>>(
+    {},
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -78,6 +85,9 @@ export function ProfileBannerEditorModal({
   }
 
   const previewBanner = bannerUrl || DEFAULT_PROFILE_BANNER;
+  const visibleGallery = BUILTIN_PROFILE_BANNERS.filter(
+    (url) => !brokenBanners[url],
+  );
 
   return createPortal(
     <div
@@ -90,7 +100,7 @@ export function ProfileBannerEditorModal({
         role="dialog"
         aria-modal="true"
         aria-label={isEs ? "Editar portada" : "Edit profile banner"}
-        className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[600px] flex-col overflow-hidden rounded-xl"
+        className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0F141D] px-5 py-4">
@@ -110,15 +120,18 @@ export function ProfileBannerEditorModal({
           </button>
         </div>
 
-        <form onSubmit={handleApply} className="flex flex-1 flex-col overflow-hidden">
+        <form
+          onSubmit={handleApply}
+          className="flex flex-1 flex-col overflow-hidden"
+        >
           <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
-            {/* 1. Custom Banner Image / GIF */}
+            {/* 1. Live Preview + Upload/Reset */}
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[13px] font-semibold text-zinc-200">
                   {isEs
-                    ? "Imagen de portada (PNG, JPG, WebP o GIF)"
-                    : "Banner image (PNG, JPG, WebP, or GIF)"}
+                    ? "Portada de perfil (PNG, JPG, WebP o GIF)"
+                    : "Profile banner (PNG, JPG, WebP, or GIF)"}
                 </span>
 
                 <div className="flex items-center gap-2">
@@ -137,7 +150,7 @@ export function ProfileBannerEditorModal({
                     <Upload className="h-3.5 w-3.5" />
                     <span>{isEs ? "Subir imagen" : "Upload image"}</span>
                   </button>
-                  {bannerUrl && (
+                  {bannerUrl && bannerUrl !== DEFAULT_PROFILE_BANNER && (
                     <button
                       type="button"
                       onClick={() => setBannerUrl(null)}
@@ -150,7 +163,7 @@ export function ProfileBannerEditorModal({
                 </div>
               </div>
 
-              <div className="relative h-[142px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0E14]">
+              <div className="relative h-[138px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0E14]">
                 <img
                   src={previewBanner}
                   alt="Banner preview"
@@ -163,8 +176,73 @@ export function ProfileBannerEditorModal({
               </div>
             </div>
 
-            {/* 2. Optional Contact Links */}
-            <div className="space-y-3 border-t border-white/[0.08] pt-5">
+            {/* 2. Built-in HD Banner Gallery */}
+            <div className="space-y-2.5 border-t border-white/[0.08] pt-4">
+              <div className="flex items-center justify-between">
+                <span className="text-[13px] font-semibold text-zinc-200">
+                  {isEs
+                    ? `Galería de fondos HD (${visibleGallery.length})`
+                    : `HD banner gallery (${visibleGallery.length})`}
+                </span>
+                <span className="text-[11.5px] text-zinc-500">
+                  {isEs
+                    ? "Selecciona en 1 clic"
+                    : "Click any cover to preview"}
+                </span>
+              </div>
+
+              <div className="grid max-h-[244px] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
+                {visibleGallery.map((url, idx) => {
+                  const isSelected = previewBanner === url;
+                  const label =
+                    url === DEFAULT_PROFILE_BANNER
+                      ? isEs
+                        ? "Predeterminada"
+                        : "Default"
+                      : `#${idx}`;
+                  return (
+                    <button
+                      key={url}
+                      type="button"
+                      onClick={() =>
+                        setBannerUrl(
+                          url === DEFAULT_PROFILE_BANNER ? null : url,
+                        )
+                      }
+                      title={label}
+                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border bg-[#0B0E14] transition-all duration-150 ${
+                        isSelected
+                          ? "border-zinc-100 ring-1 ring-white/50"
+                          : "border-white/[0.08] hover:border-white/30"
+                      }`}
+                    >
+                      <img
+                        src={url}
+                        alt={label}
+                        loading="lazy"
+                        decoding="async"
+                        onError={() =>
+                          setBrokenBanners((prev) => ({ ...prev, [url]: true }))
+                        }
+                        className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="absolute inset-0 bg-gradient-to-t from-[#0B0E14]/65 via-transparent to-transparent"
+                      />
+                      {isSelected && (
+                        <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 shadow">
+                          <Check className="h-3 w-3 stroke-[3]" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* 3. Optional Contact Links */}
+            <div className="space-y-3 border-t border-white/[0.08] pt-4">
               <div>
                 <div className="text-[13px] font-semibold text-zinc-200">
                   {isEs

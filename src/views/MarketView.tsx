@@ -20,7 +20,11 @@ import {
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import { MarketPriceChart } from "../components/MarketPriceChart";
+import {
+  MarketPriceChart,
+  TIMEFRAME_OPTIONS,
+  type MarketTimeframe,
+} from "../components/MarketPriceChart";
 import { PageHeader, Panel } from "../components/ui";
 import {
   buildEnchantedItemId,
@@ -189,8 +193,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyRequested, setHistoryRequested] = useState(false);
-  const [historyDays, setHistoryDays] = useState<7 | 30>(7);
+  const [historyTimeframe, setHistoryTimeframe] =
+    useState<MarketTimeframe>("7D");
   const [historyCity, setHistoryCity] = useState<string>("avg");
+  const [compareCity, setCompareCity] = useState<string>("");
   const [historyData, setHistoryData] = useState<MarketHistoryResponse | null>(
     null,
   );
@@ -320,9 +326,23 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
   const effectiveQuality = supportsQuality ? quality : 1;
 
+  const activeTimeframeMeta = useMemo(
+    () =>
+      TIMEFRAME_OPTIONS.find((tf) => tf.id === historyTimeframe) ??
+      TIMEFRAME_OPTIONS[1],
+    [historyTimeframe],
+  );
+
   const historyCacheKey = useMemo(
-    () => `${server}:${effectiveItemId}:${effectiveQuality}:${historyDays}`,
-    [server, effectiveItemId, effectiveQuality, historyDays],
+    () =>
+      `${server}:${effectiveItemId}:${effectiveQuality}:${activeTimeframeMeta.timeScale}:${activeTimeframeMeta.days}`,
+    [
+      server,
+      effectiveItemId,
+      effectiveQuality,
+      activeTimeframeMeta.timeScale,
+      activeTimeframeMeta.days,
+    ],
   );
 
   const queryFocusedItem = useCallback(
@@ -400,11 +420,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       itemId: string,
       targetServer: AlbionServer,
       targetQuality: number,
-      days: 7 | 30,
+      days: number,
+      timeScale: 1 | 6 | 24,
       forceFetch = false,
     ) => {
       if (!itemId) return;
-      const cacheKey = `${targetServer}:${itemId}:${targetQuality}:${days}`;
+      const cacheKey = `${targetServer}:${itemId}:${targetQuality}:${timeScale}:${days}`;
       if (!forceFetch) {
         const cached = historyCacheRef.current.get(cacheKey);
         if (cached && Date.now() - cached.fetchedAt <= HISTORY_CACHE_TTL_MS) {
@@ -425,10 +446,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
           locations: [],
           quality: targetQuality,
           days,
+          time_scale: timeScale,
         });
         if (seq !== historySeqRef.current) return;
         setHistoryData(hist);
-        setHistoryCity("avg");
         if (!hist.rate_limited) {
           historyCacheRef.current.set(cacheKey, {
             fetchedAt: Date.now(),
@@ -509,6 +530,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       setHistoryData(null);
       setHistoryRequested(false);
       setHistoryCity("avg");
+      setCompareCity("");
     }
 
     if (
@@ -526,7 +548,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         effectiveItemId,
         server,
         effectiveQuality,
-        historyDays,
+        activeTimeframeMeta.days,
+        activeTimeframeMeta.timeScale,
         false,
       );
     }, delayMs);
@@ -540,7 +563,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     effectiveItemId,
     server,
     effectiveQuality,
-    historyDays,
+    activeTimeframeMeta.days,
+    activeTimeframeMeta.timeScale,
     loading,
     isShowingCurrentItem,
     isPriceRateLimited,
@@ -1181,7 +1205,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       effectiveItemId,
                       server,
                       effectiveQuality,
-                      historyDays,
+                      activeTimeframeMeta.days,
+                      activeTimeframeMeta.timeScale,
                       true,
                     );
                   }}
@@ -1496,10 +1521,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             <Panel className="overflow-hidden xl:col-span-5">
               <MarketPriceChart
                 language={language}
-                days={historyDays}
-                onChangeDays={setHistoryDays}
+                timeframe={historyTimeframe}
+                onChangeTimeframe={setHistoryTimeframe}
                 selectedCity={historyCity}
                 onChangeCity={setHistoryCity}
+                compareCity={compareCity}
+                onChangeCompareCity={setCompareCity}
                 historyData={historyData}
                 loading={historyLoading}
                 requested={historyRequested}
@@ -1508,7 +1535,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     effectiveItemId,
                     server,
                     effectiveQuality,
-                    historyDays,
+                    activeTimeframeMeta.days,
+                    activeTimeframeMeta.timeScale,
                     true,
                   )
                 }

@@ -11,7 +11,7 @@ import {
 import { PlayerAvatar } from "./PlayerAvatar";
 import { serverArtworkPath } from "./ServerSelectorModal";
 import { PandoraShieldMark } from "./TopNav";
-import { resolvePlayerAvatar } from "../lib/avatar";
+import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import type { SavedPlayerProfile } from "../lib/savedProfiles";
 import type { AlbionServer, AppConfig, Language } from "../types/pandora";
@@ -48,6 +48,7 @@ export function WelcomeGate({
   const [addingAccount, setAddingAccount] = useState(
     () => savedProfiles.length === 0,
   );
+  const [serverScope, setServerScope] = useState<"active" | "all">("all");
   const [nick, setNick] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -61,14 +62,31 @@ export function WelcomeGate({
     setErrorMsg(null);
   }, [activeServer]);
 
+  const hasMultipleServers = useMemo(() => {
+    const servers = new Set(savedProfiles.map((p) => p.server));
+    return (
+      servers.size > 1 ||
+      (savedProfiles.length > 0 && !servers.has(activeServer))
+    );
+  }, [savedProfiles, activeServer]);
+
+  const activeServerCount = useMemo(
+    () => savedProfiles.filter((p) => p.server === activeServer).length,
+    [savedProfiles, activeServer],
+  );
+
   const orderedProfiles = useMemo(() => {
-    return [...savedProfiles].sort((a, b) => {
+    const base =
+      serverScope === "active" && activeServerCount > 0
+        ? savedProfiles.filter((p) => p.server === activeServer)
+        : savedProfiles;
+    return [...base].sort((a, b) => {
       const aActive = a.server === activeServer ? 1 : 0;
       const bActive = b.server === activeServer ? 1 : 0;
       if (aActive !== bActive) return bActive - aActive;
       return b.lastUsedAtMs - a.lastUsedAtMs;
     });
-  }, [savedProfiles, activeServer]);
+  }, [savedProfiles, activeServer, serverScope, activeServerCount]);
 
   async function handleSubmitAddAccount(e: React.FormEvent) {
     e.preventDefault();
@@ -143,31 +161,70 @@ export function WelcomeGate({
             {isEs ? "¿Quién juega hoy?" : "Who's playing today?"}
           </h1>
 
-          {/* Larger, Crisp Profile Cards (172px-180px) */}
-          <div className="mt-10 flex flex-wrap items-start justify-center gap-7 sm:gap-8">
+          {hasMultipleServers && activeServerCount > 0 && (
+            <div className="mt-4 inline-flex items-center rounded-lg border border-white/[0.08] bg-[#121721]/90 p-0.5 text-[12px]">
+              <button
+                type="button"
+                onClick={() => setServerScope("all")}
+                className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                  serverScope === "all"
+                    ? "bg-zinc-100 font-semibold text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
+                }`}
+              >
+                {isEs
+                  ? `Todas (${savedProfiles.length})`
+                  : `All (${savedProfiles.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setServerScope("active")}
+                className={`rounded-md px-3 py-1 font-medium transition-colors ${
+                  serverScope === "active"
+                    ? "bg-zinc-100 font-semibold text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
+                }`}
+              >
+                {serverLabel(activeServer, language)} ({activeServerCount})
+              </button>
+            </div>
+          )}
+
+          {/* Larger, Frameless Circular Profile Tiles */}
+          <div className="mt-10 flex flex-wrap items-start justify-center gap-7 sm:gap-9">
             {orderedProfiles.map((profile) => {
               const avatarSrc = resolvePlayerAvatar(config, profile.playerName);
+              const avatarFrame = resolvePlayerAvatarFrame(
+                config,
+                profile.playerName,
+              );
+              const matchesActiveServer = profile.server === activeServer;
 
               return (
                 <div
                   key={profile.key}
-                  className="group/tile relative flex w-[172px] flex-col items-center sm:w-[180px]"
+                  className={`group/tile relative flex w-[164px] flex-col items-center transition-opacity duration-200 sm:w-[172px] ${
+                    matchesActiveServer
+                      ? "opacity-100"
+                      : "opacity-65 hover:opacity-100"
+                  }`}
                 >
                   <button
                     type="button"
                     disabled={verifying}
                     onClick={() => void onEnterSavedProfile(profile)}
-                    className="group relative h-[172px] w-[172px] overflow-hidden rounded-xl border border-white/[0.1] bg-[#121721] shadow-[0_14px_36px_rgba(0,0,0,0.55)] transition-all duration-200 ease-out hover:scale-[1.03] hover:border-white/35 focus:outline-none disabled:opacity-60 sm:h-[180px] sm:w-[180px]"
+                    className="group relative flex h-[156px] w-[156px] items-center justify-center rounded-full bg-transparent transition-transform duration-200 ease-out hover:scale-[1.05] focus:outline-none disabled:opacity-60 sm:h-[164px] sm:w-[164px]"
                   >
                     <PlayerAvatar
                       src={avatarSrc}
                       playerName={profile.playerName}
+                      frame={avatarFrame}
                       className="h-full w-full"
                     />
                   </button>
 
-                  {/* Player Name & Guild */}
-                  <div className="mt-3.5 flex w-full flex-col items-center text-center">
+                  {/* Player Name, Region Badge & Guild */}
+                  <div className="mt-3 flex w-full flex-col items-center text-center">
                     <div className="flex max-w-full items-center justify-center gap-1">
                       <span className="truncate text-[15.5px] font-semibold text-zinc-100 transition-colors group-hover/tile:text-white">
                         {profile.playerName}
@@ -186,8 +243,26 @@ export function WelcomeGate({
                         <X className="h-3.5 w-3.5" />
                       </button>
                     </div>
+
+                    <span
+                      className={`mt-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium leading-none ${
+                        matchesActiveServer
+                          ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                          : "border-white/[0.09] bg-white/[0.04] text-zinc-400"
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          matchesActiveServer
+                            ? "bg-emerald-400"
+                            : "bg-zinc-500"
+                        }`}
+                      />
+                      <span>{serverLabel(profile.server, language)}</span>
+                    </span>
+
                     {profile.guildName && (
-                      <div className="mt-0.5 w-full truncate text-[12px] text-zinc-400">
+                      <div className="mt-1 w-full truncate text-[12px] text-zinc-400">
                         {profile.allianceName
                           ? `[${profile.allianceName}] ${profile.guildName}`
                           : profile.guildName}
@@ -199,7 +274,7 @@ export function WelcomeGate({
             })}
 
             {/* + Añadir cuenta Tile */}
-            <div className="flex w-[172px] flex-col items-center sm:w-[180px]">
+            <div className="flex w-[164px] flex-col items-center sm:w-[172px]">
               <button
                 type="button"
                 disabled={verifying}
@@ -207,17 +282,17 @@ export function WelcomeGate({
                   setErrorMsg(null);
                   setAddingAccount((prev) => !prev);
                 }}
-                className={`group flex h-[172px] w-[172px] flex-col items-center justify-center rounded-xl border border-dashed bg-[#121721]/75 transition-all duration-200 hover:scale-[1.03] hover:border-white/30 hover:bg-[#181F2C]/90 sm:h-[180px] sm:w-[180px] ${
+                className={`group flex h-[156px] w-[156px] flex-col items-center justify-center rounded-full border border-dashed bg-[#121721]/65 transition-all duration-200 hover:scale-[1.04] hover:border-white/30 hover:bg-[#181F2C]/90 sm:h-[164px] sm:w-[164px] ${
                   addingAccount
                     ? "border-white/35 bg-[#181F2C]/95"
                     : "border-white/[0.14]"
                 }`}
               >
-                <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.05] text-zinc-300 transition-colors group-hover:border-white/25 group-hover:text-white">
+                <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] text-zinc-300 transition-colors group-hover:border-white/25 group-hover:text-white">
                   <Plus className="h-6 w-6" />
                 </span>
               </button>
-              <div className="mt-3.5 text-center text-[15px] font-medium text-zinc-400">
+              <div className="mt-3 text-center text-[15px] font-medium text-zinc-400">
                 {isEs ? "Añadir cuenta" : "Add account"}
               </div>
             </div>

@@ -93,6 +93,9 @@ pub struct AppConfig {
     /// Per-character custom avatars keyed by lowercase character name.
     #[serde(default)]
     pub player_avatars: BTreeMap<String, String>,
+    /// Per-character circular rank frame ID keyed by lowercase character name.
+    #[serde(default)]
+    pub player_avatar_frames: BTreeMap<String, String>,
     /// Per-region linked character sessions keyed by server code ("americas", "europe", "asia").
     #[serde(default)]
     pub region_sessions: BTreeMap<String, RegionPlayerSession>,
@@ -141,6 +144,13 @@ fn validate_avatar_data_url(avatar: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn is_valid_avatar_frame(frame: &str) -> bool {
+    matches!(
+        frame,
+        "none" | "crystal" | "top3" | "top2" | "top1" | "gold" | "crucible"
+    )
+}
+
 pub fn normalize_player_avatar_key(name: &str) -> String {
     name.trim().to_ascii_lowercase()
 }
@@ -178,6 +188,19 @@ impl AppConfig {
         }
 
         self.player_avatars = normalized_map;
+
+        let mut normalized_frames = BTreeMap::new();
+        for (raw_name, raw_frame) in self.player_avatar_frames {
+            let key = normalize_player_avatar_key(&raw_name);
+            let frame = raw_frame.trim().to_ascii_lowercase();
+            if key.is_empty() || frame.is_empty() || frame == "none" {
+                continue;
+            }
+            if is_valid_avatar_frame(&frame) {
+                normalized_frames.insert(key, frame);
+            }
+        }
+        self.player_avatar_frames = normalized_frames;
 
         // Normalize per-region character sessions.
         let mut normalized_sessions = BTreeMap::new();
@@ -302,6 +325,7 @@ impl Default for AppConfig {
             player_main_weapon: None,
             player_avatar: None,
             player_avatars: BTreeMap::new(),
+            player_avatar_frames: BTreeMap::new(),
             region_sessions: BTreeMap::new(),
             live_capture_enabled: true,
             capture_adapter: None,
@@ -458,5 +482,32 @@ mod tests {
             cfg.region_sessions.get("europe").map(|s| s.player_name.as_str()),
             Some("EuroKnight")
         );
+    }
+
+    #[test]
+    fn sanitizes_avatar_frames_per_profile_and_drops_invalid_values() {
+        let mut frames = BTreeMap::new();
+        frames.insert(" Kaelen ".to_string(), "Top1".to_string());
+        frames.insert("Shadow".to_string(), "none".to_string());
+        frames.insert("Hacker".to_string(), "invalid_frame".to_string());
+        frames.insert("Mage".to_string(), "crucible".to_string());
+
+        let cfg = AppConfig {
+            player_avatar_frames: frames,
+            ..AppConfig::default()
+        }
+        .sanitized()
+        .unwrap();
+
+        assert_eq!(
+            cfg.player_avatar_frames.get("kaelen").map(String::as_str),
+            Some("top1")
+        );
+        assert_eq!(
+            cfg.player_avatar_frames.get("mage").map(String::as_str),
+            Some("crucible")
+        );
+        assert!(!cfg.player_avatar_frames.contains_key("shadow"));
+        assert!(!cfg.player_avatar_frames.contains_key("hacker"));
     }
 }

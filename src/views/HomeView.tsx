@@ -23,7 +23,7 @@ import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { ProfileBannerEditorModal } from "../components/ProfileBannerEditorModal";
 import { InlineEmptyState } from "../components/ui";
-import { resolvePlayerAvatar } from "../lib/avatar";
+import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import {
   formatCompactFame,
   formatCompactSilver,
@@ -256,7 +256,7 @@ function NewsRow({
       className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
     >
       {showThumbnail && remoteImage && (
-        <div className="h-[36px] w-[56px] shrink-0 overflow-hidden rounded border border-white/[0.08] bg-[#0B0E14]">
+        <div className="h-[44px] w-[74px] shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#0B0E14]">
           <img
             src={remoteImage}
             alt={item.title}
@@ -341,17 +341,20 @@ export function HomeView({
     setVisibleCount(INITIAL_PVP_VISIBLE);
   }, [pvpFilter, pvpQuery]);
 
-  const loadAlbionNews = useCallback(async (forceRefresh = false) => {
-    setLoadingNews(true);
-    try {
-      const resp = await api.fetchAlbionNews(forceRefresh, 4);
-      setNewsItems(resp.items);
-    } catch {
-      setNewsItems([...BROWSER_FALLBACK_NEWS]);
-    } finally {
-      setLoadingNews(false);
-    }
-  }, []);
+  const loadAlbionNews = useCallback(
+    async (forceRefresh = false) => {
+      setLoadingNews(true);
+      try {
+        const resp = await api.fetchAlbionNews(language, forceRefresh, 4);
+        setNewsItems(resp.items);
+      } catch {
+        setNewsItems([...BROWSER_FALLBACK_NEWS]);
+      } finally {
+        setLoadingNews(false);
+      }
+    },
+    [language],
+  );
 
   useEffect(() => {
     void loadAlbionNews(false);
@@ -553,6 +556,7 @@ export function HomeView({
 
   const maxWeaponUses = topWeapons[0]?.uses ?? 1;
   const avatarSrc = resolvePlayerAvatar(config, displayName);
+  const avatarFrame = resolvePlayerAvatarFrame(config, displayName);
   const bannerUrl = resolveBannerUrl(showcase);
   const hasContactLinks = Boolean(
     showcase.discord || showcase.twitch || showcase.social,
@@ -596,15 +600,16 @@ export function HomeView({
             <button
               type="button"
               onClick={onOpenAvatarPicker}
-              title={isEs ? "Elegir avatar" : "Choose avatar"}
-              className="group relative h-[76px] w-[76px] shrink-0 overflow-hidden rounded-lg border border-white/[0.14] bg-[#0B0E14] shadow-[0_10px_24px_rgba(0,0,0,0.55)] transition-colors hover:border-white/35 sm:h-[84px] sm:w-[84px]"
+              title={isEs ? "Elegir avatar y marco" : "Choose avatar & frame"}
+              className="group relative h-[84px] w-[84px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.04] focus:outline-none sm:h-[92px] sm:w-[92px]"
             >
               <PlayerAvatar
                 src={avatarSrc}
                 playerName={displayName}
+                frame={avatarFrame}
                 className="h-full w-full"
               />
-              <div className="absolute inset-0 flex items-center justify-center bg-[#0B0E14]/70 opacity-0 transition-opacity group-hover:opacity-100">
+              <div className="absolute inset-1 flex items-center justify-center rounded-full bg-[#0B0E14]/65 opacity-0 transition-opacity group-hover:opacity-100">
                 <ImageIcon className="h-5 w-5 text-zinc-100" />
               </div>
             </button>
@@ -1233,7 +1238,11 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() =>
-                    void api.openExternalUrl("https://albiononline.com/news")
+                    void api.openExternalUrl(
+                      isEs
+                        ? "https://albiononline.com/es/news"
+                        : "https://albiononline.com/en/news",
+                    )
                   }
                   className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
                 >

@@ -13,6 +13,8 @@ import {
   normalizeAvatarKey,
   resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
+  resolvePlayerAvatarFrame,
+  saveLocalAvatarFrame,
 } from "./lib/avatar";
 import { formatCompactSilver, sanitizeUserMessage, serverLabel } from "./lib/i18n";
 import {
@@ -36,7 +38,9 @@ import {
 import { api } from "./lib/tauri";
 import type {
   AlbionServer,
+  AllServersStatusResponse,
   AppConfig,
+  AvatarFrameId,
   GuildProfile,
   Language,
   ListenerConnectionState,
@@ -61,6 +65,7 @@ const FALLBACK_CONFIG: AppConfig = {
   player_main_weapon: null,
   player_avatar: null,
   player_avatars: {},
+  player_avatar_frames: {},
   region_sessions: {},
   live_capture_enabled: true,
   capture_adapter: null,
@@ -92,6 +97,10 @@ export default function App() {
   // Global overlays
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+
+  // Live official Albion server status (cached 60s in Rust)
+  const [serverStatuses, setServerStatuses] =
+    useState<AllServersStatusResponse | null>(null);
 
   // Live capture status & Dota 2-style notifications bell feed
   const [listenerState, setListenerState] =
@@ -171,6 +180,27 @@ export default function App() {
   useEffect(() => {
     void reloadBootstrap();
   }, [reloadBootstrap]);
+
+  // Fetch official live Albion server status on startup and refresh every 60 seconds
+  useEffect(() => {
+    let active = true;
+    const poll = () => {
+      api
+        .fetchServerStatus(false)
+        .then((res) => {
+          if (active) setServerStatuses(res);
+        })
+        .catch(() => {
+          /* graceful offline fallback */
+        });
+    };
+    poll();
+    const interval = setInterval(poll, 60_000);
+    return () => {
+      active = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   const activeServer = config.active_server;
   const regionSessions = useMemo<Record<string, RegionPlayerSession>>(
@@ -582,6 +612,25 @@ export default function App() {
     );
   }
 
+  async function handleUpdatePlayerAvatarFrame(
+    playerName: string,
+    frame: AvatarFrameId,
+  ) {
+    const key = normalizeAvatarKey(playerName);
+    if (!key) return;
+    saveLocalAvatarFrame(playerName, frame);
+    const nextFrames = { ...(config.player_avatar_frames ?? {}) };
+    if (frame === "none") {
+      delete nextFrames[key];
+    } else {
+      nextFrames[key] = frame;
+    }
+    await handleSaveConfig({
+      ...config,
+      player_avatar_frames: nextFrames,
+    });
+  }
+
   async function handleEnterSavedProfile(profile: SavedPlayerProfile) {
     const nextSessions = { ...(config.region_sessions ?? {}) };
     nextSessions[profile.server] = {
@@ -833,6 +882,7 @@ export default function App() {
             onSelectTab={setActiveTab}
             language={config.language}
             activeServer={activeServer}
+            serverStatuses={serverStatuses}
             config={config}
             playerSnapshot={playerSnapshot}
             listenerState={listenerState}
@@ -913,6 +963,7 @@ export default function App() {
         open={serverModalOpen}
         language={config.language}
         activeServer={activeServer}
+        serverStatuses={serverStatuses}
         regionSessions={regionSessions}
         onSelectServer={handleChangeServer}
         onClose={() => setServerModalOpen(false)}
@@ -925,11 +976,15 @@ export default function App() {
           language={config.language}
           playerName={activePlayerName}
           currentAvatar={resolvePlayerAvatar(config, activePlayerName)}
+          currentFrame={resolvePlayerAvatarFrame(config, activePlayerName)}
           hasCustomSelection={Boolean(
             resolveCustomPlayerAvatar(config, activePlayerName),
           )}
           onSelectAvatar={(val) =>
             handleUpdatePlayerAvatar(activePlayerName, val)
+          }
+          onSelectFrame={(frame) =>
+            handleUpdatePlayerAvatarFrame(activePlayerName, frame)
           }
           onClose={() => setAvatarPickerOpen(false)}
         />

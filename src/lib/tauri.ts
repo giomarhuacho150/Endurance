@@ -4,6 +4,7 @@ import type {
   AddMarketplaceCommentPayload,
   AlbionNewsResponse,
   AlbionServer,
+  AllServersStatusResponse,
   AppConfig,
   AuditExportResponse,
   AuditInput,
@@ -152,6 +153,7 @@ export const api = {
     locations: string[];
     quality: number;
     days: number;
+    time_scale?: 1 | 6 | 24;
   }) => invoke<MarketHistoryResponse>("cmd_fetch_market_history", { payload }),
 
   getCacheStats: () => invoke<CacheStats>("cmd_get_cache_stats"),
@@ -239,10 +241,20 @@ export const api = {
 
   stopLanQr: () => invoke<LanQrStatus>("cmd_stop_lan_qr"),
 
-  fetchAlbionNews: (forceRefresh = false, limit = 6) =>
+  fetchAlbionNews: (
+    language?: Language,
+    forceRefresh = false,
+    limit = 6,
+  ) =>
     invoke<AlbionNewsResponse>("cmd_fetch_albion_news", {
+      language: language ?? null,
       forceRefresh,
       limit,
+    }),
+
+  fetchServerStatus: (forceRefresh = false) =>
+    invoke<AllServersStatusResponse>("cmd_fetch_server_status", {
+      forceRefresh,
     }),
 
   openExternalUrl: async (url: string): Promise<void> => {

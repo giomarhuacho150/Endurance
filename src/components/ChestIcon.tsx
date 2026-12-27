@@ -5,6 +5,7 @@ import type { ChestRarity } from "../lib/session";
 export interface ChestRarityVisual {
   rarity: ChestRarity;
   candidates: readonly string[];
+  quality: number;
   color: string;
   accent: string;
   frameCls: string;
@@ -18,6 +19,7 @@ const CHEST_VISUALS: Record<ChestRarity, ChestRarityVisual> = {
   green: {
     rarity: "green",
     candidates: ["T3_FURNITUREITEM_CHEST", "T2_FURNITUREITEM_CHEST"],
+    quality: 1,
     color: "#34D399",
     accent: "#6EE7B7",
     frameCls:
@@ -32,6 +34,7 @@ const CHEST_VISUALS: Record<ChestRarity, ChestRarityVisual> = {
   blue: {
     rarity: "blue",
     candidates: ["T4_FURNITUREITEM_CHEST", "T3_FURNITUREITEM_CHEST"],
+    quality: 1,
     color: "#38BDF8",
     accent: "#7DD3FC",
     frameCls:
@@ -46,6 +49,7 @@ const CHEST_VISUALS: Record<ChestRarity, ChestRarityVisual> = {
   purple: {
     rarity: "purple",
     candidates: ["T5_FURNITUREITEM_CHEST", "T4_FURNITUREITEM_CHEST"],
+    quality: 3,
     color: "#C084FC",
     accent: "#E9D5FF",
     frameCls:
@@ -61,26 +65,21 @@ const CHEST_VISUALS: Record<ChestRarity, ChestRarityVisual> = {
   },
   gold: {
     rarity: "gold",
-    candidates: [
-      "UNIQUE_FURNITUREITEM_CONQUERORS_CHEST",
-      "T8_FURNITUREITEM_CHEST",
-      "T7_FURNITUREITEM_CHEST",
-      "T6_FURNITUREITEM_CHEST",
-      "UNIQUE_FURNITUREITEM_TELLAFRIEND_CHEST_C",
-      "T5_FURNITUREITEM_CHEST",
-    ],
+    // Verified authentic Albion treasure chest rendered with Quality 5 (Masterpiece golden frame).
+    candidates: ["T5_FURNITUREITEM_CHEST", "T4_FURNITUREITEM_CHEST"],
+    quality: 5,
     color: "#F5B841",
     accent: "#FDE68A",
     frameCls:
-      "border-amber-400/55 border-t-yellow-200/85 shadow-[0_6px_26px_rgba(245,184,65,0.32),inset_0_1px_0_rgba(254,240,138,0.38)]",
+      "border-amber-400/55 border-t-yellow-200/85 shadow-[0_6px_26px_rgba(245,184,65,0.36),inset_0_1px_0_rgba(254,240,138,0.4)]",
     bgStyle:
-      "radial-gradient(circle at 50% 35%, rgba(245,184,65,0.32), rgba(28,20,9,0.95) 74%)",
+      "radial-gradient(circle at 50% 35%, rgba(245,184,65,0.34), rgba(28,20,9,0.95) 74%)",
     auraStyle:
-      "radial-gradient(circle at 50% 60%, rgba(245,184,65,0.48), transparent 72%)",
+      "radial-gradient(circle at 50% 60%, rgba(245,184,65,0.52), transparent 72%)",
     imgFilter:
-      "saturate(1.24) contrast(1.06) brightness(1.04) drop-shadow(0 3px 11px rgba(245,184,65,0.52))",
+      "saturate(1.28) contrast(1.06) brightness(1.05) drop-shadow(0 3px 12px rgba(245,184,65,0.58))",
     overlayTint:
-      "radial-gradient(circle at 50% 45%, rgba(251,191,36,0.22), rgba(217,119,6,0.08) 65%, transparent 100%)",
+      "radial-gradient(circle at 50% 45%, rgba(251,191,36,0.24), rgba(217,119,6,0.08) 65%, transparent 100%)",
   },
 };
 
@@ -170,7 +169,7 @@ export function ChestIcon({
   }, [rarity]);
 
   const itemId = visual.candidates[candidateIdx];
-  const src = itemId ? buildAlbionItemIconUrl(itemId, 1, 128) : null;
+  const src = itemId ? buildAlbionItemIconUrl(itemId, visual.quality, 128) : null;
   const fallbackColor = color ?? visual.color;
   const fallbackAccent = accent ?? visual.accent;
   const innerSize = framed ? Math.max(20, Math.round(size * 0.86)) : size;

@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import pandoraLogoWebp from "../assets/pandora-logo.webp";
 import { PlayerAvatar } from "./PlayerAvatar";
-import { resolvePlayerAvatar } from "../lib/avatar";
+import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import {
   formatNotificationTime,
@@ -29,6 +29,7 @@ import {
 } from "../lib/notifications";
 import type {
   AlbionServer,
+  AllServersStatusResponse,
   AppConfig,
   Language,
   ListenerConnectionState,
@@ -48,6 +49,7 @@ interface TopNavProps {
   onSelectTab: (tab: ActiveTab) => void;
   language: Language;
   activeServer: AlbionServer;
+  serverStatuses?: AllServersStatusResponse | null;
   config: AppConfig;
   playerSnapshot: PlayerProfileSnapshot | null;
   listenerState: ListenerConnectionState;
@@ -117,6 +119,7 @@ export function TopNav({
   onSelectTab,
   language,
   activeServer,
+  serverStatuses,
   config,
   playerSnapshot,
   listenerState,
@@ -178,17 +181,30 @@ export function TopNav({
   const playerGuild = playerSnapshot?.guild_name ?? null;
   const playerAlliance = playerSnapshot?.alliance_name ?? null;
   const avatarSrc = resolvePlayerAvatar(config, playerName);
+  const avatarFrame = resolvePlayerAvatarFrame(config, playerName);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
-  const liveDotCls =
-    listenerState === "connected"
-      ? "bg-emerald-400"
-      : listenerState === "permission_required" || listenerState === "error"
-        ? "bg-rose-400"
-        : listenerState === "waiting"
-          ? "bg-sky-400"
+  const activeRegionStatus = serverStatuses?.[activeServer] ?? null;
+  const serverStatusDotCls =
+    activeRegionStatus?.status === "online"
+      ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]"
+      : activeRegionStatus?.status === "maintenance"
+        ? "bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.65)]"
+        : listenerState === "connected"
+          ? "bg-emerald-400"
           : "bg-zinc-500";
+
+  const serverStatusLabel =
+    activeRegionStatus?.status === "online"
+      ? isEs
+        ? "En línea"
+        : "Online"
+      : activeRegionStatus?.status === "maintenance"
+        ? isEs
+          ? "Mantenimiento"
+          : "Maintenance"
+        : null;
 
   return (
     <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between border-b border-white/[0.08] bg-[#0B0E14]/95 px-3 backdrop-blur-md lg:px-5">
@@ -247,27 +263,35 @@ export function TopNav({
 
       {/* RIGHT UTILITY CLUSTER: Neutral Server Button + Bell + Profile Chip + Settings */}
       <div className="flex shrink-0 items-center gap-2">
-        {/* Active Server Button */}
+        {/* Active Server Button with Official Albion Live Status */}
         <button
           type="button"
           onClick={onOpenServerSelector}
-          title={isEs ? "Cambiar de servidor" : "Switch server"}
+          title={
+            activeRegionStatus?.message
+              ? `${serverLabel(activeServer, language)} · ${activeRegionStatus.message}`
+              : isEs
+                ? "Cambiar de servidor"
+                : "Switch server"
+          }
           className="group inline-flex h-[34px] items-center gap-2 rounded-md border border-white/[0.08] bg-white/[0.05] px-2.5 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.15] hover:bg-white/[0.1] hover:text-white"
         >
           <span
-            className={`h-2 w-2 shrink-0 rounded-full ${liveDotCls}`}
-            title={
-              listenerState === "connected"
-                ? isEs
-                  ? "Albion conectado"
-                  : "Albion connected"
-                : isEs
-                  ? "Esperando a Albion"
-                  : "Waiting for Albion"
-            }
+            className={`h-2 w-2 shrink-0 rounded-full ${serverStatusDotCls}`}
           />
           <Globe className="hidden h-3.5 w-3.5 text-zinc-400 sm:block" />
           <span>{serverLabel(activeServer, language)}</span>
+          {serverStatusLabel && (
+            <span
+              className={`hidden text-[11px] font-medium lg:inline ${
+                activeRegionStatus?.status === "online"
+                  ? "text-emerald-300/90"
+                  : "text-amber-300/95"
+              }`}
+            >
+              · {serverStatusLabel}
+            </span>
+          )}
           <ChevronDown className="h-3 w-3 text-zinc-500 transition-colors group-hover:text-zinc-300" />
         </button>
 
@@ -410,8 +434,8 @@ export function TopNav({
             <PlayerAvatar
               src={avatarSrc}
               playerName={playerName}
-              size={26}
-              className="rounded border border-white/[0.1]"
+              frame={avatarFrame}
+              size={28}
             />
             <span className="hidden max-w-[120px] truncate text-[12.5px] font-medium text-zinc-100 md:inline">
               {playerName ?? (isEs ? "Jugador" : "Player")}
@@ -425,8 +449,8 @@ export function TopNav({
                 <PlayerAvatar
                   src={avatarSrc}
                   playerName={playerName}
-                  size={36}
-                  className="rounded-md border border-white/[0.1]"
+                  frame={avatarFrame}
+                  size={40}
                 />
                 <div className="min-w-0 flex-1">
                   <div className="truncate text-[13.5px] font-semibold text-zinc-100">

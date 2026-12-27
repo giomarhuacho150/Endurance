@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { User, X } from "lucide-react";
 import type {
   AlbionServer,
+  AllServersStatusResponse,
   Language,
   RegionPlayerSession,
 } from "../types/pandora";
@@ -11,6 +12,7 @@ interface ServerSelectorModalProps {
   open: boolean;
   language: Language;
   activeServer: AlbionServer;
+  serverStatuses?: AllServersStatusResponse | null;
   regionSessions?: Record<string, RegionPlayerSession>;
   onSelectServer: (server: AlbionServer) => void;
   onClose: () => void;
@@ -63,6 +65,7 @@ export function ServerSelectorModal({
   open,
   language,
   activeServer,
+  serverStatuses,
   regionSessions = {},
   onSelectServer,
   onClose,
@@ -116,6 +119,9 @@ export function ServerSelectorModal({
             const isHovered = hovered === panel.id;
             const someOtherHovered = hovered !== null && hovered !== panel.id;
             const linkedSession = regionSessions[panel.id] ?? null;
+            const regionStatus = serverStatuses?.[panel.id] ?? null;
+            const isOnline = regionStatus?.status === "online";
+            const isMaintenance = regionStatus?.status === "maintenance";
 
             return (
               <button
@@ -177,12 +183,39 @@ export function ServerSelectorModal({
                 {/* Minimal Panel Content */}
                 <div className="relative z-10 flex h-full flex-col justify-end p-8 md:px-14 md:py-12">
                   <div className="space-y-3">
-                    {isActive && (
-                      <div className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/35 bg-[#0B0E14]/70 px-2.5 py-0.5 text-[12px] font-medium text-emerald-300 backdrop-blur-sm">
-                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
-                        <span>{isEs ? "Activo" : "Active"}</span>
-                      </div>
-                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {isActive && (
+                        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0B0E14]/75 px-2.5 py-0.5 text-[12px] font-medium text-zinc-100 backdrop-blur-sm">
+                          <span>{isEs ? "Activo" : "Active"}</span>
+                        </div>
+                      )}
+
+                      {(isOnline || isMaintenance) && (
+                        <div
+                          title={regionStatus?.message || undefined}
+                          className={`inline-flex items-center gap-1.5 rounded-full border bg-[#0B0E14]/75 px-2.5 py-0.5 text-[12px] font-medium backdrop-blur-sm ${
+                            isOnline
+                              ? "border-emerald-400/35 text-emerald-300"
+                              : "border-amber-400/40 text-amber-300"
+                          }`}
+                        >
+                          <span
+                            className={`h-1.5 w-1.5 rounded-full ${
+                              isOnline ? "bg-emerald-400" : "bg-amber-400"
+                            }`}
+                          />
+                          <span>
+                            {isOnline
+                              ? isEs
+                                ? "En línea"
+                                : "Online"
+                              : isEs
+                                ? "Mantenimiento"
+                                : "Maintenance"}
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
                     <h3
                       className={`text-[34px] font-bold leading-none tracking-tight transition-colors duration-300 md:text-[44px] ${

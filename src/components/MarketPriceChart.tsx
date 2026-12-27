@@ -1,9 +1,27 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AreaSeries,
+  ColorType,
+  CrosshairMode,
+  HistogramSeries,
+  LineSeries,
+  LineStyle,
+  TickMarkType,
+  createChart,
+  type AreaData,
+  type HistogramData,
+  type IChartApi,
+  type ISeriesApi,
+  type LineData,
+  type MouseEventParams,
+  type Time,
+  type UTCTimestamp,
+} from "lightweight-charts";
+import { GitCompare, RefreshCw, TrendingDown, TrendingUp } from "lucide-react";
 import {
   formatCompactSilver,
-  formatHumanChartDate,
   formatSilver,
+  parseUtcDate,
 } from "../lib/i18n";
 import type {
   Language,
@@ -11,285 +29,541 @@ import type {
   PriceHistoryPoint,
 } from "../types/pandora";
 
+export type MarketTimeframe = "24H" | "7D" | "30D";
+
+export const TIMEFRAME_OPTIONS: readonly {
+  id: MarketTimeframe;
+  days: number;
+  timeScale: 1 | 6 | 24;
+}[] = [
+  { id: "24H", days: 1, timeScale: 1 },
+  { id: "7D", days: 7, timeScale: 6 },
+  { id: "30D", days: 30, timeScale: 24 },
+];
+
 interface MarketPriceChartProps {
   language: Language;
-  days: 7 | 30;
-  onChangeDays: (days: 7 | 30) => void;
+  timeframe: MarketTimeframe;
+  onChangeTimeframe: (tf: MarketTimeframe) => void;
   selectedCity: string;
   onChangeCity: (city: string) => void;
+  compareCity: string;
+  onChangeCompareCity: (city: string) => void;
   historyData: MarketHistoryResponse | null;
   loading: boolean;
   requested: boolean;
   onLoadHistory: () => void;
 }
 
-interface PlotPoint {
-  x: number;
-  y: number;
-  point: PriceHistoryPoint;
+interface NormalizedPoint {
+  time: UTCTimestamp;
+  price: number;
+  volume: number;
 }
 
-const CHART_HEIGHT = 248;
-const MARGIN = { top: 20, right: 16, bottom: 30, left: 56 };
+interface LegendSnapshot {
+  timeSec: number | null;
+  primaryPrice: number | null;
+  volume: number | null;
+  deltaPct: number | null;
+  comparePrice: number | null;
+}
 
-/**
- * Generates a monotone cubic Hermite SVG path (Fritsch-Carlson) so the price
- * curve is smooth without ever overshooting peaks or dipping below zero.
- */
-function buildMonotonePath(pts: PlotPoint[]): string {
-  if (pts.length === 0) return "";
-  if (pts.length === 1) {
-    return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+const CHART_HEIGHT = 276;
+const PRIMARY_COLOR = "#38BDF8";
+const COMPARE_CITY_COLOR = "#A78BFA";
+const COMPARE_BM_COLOR = "#34D399";
+
+const MONTHS_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+] as const;
+
+const MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function normalizeHistorySeries(points: PriceHistoryPoint[]): NormalizedPoint[] {
+  const byTime = new Map<number, NormalizedPoint>();
+  for (const pt of points) {
+    if (!pt || pt.avg_price <= 0) continue;
+    const dt = parseUtcDate(pt.timestamp);
+    if (!dt) continue;
+    const sec = Math.floor(dt.getTime() / 1000);
+    if (!Number.isFinite(sec) || sec <= 0) continue;
+    byTime.set(sec, {
+      time: sec as UTCTimestamp,
+      price: Math.round(pt.avg_price),
+      volume: Math.max(0, Math.round(pt.item_count)),
+    });
   }
+  return Array.from(byTime.values()).sort(
+    (a, b) => (a.time as number) - (b.time as number),
+  );
+}
 
-  const n = pts.length;
-  const dx: number[] = new Array(n - 1);
-  const dy: number[] = new Array(n - 1);
-  const slope: number[] = new Array(n - 1);
+function formatAxisTick(
+  time: Time,
+  tickMarkType: TickMarkType,
+  language: Language,
+  timeframe: MarketTimeframe,
+): string {
+  if (typeof time !== "number") return String(time);
+  const dt = new Date(time * 1000);
+  if (Number.isNaN(dt.getTime())) return "";
+  const months = language === "es" ? MONTHS_ES : MONTHS_EN;
+  const day = dt.getDate();
+  const mon = months[dt.getMonth()];
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
 
-  for (let i = 0; i < n - 1; i += 1) {
-    dx[i] = pts[i + 1].x - pts[i].x;
-    dy[i] = pts[i + 1].y - pts[i].y;
-    slope[i] = dx[i] !== 0 ? dy[i] / dx[i] : 0;
-  }
-
-  const tangents: number[] = new Array(n);
-  tangents[0] = slope[0];
-  tangents[n - 1] = slope[n - 2];
-
-  for (let i = 1; i < n - 1; i += 1) {
-    if (slope[i - 1] * slope[i] <= 0) {
-      tangents[i] = 0;
-    } else {
-      const w1 = 2 * dx[i] + dx[i - 1];
-      const w2 = dx[i] + 2 * dx[i - 1];
-      tangents[i] = (w1 + w2) / (w1 / slope[i - 1] + w2 / slope[i]);
+  if (timeframe === "24H") {
+    if (tickMarkType === TickMarkType.DayOfMonth || (hh === "00" && mm === "00")) {
+      return language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
     }
+    return `${hh}:${mm}`;
   }
 
-  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
-  for (let i = 0; i < n - 1; i += 1) {
-    const seg = dx[i] / 3;
-    const cp1x = pts[i].x + seg;
-    const cp1y = pts[i].y + tangents[i] * seg;
-    const cp2x = pts[i + 1].x - seg;
-    const cp2y = pts[i + 1].y - tangents[i + 1] * seg;
-    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+  if (timeframe === "7D") {
+    if (tickMarkType === TickMarkType.Time) {
+      return `${hh}:${mm}`;
+    }
+    return language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
   }
-  return d;
+
+  return language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
 }
 
-function buildNiceTicks(minVal: number, maxVal: number, count = 4): number[] {
-  const safeMin = Math.max(0, minVal);
-  const safeMax = Math.max(safeMin + 1, maxVal);
-  const range = safeMax - safeMin;
-  const rawStep = range / Math.max(1, count - 1);
-  const magnitude = Math.pow(10, Math.floor(Math.log10(rawStep || 1)));
-  const normalized = rawStep / magnitude;
-  const niceNorm =
-    normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
-  const step = niceNorm * magnitude;
-  const start = Math.max(0, Math.floor(safeMin / step) * step);
-  const ticks: number[] = [];
-  for (let i = 0; i < count; i += 1) {
-    ticks.push(start + step * i);
+function formatCrosshairTime(
+  timeSec: number,
+  language: Language,
+  timeframe: MarketTimeframe,
+): string {
+  const dt = new Date(timeSec * 1000);
+  if (Number.isNaN(dt.getTime())) return "";
+  const months = language === "es" ? MONTHS_ES : MONTHS_EN;
+  const day = dt.getDate();
+  const mon = months[dt.getMonth()];
+  const datePart = language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
+  if (timeframe === "30D") {
+    return datePart;
   }
-  while (ticks[ticks.length - 1] < safeMax && ticks.length < 6) {
-    ticks.push(ticks[ticks.length - 1] + step);
-  }
-  return ticks;
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  return `${datePart} · ${hh}:${mm}`;
+}
+
+function getSeriesPoints(
+  historyData: MarketHistoryResponse | null,
+  cityKey: string,
+): NormalizedPoint[] {
+  if (!historyData || !cityKey) return [];
+  const raw =
+    cityKey === "avg"
+      ? historyData.aggregated
+      : (historyData.series.find((s) => s.city === cityKey)?.points ?? []);
+  return normalizeHistorySeries(raw);
 }
 
 export function MarketPriceChart({
   language,
-  days,
-  onChangeDays,
+  timeframe,
+  onChangeTimeframe,
   selectedCity,
   onChangeCity,
+  compareCity,
+  onChangeCompareCity,
   historyData,
   loading,
   requested,
   onLoadHistory,
 }: MarketPriceChartProps) {
   const isEs = language === "es";
-  const uid = useId().replace(/:/g, "");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const [chartWidth, setChartWidth] = useState(460);
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const chartRef = useRef<IChartApi | null>(null);
+  const primarySeriesRef = useRef<ISeriesApi<"Area"> | null>(null);
+  const compareSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const volumeSeriesRef = useRef<ISeriesApi<"Histogram"> | null>(null);
 
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const update = () => {
-      const next = Math.max(280, Math.round(el.clientWidth));
-      setChartWidth(next);
-    };
-    update();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(update);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
+  const primaryPoints = useMemo(
+    () => getSeriesPoints(historyData, selectedCity),
+    [historyData, selectedCity],
+  );
 
-  const points = useMemo<PriceHistoryPoint[]>(() => {
-    if (!historyData) return [];
-    const raw =
-      selectedCity === "avg"
-        ? historyData.aggregated
-        : (historyData.series.find((s) => s.city === selectedCity)?.points ??
-          []);
-    return raw.filter((pt) => pt.avg_price > 0);
-  }, [historyData, selectedCity]);
+  const effectiveCompareCity =
+    compareCity && compareCity !== selectedCity ? compareCity : "";
 
-  useEffect(() => {
-    setHoverIdx(null);
-  }, [points.length, selectedCity, days]);
+  const comparePoints = useMemo(
+    () => getSeriesPoints(historyData, effectiveCompareCity),
+    [historyData, effectiveCompareCity],
+  );
+
+  const compareColor =
+    effectiveCompareCity === "Black Market"
+      ? COMPARE_BM_COLOR
+      : COMPARE_CITY_COLOR;
+
+  const primaryByTimeRef = useRef<Map<number, NormalizedPoint>>(new Map());
+  const compareByTimeRef = useRef<Map<number, NormalizedPoint>>(new Map());
+  const firstPrimaryPriceRef = useRef<number | null>(null);
+
+  useMemo(() => {
+    const pMap = new Map<number, NormalizedPoint>();
+    for (const pt of primaryPoints) pMap.set(pt.time as number, pt);
+    primaryByTimeRef.current = pMap;
+    firstPrimaryPriceRef.current = primaryPoints[0]?.price ?? null;
+
+    const cMap = new Map<number, NormalizedPoint>();
+    for (const pt of comparePoints) cMap.set(pt.time as number, pt);
+    compareByTimeRef.current = cMap;
+  }, [primaryPoints, comparePoints]);
 
   const stats = useMemo(() => {
-    if (points.length === 0) return null;
-    const first = points[0].avg_price;
-    const last = points[points.length - 1].avg_price;
+    if (primaryPoints.length === 0) return null;
+    const first = primaryPoints[0].price;
+    const last = primaryPoints[primaryPoints.length - 1].price;
     const deltaPct =
-      points.length >= 2 && first > 0 ? ((last - first) / first) * 100 : null;
+      primaryPoints.length >= 2 && first > 0
+        ? ((last - first) / first) * 100
+        : null;
     let totalVol = 0;
     let weightedSum = 0;
     let weightTotal = 0;
-    for (const p of points) {
-      totalVol += p.item_count;
-      const w = Math.max(1, p.item_count);
-      weightedSum += p.avg_price * w;
+    for (const p of primaryPoints) {
+      totalVol += p.volume;
+      const w = Math.max(1, p.volume);
+      weightedSum += p.price * w;
       weightTotal += w;
     }
-    const avgPrice = weightTotal > 0 ? Math.round(weightedSum / weightTotal) : last;
-    return { deltaPct, totalVol, avgPrice, last };
-  }, [points]);
-
-  const geometry = useMemo(() => {
-    const plotW = Math.max(120, chartWidth - MARGIN.left - MARGIN.right);
-    const plotH = CHART_HEIGHT - MARGIN.top - MARGIN.bottom;
-    if (points.length === 0) {
-      return {
-        plotW,
-        plotH,
-        yTicks: [] as { value: number; y: number }[],
-        xTicks: [] as { idx: number; x: number; label: string }[],
-        plotPts: [] as PlotPoint[],
-        linePath: "",
-        areaPath: "",
-        maxVol: 1,
-        barWidth: 8,
-      };
-    }
-
-    const prices = points.map((p) => p.avg_price);
-    const rawMin = Math.min(...prices);
-    const rawMax = Math.max(...prices);
-    const spread = rawMax - rawMin;
-    const padLow = spread > 0 ? Math.max(0, rawMin - spread * 0.14) : Math.max(0, rawMin * 0.85);
-    const padHigh = spread > 0 ? rawMax + spread * 0.12 : Math.max(100, rawMax * 1.15);
-
-    const tickValues = buildNiceTicks(padLow, padHigh, 4);
-    const domainMin = tickValues[0];
-    const domainMax = tickValues[tickValues.length - 1];
-    const domainSpan = Math.max(1, domainMax - domainMin);
-
-    const mapY = (val: number) =>
-      MARGIN.top + plotH - ((val - domainMin) / domainSpan) * plotH;
-
-    const plotPts: PlotPoint[] = points.map((point, idx) => {
-      const ratio =
-        points.length === 1 ? 0.5 : idx / Math.max(1, points.length - 1);
-      return {
-        x: MARGIN.left + ratio * plotW,
-        y: mapY(point.avg_price),
-        point,
-      };
-    });
-
-    const yTicks = tickValues.map((value) => ({ value, y: mapY(value) }));
-
-    // Choose 4–5 evenly distributed X-axis ticks without crowding
-    const desiredTicks = Math.min(points.length, chartWidth < 400 ? 4 : 5);
-    const xTickIndices = new Set<number>();
-    if (points.length === 1) {
-      xTickIndices.add(0);
-    } else {
-      for (let i = 0; i < desiredTicks; i += 1) {
-        const idx = Math.round((i / (desiredTicks - 1)) * (points.length - 1));
-        xTickIndices.add(idx);
-      }
-    }
-    const now = new Date();
-    const xTicks = Array.from(xTickIndices)
-      .sort((a, b) => a - b)
-      .map((idx) => ({
-        idx,
-        x: plotPts[idx].x,
-        label: formatHumanChartDate(points[idx].timestamp, language, "axis", now),
-      }));
-
-    const linePath = buildMonotonePath(plotPts);
-    const baseY = MARGIN.top + plotH;
-    const areaPath =
-      plotPts.length >= 2
-        ? `${linePath} L ${plotPts[plotPts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${plotPts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`
-        : "";
-
-    const maxVol = Math.max(1, ...points.map((p) => p.item_count));
-    const barWidth = Math.max(
-      4,
-      Math.min(18, Math.floor((plotW / Math.max(1, points.length)) * 0.42)),
-    );
-
+    const avgPrice =
+      weightTotal > 0 ? Math.round(weightedSum / weightTotal) : last;
     return {
-      plotW,
-      plotH,
-      yTicks,
-      xTicks,
-      plotPts,
-      linePath,
-      areaPath,
-      maxVol,
-      barWidth,
+      deltaPct,
+      totalVol,
+      avgPrice,
+      last,
+      lastTime: primaryPoints[primaryPoints.length - 1].time as number,
+      lastVolume: primaryPoints[primaryPoints.length - 1].volume,
     };
-  }, [points, chartWidth, language]);
+  }, [primaryPoints]);
 
-  function handlePointerMove(clientX: number) {
-    if (geometry.plotPts.length === 0 || !containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const localX = clientX - rect.left;
-    let bestIdx = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < geometry.plotPts.length; i += 1) {
-      const dist = Math.abs(geometry.plotPts[i].x - localX);
-      if (dist < bestDist) {
-        bestDist = dist;
-        bestIdx = i;
-      }
-    }
-    setHoverIdx(bestIdx);
-  }
-
-  const activePoint =
-    hoverIdx !== null && geometry.plotPts[hoverIdx]
-      ? geometry.plotPts[hoverIdx]
+  const latestComparePrice =
+    comparePoints.length > 0
+      ? comparePoints[comparePoints.length - 1].price
       : null;
 
-  const seriesLabel =
-    selectedCity === "avg"
-      ? isEs
-        ? "Media de ciudades"
-        : "City average"
-      : selectedCity;
+  const [hovered, setHovered] = useState<LegendSnapshot | null>(null);
 
-  const tooltipFlipLeft =
-    activePoint !== null && activePoint.x > chartWidth * 0.56;
+  // Reset hovered readout when series/timeframe switches
+  useEffect(() => {
+    setHovered(null);
+  }, [selectedCity, effectiveCompareCity, timeframe, historyData?.item_id]);
+
+  const hasChartData = primaryPoints.length > 0;
+
+  // Mount & cleanly dispose TradingView lightweight-charts instance + ResizeObserver
+  useEffect(() => {
+    const container = stageRef.current;
+    if (!container || !hasChartData) {
+      return;
+    }
+
+    const chart = createChart(container, {
+      width: Math.max(260, container.clientWidth),
+      height: CHART_HEIGHT,
+      layout: {
+        background: { type: ColorType.Solid, color: "#121721" },
+        textColor: "#9CA3AF",
+        fontFamily:
+          '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        fontSize: 11,
+        attributionLogo: false,
+      },
+      grid: {
+        vertLines: { color: "rgba(255, 255, 255, 0.04)" },
+        horzLines: { color: "rgba(255, 255, 255, 0.06)" },
+      },
+      crosshair: {
+        mode: CrosshairMode.Magnet,
+        vertLine: {
+          color: "rgba(255, 255, 255, 0.24)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#1E293B",
+        },
+        horzLine: {
+          color: "rgba(56, 189, 248, 0.28)",
+          width: 1,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: "#1E293B",
+        },
+      },
+      rightPriceScale: {
+        borderColor: "rgba(255, 255, 255, 0.08)",
+        scaleMargins: { top: 0.14, bottom: 0.24 },
+      },
+      timeScale: {
+        borderColor: "rgba(255, 255, 255, 0.08)",
+        timeVisible: timeframe !== "30D",
+        secondsVisible: false,
+        rightOffset: 2,
+        fixLeftEdge: true,
+        fixRightEdge: true,
+      },
+      handleScroll: {
+        mouseWheel: true,
+        pressedMouseMove: true,
+        horzTouchDrag: true,
+        vertTouchDrag: false,
+      },
+      handleScale: {
+        mouseWheel: true,
+        pinch: true,
+        axisPressedMouseMove: true,
+      },
+      localization: {
+        priceFormatter: (price: number) =>
+          formatCompactSilver(Math.max(0, price), language),
+        timeFormatter: (time: Time) =>
+          typeof time === "number"
+            ? formatCrosshairTime(time, language, timeframe)
+            : String(time),
+      },
+    });
+
+    const volumeSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: "volume" },
+      priceScaleId: "",
+      lastValueVisible: false,
+      priceLineVisible: false,
+    });
+    volumeSeries.priceScale().applyOptions({
+      scaleMargins: { top: 0.8, bottom: 0 },
+    });
+
+    const primarySeries = chart.addSeries(AreaSeries, {
+      lineColor: PRIMARY_COLOR,
+      topColor: "rgba(56, 189, 248, 0.22)",
+      bottomColor: "rgba(56, 189, 248, 0.0)",
+      lineWidth: 2,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 4,
+      crosshairMarkerBorderColor: "#0B0E14",
+      crosshairMarkerBackgroundColor: PRIMARY_COLOR,
+      priceLineVisible: true,
+      priceLineColor: "rgba(56, 189, 248, 0.35)",
+      priceLineStyle: LineStyle.Dashed,
+      lastValueVisible: true,
+    });
+
+    const compareSeries = chart.addSeries(LineSeries, {
+      color: COMPARE_CITY_COLOR,
+      lineWidth: 2,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 3.5,
+      crosshairMarkerBorderColor: "#0B0E14",
+      crosshairMarkerBackgroundColor: COMPARE_CITY_COLOR,
+      priceLineVisible: false,
+      lastValueVisible: true,
+    });
+
+    const handleCrosshairMove = (param: MouseEventParams<Time>) => {
+      if (!param.point || param.time === undefined || typeof param.time !== "number") {
+        setHovered(null);
+        return;
+      }
+      const timeSec = param.time;
+      const pPt = primaryByTimeRef.current.get(timeSec);
+      const cPt = compareByTimeRef.current.get(timeSec);
+
+      const pSeriesVal = param.seriesData.get(primarySeries) as
+        | { value?: number }
+        | undefined;
+      const cSeriesVal = param.seriesData.get(compareSeries) as
+        | { value?: number }
+        | undefined;
+
+      const primaryPrice =
+        pPt?.price ??
+        (typeof pSeriesVal?.value === "number"
+          ? Math.round(pSeriesVal.value)
+          : null);
+      const comparePrice =
+        cPt?.price ??
+        (typeof cSeriesVal?.value === "number"
+          ? Math.round(cSeriesVal.value)
+          : null);
+      const firstPrice = firstPrimaryPriceRef.current;
+      const deltaPct =
+        primaryPrice !== null && firstPrice !== null && firstPrice > 0
+          ? ((primaryPrice - firstPrice) / firstPrice) * 100
+          : null;
+
+      setHovered({
+        timeSec,
+        primaryPrice,
+        volume: pPt?.volume ?? null,
+        deltaPct,
+        comparePrice,
+      });
+    };
+
+    chart.subscribeCrosshairMove(handleCrosshairMove);
+
+    chartRef.current = chart;
+    primarySeriesRef.current = primarySeries;
+    compareSeriesRef.current = compareSeries;
+    volumeSeriesRef.current = volumeSeries;
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver((entries) => {
+        const width = entries[0]?.contentRect.width ?? container.clientWidth;
+        if (width > 0) {
+          chart.applyOptions({
+            width: Math.max(260, Math.round(width)),
+            height: CHART_HEIGHT,
+          });
+        }
+      });
+      observer.observe(container);
+    }
+
+    return () => {
+      chart.unsubscribeCrosshairMove(handleCrosshairMove);
+      observer?.disconnect();
+      chart.remove();
+      chartRef.current = null;
+      primarySeriesRef.current = null;
+      compareSeriesRef.current = null;
+      volumeSeriesRef.current = null;
+    };
+    // Only recreate chart instance when container transitions empty <-> populated.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasChartData]);
+
+  // Synchronize localization, axis formatting, colors & series data without recreating canvas
+  useEffect(() => {
+    const chart = chartRef.current;
+    const primarySeries = primarySeriesRef.current;
+    const compareSeries = compareSeriesRef.current;
+    const volumeSeries = volumeSeriesRef.current;
+    if (!chart || !primarySeries || !compareSeries || !volumeSeries) return;
+
+    chart.applyOptions({
+      localization: {
+        priceFormatter: (price: number) =>
+          formatCompactSilver(Math.max(0, price), language),
+        timeFormatter: (time: Time) =>
+          typeof time === "number"
+            ? formatCrosshairTime(time, language, timeframe)
+            : String(time),
+      },
+      timeScale: {
+        timeVisible: timeframe !== "30D",
+        secondsVisible: false,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
+          formatAxisTick(time, tickMarkType, language, timeframe),
+      },
+    });
+
+    compareSeries.applyOptions({
+      color: compareColor,
+      crosshairMarkerBackgroundColor: compareColor,
+      visible: comparePoints.length > 0,
+    });
+
+    const areaData: AreaData<Time>[] = primaryPoints.map((pt) => ({
+      time: pt.time,
+      value: pt.price,
+    }));
+    const volData: HistogramData<Time>[] = primaryPoints.map((pt, idx) => {
+      const prev = idx > 0 ? primaryPoints[idx - 1].price : pt.price;
+      const isUp = pt.price >= prev;
+      return {
+        time: pt.time,
+        value: pt.volume,
+        color: isUp
+          ? "rgba(52, 211, 153, 0.24)"
+          : "rgba(56, 189, 248, 0.18)",
+      };
+    });
+    const cmpData: LineData<Time>[] = comparePoints.map((pt) => ({
+      time: pt.time,
+      value: pt.price,
+    }));
+
+    primarySeries.setData(areaData);
+    volumeSeries.setData(volData);
+    compareSeries.setData(cmpData);
+    chart.timeScale().fitContent();
+  }, [primaryPoints, comparePoints, compareColor, language, timeframe]);
+
+  const primaryLabel =
+    selectedCity === "avg" ? (isEs ? "Media" : "Average") : selectedCity;
+
+  const compareLabel =
+    effectiveCompareCity === "avg"
+      ? isEs
+        ? "Media"
+        : "Average"
+      : effectiveCompareCity;
+
+  const availableCities = useMemo(() => {
+    const cities = (historyData?.series ?? [])
+      .filter((s) => s.points.some((p) => p.avg_price > 0))
+      .map((s) => s.city);
+    // Keep Black Market & major cities neatly sorted
+    return Array.from(new Set(cities));
+  }, [historyData]);
+
+  const compareOptions = useMemo(() => {
+    const opts: { value: string; label: string }[] = [];
+    if (selectedCity !== "avg" && (historyData?.aggregated.length ?? 0) > 0) {
+      opts.push({ value: "avg", label: isEs ? "Media" : "Average" });
+    }
+    for (const city of availableCities) {
+      if (city !== selectedCity) {
+        opts.push({ value: city, label: city });
+      }
+    }
+    return opts;
+  }, [availableCities, selectedCity, historyData?.aggregated.length, isEs]);
+
+  const legendPrice = hovered?.primaryPrice ?? stats?.last ?? null;
+  const legendVolume = hovered?.volume ?? stats?.lastVolume ?? null;
+  const legendDelta = hovered ? hovered.deltaPct : stats?.deltaPct ?? null;
+  const legendTime = hovered?.timeSec ?? stats?.lastTime ?? null;
+  const legendComparePrice = hovered
+    ? hovered.comparePrice
+    : latestComparePrice;
 
   return (
     <div className="flex h-full flex-col">
       {/* Chart Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] px-5 py-3.5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] px-4 py-3 sm:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
             {isEs ? "Tendencia de precio" : "Price trend"}
           </h3>
@@ -314,309 +588,151 @@ export function MarketPriceChart({
             </span>
           )}
 
-          {loading && points.length > 0 && (
+          {loading && hasChartData && (
             <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
           )}
         </div>
 
-        <div className="flex items-center gap-2">
-          {historyData && historyData.series.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {availableCities.length > 0 && (
             <select
               value={selectedCity}
-              onChange={(e) => onChangeCity(e.target.value)}
-              aria-label={isEs ? "Serie de ciudad" : "City series"}
-              className="wl-input rounded-lg px-2.5 py-1 text-[12px]"
+              onChange={(e) => {
+                const next = e.target.value;
+                onChangeCity(next);
+                if (next === compareCity) {
+                  onChangeCompareCity("");
+                }
+              }}
+              aria-label={isEs ? "Ciudad principal" : "Primary city"}
+              className="wl-input rounded-lg px-2 py-1 text-[12px]"
             >
-              <option value="avg">
-                {isEs ? "Media" : "Average"}
-              </option>
-              {historyData.series.map((s) => (
-                <option key={s.city} value={s.city}>
-                  {s.city}
+              <option value="avg">{isEs ? "Media" : "Average"}</option>
+              {availableCities.map((city) => (
+                <option key={city} value={city}>
+                  {city}
                 </option>
               ))}
             </select>
           )}
 
+          {compareOptions.length > 0 && (
+            <div className="relative flex items-center">
+              <GitCompare className="pointer-events-none absolute left-2 h-3 w-3 text-zinc-400" />
+              <select
+                value={effectiveCompareCity}
+                onChange={(e) => onChangeCompareCity(e.target.value)}
+                aria-label={isEs ? "Comparar ciudad" : "Compare city"}
+                className="wl-input rounded-lg py-1 pr-2 pl-6 text-[12px]"
+              >
+                <option value="">
+                  {isEs ? "Comparar..." : "Compare..."}
+                </option>
+                {compareOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-0.5">
-            {([7, 30] as const).map((d) => (
+            {TIMEFRAME_OPTIONS.map((tf) => (
               <button
-                key={d}
+                key={tf.id}
                 type="button"
-                onClick={() => onChangeDays(d)}
-                className={`tabular-nums rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
-                  days === d
+                onClick={() => onChangeTimeframe(tf.id)}
+                className={`tabular-nums rounded-md px-2 py-1 text-[11.5px] font-semibold transition-colors ${
+                  timeframe === tf.id
                     ? "bg-zinc-100 text-zinc-950"
                     : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
-                {d}D
+                {tf.id}
               </button>
             ))}
           </div>
         </div>
       </div>
 
-      {/* Fixed-height Chart Stage (zero layout jump across states) */}
-      <div
-        ref={containerRef}
-        className="relative w-full select-none px-2 pt-3 pb-2"
-        style={{ height: CHART_HEIGHT + 20 }}
-      >
-        {points.length > 0 ? (
-          <div
-            className={`relative h-full w-full transition-opacity duration-200 ${
-              loading ? "opacity-55" : "opacity-100"
-            }`}
-            onMouseMove={(e) => handlePointerMove(e.clientX)}
-            onMouseLeave={() => setHoverIdx(null)}
-            onTouchMove={(e) => {
-              if (e.touches[0]) handlePointerMove(e.touches[0].clientX);
-            }}
-            onTouchEnd={() => setHoverIdx(null)}
-          >
-            <svg
-              width={chartWidth}
-              height={CHART_HEIGHT}
-              viewBox={`0 0 ${chartWidth} ${CHART_HEIGHT}`}
-              className="block overflow-visible"
-              role="img"
-              aria-label={isEs ? "Gráfico de historial de precios" : "Price history chart"}
-            >
-              <defs>
-                <linearGradient id={`line-${uid}`} x1="0" y1="0" x2="1" y2="0">
-                  <stop offset="0%" stopColor="#38BDF8" />
-                  <stop offset="100%" stopColor="#34D399" />
-                </linearGradient>
-                <linearGradient id={`area-${uid}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
-                  <stop offset="65%" stopColor="#34D399" stopOpacity="0.06" />
-                  <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
-                </linearGradient>
-                <filter
-                  id={`glow-${uid}`}
-                  x="-10%"
-                  y="-20%"
-                  width="120%"
-                  height="150%"
-                >
-                  <feDropShadow
-                    dx="0"
-                    dy="2"
-                    stdDeviation="3"
-                    floodColor="#38BDF8"
-                    floodOpacity="0.26"
-                  />
-                </filter>
-              </defs>
+      {/* Compact Top Legend Bar (60 FPS crosshair readout) */}
+      {hasChartData && (
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-[#0E131C]/70 px-4 py-2 text-[12px] sm:px-5">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+            <span className="inline-flex items-center gap-1.5">
+              <span
+                className="h-2 w-2 rounded-full"
+                style={{ backgroundColor: PRIMARY_COLOR }}
+              />
+              <span className="font-medium text-zinc-300">{primaryLabel}</span>
+              <span className="tabular-nums font-bold text-amber-300">
+                {legendPrice !== null
+                  ? formatSilver(legendPrice, language)
+                  : "—"}
+              </span>
+            </span>
 
-              {/* Horizontal Gridlines + Y-axis labels */}
-              {geometry.yTicks.map((tick, idx) => (
-                <g key={`y-${idx}`}>
-                  <line
-                    x1={MARGIN.left}
-                    y1={tick.y}
-                    x2={chartWidth - MARGIN.right}
-                    y2={tick.y}
-                    stroke={
-                      idx === 0
-                        ? "rgba(255,255,255,0.11)"
-                        : "rgba(255,255,255,0.06)"
-                    }
-                    strokeDasharray={idx === 0 ? undefined : "3 4"}
-                  />
-                  <text
-                    x={MARGIN.left - 10}
-                    y={tick.y + 4}
-                    textAnchor="end"
-                    fill="#A1A1AA"
-                    fontSize="11"
-                    fontWeight="500"
-                    className="tabular-nums"
-                  >
-                    {formatCompactSilver(tick.value, language)}
-                  </text>
-                </g>
-              ))}
-
-              {/* Subtle Volume Bars along Baseline */}
-              {geometry.plotPts.map((pt, idx) => {
-                if (pt.point.item_count <= 0) return null;
-                const h = Math.max(
-                  2,
-                  (pt.point.item_count / geometry.maxVol) *
-                    (geometry.plotH * 0.24),
-                );
-                const y = MARGIN.top + geometry.plotH - h;
-                const active = hoverIdx === idx;
-                return (
-                  <rect
-                    key={`vol-${idx}`}
-                    x={pt.x - geometry.barWidth / 2}
-                    y={y}
-                    width={geometry.barWidth}
-                    height={h}
-                    rx={2}
-                    fill={
-                      active
-                        ? "rgba(56,189,248,0.34)"
-                        : "rgba(56,189,248,0.12)"
-                    }
-                  />
-                );
-              })}
-
-              {/* Area Fill */}
-              {geometry.areaPath && (
-                <path d={geometry.areaPath} fill={`url(#area-${uid})`} />
-              )}
-
-              {/* Single-point reference line */}
-              {geometry.plotPts.length === 1 && (
-                <line
-                  x1={MARGIN.left}
-                  y1={geometry.plotPts[0].y}
-                  x2={chartWidth - MARGIN.right}
-                  y2={geometry.plotPts[0].y}
-                  stroke="#38BDF8"
-                  strokeOpacity="0.45"
-                  strokeDasharray="4 4"
-                />
-              )}
-
-              {/* Smooth Price Curve */}
-              {geometry.plotPts.length >= 2 && (
-                <path
-                  d={geometry.linePath}
-                  fill="none"
-                  stroke={`url(#line-${uid})`}
-                  strokeWidth="2.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  filter={`url(#glow-${uid})`}
-                />
-              )}
-
-              {/* Subtle data nodes for 7D or short series */}
-              {geometry.plotPts.length <= 10 &&
-                geometry.plotPts.map((pt, idx) => (
-                  <circle
-                    key={`node-${idx}`}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={hoverIdx === idx ? 4.5 : 2.6}
-                    fill={hoverIdx === idx ? "#7DD3FC" : "#38BDF8"}
-                    stroke="#121721"
-                    strokeWidth="1.5"
-                  />
-                ))}
-
-              {/* Interactive Crosshair + Active Point Halo */}
-              {activePoint && (
-                <g pointerEvents="none">
-                  <line
-                    x1={activePoint.x}
-                    y1={MARGIN.top}
-                    x2={activePoint.x}
-                    y2={MARGIN.top + geometry.plotH}
-                    stroke="rgba(255,255,255,0.22)"
-                    strokeDasharray="3 3"
-                  />
-                  <line
-                    x1={MARGIN.left}
-                    y1={activePoint.y}
-                    x2={chartWidth - MARGIN.right}
-                    y2={activePoint.y}
-                    stroke="rgba(56,189,248,0.22)"
-                    strokeDasharray="2 4"
-                  />
-                  <circle
-                    cx={activePoint.x}
-                    cy={activePoint.y}
-                    r={10}
-                    fill="#38BDF8"
-                    fillOpacity="0.18"
-                  />
-                  <circle
-                    cx={activePoint.x}
-                    cy={activePoint.y}
-                    r={4.5}
-                    fill="#34D399"
-                    stroke="#0B0E14"
-                    strokeWidth="2"
-                  />
-                </g>
-              )}
-
-              {/* X-axis Human Date Labels */}
-              {geometry.xTicks.map((tick, idx) => {
-                const anchor =
-                  geometry.xTicks.length === 1
-                    ? "middle"
-                    : idx === 0
-                      ? "start"
-                      : idx === geometry.xTicks.length - 1
-                        ? "end"
-                        : "middle";
-                return (
-                  <text
-                    key={`x-${tick.idx}`}
-                    x={tick.x}
-                    y={CHART_HEIGHT - 8}
-                    textAnchor={anchor}
-                    fill="#A1A1AA"
-                    fontSize="11"
-                    fontWeight="500"
-                  >
-                    {tick.label}
-                  </text>
-                );
-              })}
-            </svg>
-
-            {/* Floating Hover Tooltip */}
-            {activePoint && (
-              <div
-                style={{
-                  left: tooltipFlipLeft
-                    ? Math.max(10, activePoint.x - 184)
-                    : Math.min(chartWidth - 186, activePoint.x + 14),
-                  top: Math.max(8, Math.min(CHART_HEIGHT - 104, activePoint.y - 44)),
-                }}
-                className="pointer-events-none absolute z-20 w-[172px] rounded-xl border border-white/[0.12] bg-[#121721]/96 px-3 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+            {legendDelta !== null && (
+              <span
+                className={`tabular-nums text-[11.5px] font-semibold ${
+                  legendDelta >= 0 ? "text-emerald-300" : "text-rose-300"
+                }`}
               >
-                <div className="text-[11.5px] font-semibold text-zinc-100">
-                  {formatHumanChartDate(
-                    activePoint.point.timestamp,
-                    language,
-                    "tooltip",
-                  )}
-                </div>
-                <div className="mt-0.5 truncate text-[10.5px] text-zinc-400">
-                  {seriesLabel}
-                </div>
-                <div className="tabular-nums mt-2 text-[15px] font-bold leading-none text-amber-300">
-                  {formatSilver(activePoint.point.avg_price, language)}
-                  <span className="ml-1 text-[10.5px] font-medium text-zinc-400">
-                    {isEs ? "plata" : "silver"}
-                  </span>
-                </div>
-                <div className="tabular-nums mt-1.5 flex items-center justify-between border-t border-white/[0.08] pt-1.5 text-[11px] text-zinc-300">
-                  <span className="text-zinc-400">
-                    {isEs ? "Volumen" : "Volume"}
-                  </span>
-                  <span className="font-semibold text-zinc-100">
-                    {formatSilver(activePoint.point.item_count, language)}{" "}
-                    {isEs ? "uds." : "units"}
-                  </span>
-                </div>
-              </div>
+                {legendDelta >= 0 ? "+" : ""}
+                {legendDelta.toFixed(1)}%
+              </span>
+            )}
+
+            {legendVolume !== null && (
+              <span className="tabular-nums text-[11.5px] text-zinc-400">
+                {isEs ? "Vol:" : "Vol:"}{" "}
+                <strong className="font-semibold text-zinc-200">
+                  {formatSilver(legendVolume, language)}
+                </strong>
+              </span>
+            )}
+
+            {effectiveCompareCity && (
+              <span className="inline-flex items-center gap-1.5">
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: compareColor }}
+                />
+                <span className="font-medium text-zinc-300">
+                  {compareLabel}
+                </span>
+                <span className="tabular-nums font-semibold text-zinc-100">
+                  {legendComparePrice !== null
+                    ? formatSilver(legendComparePrice, language)
+                    : "—"}
+                </span>
+              </span>
             )}
           </div>
+
+          {legendTime !== null && (
+            <span className="tabular-nums text-[11.5px] text-zinc-400">
+              {formatCrosshairTime(legendTime, language, timeframe)}
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* TradingView Lightweight-Charts Stage */}
+      <div
+        className="relative w-full select-none"
+        style={{ height: CHART_HEIGHT }}
+      >
+        {hasChartData ? (
+          <div
+            ref={stageRef}
+            className={`h-full w-full transition-opacity duration-200 ${
+              loading ? "opacity-55" : "opacity-100"
+            }`}
+          />
         ) : (
-          /* Fixed-height calm loading / on-demand / empty state (zero layout jump) */
-          <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden rounded-lg px-4 text-center">
-            {/* Faint subtle horizontal chart guide lines */}
+          <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 text-center">
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-x-6 inset-y-8 flex flex-col justify-between opacity-35"
@@ -638,8 +754,8 @@ export function MarketPriceChart({
               <div className="relative z-10 space-y-2.5">
                 <p className="text-[12.5px] text-zinc-400">
                   {isEs
-                    ? `Evolución de precio (${days} días)`
-                    : `Price trend (${days} days)`}
+                    ? `Evolución de precio (${timeframe})`
+                    : `Price trend (${timeframe})`}
                 </p>
                 <button
                   type="button"
@@ -676,8 +792,8 @@ export function MarketPriceChart({
       </div>
 
       {/* Subtle Footer Summary Strip */}
-      {stats && points.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-5 py-2.5 text-[12px] text-zinc-400">
+      {stats && hasChartData && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-4 py-2.5 text-[12px] text-zinc-400 sm:px-5">
           <div className="tabular-nums">
             {isEs ? "Media del periodo:" : "Period avg:"}{" "}
             <span className="font-semibold text-zinc-100">
@@ -685,7 +801,7 @@ export function MarketPriceChart({
             </span>
           </div>
           <div className="tabular-nums">
-            {isEs ? "Volumen:" : "Volume:"}{" "}
+            {isEs ? "Volumen total:" : "Total volume:"}{" "}
             <span className="font-semibold text-zinc-200">
               {formatSilver(stats.totalVol, language)}{" "}
               {isEs ? "uds." : "units"}

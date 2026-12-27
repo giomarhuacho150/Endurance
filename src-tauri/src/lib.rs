@@ -14,15 +14,17 @@ use tauri::{Manager, State};
 use uuid::Uuid;
 
 use crate::api::aodp::{
-    AodpClient, MarketHistoryRequest, MarketHistoryResponse, MarketPriceRequest,
-    MarketQueryResponse,
+    default_history_time_scale, AodpClient, MarketHistoryRequest, MarketHistoryResponse,
+    MarketPriceRequest, MarketQueryResponse,
 };
 use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
 use crate::api::killboard::{
     enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
     PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
-use crate::api::news::{validate_external_https_url, AlbionNewsClient, AlbionNewsResponse};
+use crate::api::news::{
+    validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
+};
 use crate::capture::source::{NetworkAdapterInfo, PermissionDiagnostic};
 use crate::capture::tracker::{
     CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
@@ -121,6 +123,8 @@ pub struct MarketHistoryPayload {
     pub quality: u8,
     #[serde(default = "default_history_days")]
     pub days: usize,
+    #[serde(default = "default_history_time_scale")]
+    pub time_scale: u8,
 }
 
 fn default_history_days() -> usize {
@@ -739,6 +743,7 @@ async fn cmd_fetch_market_history(
         locations: &payload.locations,
         quality: payload.quality,
         days: payload.days,
+        time_scale: payload.time_scale,
     };
     state
         .aodp
@@ -1148,12 +1153,32 @@ fn cmd_stop_lan_qr(state: State<'_, AppState>) -> LanQrStatus {
 #[tauri::command]
 async fn cmd_fetch_albion_news(
     state: State<'_, AppState>,
+    language: Option<Language>,
     force_refresh: Option<bool>,
     limit: Option<usize>,
 ) -> Result<AlbionNewsResponse, String> {
+    let lang = match language {
+        Some(l) => l,
+        None => state
+            .db
+            .get_app_config()
+            .map(|c| c.language)
+            .unwrap_or(Language::Es),
+    };
     Ok(state
         .news
-        .fetch_news(force_refresh.unwrap_or(false), limit.unwrap_or(6))
+        .fetch_news(lang, force_refresh.unwrap_or(false), limit.unwrap_or(6))
+        .await)
+}
+
+#[tauri::command]
+async fn cmd_fetch_server_status(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<AllServersStatusResponse, String> {
+    Ok(state
+        .news
+        .fetch_server_status(force_refresh.unwrap_or(false))
         .await)
 }
 
@@ -1283,6 +1308,7 @@ pub fn run() {
             cmd_start_lan_qr,
             cmd_stop_lan_qr,
             cmd_fetch_albion_news,
+            cmd_fetch_server_status,
             cmd_open_external_url,
         ])
         .run(tauri::generate_context!())

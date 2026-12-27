@@ -24,6 +24,15 @@ export interface RegionPlayerSession {
   player_main_weapon?: string | null;
 }
 
+export type AvatarFrameId =
+  | "none"
+  | "crystal"
+  | "top3"
+  | "top2"
+  | "top1"
+  | "gold"
+  | "crucible";
+
 export interface AppConfig {
   language: Language;
   active_server: AlbionServer;
@@ -36,6 +45,7 @@ export interface AppConfig {
   player_main_weapon?: string | null;
   player_avatar?: string | null;
   player_avatars?: Record<string, string>;
+  player_avatar_frames?: Record<string, AvatarFrameId>;
   region_sessions?: Record<string, RegionPlayerSession>;
   live_capture_enabled?: boolean;
   capture_adapter?: string | null;
@@ -573,6 +583,7 @@ export interface MarketHistoryResponse {
   item_id: string;
   quality: number;
   days: number;
+  time_scale?: number;
   series: CityPriceHistory[];
   aggregated: PriceHistoryPoint[];
   warning: string | null;
@@ -753,4 +764,22 @@ export interface AlbionNewsResponse {
   is_fallback: boolean;
   fetched_at_utc: string;
   source_label: string;
+}
+
+export type ServerAvailability = "online" | "maintenance" | "unknown";
+
+export interface RegionServerStatus {
+  server: AlbionServer;
+  status: ServerAvailability;
+  raw_status: string;
+  message: string;
+  checked_at_utc: string;
+}
+
+export interface AllServersStatusResponse {
+  americas: RegionServerStatus;
+  europe: RegionServerStatus;
+  asia: RegionServerStatus;
+  cached: boolean;
+  checked_at_utc: string;
 }

@@ -18,11 +18,12 @@
         "minWidth": 1024,
         "minHeight": 680,
         "resizable": true,
-        "fullscreen": false
+        "fullscreen": false,
+        "backgroundColor": "#0B0E14"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://render.albiononline.com https://albiononline.com https://*.albiononline.com https://clan.akamai.steamstatic.com https://clan.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.fastly.steamstatic.com"
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://render.albiononline.com https://assets.albiononline.com https://albiononline.com https://*.albiononline.com https://clan.akamai.steamstatic.com https://clan.fastly.steamstatic.com https://shared.akamai.steamstatic.com https://shared.fastly.steamstatic.com"
     }
   },
   "bundle": {

@@ -72,6 +72,9 @@ export function parseUtcDate(raw: string | null | undefined): Date | null {
   }
 
   let normalized = trimmed.replace(" ", "T");
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(normalized)) {
+    normalized += ":00";
+  }
   if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
     normalized += "Z";
   }

@@ -40,7 +40,7 @@ export function AppFooter({
 
   return (
     <>
-      <footer className="relative mt-8 w-full border-t border-white/[0.08] bg-[#090C12]">
+      <footer className="relative mt-8 w-full border-t border-white/[0.08] bg-[#09090B]">
         <div className="mx-auto grid max-w-[1380px] grid-cols-1 items-center gap-8 px-5 py-7 md:grid-cols-12 lg:px-8">
           {/* LEFT: Pandora Mark, Version, Open-Source Note */}
           <div className="space-y-2.5 md:col-span-5">
@@ -117,7 +117,7 @@ export function AppFooter({
                 <li>
                   <div className="inline-flex items-center gap-2">
                     <Globe className="h-3.5 w-3.5 text-zinc-500" />
-                    <div className="inline-flex rounded-md border border-white/[0.08] bg-[#121721] p-0.5 text-[11px] font-semibold">
+                    <div className="inline-flex rounded-md border border-white/[0.08] bg-[#111113] p-0.5 text-[11px] font-semibold">
                       {(["es", "en"] as const).map((lang) => (
                         <button
                           key={lang}
@@ -141,7 +141,7 @@ export function AppFooter({
 
           {/* RIGHT: Farewell Animated Art */}
           <div className="flex justify-start md:col-span-3 md:justify-end">
-            <div className="relative h-[104px] w-[144px] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0E14] shadow-[0_10px_24px_rgba(0,0,0,0.55)]">
+            <div className="relative h-[104px] w-[144px] overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B] shadow-[0_10px_24px_rgba(0,0,0,0.55)]">
               <img
                 src="/assets/footer-art.gif"
                 alt={isEs ? "Hasta la próxima aventura" : "See you in Albion"}
@@ -153,7 +153,7 @@ export function AppFooter({
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    "radial-gradient(ellipse 84% 80% at 50% 48%, transparent 50%, rgba(9,12,18,0.72) 100%)",
+                    "radial-gradient(ellipse 84% 80% at 50% 48%, transparent 50%, rgba(9,9,11,0.74) 100%)",
                 }}
               />
             </div>
@@ -173,9 +173,9 @@ export function AppFooter({
             <div
               role="dialog"
               aria-modal="true"
-              className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-[#121721] text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+              className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-[#111113] text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0E131C] px-5 py-4">
+              <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
                 <div className="flex items-center gap-2.5">
                   {dialog === "windows" ? (
                     <Monitor className="h-4 w-4 text-zinc-200" />
@@ -201,7 +201,7 @@ export function AppFooter({
                 </button>
               </div>
 
-              <div className="space-y-3.5 bg-[#121721] px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
+              <div className="space-y-3.5 bg-[#111113] px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
                 {dialog === "windows" ? (
                   <>
                     <p className="text-zinc-200">
@@ -255,7 +255,7 @@ export function AppFooter({
                 )}
               </div>
 
-              <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0E131C] px-5 py-3">
+              <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3">
                 <div className="flex items-center gap-2">
                   {dialog === "windows" && onOpenSettings && (
                     <button

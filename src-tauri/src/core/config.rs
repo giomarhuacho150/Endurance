@@ -147,7 +147,7 @@ fn validate_avatar_data_url(avatar: &str) -> Result<(), String> {
 pub fn is_valid_avatar_frame(frame: &str) -> bool {
     matches!(
         frame,
-        "none" | "crystal" | "top3" | "top2" | "top1" | "gold" | "crucible"
+        "none" | "top1" | "top2" | "top3" | "crystal" | "crucible" | "arena"
     )
 }
 

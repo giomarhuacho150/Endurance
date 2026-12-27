@@ -1,0 +1,1753 @@
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { createPortal } from "react-dom";
+import {
+  AlertCircle,
+  Clock,
+  Flame,
+  Hammer,
+  Info,
+  Lock,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Sparkles,
+  Star,
+  X,
+} from "lucide-react";
+import { AlbionItemIcon } from "./AlbionItemIcon";
+import { Panel } from "./ui";
+import {
+  buildEnchantedItemId,
+  isRawAlbionItemId,
+  itemSupportsEnchantment,
+  parseEnchantmentFromItemId,
+  parseItemTier,
+  replaceItemTier,
+  stripEnchantmentFromItemId,
+} from "../lib/albionItems";
+import { formatSilver, serverLabel } from "../lib/i18n";
+import { api } from "../lib/tauri";
+import type {
+  AlbionServer,
+  CatalogItem,
+  CraftingProfitReport,
+  CraftingRecipe,
+  ItemMarketComparison,
+  Language,
+} from "../types/pandora";
+
+export interface CraftingInitialItem {
+  baseId: string;
+  enchantment?: number;
+  nameEn?: string;
+  nameEs?: string;
+}
+
+interface CraftingCalculatorProps {
+  language: Language;
+  server: AlbionServer;
+  initialItem?: CraftingInitialItem | null;
+  onNotify: (msg: string) => void;
+}
+
+interface DropdownRect {
+  top: number;
+  left: number;
+  width: number;
+}
+
+const TIERS = [4, 5, 6, 7, 8] as const;
+const ENCHANTS = [0, 1, 2, 3, 4] as const;
+const QUICK_QUANTITIES = [1, 10, 50] as const;
+
+const CRAFTING_CITIES = [
+  "Lymhurst",
+  "Martlock",
+  "Bridgewatch",
+  "Fort Sterling",
+  "Thetford",
+  "Caerleon",
+  "Brecilien",
+] as const;
+
+const SELL_CITIES = [
+  "Black Market",
+  "Caerleon",
+  "Lymhurst",
+  "Martlock",
+  "Bridgewatch",
+  "Fort Sterling",
+  "Thetford",
+  "Brecilien",
+] as const;
+
+const QUICK_CRAFTABLE_ITEMS: readonly {
+  baseId: string;
+  nameEs: string;
+  nameEn: string;
+}[] = [
+  {
+    baseId: "T6_2H_CLEAVER_HELL",
+    nameEs: "Espada tallada",
+    nameEn: "Carving Sword",
+  },
+  {
+    baseId: "T6_ARMOR_CLOTH_SET2",
+    nameEs: "Túnica de clérigo",
+    nameEn: "Cleric Robe",
+  },
+  {
+    baseId: "T6_BAG",
+    nameEs: "Bolsa",
+    nameEn: "Bag",
+  },
+  {
+    baseId: "T6_CAPEITEM_FW_MARTLOCK",
+    nameEs: "Capa de Martlock",
+    nameEn: "Martlock Cape",
+  },
+  {
+    baseId: "T6_2H_AXE_AVALON",
+    nameEs: "Romperreinos",
+    nameEn: "Realmbreaker",
+  },
+  {
+    baseId: "T6_2H_HOLYSTAFF_HELL",
+    nameEs: "Bastón caído",
+    nameEn: "Fallen Staff",
+  },
+  {
+    baseId: "T6_2H_BOW_KEEPER",
+    nameEs: "Arco de Badon",
+    nameEn: "Bow of Badon",
+  },
+  {
+    baseId: "T8_MEAL_STEW",
+    nameEs: "Estofado de ternera",
+    nameEn: "Beef Stew",
+  },
+];
+
+function computeLocalCraftingProfit(params: {
+  recipe: CraftingRecipe;
+  crafts: number;
+  craftingCity: string;
+  useFocus: boolean;
+  focusPerCraftOverride: number | null;
+  rrrOverridePct: number | null;
+  stationFeePer100: number;
+  sellUnitPrice: number;
+  premiumTax: boolean;
+  includeSetupFee: boolean;
+  materialUnitPrices: Record<string, number>;
+}): CraftingProfitReport {
+  const crafts = Math.max(1, Math.trunc(params.crafts) || 1);
+  const amountCrafted = Math.max(1, params.recipe.amount_crafted || 1);
+  const totalOutputUnits = crafts * amountCrafted;
+
+  const isRoyalOrHub = CRAFTING_CITIES.some(
+    (c) => c.toLowerCase() === params.craftingCity.trim().toLowerCase(),
+  );
+  const baseBonus = isRoyalOrHub ? 18 : 0;
+  const cityBonusActive = Boolean(
+    params.recipe.bonus_city &&
+      params.recipe.bonus_city.toLowerCase() ===
+        params.craftingCity.trim().toLowerCase(),
+  );
+  const specialtyBonus = cityBonusActive ? params.recipe.bonus_pct : 0;
+  const focusBonus = params.useFocus ? 59 : 0;
+  const totalProductionBonusPct = baseBonus + specialtyBonus + focusBonus;
+
+  const autoRrrPct =
+    totalProductionBonusPct > 0
+      ? (totalProductionBonusPct / (100 + totalProductionBonusPct)) * 100
+      : 0;
+  const effectiveRrrPct =
+    params.rrrOverridePct !== null && Number.isFinite(params.rrrOverridePct)
+      ? Math.min(80, Math.max(0, params.rrrOverridePct))
+      : autoRrrPct;
+  const rrrRatio = effectiveRrrPct / 100;
+
+  let materialsCostSilver = 0;
+  const materials = params.recipe.materials.map((mat) => {
+    const rawTotalQty = mat.quantity * crafts;
+    const effectiveQty = mat.returnable
+      ? rawTotalQty * (1 - rrrRatio)
+      : rawTotalQty;
+    const unitPrice = Math.max(
+      0,
+      Math.round(params.materialUnitPrices[mat.item_id] ?? 0),
+    );
+    const subtotal = Math.round(effectiveQty * unitPrice);
+    materialsCostSilver += subtotal;
+    return {
+      item_id: mat.item_id,
+      raw_total_qty: rawTotalQty,
+      effective_qty: effectiveQty,
+      returnable: mat.returnable,
+      unit_price_silver: unitPrice,
+      subtotal_silver: subtotal,
+    };
+  });
+
+  const feePer100 = Number.isFinite(params.stationFeePer100)
+    ? Math.min(9999, Math.max(0, params.stationFeePer100))
+    : 0;
+  const stationFeeSilver = Math.round(
+    params.recipe.item_value * 0.1125 * (feePer100 / 100) * crafts,
+  );
+  const recipeSilverTotal = Math.max(0, params.recipe.silver_cost) * crafts;
+  const totalCostSilver =
+    materialsCostSilver + stationFeeSilver + recipeSilverTotal;
+
+  const sellUnit = Math.max(0, Math.round(params.sellUnitPrice));
+  const grossRevenueSilver = sellUnit * totalOutputUnits;
+  const marketTaxPct = params.premiumTax ? 4.0 : 8.0;
+  const setupFeePct = params.includeSetupFee ? 2.5 : 0.0;
+  const taxAndSetupSilver = Math.round(
+    grossRevenueSilver * ((marketTaxPct + setupFeePct) / 100),
+  );
+  const netRevenueSilver = grossRevenueSilver - taxAndSetupSilver;
+
+  const netProfitSilver = netRevenueSilver - totalCostSilver;
+  const profitPerUnitSilver = Math.round(netProfitSilver / totalOutputUnits);
+  const roiPct =
+    totalCostSilver > 0 ? (netProfitSilver / totalCostSilver) * 100 : 0;
+
+  const focusPerCraft =
+    params.focusPerCraftOverride !== null &&
+    Number.isFinite(params.focusPerCraftOverride)
+      ? Math.max(0, Math.round(params.focusPerCraftOverride))
+      : params.recipe.base_focus_cost;
+  const totalFocusUsed = params.useFocus ? focusPerCraft * crafts : 0;
+  const silverPerFocus =
+    params.useFocus && totalFocusUsed > 0
+      ? netProfitSilver / totalFocusUsed
+      : null;
+
+  return {
+    crafts,
+    total_output_units: totalOutputUnits,
+    city_bonus_active: cityBonusActive,
+    total_production_bonus_pct: totalProductionBonusPct,
+    effective_rrr_pct: effectiveRrrPct,
+    materials_cost_silver: materialsCostSilver,
+    station_fee_silver: stationFeeSilver,
+    recipe_silver_total: recipeSilverTotal,
+    total_cost_silver: totalCostSilver,
+    gross_revenue_silver: grossRevenueSilver,
+    market_tax_pct: marketTaxPct,
+    setup_fee_pct: setupFeePct,
+    tax_and_setup_silver: taxAndSetupSilver,
+    net_revenue_silver: netRevenueSilver,
+    net_profit_silver: netProfitSilver,
+    profit_per_unit_silver: profitPerUnitSilver,
+    roi_pct: roiPct,
+    total_focus_used: totalFocusUsed,
+    silver_per_focus: silverPerFocus,
+    materials,
+  };
+}
+
+function pickBestMaterialBuyPrice(
+  comp: ItemMarketComparison | undefined,
+  preferredCity: string,
+): { price: number; city: string | null } {
+  if (!comp) return { price: 0, city: null };
+  // Prefer the crafting city's sell_price_min (instant buy at crafting hub),
+  // otherwise fall back to the cheapest Royal city sell_price_min, then highest buy order.
+  const cityQuote = comp.quotes.find(
+    (q) => q.city.toLowerCase() === preferredCity.toLowerCase(),
+  );
+  if (cityQuote && cityQuote.sell_price_min > 0) {
+    return { price: cityQuote.sell_price_min, city: cityQuote.city };
+  }
+  if (comp.cheapest_sell_price > 0) {
+    return { price: comp.cheapest_sell_price, city: comp.cheapest_sell_city };
+  }
+  if (comp.highest_buy_price > 0) {
+    return { price: comp.highest_buy_price, city: comp.highest_buy_city };
+  }
+  return { price: 0, city: null };
+}
+
+function pickSellPriceForCity(
+  comp: ItemMarketComparison | undefined,
+  sellCity: string,
+): { price: number; city: string | null; isFallback: boolean } {
+  if (!comp) return { price: 0, city: null, isFallback: false };
+  const target = comp.quotes.find(
+    (q) => q.city.toLowerCase() === sellCity.toLowerCase(),
+  );
+  if (sellCity === "Black Market") {
+    if (target && target.buy_price_max > 0) {
+      return { price: target.buy_price_max, city: "Black Market", isFallback: false };
+    }
+    if (target && target.sell_price_min > 0) {
+      return { price: target.sell_price_min, city: "Black Market", isFallback: false };
+    }
+  } else if (target) {
+    if (target.sell_price_min > 0) {
+      return { price: target.sell_price_min, city: target.city, isFallback: false };
+    }
+    if (target.buy_price_max > 0) {
+      return { price: target.buy_price_max, city: target.city, isFallback: false };
+    }
+  }
+  if (comp.cheapest_sell_price > 0) {
+    return {
+      price: comp.cheapest_sell_price,
+      city: comp.cheapest_sell_city,
+      isFallback: true,
+    };
+  }
+  if (comp.black_market_buy_price > 0) {
+    return {
+      price: comp.black_market_buy_price,
+      city: "Black Market",
+      isFallback: true,
+    };
+  }
+  return { price: 0, city: null, isFallback: false };
+}
+
+export function CraftingCalculator({
+  language,
+  server,
+  initialItem,
+  onNotify,
+}: CraftingCalculatorProps) {
+  const isEs = language === "es";
+
+  // Selected item & search
+  const [searchQuery, setSearchQuery] = useState("");
+  const [catalogMatches, setCatalogMatches] = useState<CatalogItem[]>([]);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [dropdownRect, setDropdownRect] = useState<DropdownRect | null>(null);
+  const [highlightIdx, setHighlightIdx] = useState(0);
+
+  const [selectedBaseId, setSelectedBaseId] = useState<string>(
+    initialItem?.baseId
+      ? stripEnchantmentFromItemId(initialItem.baseId)
+      : "T6_2H_CLEAVER_HELL",
+  );
+  const [selectedNameEs, setSelectedNameEs] = useState<string>(
+    initialItem?.nameEs ?? "Espada tallada del maestro",
+  );
+  const [selectedNameEn, setSelectedNameEn] = useState<string>(
+    initialItem?.nameEn ?? "Master's Carving Sword",
+  );
+  const [enchantment, setEnchantment] = useState<number>(
+    initialItem?.enchantment ?? 0,
+  );
+
+  // Crafting parameters
+  const [craftsQty, setCraftsQty] = useState<number>(10);
+  const [craftingCity, setCraftingCity] = useState<string>("Lymhurst");
+  const [useFocus, setUseFocus] = useState<boolean>(false);
+  const [focusOverrideStr, setFocusOverrideStr] = useState<string>("");
+  const [rrrOverrideStr, setRrrOverrideStr] = useState<string>("");
+  const [stationFeePer100, setStationFeePer100] = useState<number>(400);
+  const [sellCity, setSellCity] = useState<string>("Black Market");
+  const [premiumTax, setPremiumTax] = useState<boolean>(true);
+  const [includeSetupFee, setIncludeSetupFee] = useState<boolean>(true);
+
+  // Recipe & live prices state
+  const [recipe, setRecipe] = useState<CraftingRecipe | null>(null);
+  const [recipeLoading, setRecipeLoading] = useState<boolean>(false);
+  const [syncingRecipes, setSyncingRecipes] = useState<boolean>(false);
+  const [recipesVersion, setRecipesVersion] = useState<number>(0);
+
+  const [quotesByItemId, setQuotesByItemId] = useState<
+    Record<string, ItemMarketComparison>
+  >({});
+  const [materialPriceOverrides, setMaterialPriceOverrides] = useState<
+    Record<string, number>
+  >({});
+  const [sellPriceOverride, setSellPriceOverride] = useState<number | null>(
+    null,
+  );
+
+  const [fetchingPrices, setFetchingPrices] = useState<boolean>(false);
+  const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
+  const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>("");
+
+  const searchBoxRef = useRef<HTMLDivElement>(null);
+  const searchInputWrapRef = useRef<HTMLDivElement>(null);
+  const dropdownPortalRef = useRef<HTMLDivElement>(null);
+  const priceFetchSeqRef = useRef(0);
+  const onNotifyRef = useRef(onNotify);
+  onNotifyRef.current = onNotify;
+
+  // Apply external pre-selection when user clicks "Calcular crafteo" from Precios y Flip
+  useEffect(() => {
+    if (!initialItem?.baseId) return;
+    const clean = stripEnchantmentFromItemId(initialItem.baseId);
+    setSelectedBaseId(clean);
+    if (initialItem.nameEs) setSelectedNameEs(initialItem.nameEs);
+    if (initialItem.nameEn) setSelectedNameEn(initialItem.nameEn);
+    setEnchantment(
+      itemSupportsEnchantment(clean) ? (initialItem.enchantment ?? 0) : 0,
+    );
+    setSellPriceOverride(null);
+    setMaterialPriceOverrides({});
+  }, [initialItem]);
+
+  // Silently ensure official ao-bin-dumps recipes are cached on disk
+  useEffect(() => {
+    let active = true;
+    api
+      .ensureCraftingRecipes(false)
+      .then((st) => {
+        if (active && st.total_recipes > 0) {
+          setRecipesVersion((v) => v + 1);
+        }
+      })
+      .catch(() => {
+        /* ignore outside Tauri */
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Search catalog autocomplete
+  useEffect(() => {
+    let active = true;
+    const timer = setTimeout(() => {
+      api
+        .searchMarketCatalog(searchQuery, null, 12)
+        .then((matches) => {
+          if (!active) return;
+          setCatalogMatches(matches);
+          setHighlightIdx(0);
+        })
+        .catch(() => {
+          if (active) setCatalogMatches([]);
+        });
+    }, 60);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [searchQuery]);
+
+  const showAutocomplete = dropdownOpen && searchQuery.trim().length > 0;
+
+  const updateDropdownPosition = useCallback(() => {
+    const anchor = searchInputWrapRef.current;
+    if (!anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    setDropdownRect({
+      top: rect.bottom + 6,
+      left: rect.left,
+      width: rect.width,
+    });
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!showAutocomplete) return;
+    updateDropdownPosition();
+    window.addEventListener("resize", updateDropdownPosition);
+    window.addEventListener("scroll", updateDropdownPosition, true);
+    return () => {
+      window.removeEventListener("resize", updateDropdownPosition);
+      window.removeEventListener("scroll", updateDropdownPosition, true);
+    };
+  }, [showAutocomplete, updateDropdownPosition]);
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      const target = e.target as Node;
+      if (
+        !searchBoxRef.current?.contains(target) &&
+        !dropdownPortalRef.current?.contains(target)
+      ) {
+        setDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, []);
+
+  const supportsEnchant = useMemo(
+    () => itemSupportsEnchantment(selectedBaseId),
+    [selectedBaseId],
+  );
+  const effectiveEnchantment = supportsEnchant ? enchantment : 0;
+  const activeTier = useMemo(
+    () => parseItemTier(selectedBaseId),
+    [selectedBaseId],
+  );
+  const targetItemId = useMemo(
+    () => buildEnchantedItemId(selectedBaseId, effectiveEnchantment),
+    [selectedBaseId, effectiveEnchantment],
+  );
+
+  // Fetch recipe from Rust whenever target item or enchantment changes
+  useEffect(() => {
+    let active = true;
+    setRecipeLoading(true);
+    api
+      .getCraftingRecipe(selectedBaseId, effectiveEnchantment)
+      .then((found) => {
+        if (!active) return;
+        setRecipe(found);
+        if (found) {
+          if (!isRawAlbionItemId(found.name_es)) {
+            setSelectedNameEs(found.name_es.replace(/\s+\.[1-4]$/, ""));
+          }
+          if (!isRawAlbionItemId(found.name_en)) {
+            setSelectedNameEn(found.name_en.replace(/\s+\.[1-4]$/, ""));
+          }
+          if (found.bonus_city) {
+            setCraftingCity(found.bonus_city);
+          }
+        }
+      })
+      .catch(() => {
+        if (active) setRecipe(null);
+      })
+      .finally(() => {
+        if (active) setRecipeLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedBaseId, effectiveEnchantment, recipesVersion]);
+
+  // Single batched AODP fetch for finished item + all materials (cache-first or force live)
+  const fetchBatchedPrices = useCallback(
+    async (
+      activeRecipe: CraftingRecipe,
+      targetServer: AlbionServer,
+      forceRefresh: boolean,
+    ) => {
+      const ids = Array.from(
+        new Set([
+          activeRecipe.item_id,
+          ...activeRecipe.materials.map((m) => m.item_id),
+        ]),
+      );
+      if (ids.length === 0) return;
+
+      const seq = ++priceFetchSeqRef.current;
+      setFetchingPrices(true);
+      try {
+        const res = await api.fetchCraftingPrices({
+          server: targetServer,
+          item_ids: ids,
+          locations: [],
+          quality: 1,
+          force_refresh: forceRefresh,
+          cache_only: false,
+        });
+        if (seq !== priceFetchSeqRef.current) return;
+
+        const map: Record<string, ItemMarketComparison> = {};
+        for (const item of res.items) {
+          map[item.item_id] = item;
+        }
+        setQuotesByItemId(map);
+        setMaterialPriceOverrides({});
+        setSellPriceOverride(null);
+        setCooldownRemaining(
+          res.rate_limited ? Math.max(0, res.cooldown_secs || 5) : 0,
+        );
+
+        const nowTime = new Date().toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+        setLastUpdatedLabel(
+          res.rate_limited
+            ? isEs
+              ? "Límite AODP · usando caché"
+              : "AODP pause · using cache"
+            : res.from_cache_only
+              ? isEs
+                ? `Caché local · ${nowTime}`
+                : `Local cache · ${nowTime}`
+              : isEs
+                ? `En vivo · ${nowTime}`
+                : `Live · ${nowTime}`,
+        );
+
+        if (forceRefresh && !res.rate_limited) {
+          onNotifyRef.current(
+            isEs
+              ? `Precios actualizados (${ids.length} objetos en 1 consulta).`
+              : `Prices updated (${ids.length} items in 1 batch).`,
+          );
+        }
+      } catch (err) {
+        if (seq === priceFetchSeqRef.current) {
+          onNotifyRef.current(String(err));
+        }
+      } finally {
+        if (seq === priceFetchSeqRef.current) {
+          setFetchingPrices(false);
+        }
+      }
+    },
+    [isEs],
+  );
+
+  // Auto-load batched prices cleanly whenever recipe or server changes
+  useEffect(() => {
+    if (!recipe) return;
+    const timer = setTimeout(() => {
+      void fetchBatchedPrices(recipe, server, false);
+    }, 120);
+    return () => {
+      clearTimeout(timer);
+      priceFetchSeqRef.current += 1;
+    };
+  }, [recipe, server, fetchBatchedPrices]);
+
+  // Cooldown timer when AODP returns HTTP 429
+  useEffect(() => {
+    if (cooldownRemaining <= 0) return;
+    const timer = setTimeout(() => {
+      setCooldownRemaining((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [cooldownRemaining]);
+
+  const selectCatalogItem = useCallback((item: CatalogItem) => {
+    const cleanBase = stripEnchantmentFromItemId(item.item_id);
+    const parsedEnch = parseEnchantmentFromItemId(item.item_id);
+    const enchOk =
+      item.supports_enchantment !== false &&
+      itemSupportsEnchantment(cleanBase);
+    setSelectedBaseId(cleanBase);
+    setSelectedNameEs(item.name_es.replace(/\s+\.[1-4]$/, ""));
+    setSelectedNameEn(item.name_en.replace(/\s+\.[1-4]$/, ""));
+    setEnchantment(enchOk ? parsedEnch : 0);
+    setSellPriceOverride(null);
+    setMaterialPriceOverrides({});
+    setRrrOverrideStr("");
+    setFocusOverrideStr("");
+    setSearchQuery("");
+    setDropdownOpen(false);
+  }, []);
+
+  async function handleTierSwitch(nextTier: number) {
+    const candidate = replaceItemTier(selectedBaseId, nextTier);
+    if (!candidate || candidate === selectedBaseId) return;
+    setSelectedBaseId(candidate);
+    setSellPriceOverride(null);
+    setMaterialPriceOverrides({});
+    try {
+      const hit = await api.lookupCatalogItem(candidate);
+      if (hit) {
+        setSelectedNameEs(hit.name_es.replace(/\s+\.[1-4]$/, ""));
+        setSelectedNameEn(hit.name_en.replace(/\s+\.[1-4]$/, ""));
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function handleQuickPick(item: {
+    baseId: string;
+    nameEs: string;
+    nameEn: string;
+  }) {
+    setSelectedBaseId(item.baseId);
+    setSelectedNameEs(item.nameEs);
+    setSelectedNameEn(item.nameEn);
+    if (!itemSupportsEnchantment(item.baseId)) {
+      setEnchantment(0);
+    }
+    setSellPriceOverride(null);
+    setMaterialPriceOverrides({});
+    setRrrOverrideStr("");
+    setFocusOverrideStr("");
+    try {
+      const hit = await api.lookupCatalogItem(item.baseId);
+      if (hit) {
+        setSelectedNameEs(hit.name_es.replace(/\s+\.[1-4]$/, ""));
+        setSelectedNameEn(hit.name_en.replace(/\s+\.[1-4]$/, ""));
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setDropdownOpen(true);
+      setHighlightIdx((p) =>
+        catalogMatches.length > 0 ? (p + 1) % catalogMatches.length : 0,
+      );
+      return;
+    }
+    if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setDropdownOpen(true);
+      setHighlightIdx((p) =>
+        catalogMatches.length > 0
+          ? (p - 1 + catalogMatches.length) % catalogMatches.length
+          : 0,
+      );
+      return;
+    }
+    if (e.key === "Escape") {
+      setDropdownOpen(false);
+      return;
+    }
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const chosen = catalogMatches[highlightIdx] ?? catalogMatches[0];
+      if (chosen) {
+        selectCatalogItem(chosen);
+      }
+    }
+  }
+
+  async function handleSyncFullRecipes() {
+    setSyncingRecipes(true);
+    try {
+      const st = await api.ensureCraftingRecipes(true);
+      setRecipesVersion((v) => v + 1);
+      onNotify(
+        st.warning
+          ? st.warning
+          : isEs
+            ? `Catálogo oficial sincronizado (${st.total_recipes.toLocaleString()} recetas).`
+            : `Official recipe catalog synced (${st.total_recipes.toLocaleString()} recipes).`,
+      );
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setSyncingRecipes(false);
+    }
+  }
+
+  // Resolved unit prices per material (inline override > live AODP quote)
+  const resolvedMaterialsPricing = useMemo(() => {
+    const prices: Record<string, number> = {};
+    const hints: Record<string, string | null> = {};
+    if (!recipe) return { prices, hints };
+    for (const mat of recipe.materials) {
+      const auto = pickBestMaterialBuyPrice(
+        quotesByItemId[mat.item_id],
+        craftingCity,
+      );
+      const override = materialPriceOverrides[mat.item_id];
+      prices[mat.item_id] = override !== undefined ? override : auto.price;
+      hints[mat.item_id] = override !== undefined ? null : auto.city;
+    }
+    return { prices, hints };
+  }, [recipe, quotesByItemId, craftingCity, materialPriceOverrides]);
+
+  const autoSellInfo = useMemo(() => {
+    if (!recipe) return { price: 0, city: null, isFallback: false };
+    return pickSellPriceForCity(quotesByItemId[recipe.item_id], sellCity);
+  }, [recipe, quotesByItemId, sellCity]);
+
+  const effectiveSellUnitPrice =
+    sellPriceOverride !== null ? sellPriceOverride : autoSellInfo.price;
+
+  const parsedRrrOverride = useMemo(() => {
+    const trimmed = rrrOverrideStr.trim().replace(",", ".");
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }, [rrrOverrideStr]);
+
+  const parsedFocusOverride = useMemo(() => {
+    const trimmed = focusOverrideStr.trim();
+    if (!trimmed) return null;
+    const n = Number(trimmed);
+    return Number.isFinite(n) ? n : null;
+  }, [focusOverrideStr]);
+
+  const profitReport = useMemo(() => {
+    if (!recipe) return null;
+    return computeLocalCraftingProfit({
+      recipe,
+      crafts: craftsQty,
+      craftingCity,
+      useFocus,
+      focusPerCraftOverride: parsedFocusOverride,
+      rrrOverridePct: parsedRrrOverride,
+      stationFeePer100,
+      sellUnitPrice: effectiveSellUnitPrice,
+      premiumTax,
+      includeSetupFee,
+      materialUnitPrices: resolvedMaterialsPricing.prices,
+    });
+  }, [
+    recipe,
+    craftsQty,
+    craftingCity,
+    useFocus,
+    parsedFocusOverride,
+    parsedRrrOverride,
+    stationFeePer100,
+    effectiveSellUnitPrice,
+    premiumTax,
+    includeSetupFee,
+    resolvedMaterialsPricing.prices,
+  ]);
+
+  const displayTitle = useMemo(() => {
+    const base = isEs ? selectedNameEs : selectedNameEn;
+    if (
+      supportsEnchant &&
+      effectiveEnchantment > 0 &&
+      !base.endsWith(`.${effectiveEnchantment}`)
+    ) {
+      return `${base} .${effectiveEnchantment}`;
+    }
+    return base;
+  }, [
+    isEs,
+    selectedNameEs,
+    selectedNameEn,
+    supportsEnchant,
+    effectiveEnchantment,
+  ]);
+
+  const autocompletePortal =
+    showAutocomplete && dropdownRect
+      ? createPortal(
+          <div
+            ref={dropdownPortalRef}
+            onMouseDown={(e) => e.preventDefault()}
+            style={{
+              position: "fixed",
+              top: dropdownRect.top,
+              left: dropdownRect.left,
+              width: dropdownRect.width,
+            }}
+            className="wl-modal-surface z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
+          >
+            {catalogMatches.length === 0 ? (
+              <div className="px-3 py-3 text-[12.5px] text-zinc-400">
+                {isEs ? "Sin resultados." : "No matches."}
+              </div>
+            ) : (
+              catalogMatches.map((item, idx) => {
+                const primary = isEs ? item.name_es : item.name_en;
+                const secondary = isEs ? item.name_en : item.name_es;
+                const active = idx === highlightIdx;
+                return (
+                  <button
+                    key={item.item_id}
+                    type="button"
+                    onMouseEnter={() => setHighlightIdx(idx)}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => selectCatalogItem(item)}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                      active
+                        ? "bg-[#161619] text-zinc-50"
+                        : "text-zinc-200 hover:bg-white/[0.05]"
+                    }`}
+                  >
+                    <AlbionItemIcon
+                      itemId={item.item_id}
+                      size={32}
+                      alt={primary}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[13px] font-medium">
+                        {primary}
+                      </div>
+                      {secondary &&
+                        secondary !== primary &&
+                        !isRawAlbionItemId(secondary) && (
+                          <div className="truncate text-[11px] text-zinc-400">
+                            {secondary}
+                          </div>
+                        )}
+                    </div>
+                    {item.tier > 0 && (
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
+                        T{item.tier}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>,
+          document.body,
+        )
+      : null;
+
+  const isProfitable = (profitReport?.net_profit_silver ?? 0) >= 0;
+
+  return (
+    <div className="space-y-4">
+      {/* Quick Craftable Picks Strip */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+          {isEs ? "Recetas populares:" : "Popular recipes:"}
+        </span>
+        {QUICK_CRAFTABLE_ITEMS.map((item) => {
+          const isActive =
+            stripEnchantmentFromItemId(item.baseId).slice(3) ===
+            selectedBaseId.slice(3);
+          const label = isEs ? item.nameEs : item.nameEn;
+          return (
+            <button
+              key={item.baseId}
+              type="button"
+              onClick={() => void handleQuickPick(item)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border py-1 pr-2.5 pl-1.5 text-[12px] font-medium transition-colors ${
+                isActive
+                  ? "border-white/25 bg-[#161619] text-white"
+                  : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+              }`}
+            >
+              <AlbionItemIcon itemId={item.baseId} size={20} alt={label} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main 2-Column Analytical Workspace */}
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
+        {/* LEFT COLUMN: Controls (5 cols) */}
+        <Panel className="space-y-4 p-4 lg:col-span-5">
+          {/* 1. Item Search */}
+          <div className="space-y-1.5">
+            <label className="text-[12px] font-medium text-zinc-400">
+              {isEs ? "Objeto a craftear" : "Item to craft"}
+            </label>
+            <div ref={searchBoxRef} className="relative">
+              <div ref={searchInputWrapRef} className="relative">
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
+                <input
+                  value={searchQuery}
+                  onFocus={() => {
+                    setDropdownOpen(true);
+                    updateDropdownPosition();
+                  }}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    setDropdownOpen(true);
+                  }}
+                  onKeyDown={(e) => void handleSearchKeyDown(e)}
+                  placeholder={
+                    isEs
+                      ? "Buscar arma, armadura, bolsa, capa, comida..."
+                      : "Search weapon, armor, bag, cape, food..."
+                  }
+                  className="wl-input w-full rounded-lg py-2 pr-8 pl-9 text-[13px]"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery("");
+                      setDropdownOpen(false);
+                    }}
+                    className="absolute top-2.5 right-2.5 text-zinc-400 hover:text-zinc-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+              {autocompletePortal}
+            </div>
+          </div>
+
+          {/* 2. Tier & Enchantment */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-zinc-400">
+                Tier
+              </label>
+              <div className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                {TIERS.map((tier) => {
+                  const active = activeTier === tier;
+                  return (
+                    <button
+                      key={tier}
+                      type="button"
+                      onClick={() => void handleTierSwitch(tier)}
+                      className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors ${
+                        active
+                          ? "bg-zinc-100 text-zinc-950"
+                          : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                      }`}
+                    >
+                      T{tier}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="flex items-center justify-between text-[12px] font-medium text-zinc-400">
+                <span>{isEs ? "Encantamiento" : "Enchantment"}</span>
+                {!supportsEnchant && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
+                    <Lock className="h-2.5 w-2.5" />
+                    .0
+                  </span>
+                )}
+              </label>
+              <div className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                {ENCHANTS.map((lvl) => {
+                  const active = effectiveEnchantment === lvl;
+                  const disabled = !supportsEnchant && lvl > 0;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        setEnchantment(lvl);
+                        setSellPriceOverride(null);
+                        setMaterialPriceOverrides({});
+                      }}
+                      className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
+                        active
+                          ? "bg-zinc-100 text-zinc-950"
+                          : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                      }`}
+                    >
+                      .{lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 3. Quantity */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between">
+              <label className="text-[12px] font-medium text-zinc-400">
+                {isEs ? "Cantidad de crafteos" : "Craft quantity"}
+              </label>
+              {recipe && recipe.amount_crafted > 1 && (
+                <span className="tabular-nums text-[11.5px] text-zinc-400">
+                  ×{recipe.amount_crafted} ={" "}
+                  <strong className="text-zinc-200">
+                    {craftsQty * recipe.amount_crafted}{" "}
+                    {isEs ? "uds." : "units"}
+                  </strong>
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                {QUICK_QUANTITIES.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => setCraftsQty(q)}
+                    className={`tabular-nums rounded-md px-3 py-1 text-[12px] font-semibold transition-colors ${
+                      craftsQty === q
+                        ? "bg-zinc-100 text-zinc-950"
+                        : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                    }`}
+                  >
+                    {q}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={1}
+                max={9999}
+                value={craftsQty}
+                onChange={(e) => {
+                  const val = Math.max(
+                    1,
+                    Math.min(9999, Math.trunc(Number(e.target.value) || 1)),
+                  );
+                  setCraftsQty(val);
+                }}
+                aria-label={isEs ? "Cantidad personalizada" : "Custom quantity"}
+                className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px] font-semibold"
+              />
+            </div>
+          </div>
+
+          {/* 4. Crafting City (highlighting real Albion bonus city) */}
+          <div className="space-y-1.5 border-t border-white/[0.07] pt-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-[12px] font-medium text-zinc-400">
+                {isEs ? "Ciudad de crafteo" : "Crafting city"}
+              </label>
+              {recipe?.bonus_city && (
+                <button
+                  type="button"
+                  onClick={() => setCraftingCity(recipe.bonus_city!)}
+                  className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                    craftingCity === recipe.bonus_city
+                      ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                      : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-emerald-400/30 hover:text-emerald-300"
+                  }`}
+                >
+                  <Star className="h-3 w-3" />
+                  <span>
+                    {recipe.bonus_city} +{recipe.bonus_pct}%
+                  </span>
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+              {CRAFTING_CITIES.map((city) => {
+                const isSelected = craftingCity === city;
+                const isBonus = recipe?.bonus_city === city;
+                return (
+                  <button
+                    key={city}
+                    type="button"
+                    onClick={() => setCraftingCity(city)}
+                    className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${
+                      isSelected
+                        ? isBonus
+                          ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                          : "border-white/25 bg-[#161619] text-white"
+                        : isBonus
+                          ? "border-emerald-400/20 bg-emerald-500/[0.05] text-emerald-300/90 hover:border-emerald-400/35"
+                          : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
+                    }`}
+                  >
+                    <span className="truncate">{city}</span>
+                    {isBonus && (
+                      <Star className="h-3 w-3 shrink-0 text-emerald-400" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 5. Focus & Return Rate (RRR %) */}
+          <div className="space-y-3 border-t border-white/[0.07] pt-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={useFocus}
+                onClick={() => setUseFocus((v) => !v)}
+                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                  useFocus
+                    ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                    : "border-white/[0.09] bg-[#0D0D10] text-zinc-300 hover:border-white/[0.18]"
+                }`}
+              >
+                <Flame
+                  className={`h-3.5 w-3.5 ${useFocus ? "text-sky-400" : "text-zinc-500"}`}
+                />
+                <span>{isEs ? "Usar Foco" : "Use Focus"}</span>
+                <span className="tabular-nums text-[11px] opacity-80">
+                  +59%
+                </span>
+              </button>
+
+              {useFocus && (
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[11.5px] text-zinc-400">
+                    {isEs ? "Foco/u:" : "Focus/ea:"}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50000}
+                    value={focusOverrideStr}
+                    onChange={(e) => setFocusOverrideStr(e.target.value)}
+                    placeholder={String(recipe?.base_focus_cost ?? 0)}
+                    className="wl-input tabular-nums w-20 rounded-md px-2 py-1 text-right text-[12px]"
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-medium text-zinc-400">
+                    {isEs ? "Tasa de retorno (RRR)" : "Return rate (RRR)"}
+                  </span>
+                  {rrrOverrideStr.trim() !== "" && (
+                    <button
+                      type="button"
+                      onClick={() => setRrrOverrideStr("")}
+                      className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
+                    >
+                      <RotateCcw className="h-2.5 w-2.5" />
+                      <span>Auto</span>
+                    </button>
+                  )}
+                </div>
+                <div className="relative">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={rrrOverrideStr}
+                    onChange={(e) => setRrrOverrideStr(e.target.value)}
+                    placeholder={
+                      profitReport
+                        ? `${profitReport.effective_rrr_pct.toFixed(2)}`
+                        : "15.25"
+                    }
+                    aria-label="RRR %"
+                    className="wl-input tabular-nums w-full rounded-lg py-1.5 pr-7 pl-3 text-[13px] font-semibold"
+                  />
+                  <span className="pointer-events-none absolute top-2 right-2.5 text-[12px] text-zinc-500">
+                    %
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[12px] font-medium text-zinc-400">
+                  {isEs ? "Tasa estación /100 nut." : "Station fee /100 nut."}
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={9999}
+                  value={stationFeePer100}
+                  onChange={(e) =>
+                    setStationFeePer100(
+                      Math.max(0, Math.min(9999, Number(e.target.value) || 0)),
+                    )
+                  }
+                  className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px] font-semibold"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* 6. Sell City & Market Tax */}
+          <div className="space-y-3 border-t border-white/[0.07] pt-3.5">
+            <div className="space-y-1.5">
+              <label className="text-[12px] font-medium text-zinc-400">
+                {isEs ? "Ciudad de venta" : "Sell city"}
+              </label>
+              <select
+                value={sellCity}
+                onChange={(e) => {
+                  setSellCity(e.target.value);
+                  setSellPriceOverride(null);
+                }}
+                className="wl-input w-full rounded-lg px-3 py-2 text-[13px] font-medium"
+              >
+                {SELL_CITIES.map((city) => (
+                  <option key={city} value={city}>
+                    {city}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setPremiumTax(true)}
+                  className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                    premiumTax
+                      ? "bg-zinc-100 text-zinc-950"
+                      : "text-zinc-400 hover:text-zinc-100"
+                  }`}
+                >
+                  Premium 4%
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPremiumTax(false)}
+                  className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                    !premiumTax
+                      ? "bg-zinc-100 text-zinc-950"
+                      : "text-zinc-400 hover:text-zinc-100"
+                  }`}
+                >
+                  {isEs ? "Sin Premium 8%" : "No Premium 8%"}
+                </button>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-zinc-300 select-none">
+                <input
+                  type="checkbox"
+                  checked={includeSetupFee}
+                  onChange={(e) => setIncludeSetupFee(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-white/20 bg-[#09090B] accent-zinc-200"
+                />
+                <span>
+                  {isEs ? "+2.5% orden venta" : "+2.5% setup fee"}
+                </span>
+              </label>
+            </div>
+          </div>
+        </Panel>
+
+        {/* RIGHT COLUMN: Live Breakdown (7 cols) */}
+        <div className="space-y-4 lg:col-span-7">
+          {/* Selected Item Header + Single-Batch Live Price Refresh */}
+          <Panel className="overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                  <AlbionItemIcon
+                    itemId={targetItemId}
+                    size={48}
+                    alt={displayTitle}
+                    className="!rounded-md !border-0 !bg-transparent"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="truncate text-[17px] font-bold tracking-tight text-zinc-50">
+                    {displayTitle}
+                  </h3>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                    {activeTier > 0 && (
+                      <span className="tabular-nums rounded border border-white/[0.12] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
+                        T{activeTier}
+                        {supportsEnchant && effectiveEnchantment > 0
+                          ? `.${effectiveEnchantment}`
+                          : ""}
+                      </span>
+                    )}
+                    {recipe && (
+                      <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-zinc-300">
+                        {recipe.category}
+                      </span>
+                    )}
+                    <span className="text-zinc-500">·</span>
+                    <span className="text-zinc-400">
+                      {serverLabel(server, language)}
+                    </span>
+                    {lastUpdatedLabel && (
+                      <>
+                        <span className="text-zinc-600">·</span>
+                        <span className="tabular-nums text-zinc-400">
+                          {lastUpdatedLabel}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {cooldownRemaining > 0 && (
+                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#161619] px-2.5 py-1.5 text-[12px] text-zinc-300">
+                    <Clock className="h-3.5 w-3.5 text-zinc-400" />
+                    <span>{cooldownRemaining}s</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  disabled={!recipe || fetchingPrices}
+                  onClick={() => {
+                    if (recipe) void fetchBatchedPrices(recipe, server, true);
+                  }}
+                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[12.5px]"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${fetchingPrices ? "animate-spin" : ""}`}
+                  />
+                  <span>
+                    {isEs ? "Actualizar precios" : "Refresh prices"}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </Panel>
+
+          {recipeLoading ? (
+            <Panel className="flex items-center justify-center gap-2.5 py-14 text-[13px] text-zinc-400">
+              <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+              <span>
+                {isEs ? "Cargando receta oficial..." : "Loading official recipe..."}
+              </span>
+            </Panel>
+          ) : !recipe || !profitReport ? (
+            <Panel className="space-y-3 p-6">
+              <div className="flex items-start gap-3">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+                <div className="space-y-1">
+                  <div className="text-[14.5px] font-semibold text-zinc-100">
+                    {isEs
+                      ? "Este objeto no tiene receta de crafteo verificada"
+                      : "This item has no verified crafting recipe"}
+                  </div>
+                  <p className="text-[13px] leading-relaxed text-zinc-400">
+                    {isEs
+                      ? "Pandora nunca inventa cantidades de materiales. Este objeto puede no ser crafteable (recurso bruto, montura especial o reliquia) o pertenecer al catálogo extendido de ao-bin-dumps."
+                      : "Pandora never invents material quantities. This item may not be craftable (raw resource, special mount, or relic) or requires the full ao-bin-dumps catalog."}
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 pl-8">
+                <button
+                  type="button"
+                  disabled={syncingRecipes}
+                  onClick={() => void handleSyncFullRecipes()}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
+                >
+                  <Sparkles
+                    className={`h-3.5 w-3.5 text-sky-400 ${syncingRecipes ? "animate-spin" : ""}`}
+                  />
+                  <span>
+                    {isEs
+                      ? "Sincronizar catálogo completo de recetas"
+                      : "Sync full official recipe catalog"}
+                  </span>
+                </button>
+              </div>
+            </Panel>
+          ) : (
+            <>
+              {/* SECTION 1: Materiales necesarios */}
+              <Panel className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
+                  <div className="flex items-center gap-2">
+                    <Hammer className="h-4 w-4 text-zinc-400" />
+                    <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                      {isEs ? "Materiales necesarios" : "Required materials"}
+                    </h4>
+                  </div>
+                  <span className="tabular-nums text-[12px] text-zinc-400">
+                    RRR{" "}
+                    <strong className="font-semibold text-emerald-300">
+                      {profitReport.effective_rrr_pct.toFixed(2)}%
+                    </strong>
+                    {profitReport.city_bonus_active && (
+                      <span className="ml-1.5 text-emerald-400">
+                        · {craftingCity} +{recipe.bonus_pct}%
+                      </span>
+                    )}
+                  </span>
+                </div>
+
+                <div className="overflow-x-auto px-5 py-2.5">
+                  <table className="w-full text-left text-[12.5px]">
+                    <thead>
+                      <tr className="border-b border-white/[0.08] text-[11.5px] font-medium text-zinc-400">
+                        <th className="py-2 pr-3">
+                          {isEs ? "Material" : "Material"}
+                        </th>
+                        <th className="px-2 py-2 text-right">
+                          {isEs ? "Base" : "Raw"}
+                        </th>
+                        <th className="px-2 py-2 text-right">
+                          {isEs ? "Efectiva" : "Effective"}
+                        </th>
+                        <th className="px-2 py-2 text-right">
+                          {isEs ? "Precio unit." : "Unit price"}
+                        </th>
+                        <th className="py-2 pl-3 text-right">
+                          {isEs ? "Subtotal" : "Subtotal"}
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.06]">
+                      {recipe.materials.map((mat, idx) => {
+                        const row = profitReport.materials[idx];
+                        const matName = isEs ? mat.name_es : mat.name_en;
+                        const cityHint =
+                          resolvedMaterialsPricing.hints[mat.item_id];
+                        const isOverridden =
+                          materialPriceOverrides[mat.item_id] !== undefined;
+
+                        return (
+                          <tr
+                            key={mat.item_id}
+                            className="transition-colors hover:bg-white/[0.025]"
+                          >
+                            <td className="py-2.5 pr-3">
+                              <div className="flex items-center gap-2.5">
+                                <AlbionItemIcon
+                                  itemId={mat.item_id}
+                                  size={34}
+                                  alt={matName}
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate font-medium text-zinc-100">
+                                    {matName}
+                                  </div>
+                                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                                    {!mat.returnable ? (
+                                      <span className="rounded border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                        {isEs ? "Sin retorno" : "No RRR"}
+                                      </span>
+                                    ) : (
+                                      <span>
+                                        ×{mat.quantity}/{isEs ? "craft" : "craft"}
+                                      </span>
+                                    )}
+                                    {cityHint && (
+                                      <span className="truncate text-zinc-500">
+                                        · {cityHint}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+
+                            <td className="tabular-nums px-2 py-2.5 text-right text-zinc-300">
+                              {formatSilver(row.raw_total_qty, language)}
+                            </td>
+
+                            <td className="tabular-nums px-2 py-2.5 text-right font-medium text-zinc-100">
+                              {mat.returnable
+                                ? row.effective_qty.toFixed(1)
+                                : formatSilver(row.raw_total_qty, language)}
+                            </td>
+
+                            <td className="px-2 py-2.5 text-right">
+                              <input
+                                type="number"
+                                min={0}
+                                value={row.unit_price_silver}
+                                onChange={(e) => {
+                                  const next = Math.max(
+                                    0,
+                                    Math.round(Number(e.target.value) || 0),
+                                  );
+                                  setMaterialPriceOverrides((prev) => ({
+                                    ...prev,
+                                    [mat.item_id]: next,
+                                  }));
+                                }}
+                                aria-label={`${isEs ? "Precio de" : "Price for"} ${matName}`}
+                                className={`wl-input tabular-nums w-28 rounded-md px-2 py-1 text-right text-[12.5px] font-semibold ${
+                                  isOverridden
+                                    ? "border-sky-400/40 text-sky-200"
+                                    : "text-amber-300"
+                                }`}
+                              />
+                            </td>
+
+                            <td className="tabular-nums py-2.5 pl-3 text-right font-semibold text-zinc-100">
+                              {formatSilver(row.subtotal_silver, language)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Station & Item Value Footnote */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-[#0D0D10] px-5 py-2.5 text-[12px] text-zinc-400">
+                  <span className="tabular-nums inline-flex items-center gap-1.5">
+                    <Info className="h-3.5 w-3.5 text-zinc-500" />
+                    <span>
+                      Item Value:{" "}
+                      <strong className="text-zinc-200">
+                        {formatSilver(recipe.item_value, language)}
+                      </strong>{" "}
+                      · {isEs ? "Tasa estación:" : "Station fee:"}{" "}
+                      <strong className="text-zinc-200">
+                        {formatSilver(profitReport.station_fee_silver, language)}
+                      </strong>
+                    </span>
+                  </span>
+                  <span className="tabular-nums">
+                    {isEs ? "Materiales:" : "Materials:"}{" "}
+                    <strong className="text-zinc-100">
+                      {formatSilver(
+                        profitReport.materials_cost_silver,
+                        language,
+                      )}
+                    </strong>
+                  </span>
+                </div>
+              </Panel>
+
+              {/* SECTION 2: Rentabilidad neta */}
+              <Panel className="overflow-hidden">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
+                  <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                    {isEs ? "Rentabilidad neta" : "Net profitability"}
+                  </h4>
+                  <div className="flex items-center gap-2 text-[12px]">
+                    <span className="text-zinc-400">
+                      {isEs ? `Venta en ${sellCity} (c/u):` : `Sell in ${sellCity} (ea):`}
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      value={effectiveSellUnitPrice}
+                      onChange={(e) =>
+                        setSellPriceOverride(
+                          Math.max(0, Math.round(Number(e.target.value) || 0)),
+                        )
+                      }
+                      aria-label={isEs ? "Precio de venta unitario" : "Unit sell price"}
+                      className={`wl-input tabular-nums w-32 rounded-md px-2.5 py-1 text-right text-[12.5px] font-bold ${
+                        sellPriceOverride !== null
+                          ? "border-sky-400/40 text-sky-200"
+                          : "text-amber-300"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* Cost vs Revenue Summary Rows */}
+                <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-b border-white/[0.08] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
+                  <div className="px-5 py-3.5">
+                    <div className="text-[12px] font-medium text-zinc-400">
+                      {isEs
+                        ? "Coste total de materiales + tasa"
+                        : "Total materials + station fee"}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[20px] font-bold tracking-tight text-zinc-100">
+                      {formatSilver(profitReport.total_cost_silver, language)}
+                    </div>
+                    <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-500">
+                      {formatSilver(
+                        Math.round(
+                          profitReport.total_cost_silver /
+                            profitReport.total_output_units,
+                        ),
+                        language,
+                      )}{" "}
+                      /{isEs ? "ud." : "unit"}
+                    </div>
+                  </div>
+
+                  <div className="px-5 py-3.5">
+                    <div className="text-[12px] font-medium text-zinc-400">
+                      {isEs
+                        ? "Precio de venta esperado (tras impuestos)"
+                        : "Expected sell revenue (after tax)"}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[20px] font-bold tracking-tight text-amber-300">
+                      {formatSilver(profitReport.net_revenue_silver, language)}
+                    </div>
+                    <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-500">
+                      −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
+                      ({(profitReport.market_tax_pct + profitReport.setup_fee_pct).toFixed(1)}%{" "}
+                      {isEs ? "imp." : "tax"})
+                      {autoSellInfo.isFallback && sellPriceOverride === null && (
+                        <span className="ml-1.5 text-zinc-400">
+                          · ref. {autoSellInfo.city}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bold Profit / ROI / Silver-per-Focus Band */}
+                <div
+                  className={`grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${
+                    isProfitable ? "bg-emerald-500/[0.04]" : "bg-rose-500/[0.05]"
+                  }`}
+                >
+                  <div className="px-5 py-4">
+                    <div className="text-[12px] font-medium text-zinc-400">
+                      {isProfitable
+                        ? isEs
+                          ? "Ganancia neta"
+                          : "Net profit"
+                        : isEs
+                          ? "Pérdida neta"
+                          : "Net loss"}
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
+                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      }`}
+                    >
+                      {profitReport.net_profit_silver > 0 ? "+" : ""}
+                      {formatSilver(profitReport.net_profit_silver, language)}
+                    </div>
+                    <div className="tabular-nums mt-1.5 text-[12px] text-zinc-300">
+                      {profitReport.profit_per_unit_silver > 0 ? "+" : ""}
+                      {formatSilver(
+                        profitReport.profit_per_unit_silver,
+                        language,
+                      )}{" "}
+                      <span className="text-zinc-500">
+                        /{isEs ? "ud." : "unit"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="px-5 py-4">
+                    <div className="text-[12px] font-medium text-zinc-400">
+                      ROI %
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
+                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      }`}
+                    >
+                      {profitReport.roi_pct > 0 ? "+" : ""}
+                      {profitReport.roi_pct.toFixed(1)}%
+                    </div>
+                    <div className="tabular-nums mt-1.5 text-[12px] text-zinc-500">
+                      {profitReport.total_output_units}{" "}
+                      {isEs
+                        ? profitReport.total_output_units === 1
+                          ? "unidad"
+                          : "unidades"
+                        : profitReport.total_output_units === 1
+                          ? "unit"
+                          : "units"}
+                    </div>
+                  </div>
+
+                  <div className="px-5 py-4">
+                    <div className="text-[12px] font-medium text-zinc-400">
+                      {isEs ? "Plata por punto de foco" : "Silver per focus"}
+                    </div>
+                    {profitReport.silver_per_focus !== null ? (
+                      <>
+                        <div
+                          className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
+                            profitReport.silver_per_focus >= 0
+                              ? "text-sky-300"
+                              : "text-[#F87171]"
+                          }`}
+                        >
+                          {profitReport.silver_per_focus > 0 ? "+" : ""}
+                          {Math.round(
+                            profitReport.silver_per_focus,
+                          ).toLocaleString()}
+                        </div>
+                        <div className="tabular-nums mt-1.5 text-[12px] text-zinc-400">
+                          {formatSilver(profitReport.total_focus_used, language)}{" "}
+                          {isEs ? "foco total" : "total focus"}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="tabular-nums mt-1 text-[22px] font-bold leading-none text-zinc-600">
+                          —
+                        </div>
+                        <div className="mt-1.5 text-[11.5px] text-zinc-500">
+                          {isEs
+                            ? "Activa Foco para calcular"
+                            : "Enable Focus to compute"}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </Panel>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

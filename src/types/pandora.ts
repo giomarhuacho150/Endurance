@@ -26,12 +26,12 @@ export interface RegionPlayerSession {
 
 export type AvatarFrameId =
   | "none"
-  | "crystal"
-  | "top3"
-  | "top2"
   | "top1"
-  | "gold"
-  | "crucible";
+  | "top2"
+  | "top3"
+  | "crystal"
+  | "crucible"
+  | "arena";
 
 export interface AppConfig {
   language: Language;
@@ -782,4 +782,97 @@ export interface AllServersStatusResponse {
   asia: RegionServerStatus;
   cached: boolean;
   checked_at_utc: string;
+}
+
+export type RecipeSource = "live" | "cached" | "verified_embedded";
+
+export interface CraftingMaterial {
+  item_id: string;
+  name_en: string;
+  name_es: string;
+  quantity: number;
+  returnable: boolean;
+}
+
+export interface CraftingRecipe {
+  item_id: string;
+  base_item_id: string;
+  name_en: string;
+  name_es: string;
+  tier: number;
+  enchantment: number;
+  category: string;
+  bonus_city: string | null;
+  bonus_pct: number;
+  amount_crafted: number;
+  item_value: number;
+  base_focus_cost: number;
+  silver_cost: number;
+  materials: CraftingMaterial[];
+  source: RecipeSource;
+}
+
+export interface RecipeCatalogStatus {
+  total_recipes: number;
+  source: RecipeSource;
+  updated_at: number | null;
+  warning: string | null;
+}
+
+export interface CraftingMaterialInput {
+  item_id: string;
+  quantity: number;
+  returnable: boolean;
+  unit_price_silver: number;
+}
+
+export interface CraftingProfitInput {
+  crafts: number;
+  amount_crafted: number;
+  item_value: number;
+  base_focus_cost: number;
+  focus_per_craft_override: number | null;
+  recipe_silver_cost: number;
+  crafting_city: string;
+  bonus_city: string | null;
+  bonus_pct: number;
+  use_focus: boolean;
+  rrr_override_pct: number | null;
+  station_fee_per_100: number;
+  sell_unit_price_silver: number;
+  premium_tax: boolean;
+  include_setup_fee: boolean;
+  materials: CraftingMaterialInput[];
+}
+
+export interface CraftingMaterialBreakdown {
+  item_id: string;
+  raw_total_qty: number;
+  effective_qty: number;
+  returnable: boolean;
+  unit_price_silver: number;
+  subtotal_silver: number;
+}
+
+export interface CraftingProfitReport {
+  crafts: number;
+  total_output_units: number;
+  city_bonus_active: boolean;
+  total_production_bonus_pct: number;
+  effective_rrr_pct: number;
+  materials_cost_silver: number;
+  station_fee_silver: number;
+  recipe_silver_total: number;
+  total_cost_silver: number;
+  gross_revenue_silver: number;
+  market_tax_pct: number;
+  setup_fee_pct: number;
+  tax_and_setup_silver: number;
+  net_revenue_silver: number;
+  net_profit_silver: number;
+  profit_per_unit_silver: number;
+  roi_pct: number;
+  total_focus_used: number;
+  silver_per_focus: number | null;
+  materials: CraftingMaterialBreakdown[];
 }

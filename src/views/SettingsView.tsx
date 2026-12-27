@@ -1,33 +1,23 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Camera,
   Check,
   ChevronDown,
   Copy,
-  Radio,
   RefreshCw,
   RotateCcw,
-  ShieldAlert,
-  SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { AvatarPickerModal } from "../components/AvatarPickerModal";
 import { PlayerAvatar } from "../components/PlayerAvatar";
-import { PageHeader, Panel } from "../components/ui";
+import { PageHeader } from "../components/ui";
 import {
-  normalizeAvatarKey,
-  processAvatarFile,
-  resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
   resolvePlayerAvatarFrame,
-  saveLocalAvatarFrame,
 } from "../lib/avatar";
 import { formatSilver, TEXT } from "../lib/i18n";
 import { subscribeListenerStatus } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppConfig,
-  AvatarFrameId,
   CacheStats,
   CatalogStatus,
   Language,
@@ -42,6 +32,7 @@ interface SettingsViewProps {
   playerSnapshot?: PlayerProfileSnapshot | null;
   onChangeLanguage: (lang: Language) => void;
   onSaveConfig: (next: AppConfig) => Promise<void>;
+  onOpenAvatarPicker: () => void;
   onNotify: (msg: string) => void;
 }
 
@@ -52,26 +43,25 @@ const CACHE_DURATIONS = [
   { secs: 3600, labelEs: "60 minutos", labelEn: "60 minutes" },
 ] as const;
 
+type SettingsAnchor = "detection" | "profile" | "market" | "advanced";
+
 export function SettingsView({
   config,
   playerSnapshot = null,
   onChangeLanguage,
   onSaveConfig,
+  onOpenAvatarPicker,
   onNotify,
 }: SettingsViewProps) {
   const language = config.language;
   const isEs = language === "es";
   const t = TEXT[language];
-  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
   const currentAvatar = resolvePlayerAvatar(config, currentPlayerName);
   const currentFrame = resolvePlayerAvatarFrame(config, currentPlayerName);
-  const hasCustomAvatar = Boolean(
-    resolveCustomPlayerAvatar(config, currentPlayerName),
-  );
-  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
 
+  const [activeAnchor, setActiveAnchor] = useState<SettingsAnchor>("detection");
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
     null,
@@ -86,7 +76,7 @@ export function SettingsView({
   const [diagnostic, setDiagnostic] = useState<PermissionDiagnostic | null>(
     null,
   );
-  const [showPermissionHelp, setShowPermissionHelp] = useState(false);
+  const [showSetupGuide, setShowSetupGuide] = useState(false);
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
   const [copiedCmd, setCopiedCmd] = useState(false);
@@ -248,61 +238,16 @@ export function SettingsView({
     onNotify(isEs ? "Preferencia guardada." : "Preference saved.");
   }
 
-  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = "";
-    if (!file) return;
-    try {
-      const dataUrl = await processAvatarFile(file);
-      const key = normalizeAvatarKey(currentPlayerName);
-      const nextAvatars = { ...(config.player_avatars ?? {}) };
-      if (key) {
-        nextAvatars[key] = dataUrl;
-      }
-      await onSaveConfig({
-        ...config,
-        player_avatar: dataUrl,
-        player_avatars: nextAvatars,
-      });
-      onNotify(isEs ? "Avatar guardado." : "Avatar saved.");
-    } catch (err) {
-      onNotify(err instanceof Error ? err.message : String(err));
-    }
-  }
-
-  async function handleSelectAvatarValue(avatarValue: string | null) {
-    const key = normalizeAvatarKey(currentPlayerName);
-    const nextAvatars = { ...(config.player_avatars ?? {}) };
-    if (key) {
-      if (avatarValue) {
-        nextAvatars[key] = avatarValue;
-      } else {
-        delete nextAvatars[key];
-      }
-    }
-    await onSaveConfig({
-      ...config,
-      player_avatar: avatarValue,
-      player_avatars: nextAvatars,
-    });
-    onNotify(
-      avatarValue
-        ? isEs
-          ? "Avatar actualizado."
-          : "Avatar updated."
-        : isEs
-          ? "Retrato restaurado."
-          : "Portrait reset.",
-    );
-  }
-
-  async function handleRemoveAvatar() {
-    await handleSelectAvatarValue(null);
+  function scrollToSection(id: SettingsAnchor) {
+    setActiveAnchor(id);
+    if (id === "advanced") setAdvancedOpen(true);
+    const el = document.getElementById(`settings-${id}`);
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const connState =
     listenerStatus?.state ?? (liveEnabled ? "waiting" : "disabled");
-  const needsPermission =
+  const needsSetup =
     connState === "permission_required" ||
     connState === "error" ||
     Boolean(diagnostic?.needs_permission);
@@ -312,472 +257,498 @@ export function SettingsView({
       ? {
           label: isEs ? "Conectado" : "Connected",
           dotCls: "bg-emerald-400",
-          pulse: true,
-          titleCls: "text-[#6EE7B7]",
+          textCls: "text-zinc-100",
         }
-      : connState === "permission_required" || connState === "error"
+      : needsSetup
         ? {
-            label: isEs ? "Permiso necesario" : "Permission needed",
-            dotCls: "bg-[#F87171]",
-            pulse: false,
-            titleCls: "text-[#FCA5A5]",
+            label: isEs ? "Requiere configuración" : "Setup required",
+            dotCls: "bg-zinc-400",
+            textCls: "text-zinc-200",
           }
         : connState === "disabled"
           ? {
-              label: isEs ? "Desactivado" : "Off",
-              dotCls: "bg-zinc-500",
-              pulse: false,
-              titleCls: "text-zinc-400",
+              label: isEs ? "Desactivada" : "Off",
+              dotCls: "bg-zinc-600",
+              textCls: "text-zinc-400",
             }
           : {
               label: isEs ? "Esperando a Albion" : "Waiting for Albion",
-              dotCls: "bg-sky-400",
-              pulse: true,
-              titleCls: "text-sky-300",
+              dotCls: "bg-zinc-300",
+              textCls: "text-zinc-200",
             };
 
+  const navAnchors: { id: SettingsAnchor; label: string }[] = [
+    {
+      id: "detection",
+      label: isEs ? "Detección en vivo" : "Live detection",
+    },
+    { id: "profile", label: isEs ? "Perfil e idioma" : "Profile & language" },
+    { id: "market", label: isEs ? "Datos de mercado" : "Market data" },
+    { id: "advanced", label: isEs ? "Avanzado" : "Advanced" },
+  ];
+
   return (
-    <div className="mx-auto max-w-[860px] space-y-4 pb-8">
+    <div className="mx-auto max-w-[980px] space-y-6 pb-12">
       <PageHeader title={t.settingsTitle} />
 
-      {/* Section 1 — Detección en vivo */}
-      <Panel className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-4 p-5">
-          <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04]">
-              <Radio className="h-5 w-5 text-zinc-300" />
-            </div>
-
-            <div className="min-w-0">
-              <div className="text-[12px] font-medium text-zinc-400">
-                {isEs ? "Detección en vivo" : "Live detection"}
-              </div>
-              <div className="mt-1 flex items-center gap-2.5">
-                <span className="relative flex h-2.5 w-2.5 shrink-0">
-                  {statusMeta.pulse && (
-                    <span
-                      className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-65 ${statusMeta.dotCls}`}
-                    />
-                  )}
-                  <span
-                    className={`relative inline-flex h-2.5 w-2.5 rounded-full ${statusMeta.dotCls}`}
-                  />
-                </span>
-                <span
-                  className={`text-[18px] font-bold leading-none tracking-tight ${statusMeta.titleCls}`}
-                >
-                  {statusMeta.label}
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {needsPermission && (
-              <button
-                type="button"
-                onClick={() => setShowPermissionHelp((prev) => !prev)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#F87171]/40 bg-[#F87171]/14 px-3.5 py-2 text-[13px] font-semibold text-[#FCA5A5] transition-colors hover:bg-[#F87171]/22"
-              >
-                <ShieldAlert className="h-3.5 w-3.5" />
-                <span>{isEs ? "Cómo activar" : "How to enable"}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={captureBusy}
-              onClick={() => void handleResetSession()}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
-            >
-              <RotateCcw className="h-3.5 w-3.5 text-zinc-300" />
-              <span>{t.homeResetSession}</span>
-            </button>
-
-            <button
-              type="button"
-              role="switch"
-              aria-label={isEs ? "Detección en vivo" : "Live detection"}
-              aria-checked={liveEnabled}
-              disabled={captureBusy}
-              onClick={() =>
-                void applyCaptureUpdate({
-                  enabled: !liveEnabled,
-                  adapterId:
-                    selectedAdapter === "auto" ? null : selectedAdapter,
-                  debugLogEnabled,
-                })
-              }
-              className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
-                liveEnabled
-                  ? "border-emerald-400/45 bg-emerald-400/85"
-                  : "border-white/[0.15] bg-white/[0.1]"
-              }`}
-            >
-              <span
-                className={`inline-block h-5 w-5 transform rounded-full bg-[#08080A] shadow transition-transform ${
-                  liveEnabled ? "translate-x-6" : "translate-x-1"
-                }`}
-              />
-            </button>
-          </div>
-        </div>
-
-        {/* Short 1-step OS permission guide (opens from "Cómo activar") */}
-        {needsPermission && showPermissionHelp && (
-          <div className="space-y-3 border-t border-white/[0.08] bg-white/[0.02] px-5 py-4 text-[13px] text-zinc-200">
-            <p className="leading-relaxed text-zinc-300">
-              {diagnostic
-                ? isEs
-                  ? diagnostic.summary_es
-                  : diagnostic.summary_en
-                : isEs
-                  ? "Concede el permiso de lectura de red de tu sistema operativo y reinicia Pandora."
-                  : "Grant passive network read permission on your OS and restart Pandora."}
-            </p>
-            {diagnostic?.command_hint && (
-              <div className="flex items-center gap-2">
-                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-2 text-[12px] text-zinc-100">
-                  {diagnostic.command_hint}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyCommand()}
-                  className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px]"
-                >
-                  {copiedCmd ? (
-                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5 text-zinc-300" />
-                  )}
-                  <span>{isEs ? "Copiar" : "Copy"}</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
-      </Panel>
-
-      {/* Section 2 — Perfil e idioma */}
-      <Panel className="overflow-hidden">
-        <div className="border-b border-white/[0.08] px-5 py-3">
-          <h3 className="text-[14.5px] font-semibold tracking-tight text-zinc-50">
-            {isEs ? "Perfil e idioma" : "Profile & language"}
-          </h3>
-        </div>
-
-        <div className="divide-y divide-white/[0.07]">
-          {/* Character Avatar Row */}
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-            <div className="flex items-center gap-3.5">
-              <PlayerAvatar
-                src={currentAvatar}
-                playerName={currentPlayerName}
-                frame={currentFrame}
-                size={54}
-              />
-              <div className="min-w-0">
-                <div className="truncate text-[14.5px] font-semibold text-zinc-100">
-                  {currentPlayerName ?? (isEs ? "Personaje" : "Character")}
-                </div>
-                <div className="text-[12px] text-zinc-400">
-                  {isEs
-                    ? "Retrato oficial o imagen propia"
-                    : "Official portrait or custom photo"}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                className="hidden"
-                onChange={(e) => void handleAvatarUpload(e)}
-              />
-              <button
-                type="button"
-                onClick={() => setAvatarPickerOpen(true)}
-                className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
-              >
-                <span>{isEs ? "Elegir avatar" : "Choose avatar"}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
-              >
-                <Camera className="h-3.5 w-3.5" />
-                <span>{isEs ? "Subir imagen" : "Upload photo"}</span>
-              </button>
-              {hasCustomAvatar && (
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveAvatar()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/12 px-3 py-1.5 text-[13px] font-medium text-rose-300 transition-colors hover:bg-rose-500/20"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{isEs ? "Restaurar" : "Reset"}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {currentPlayerName && (
-            <AvatarPickerModal
-              open={avatarPickerOpen}
-              language={language}
-              playerName={currentPlayerName}
-              currentAvatar={currentAvatar}
-              currentFrame={currentFrame}
-              hasCustomSelection={hasCustomAvatar}
-              onSelectAvatar={handleSelectAvatarValue}
-              onSelectFrame={(frame: AvatarFrameId) => {
-                const key = normalizeAvatarKey(currentPlayerName);
-                if (!key) return;
-                saveLocalAvatarFrame(currentPlayerName, frame);
-                const nextFrames = { ...(config.player_avatar_frames ?? {}) };
-                if (frame === "none") {
-                  delete nextFrames[key];
-                } else {
-                  nextFrames[key] = frame;
-                }
-                return onSaveConfig({
-                  ...config,
-                  player_avatar_frames: nextFrames,
-                });
-              }}
-              onClose={() => setAvatarPickerOpen(false)}
-            />
-          )}
-
-          {/* Language Row */}
-          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-            <div className="text-[14px] font-medium text-zinc-100">
-              {t.settingsLanguageTitle}
-            </div>
-
-            <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-1">
-              <button
-                type="button"
-                onClick={() => onChangeLanguage("es")}
-                className={`rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
-                  language === "es"
-                    ? "bg-zinc-100 text-zinc-950"
-                    : "text-zinc-400 hover:text-zinc-100"
-                }`}
-              >
-                Español
-              </button>
-              <button
-                type="button"
-                onClick={() => onChangeLanguage("en")}
-                className={`rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
-                  language === "en"
-                    ? "bg-zinc-100 text-zinc-950"
-                    : "text-zinc-400 hover:text-zinc-100"
-                }`}
-              >
-                English
-              </button>
-            </div>
-          </div>
-        </div>
-      </Panel>
-
-      {/* Section 3 — Datos de mercado */}
-      <Panel className="flex flex-wrap items-center justify-between gap-4 p-5">
-        <div>
-          <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
-            {isEs ? "Datos de mercado" : "Market data"}
-          </h3>
-          <p className="mt-0.5 text-[12.5px] text-zinc-400">
-            {isEs
-              ? "Actualiza la lista de objetos o limpia precios guardados."
-              : "Refresh the item catalog or clear saved prices."}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={syncingCatalog}
-            onClick={() => void handleRefreshCatalog()}
-            className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+        {/* Left Flat Section Anchor Navigation (PC Client Pattern) */}
+        <aside className="md:col-span-3">
+          <nav
+            aria-label={t.settingsTitle}
+            className="flex gap-1 overflow-x-auto md:sticky md:top-5 md:flex-col"
           >
-            <RefreshCw
-              className={`h-3.5 w-3.5 ${syncingCatalog ? "animate-spin" : ""}`}
-            />
-            <span>{isEs ? "Actualizar catálogo" : "Update catalog"}</span>
-          </button>
-          <button
-            type="button"
-            disabled={clearing}
-            onClick={() => void handleClearPriceCache()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#F87171]/35 bg-[#F87171]/12 px-3.5 py-2 text-[13px] font-medium text-[#FCA5A5] transition-colors hover:bg-[#F87171]/22 disabled:opacity-50"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{isEs ? "Limpiar caché" : "Clear cache"}</span>
-          </button>
-        </div>
-      </Panel>
-
-      {/* Collapsed by default — Opciones avanzadas */}
-      <Panel className="overflow-hidden">
-        <button
-          type="button"
-          aria-expanded={advancedOpen}
-          onClick={() => setAdvancedOpen((prev) => !prev)}
-          className="flex w-full items-center justify-between gap-3 px-5 py-3.5 text-left transition-colors hover:bg-white/[0.025]"
-        >
-          <div className="flex items-center gap-2.5">
-            <SlidersHorizontal className="h-4 w-4 text-zinc-400" />
-            <span className="text-[14px] font-semibold text-zinc-200">
-              {isEs ? "Opciones avanzadas" : "Advanced options"}
-            </span>
-          </div>
-          <ChevronDown
-            className={`h-4 w-4 text-zinc-400 transition-transform duration-200 ${
-              advancedOpen ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-
-        {advancedOpen && (
-          <div className="space-y-4 border-t border-white/[0.08] p-5">
-            {/* Network Adapter */}
-            <div className="space-y-1.5">
-              <label className="text-[12.5px] font-medium text-zinc-300">
-                {isEs ? "Adaptador de red" : "Network adapter"}
-              </label>
-              <div className="flex items-center gap-2">
-                <select
-                  value={selectedAdapter}
-                  disabled={captureBusy}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    void applyCaptureUpdate({
-                      enabled: liveEnabled,
-                      adapterId: val === "auto" ? null : val,
-                      debugLogEnabled,
-                    });
-                  }}
-                  className="wl-input flex-1 rounded-lg px-3 py-2 text-[13px]"
-                >
-                  <option value="auto">
-                    {isEs
-                      ? "Automático (recomendado)"
-                      : "Automatic (recommended)"}
-                  </option>
-                  {adapters.map((ad) => (
-                    <option key={ad.id} value={ad.id}>
-                      {ad.label}
-                      {ad.addresses[0] ? ` · ${ad.addresses[0]}` : ""}
-                    </option>
-                  ))}
-                </select>
+            {navAnchors.map((item) => {
+              const active = activeAnchor === item.id;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => void loadCaptureInfo()}
-                  title={isEs ? "Detectar adaptadores" : "Refresh adapters"}
-                  className="wl-btn-secondary rounded-lg p-2 text-zinc-300 hover:text-zinc-50"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Calibration Log */}
-            <div className="space-y-2.5 border-t border-white/[0.07] pt-4">
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-[13px] font-medium text-zinc-200">
-                  {isEs ? "Registro de calibración" : "Calibration log"}
-                </span>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-label={
-                    isEs ? "Registro de calibración" : "Calibration log"
-                  }
-                  aria-checked={debugLogEnabled}
-                  disabled={captureBusy}
-                  onClick={() =>
-                    void applyCaptureUpdate({
-                      enabled: liveEnabled,
-                      adapterId:
-                        selectedAdapter === "auto" ? null : selectedAdapter,
-                      debugLogEnabled: !debugLogEnabled,
-                    })
-                  }
-                  className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
-                    debugLogEnabled
-                      ? "border-emerald-400/40 bg-emerald-400/85"
-                      : "border-white/[0.12] bg-white/[0.1]"
+                  onClick={() => scrollToSection(item.id)}
+                  className={`whitespace-nowrap rounded-md px-3 py-2 text-left text-[13px] transition-colors ${
+                    active
+                      ? "bg-[#161619] font-semibold text-white"
+                      : "font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
                   }`}
                 >
-                  <span
-                    className={`inline-block h-3.5 w-3.5 transform rounded-full bg-[#08080A] shadow transition-transform ${
-                      debugLogEnabled ? "translate-x-4.5" : "translate-x-0.5"
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+        </aside>
+
+        {/* Right Flat Hairline-Separated Settings Rows (Zero Stacked SaaS Boxes) */}
+        <div className="divide-y divide-white/[0.08] border-t border-white/[0.08] md:col-span-9 md:border-t-0">
+          {/* 1. DETECCIÓN EN VIVO */}
+          <section id="settings-detection" className="pb-7 md:pt-0">
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Detección en vivo" : "Live detection"}
+            </h3>
+            <p className="mt-1 text-[13px] text-zinc-400">
+              {isEs
+                ? "Captura pasiva de solo lectura para registrar mazmorras, botín y combates."
+                : "Passive read-only capture for dungeons, loot drops, and party combat."}
+            </p>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              {/* Status + Enable / Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div className="space-y-0.5">
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {isEs ? "Estado de conexión" : "Connection status"}
+                  </div>
+                  <div className="flex items-center gap-2 text-[12.5px]">
+                    <span
+                      className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dotCls}`}
+                    />
+                    <span className={statusMeta.textCls}>
+                      {statusMeta.label}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {needsSetup && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSetupGuide((prev) => !prev)}
+                      className="wl-btn-secondary rounded-md px-3.5 py-1.5 text-[12.5px]"
+                    >
+                      {isEs ? "Activar detección" : "Enable detection"}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label={isEs ? "Detección en vivo" : "Live detection"}
+                    aria-checked={liveEnabled}
+                    disabled={captureBusy}
+                    onClick={() =>
+                      void applyCaptureUpdate({
+                        enabled: !liveEnabled,
+                        adapterId:
+                          selectedAdapter === "auto" ? null : selectedAdapter,
+                        debugLogEnabled,
+                      })
+                    }
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
+                      liveEnabled
+                        ? "border-white/25 bg-zinc-100"
+                        : "border-white/[0.14] bg-[#161619]"
                     }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        liveEnabled
+                          ? "translate-x-5.5 bg-[#09090B]"
+                          : "translate-x-1 bg-zinc-400"
+                      }`}
+                    />
+                  </button>
+                </div>
+              </div>
+
+              {/* Inline calm setup guide when user clicks Activar detección */}
+              {needsSetup && showSetupGuide && (
+                <div className="space-y-3 py-4 text-[13px] text-zinc-300">
+                  <p className="leading-relaxed text-zinc-400">
+                    {diagnostic
+                      ? isEs
+                        ? diagnostic.summary_es
+                        : diagnostic.summary_en
+                      : isEs
+                        ? "Concede el permiso de lectura de red de tu sistema operativo y reinicia Pandora."
+                        : "Grant passive network read permission on your OS and restart Pandora."}
+                  </p>
+                  {diagnostic?.command_hint && (
+                    <div className="flex items-center gap-2">
+                      <code className="code-mono flex-1 overflow-x-auto rounded-md border border-white/[0.08] bg-[#111113] px-3 py-2 text-[12px] text-zinc-200">
+                        {diagnostic.command_hint}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyCommand()}
+                        className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-[12px]"
+                      >
+                        {copiedCmd ? (
+                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                        )}
+                        <span>{isEs ? "Copiar" : "Copy"}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Reset live session row */}
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {t.homeResetSession}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Pone a cero el temporizador, cofres y botín acumulado de la sesión actual."
+                      : "Clears timer, chests, and accumulated loot for the current session."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={captureBusy}
+                  onClick={() => void handleResetSession()}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{t.homeResetSession}</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* 2. PERFIL E IDIOMA */}
+          <section id="settings-profile" className="py-7">
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Perfil e idioma" : "Profile & language"}
+            </h3>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              {/* Single clean Avatar row -> opens unified AvatarPickerModal */}
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div className="flex items-center gap-3.5">
+                  <PlayerAvatar
+                    src={currentAvatar}
+                    playerName={currentPlayerName}
+                    frame={currentFrame}
+                    size={54}
                   />
+                  <div className="min-w-0">
+                    <div className="truncate text-[14px] font-semibold text-zinc-100">
+                      {currentPlayerName ?? (isEs ? "Personaje" : "Character")}
+                    </div>
+                    <div className="text-[12.5px] text-zinc-500">
+                      {isEs
+                        ? "Marco oficial de Albion, retrato o foto propia"
+                        : "Official Albion frame, portrait, or custom photo"}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onOpenAvatarPicker}
+                  className="wl-btn-secondary rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  {isEs ? "Cambiar avatar" : "Change avatar"}
                 </button>
               </div>
 
-              {debugLogEnabled && listenerStatus?.debug_log_path && (
-                <div className="flex items-center gap-2 rounded-lg border border-white/[0.09] bg-white/[0.025] px-3 py-2 text-[12px] text-zinc-200">
-                  <span className="code-mono flex-1 truncate">
-                    {listenerStatus.debug_log_path}
-                  </span>
+              {/* Language Segmented Switch */}
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {t.settingsLanguageTitle}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Idioma de la interfaz y nombres de objetos."
+                      : "Interface language and item names."}
+                  </div>
+                </div>
+
+                <div className="flex rounded-md border border-white/[0.08] bg-[#111113] p-0.5">
                   <button
                     type="button"
-                    onClick={() => void handleCopyLogPath()}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-md border border-white/[0.12] px-2 py-1 text-[11.5px] font-medium text-zinc-100 hover:bg-white/[0.07]"
+                    onClick={() => onChangeLanguage("es")}
+                    className={`rounded px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                      language === "es"
+                        ? "bg-zinc-100 text-zinc-950"
+                        : "text-zinc-400 hover:text-zinc-100"
+                    }`}
                   >
-                    {copiedLogPath ? (
-                      <Check className="h-3 w-3 text-[#34D399]" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span>{isEs ? "Copiar ruta" : "Copy path"}</span>
+                    Español
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onChangeLanguage("en")}
+                    className={`rounded px-3.5 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                      language === "en"
+                        ? "bg-zinc-100 text-zinc-950"
+                        : "text-zinc-400 hover:text-zinc-100"
+                    }`}
+                  >
+                    English
                   </button>
                 </div>
-              )}
+              </div>
             </div>
+          </section>
 
-            {/* Cache TTL & Raw Catalog Counts */}
-            <div className="flex flex-wrap items-center justify-between gap-4 border-t border-white/[0.07] pt-4">
-              <div>
-                <div className="text-[13px] font-medium text-zinc-200">
-                  {isEs ? "Vigencia de caché" : "Cache freshness"}
+          {/* 3. DATOS DE MERCADO */}
+          <section id="settings-market" className="py-7">
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Datos de mercado" : "Market data"}
+            </h3>
+
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {isEs ? "Catálogo de objetos" : "Item catalog"}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Sincroniza los nombres e iconos de objetos de Albion."
+                      : "Sync Albion item names and identifiers."}
+                  </div>
                 </div>
-                <div className="tabular-nums mt-0.5 text-[12px] text-zinc-400">
-                  {formatSilver(catalogStatus?.total_items ?? 0, language)}{" "}
-                  {isEs ? "objetos" : "items"} ·{" "}
-                  {formatSilver(cacheStats?.price_cache_rows ?? 0, language)}{" "}
-                  {isEs ? "precios guardados" : "cached prices"}
-                </div>
+
+                <button
+                  type="button"
+                  disabled={syncingCatalog}
+                  onClick={() => void handleRefreshCatalog()}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 text-zinc-400 ${syncingCatalog ? "animate-spin" : ""}`}
+                  />
+                  <span>
+                    {isEs ? "Actualizar catálogo" : "Update catalog"}
+                  </span>
+                </button>
               </div>
 
-              <select
-                value={config.price_cache_ttl_secs}
-                aria-label={isEs ? "Vigencia de caché" : "Cache freshness"}
-                onChange={(e) =>
-                  void handleCacheDurationChange(Number(e.target.value))
-                }
-                className="wl-input rounded-lg px-3 py-1.5 text-[13px]"
-              >
-                {CACHE_DURATIONS.map((opt) => (
-                  <option key={opt.secs} value={opt.secs}>
-                    {isEs ? opt.labelEs : opt.labelEn}
-                  </option>
-                ))}
-              </select>
+              <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {isEs ? "Caché de precios" : "Price cache"}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Borra las cotizaciones guardadas localmente para forzar consultas nuevas."
+                      : "Clear locally cached quotes to fetch fresh prices."}
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => void handleClearPriceCache()}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  <Trash2 className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{isEs ? "Limpiar caché" : "Clear cache"}</span>
+                </button>
+              </div>
             </div>
-          </div>
-        )}
-      </Panel>
+          </section>
+
+          {/* 4. OPCIONES AVANZADAS (Collapsed clean disclosure row) */}
+          <section id="settings-advanced" className="pt-5">
+            <button
+              type="button"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+              className="flex w-full items-center justify-between gap-3 py-2 text-left transition-colors hover:text-white"
+            >
+              <div>
+                <div className="text-[14px] font-semibold text-zinc-200">
+                  {isEs ? "Opciones avanzadas" : "Advanced options"}
+                </div>
+                <div className="mt-0.5 text-[12px] text-zinc-500">
+                  {isEs
+                    ? "Adaptador de red, registro de calibración y vigencia de caché."
+                    : "Network adapter, calibration log, and cache TTL."}
+                </div>
+              </div>
+              <ChevronDown
+                className={`h-4 w-4 text-zinc-500 transition-transform duration-200 ${
+                  advancedOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {advancedOpen && (
+              <div className="mt-3 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+                {/* Network Adapter */}
+                <div className="space-y-2 py-4">
+                  <label className="text-[13px] font-medium text-zinc-200">
+                    {isEs ? "Adaptador de red" : "Network adapter"}
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <select
+                      value={selectedAdapter}
+                      disabled={captureBusy}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        void applyCaptureUpdate({
+                          enabled: liveEnabled,
+                          adapterId: val === "auto" ? null : val,
+                          debugLogEnabled,
+                        });
+                      }}
+                      className="wl-input flex-1 rounded-md px-3 py-2 text-[13px]"
+                    >
+                      <option value="auto">
+                        {isEs
+                          ? "Automático (recomendado)"
+                          : "Automatic (recommended)"}
+                      </option>
+                      {adapters.map((ad) => (
+                        <option key={ad.id} value={ad.id}>
+                          {ad.label}
+                          {ad.addresses[0] ? ` · ${ad.addresses[0]}` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => void loadCaptureInfo()}
+                      title={isEs ? "Detectar adaptadores" : "Refresh adapters"}
+                      className="wl-btn-secondary rounded-md p-2 text-zinc-300 hover:text-zinc-50"
+                    >
+                      <RefreshCw className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Calibration Log */}
+                <div className="space-y-2.5 py-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-[13px] font-medium text-zinc-200">
+                      {isEs ? "Registro de calibración" : "Calibration log"}
+                    </span>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-label={
+                        isEs ? "Registro de calibración" : "Calibration log"
+                      }
+                      aria-checked={debugLogEnabled}
+                      disabled={captureBusy}
+                      onClick={() =>
+                        void applyCaptureUpdate({
+                          enabled: liveEnabled,
+                          adapterId:
+                            selectedAdapter === "auto" ? null : selectedAdapter,
+                          debugLogEnabled: !debugLogEnabled,
+                        })
+                      }
+                      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
+                        debugLogEnabled
+                          ? "border-white/25 bg-zinc-100"
+                          : "border-white/[0.14] bg-[#161619]"
+                      }`}
+                    >
+                      <span
+                        className={`inline-block h-3.5 w-3.5 transform rounded-full transition-transform ${
+                          debugLogEnabled
+                            ? "translate-x-4.5 bg-[#09090B]"
+                            : "translate-x-0.5 bg-zinc-400"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {debugLogEnabled && listenerStatus?.debug_log_path && (
+                    <div className="flex items-center gap-2 rounded-md border border-white/[0.08] bg-[#111113] px-3 py-2 text-[12px] text-zinc-200">
+                      <span className="code-mono flex-1 truncate">
+                        {listenerStatus.debug_log_path}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyLogPath()}
+                        className="wl-btn-secondary inline-flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11.5px]"
+                      >
+                        {copiedLogPath ? (
+                          <Check className="h-3 w-3 text-emerald-400" />
+                        ) : (
+                          <Copy className="h-3 w-3" />
+                        )}
+                        <span>{isEs ? "Copiar ruta" : "Copy path"}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+
+                {/* Cache TTL & Counts */}
+                <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+                  <div>
+                    <div className="text-[13px] font-medium text-zinc-200">
+                      {isEs ? "Vigencia de caché" : "Cache freshness"}
+                    </div>
+                    <div className="tabular-nums mt-0.5 text-[12px] text-zinc-500">
+                      {formatSilver(catalogStatus?.total_items ?? 0, language)}{" "}
+                      {isEs ? "objetos" : "items"} ·{" "}
+                      {formatSilver(cacheStats?.price_cache_rows ?? 0, language)}{" "}
+                      {isEs ? "precios guardados" : "cached prices"}
+                    </div>
+                  </div>
+
+                  <select
+                    value={config.price_cache_ttl_secs}
+                    aria-label={isEs ? "Vigencia de caché" : "Cache freshness"}
+                    onChange={(e) =>
+                      void handleCacheDurationChange(Number(e.target.value))
+                    }
+                    className="wl-input rounded-md px-3 py-1.5 text-[13px]"
+                  >
+                    {CACHE_DURATIONS.map((opt) => (
+                      <option key={opt.secs} value={opt.secs}>
+                        {isEs ? opt.labelEs : opt.labelEn}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
     </div>
   );
 }

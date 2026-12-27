@@ -111,7 +111,7 @@ export function WelcomeGate({
   const activeArtwork = serverArtworkPath(activeServer);
 
   return (
-    <div className="relative z-10 flex min-h-screen w-full flex-col overflow-y-auto bg-[#0B0E14]">
+    <div className="relative z-10 flex min-h-screen w-full flex-col overflow-y-auto bg-[#09090B]">
       {/* Subtle Atmospheric Backdrop */}
       <div
         aria-hidden="true"
@@ -126,7 +126,7 @@ export function WelcomeGate({
           className="absolute inset-0"
           style={{
             background:
-              "radial-gradient(ellipse 75% 65% at 50% 42%, rgba(18, 23, 33, 0.52) 0%, rgba(11, 14, 20, 0.94) 72%, rgba(11, 14, 20, 0.99) 100%)",
+              "radial-gradient(ellipse 75% 65% at 50% 42%, rgba(22, 22, 25, 0.55) 0%, rgba(9, 9, 11, 0.94) 72%, rgba(9, 9, 11, 0.99) 100%)",
           }}
         />
       </div>
@@ -162,7 +162,7 @@ export function WelcomeGate({
           </h1>
 
           {hasMultipleServers && activeServerCount > 0 && (
-            <div className="mt-4 inline-flex items-center rounded-lg border border-white/[0.08] bg-[#121721]/90 p-0.5 text-[12px]">
+            <div className="mt-4 inline-flex items-center rounded-lg border border-white/[0.08] bg-[#111113]/90 p-0.5 text-[12px]">
               <button
                 type="button"
                 onClick={() => setServerScope("all")}
@@ -282,9 +282,9 @@ export function WelcomeGate({
                   setErrorMsg(null);
                   setAddingAccount((prev) => !prev);
                 }}
-                className={`group flex h-[156px] w-[156px] flex-col items-center justify-center rounded-full border border-dashed bg-[#121721]/65 transition-all duration-200 hover:scale-[1.04] hover:border-white/30 hover:bg-[#181F2C]/90 sm:h-[164px] sm:w-[164px] ${
+                className={`group flex h-[156px] w-[156px] flex-col items-center justify-center rounded-full border border-dashed bg-[#111113]/75 transition-all duration-200 hover:scale-[1.04] hover:border-white/30 hover:bg-[#161619]/95 sm:h-[164px] sm:w-[164px] ${
                   addingAccount
-                    ? "border-white/35 bg-[#181F2C]/95"
+                    ? "border-white/35 bg-[#161619]/95"
                     : "border-white/[0.14]"
                 }`}
               >
@@ -302,7 +302,7 @@ export function WelcomeGate({
           {addingAccount && (
             <form
               onSubmit={(e) => void handleSubmitAddAccount(e)}
-              className="wl-animate-card mt-9 w-full max-w-[460px] rounded-xl border border-white/[0.09] bg-[#121721] p-5 shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
+              className="wl-animate-card mt-9 w-full max-w-[460px] rounded-xl border border-white/[0.09] bg-[#111113] p-5 shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
             >
               <div className="mb-3.5 flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">

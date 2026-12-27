@@ -38,7 +38,6 @@ import {
 import { api } from "./lib/tauri";
 import type {
   AlbionServer,
-  AllServersStatusResponse,
   AppConfig,
   AvatarFrameId,
   GuildProfile,
@@ -51,6 +50,7 @@ import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
 import { MobileQrView } from "./views/MobileQrView";
+import { NewsView } from "./views/NewsView";
 import { SettingsView } from "./views/SettingsView";
 
 const FALLBACK_CONFIG: AppConfig = {
@@ -72,7 +72,7 @@ const FALLBACK_CONFIG: AppConfig = {
   capture_debug_log: false,
 };
 
-const SILVER_MILESTONES = [100_000, 500_000, 1_000_000, 5_000_000, 10_000_000] as const;
+const SILVER_MILESTONES = [500_000, 1_000_000, 5_000_000, 10_000_000] as const;
 
 export interface SyncPlayerResult {
   ok: boolean;
@@ -98,13 +98,7 @@ export default function App() {
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
 
-  // Live official Albion server status (cached 60s in Rust)
-  const [serverStatuses, setServerStatuses] =
-    useState<AllServersStatusResponse | null>(null);
-
-  // Live capture status & Dota 2-style notifications bell feed
-  const [listenerState, setListenerState] =
-    useState<ListenerConnectionState>("waiting");
+  // Meaningful player alerts bell feed
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
     loadNotifications(),
   );
@@ -112,18 +106,12 @@ export default function App() {
   const autoRefreshedKeysRef = useRef<Set<string>>(new Set());
   const prevListenerStateRef = useRef<ListenerConnectionState | null>(null);
   const lastLootMilestoneRef = useRef<{
-    dungeons: number;
-    chests: number;
     silverMilestone: number;
     topHighlightId: string | null;
   }>({
-    dungeons: 0,
-    chests: 0,
     silverMilestone: 0,
     topHighlightId: null,
   });
-  const catalogNotifiedRef = useRef(false);
-  const marketAlertsCheckedRef = useRef<string | null>(null);
 
   const addNotification = useCallback(
     (entry: {
@@ -181,27 +169,6 @@ export default function App() {
     void reloadBootstrap();
   }, [reloadBootstrap]);
 
-  // Fetch official live Albion server status on startup and refresh every 60 seconds
-  useEffect(() => {
-    let active = true;
-    const poll = () => {
-      api
-        .fetchServerStatus(false)
-        .then((res) => {
-          if (active) setServerStatuses(res);
-        })
-        .catch(() => {
-          /* graceful offline fallback */
-        });
-    };
-    poll();
-    const interval = setInterval(poll, 60_000);
-    return () => {
-      active = false;
-      clearInterval(interval);
-    };
-  }, []);
-
   const activeServer = config.active_server;
   const regionSessions = useMemo<Record<string, RegionPlayerSession>>(
     () => config.region_sessions ?? {},
@@ -227,7 +194,8 @@ export default function App() {
     return snap.player_id === activePlayerId ? snap : null;
   }, [regionSnapshots, activeServer, activePlayerId]);
 
-  // Subscribe to real live Albion UDP capture status + loot session milestones for the Notifications Bell
+  // Subscribe to genuinely meaningful player alerts only:
+  // Albion live session connected/disconnected & high-value loot drop milestones.
   useEffect(() => {
     let active = true;
     const isEs = config.language === "es";
@@ -236,7 +204,6 @@ export default function App() {
       .getListenerStatus()
       .then((st) => {
         if (!active) return;
-        setListenerState(st.state);
         prevListenerStateRef.current = st.state;
       })
       .catch(() => {
@@ -246,7 +213,6 @@ export default function App() {
     let unlistenStatus = () => {};
     void subscribeListenerStatus((st) => {
       if (!active) return;
-      setListenerState(st.state);
       const prev = prevListenerStateRef.current;
       prevListenerStateRef.current = st.state;
       if (prev === null || prev === st.state) return;
@@ -257,29 +223,19 @@ export default function App() {
           dedupeKey: "udp-connected",
           title: isEs ? "Albion Online conectado" : "Albion Online connected",
           body: isEs
-            ? "Detección pasiva activa: registrando combates y botín en vivo."
-            : "Passive detection active: tracking live combat & loot.",
+            ? "Sesión en vivo detectada en CombatLoot."
+            : "Live session detected in CombatLoot.",
           targetTab: "combatloot",
         });
       } else if (prev === "connected" && st.state === "waiting") {
         addNotification({
           category: "capture",
           dedupeKey: "udp-disconnected",
-          title: isEs ? "Sesión de Albion pausada" : "Albion session paused",
+          title: isEs ? "Albion desconectado" : "Albion disconnected",
           body: isEs
-            ? "Sin paquetes UDP recientes. Esperando reconexión al juego."
-            : "No recent UDP traffic. Waiting for game reconnection.",
+            ? "La sesión en vivo quedó en espera."
+            : "Live session returned to standby.",
           targetTab: "combatloot",
-        });
-      } else if (st.state === "permission_required") {
-        addNotification({
-          category: "capture",
-          dedupeKey: "udp-permission",
-          title: isEs ? "Permiso de red necesario" : "Network permission needed",
-          body: isEs
-            ? "Revisa Ajustes para activar la captura pasiva de CombatLoot."
-            : "Check Settings to enable passive CombatLoot capture.",
-          targetTab: "settings",
         });
       }
     }).then((fn) => {
@@ -290,43 +246,6 @@ export default function App() {
     void subscribeLiveSessionUpdates((session) => {
       if (!active) return;
       const tracker = lastLootMilestoneRef.current;
-      const totalChests =
-        session.chests.green +
-        session.chests.blue +
-        session.chests.purple +
-        session.chests.gold;
-
-      if (session.dungeonsCompleted > tracker.dungeons) {
-        tracker.dungeons = session.dungeonsCompleted;
-        addNotification({
-          category: "loot",
-          dedupeKey: `dungeon-${session.dungeonsCompleted}`,
-          title: isEs
-            ? `Mazmorra #${session.dungeonsCompleted} completada`
-            : `Dungeon #${session.dungeonsCompleted} completed`,
-          body: isEs
-            ? `Botín acumulado: ~${formatCompactSilver(session.estimatedSilver, config.language)} plata.`
-            : `Session loot: ~${formatCompactSilver(session.estimatedSilver, config.language)} silver.`,
-          targetTab: "combatloot",
-        });
-      }
-
-      if (totalChests > tracker.chests && (tracker.chests === 0 || totalChests % 5 === 0)) {
-        tracker.chests = totalChests;
-        addNotification({
-          category: "loot",
-          dedupeKey: `chest-${totalChests}`,
-          title: isEs
-            ? `${totalChests} ${totalChests === 1 ? "cofre abierto" : "cofres abiertos"}`
-            : `${totalChests} ${totalChests === 1 ? "chest opened" : "chests opened"}`,
-          body: isEs
-            ? "Hito registrado en tu sesión en vivo de CombatLoot."
-            : "Milestone recorded in your live CombatLoot session.",
-          targetTab: "combatloot",
-        });
-      } else if (totalChests < tracker.chests) {
-        tracker.chests = totalChests;
-      }
 
       for (const milestone of SILVER_MILESTONES) {
         if (
@@ -341,8 +260,8 @@ export default function App() {
               ? `Hito de botín: ${formatCompactSilver(milestone, config.language)} plata`
               : `Loot milestone: ${formatCompactSilver(milestone, config.language)} silver`,
             body: isEs
-              ? "Tu sesión actual superó un nuevo umbral de plata estimada."
-              : "Your current session crossed a new estimated silver milestone.",
+              ? "Tu sesión superó un nuevo umbral de plata estimada."
+              : "Your session crossed a new estimated silver milestone.",
             targetTab: "combatloot",
           });
         }
@@ -352,14 +271,14 @@ export default function App() {
       if (
         topDrop &&
         topDrop.id !== tracker.topHighlightId &&
-        topDrop.estimatedSilver >= 250_000
+        topDrop.estimatedSilver >= 500_000
       ) {
         tracker.topHighlightId = topDrop.id;
         const dropName = isEs ? topDrop.nameEs : topDrop.nameEn;
         addNotification({
           category: "loot",
           dedupeKey: `drop-${topDrop.id}`,
-          title: isEs ? "Botín destacado recogido" : "Notable drop picked up",
+          title: isEs ? "Botín valioso recogido" : "High-value drop",
           body: `${dropName} (~${formatCompactSilver(topDrop.estimatedSilver, config.language)})`,
           targetTab: "combatloot",
         });
@@ -375,80 +294,28 @@ export default function App() {
     };
   }, [config.language, addNotification]);
 
-  // Check Market Catalog & Marketplace active trade offers once entering the client
-  useEffect(() => {
-    if (bootstrapping || showProfileGate || !hasVerifiedPlayer) return;
-    const isEs = config.language === "es";
-
-    if (!catalogNotifiedRef.current) {
-      catalogNotifiedRef.current = true;
-      api
-        .getMarketCatalogStatus()
-        .then((status) => {
-          if (status.total_items > 0) {
-            addNotification({
-              category: "market",
-              dedupeKey: `catalog-${status.total_items}`,
-              title: isEs ? "Catálogo de mercado listo" : "Market catalog ready",
-              body: isEs
-                ? `${status.total_items.toLocaleString("es-ES")} objetos indexados para ${serverLabel(activeServer, config.language)}.`
-                : `${status.total_items.toLocaleString("en-US")} items indexed for ${serverLabel(activeServer, config.language)}.`,
-              targetTab: "market",
-            });
-          }
-        })
-        .catch(() => {
-          /* outside Tauri */
-        });
-    }
-
-    const checkKey = `${activeServer}:${activePlayerName ?? ""}`;
-    if (marketAlertsCheckedRef.current !== checkKey && activePlayerName) {
-      marketAlertsCheckedRef.current = checkKey;
-      api
-        .listMarketplaceListings(activeServer)
-        .then((listings) => {
-          const ownLower = activePlayerName.trim().toLowerCase();
-          const ownWithComments = listings.filter(
-            (l) =>
-              l.seller_name.trim().toLowerCase() === ownLower &&
-              l.comments.length > 0,
-          );
-          const totalOffers = ownWithComments.reduce(
-            (sum, l) => sum + l.comments.length,
-            0,
-          );
-          if (totalOffers > 0) {
-            const latestListing = ownWithComments[0];
-            const itemName = isEs
-              ? latestListing.item_name_es
-              : latestListing.item_name_en;
-            addNotification({
-              category: "marketplace",
-              dedupeKey: `mp-offers-${activeServer}-${totalOffers}`,
-              title: isEs
-                ? `${totalOffers} ${totalOffers === 1 ? "oferta en Marketplace" : "ofertas en Marketplace"}`
-                : `${totalOffers} Marketplace ${totalOffers === 1 ? "offer" : "offers"}`,
-              body: isEs
-                ? `Tienes mensajes activos en "${itemName}" (${latestListing.city}).`
-                : `Active trade whispers on "${itemName}" (${latestListing.city}).`,
-              targetTab: "marketplace",
-            });
-          }
-        })
-        .catch(() => {
-          /* ignore */
-        });
-    }
-  }, [
-    bootstrapping,
-    showProfileGate,
-    hasVerifiedPlayer,
-    activeServer,
-    activePlayerName,
-    config.language,
-    addNotification,
-  ]);
+  const handlePartyAuditReady = useCallback(
+    (summary: { totalPlayers: number; missingPlayers: number }) => {
+      const isEs = config.language === "es";
+      addNotification({
+        category: "audit",
+        dedupeKey: `party-audit-${summary.totalPlayers}-${summary.missingPlayers}`,
+        title: isEs
+          ? "Revisión de botín de grupo lista"
+          : "Party loot audit ready",
+        body:
+          summary.missingPlayers > 0
+            ? isEs
+              ? `${summary.missingPlayers} de ${summary.totalPlayers} jugadores con objetos pendientes.`
+              : `${summary.missingPlayers} of ${summary.totalPlayers} players have missing items.`
+            : isEs
+              ? `${summary.totalPlayers} jugadores al día en el cofre.`
+              : `All ${summary.totalPlayers} players accounted for in the chest.`,
+        targetTab: "combatloot",
+      });
+    },
+    [config.language, addNotification],
+  );
 
   // Silently refresh cached player profile once per (server, player_id) if cache is missing or lacks PvE/PvP valuations.
   useEffect(() => {
@@ -802,61 +669,10 @@ export default function App() {
     saveNotifications([]);
   }
 
-  function handleMarketplaceNotify(msg: string) {
-    notify(msg);
-    const lower = msg.toLowerCase();
-    if (
-      lower.includes("publicad") ||
-      lower.includes("anuncio") ||
-      lower.includes("oferta") ||
-      lower.includes("offer") ||
-      lower.includes("listed") ||
-      lower.includes("whisper") ||
-      lower.includes("susurro") ||
-      lower.includes("copiad")
-    ) {
-      addNotification({
-        category: "marketplace",
-        title:
-          config.language === "es"
-            ? "Actividad en Marketplace"
-            : "Marketplace alert",
-        body: sanitizeUserMessage(msg, config.language) || msg,
-        targetTab: "marketplace",
-      });
-    }
-  }
-
-  function handleMarketNotify(msg: string) {
-    notify(msg);
-    const lower = msg.toLowerCase();
-    if (lower.includes("catálogo") || lower.includes("catalog")) {
-      addNotification({
-        category: "market",
-        title:
-          config.language === "es"
-            ? "Catálogo actualizado"
-            : "Catalog updated",
-        body: sanitizeUserMessage(msg, config.language) || msg,
-        targetTab: "market",
-      });
-    }
-  }
-
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0B0E14] text-zinc-100">
-      {/* Calm Obsidian-Slate Canvas Gradient */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 80% 42% at 50% 0%, rgba(148, 163, 184, 0.045), transparent 65%), linear-gradient(180deg, #0D1119 0%, #0B0E14 45%, #090C12 100%)",
-        }}
-      />
-
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
       {bootstrapping ? (
         <div className="relative z-10 flex h-full w-full items-center justify-center">
           <div className="animate-pulse">
@@ -882,10 +698,8 @@ export default function App() {
             onSelectTab={setActiveTab}
             language={config.language}
             activeServer={activeServer}
-            serverStatuses={serverStatuses}
             config={config}
             playerSnapshot={playerSnapshot}
-            listenerState={listenerState}
             notifications={notifications}
             onMarkNotificationRead={handleMarkNotificationRead}
             onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
@@ -895,7 +709,7 @@ export default function App() {
             onSwitchAccount={() => setShowProfileGate(true)}
           />
 
-          <main className="relative z-10 flex flex-1 flex-col overflow-y-auto">
+          <main className="relative z-10 flex flex-1 flex-col overflow-y-auto bg-[#09090B]">
             <div className="mx-auto w-full max-w-[1380px] flex-1 px-4 pt-5 pb-6 lg:px-8">
               {activeTab === "home" && (
                 <HomeView
@@ -915,6 +729,7 @@ export default function App() {
                   activeProfile={activeProfile}
                   playerSnapshot={playerSnapshot}
                   onOpenSettings={() => setActiveTab("settings")}
+                  onAuditReady={handlePartyAuditReady}
                   onNotify={notify}
                 />
               )}
@@ -922,7 +737,7 @@ export default function App() {
                 <MarketView
                   language={config.language}
                   server={activeServer}
-                  onNotify={handleMarketNotify}
+                  onNotify={notify}
                 />
               )}
               {activeTab === "marketplace" && (
@@ -930,9 +745,10 @@ export default function App() {
                   language={config.language}
                   server={activeServer}
                   playerName={playerSnapshot?.name ?? activePlayerName ?? null}
-                  onNotify={handleMarketplaceNotify}
+                  onNotify={notify}
                 />
               )}
+              {activeTab === "news" && <NewsView language={config.language} />}
               {activeTab === "mobileqr" && (
                 <MobileQrView language={config.language} onNotify={notify} />
               )}
@@ -942,7 +758,8 @@ export default function App() {
                   playerSnapshot={playerSnapshot}
                   onChangeLanguage={handleChangeLanguage}
                   onSaveConfig={handleSaveConfig}
-                  onNotify={handleMarketNotify}
+                  onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
+                  onNotify={notify}
                 />
               )}
             </div>
@@ -963,7 +780,6 @@ export default function App() {
         open={serverModalOpen}
         language={config.language}
         activeServer={activeServer}
-        serverStatuses={serverStatuses}
         regionSessions={regionSessions}
         onSelectServer={handleChangeServer}
         onClose={() => setServerModalOpen(false)}
@@ -991,7 +807,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-lg border border-white/[0.12] bg-[#181F2C]/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.65)]">
+        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-lg border border-white/[0.12] bg-[#161619]/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.7)]">
           {toast}
         </div>
       )}

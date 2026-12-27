@@ -42,7 +42,7 @@ export function AlbionItemIcon({
     return (
       <div
         style={{ width: size, height: size }}
-        className={`flex shrink-0 flex-col items-center justify-center rounded-md border border-white/[0.08] bg-[#181F2C] text-zinc-400 ${className}`}
+        className={`flex shrink-0 flex-col items-center justify-center rounded-md border border-white/[0.08] bg-[#161619] text-zinc-400 ${className}`}
         title={alt ?? itemId}
       >
         <Package className="h-1/2 w-1/2" />
@@ -65,7 +65,7 @@ export function AlbionItemIcon({
       decoding="async"
       onError={() => setFailed(true)}
       style={{ width: size, height: size }}
-      className={`shrink-0 rounded-md border border-white/[0.08] bg-[#181F2C] object-contain ${className}`}
+      className={`shrink-0 rounded-md border border-white/[0.08] bg-[#161619] object-contain ${className}`}
     />
   );
 }

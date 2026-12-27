@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, RotateCcw, Upload, X } from "lucide-react";
 import {
-  ALBION_AVATARS,
+  ALBION_BARE_AVATARS,
   AVATAR_FRAMES,
   deterministicAlbionAvatar,
   isBuiltinAlbionAvatar,
@@ -121,26 +121,26 @@ export function AvatarPickerModal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={isEs ? "Elegir avatar" : "Choose avatar"}
-        className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[700px] flex-col overflow-hidden rounded-xl"
+        aria-label={isEs ? "Avatar y marco" : "Avatar & frame"}
+        className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[740px] flex-col overflow-hidden rounded-xl"
       >
-        {/* Header with Live Combined Avatar + Frame Preview */}
-        <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0F141D] px-5 py-4">
-          <div className="flex items-center gap-3.5">
+        {/* Header with Live Combined Avatar + Official Albion Ring Preview */}
+        <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+          <div className="flex items-center gap-4">
             <PlayerAvatar
               src={activeSrc}
               playerName={playerName}
               frame={currentFrame}
-              size={54}
+              size={64}
             />
             <div className="min-w-0">
               <h2 className="truncate text-[17px] font-semibold tracking-tight text-zinc-100">
-                {isEs ? "Avatar y marco" : "Avatar & frame"} · {playerName}
+                {playerName}
               </h2>
-              <p className="mt-0.5 text-[12px] text-zinc-400">
+              <p className="mt-0.5 text-[12.5px] text-zinc-400">
                 {isEs
-                  ? "Combina tu foto o retrato oficial con un marco de rango de Albion."
-                  : "Combine your custom photo or portrait with an Albion rank frame."}
+                  ? "Combina un marco oficial de Albion con cualquier retrato o imagen propia."
+                  : "Combine an official Albion frame with any portrait or custom photo."}
               </p>
             </div>
           </div>
@@ -155,22 +155,22 @@ export function AvatarPickerModal({
           </button>
         </div>
 
-        {/* Body: Marco (Frame) Selector + 18 Official Albion Portraits */}
+        {/* Body: Row 1 (Official Albion PNG Frames) + Row 2 (Clean Bare Portraits + Upload) */}
         <div className="flex-1 space-y-6 overflow-y-auto px-5 py-5">
-          {/* 1. Marco (Rank Frame) Selector */}
-          <div className="space-y-2.5">
+          {/* Row 1 — Marco oficial de Albion */}
+          <div className="space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-semibold text-zinc-200">
-                {isEs ? "Marco" : "Frame"}
+              <span className="text-[13px] font-semibold text-zinc-100">
+                {isEs ? "Marco oficial de Albion" : "Official Albion frame"}
               </span>
               <span className="text-[11.5px] text-zinc-500">
                 {isEs
-                  ? "Compatible con foto propia o retrato"
-                  : "Works with custom photos or portraits"}
+                  ? "Se aplica sobre tu retrato o foto"
+                  : "Applies over your portrait or photo"}
               </span>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 sm:grid-cols-7">
+            <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-7">
               {AVATAR_FRAMES.map((frameItem) => {
                 const selected = currentFrame === frameItem.id;
                 const label = isEs ? frameItem.labelEs : frameItem.labelEn;
@@ -180,20 +180,20 @@ export function AvatarPickerModal({
                     type="button"
                     disabled={busy}
                     onClick={() => void handlePickFrame(frameItem.id)}
-                    className={`group relative flex flex-col items-center gap-1.5 rounded-xl border px-2 py-2.5 transition-all duration-150 ${
+                    className={`group relative flex flex-col items-center gap-2 rounded-xl border px-2 py-2.5 transition-all duration-150 ${
                       selected
                         ? "border-white/35 bg-white/[0.09] text-white"
-                        : "border-white/[0.07] bg-[#0B0E14]/65 text-zinc-400 hover:border-white/[0.2] hover:bg-white/[0.04] hover:text-zinc-100"
+                        : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.2] hover:bg-[#161619] hover:text-zinc-100"
                     }`}
                   >
                     <PlayerAvatar
                       src={activeSrc}
                       playerName={playerName}
                       frame={frameItem.id}
-                      size={46}
+                      size={60}
                       className="transition-transform duration-150 group-hover:scale-105"
                     />
-                    <span className="w-full truncate text-center text-[11px] font-medium">
+                    <span className="w-full truncate text-center text-[11.5px] font-medium">
                       {label}
                     </span>
                     {selected && (
@@ -207,21 +207,42 @@ export function AvatarPickerModal({
             </div>
           </div>
 
-          {/* 2. Official Albion Portraits (frameless floating circular previews) */}
-          <div className="space-y-2.5 border-t border-white/[0.08] pt-5">
-            <div className="flex items-center justify-between">
-              <span className="text-[12.5px] font-semibold text-zinc-200">
-                {isEs ? "Retratos de Albion (18)" : "Albion portraits (18)"}
+          {/* Row 2 — Retrato (Clean Bare Albion Faces + Subir imagen propia) */}
+          <div className="space-y-3 border-t border-white/[0.08] pt-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-semibold text-zinc-100">
+                {isEs ? "Retrato" : "Portrait"}
               </span>
-              {isCustomUpload && (
-                <span className="rounded-md border border-white/[0.12] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200">
-                  {isEs ? "Imagen personalizada" : "Custom upload"}
-                </span>
-              )}
+
+              <div className="flex items-center gap-2">
+                {isCustomUpload && (
+                  <span className="rounded-md border border-white/[0.12] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200">
+                    {isEs ? "Imagen personalizada" : "Custom photo"}
+                  </span>
+                )}
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={(e) => void handleUploadFile(e)}
+                />
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => fileInputRef.current?.click()}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                >
+                  <Upload className="h-3.5 w-3.5 text-zinc-300" />
+                  <span>
+                    {isEs ? "Subir imagen propia" : "Upload custom image"}
+                  </span>
+                </button>
+              </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-              {ALBION_AVATARS.map((avatarPath, idx) => {
+            <div className="grid grid-cols-4 gap-2.5 sm:grid-cols-6">
+              {ALBION_BARE_AVATARS.map((avatarPath, idx) => {
                 const selected = activeSrc === avatarPath;
                 return (
                   <button
@@ -230,16 +251,16 @@ export function AvatarPickerModal({
                     disabled={busy}
                     onClick={() => void handlePickBuiltin(avatarPath)}
                     title={`${isEs ? "Retrato" : "Portrait"} #${idx + 1}`}
-                    className={`group relative flex aspect-square items-center justify-center rounded-xl border p-2 transition-all duration-150 ${
+                    className={`group relative flex aspect-square items-center justify-center rounded-xl border p-2.5 transition-all duration-150 ${
                       selected
                         ? "border-white/35 bg-white/[0.09]"
-                        : "border-transparent bg-white/[0.02] hover:border-white/[0.14] hover:bg-white/[0.05]"
+                        : "border-white/[0.05] bg-[#0D0D10] hover:border-white/[0.16] hover:bg-[#161619]"
                     }`}
                   >
                     <PlayerAvatar
                       src={avatarPath}
                       frame="none"
-                      alt={`Albion Avatar ${idx + 1}`}
+                      alt={`Albion Portrait ${idx + 1}`}
                       className="h-full w-full transition-transform duration-200 group-hover:scale-105"
                     />
                     {selected && (
@@ -260,34 +281,15 @@ export function AvatarPickerModal({
           )}
         </div>
 
-        {/* Footer actions: Upload custom image + Reset default + Done */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-[#0F141D] px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              className="hidden"
-              onChange={(e) => void handleUploadFile(e)}
-            />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => fileInputRef.current?.click()}
-              className="wl-btn-primary inline-flex items-center gap-2 rounded-md px-3.5 py-2 text-[13px]"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>
-                {isEs ? "Subir imagen propia" : "Upload custom image"}
-              </span>
-            </button>
-
+        {/* Footer actions */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
+          <div>
             {(hasCustomSelection || currentFrame !== "none") && (
               <button
                 type="button"
                 disabled={busy}
                 onClick={() => void handleResetDefault()}
-                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-[13px]"
+                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-[12.5px]"
               >
                 <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
                 <span>{isEs ? "Restaurar retrato" : "Reset portrait"}</span>
@@ -298,7 +300,7 @@ export function AvatarPickerModal({
           <button
             type="button"
             onClick={onClose}
-            className="wl-btn-secondary rounded-md px-4 py-2 text-[13px]"
+            className="wl-btn-primary rounded-md px-5 py-2 text-[13px]"
           >
             {isEs ? "Listo" : "Done"}
           </button>

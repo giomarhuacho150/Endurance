@@ -703,7 +703,7 @@ export function SplitsView({
 
             <div className="overflow-x-auto rounded-lg border border-white/[0.07]">
               <table className="w-full text-left text-[13px]">
-                <thead className="bg-[#181F2C] text-[12px] font-medium text-zinc-400">
+                <thead className="bg-[#161619] text-[12px] font-medium text-zinc-400">
                   <tr>
                     <th className="px-3 py-2.5">
                       {language === "es" ? "Jugador" : "Player"}

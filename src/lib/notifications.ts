@@ -1,12 +1,7 @@
 import type { ActiveTab } from "../components/TopNav";
 import type { Language } from "../types/pandora";
 
-export type NotificationCategory =
-  | "capture"
-  | "loot"
-  | "market"
-  | "marketplace"
-  | "profile";
+export type NotificationCategory = "capture" | "loot" | "audit";
 
 export interface AppNotification {
   id: string;
@@ -18,8 +13,9 @@ export interface AppNotification {
   targetTab?: ActiveTab;
 }
 
-const STORAGE_KEY = "pandora_notifications_v1";
-const MAX_NOTIFICATIONS = 36;
+const STORAGE_KEY = "pandora_notifications_v2";
+const MAX_NOTIFICATIONS = 24;
+const VALID_CATEGORIES = new Set<string>(["capture", "loot", "audit"]);
 
 export function loadNotifications(): AppNotification[] {
   try {
@@ -33,7 +29,8 @@ export function loadNotifications(): AppNotification[] {
           Boolean(n) &&
           typeof n.id === "string" &&
           typeof n.title === "string" &&
-          typeof n.timestampMs === "number",
+          typeof n.timestampMs === "number" &&
+          VALID_CATEGORIES.has(String(n.category)),
       )
       .slice(0, MAX_NOTIFICATIONS);
   } catch {

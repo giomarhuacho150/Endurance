@@ -1,0 +1,1723 @@
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+use std::time::Duration;
+
+use chrono::Utc;
+use reqwest::Client;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::api::catalog::{
+    build_enchanted_item_id, parse_enchantment_from_item_id, parse_tier_from_item_id,
+    sanitize_market_item_id, strip_enchantment_from_item_id, ItemCatalog,
+};
+
+pub const AO_RAW_ITEMS_URL: &str =
+    "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/items.json";
+const RECIPES_CACHE_FILENAME: &str = "recipes_cache_v1.json";
+const RECIPES_CACHE_VERSION: u32 = 1;
+const RECIPES_TTL_SECS: i64 = 7 * 24 * 60 * 60;
+
+pub const CRAFTING_CITIES: &[&str] = &[
+    "Martlock",
+    "Bridgewatch",
+    "Lymhurst",
+    "Fort Sterling",
+    "Thetford",
+    "Caerleon",
+    "Brecilien",
+];
+
+pub const SELL_CITIES: &[&str] = &[
+    "Black Market",
+    "Caerleon",
+    "Martlock",
+    "Bridgewatch",
+    "Lymhurst",
+    "Fort Sterling",
+    "Thetford",
+    "Brecilien",
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RecipeSource {
+    Live,
+    Cached,
+    VerifiedEmbedded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CraftingMaterial {
+    pub item_id: String,
+    pub name_en: String,
+    pub name_es: String,
+    pub quantity: u32,
+    pub returnable: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CraftingRecipe {
+    pub item_id: String,
+    pub base_item_id: String,
+    pub name_en: String,
+    pub name_es: String,
+    pub tier: u8,
+    pub enchantment: u8,
+    pub category: String,
+    pub bonus_city: Option<String>,
+    pub bonus_pct: u32,
+    pub amount_crafted: u32,
+    pub item_value: u32,
+    pub base_focus_cost: u32,
+    pub silver_cost: i64,
+    pub materials: Vec<CraftingMaterial>,
+    pub source: RecipeSource,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecipeCatalogStatus {
+    pub total_recipes: usize,
+    pub source: RecipeSource,
+    pub updated_at: Option<i64>,
+    pub warning: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CompactMaterial {
+    id: String,
+    qty: u32,
+    ret: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CompactRecipe {
+    amt: u32,
+    val: u32,
+    foc: u32,
+    sil: i64,
+    mats: Vec<CompactMaterial>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CachedRecipesFile {
+    version: u32,
+    updated_at: i64,
+    recipes: HashMap<String, CompactRecipe>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftingMaterialInput {
+    pub item_id: String,
+    pub quantity: u32,
+    pub returnable: bool,
+    pub unit_price_silver: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftingProfitInput {
+    pub crafts: u32,
+    pub amount_crafted: u32,
+    pub item_value: u32,
+    pub base_focus_cost: u32,
+    pub focus_per_craft_override: Option<u32>,
+    pub recipe_silver_cost: i64,
+    pub crafting_city: String,
+    pub bonus_city: Option<String>,
+    pub bonus_pct: u32,
+    pub use_focus: bool,
+    pub rrr_override_pct: Option<f64>,
+    pub station_fee_per_100: f64,
+    pub sell_unit_price_silver: i64,
+    pub premium_tax: bool,
+    pub include_setup_fee: bool,
+    pub materials: Vec<CraftingMaterialInput>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftingMaterialBreakdown {
+    pub item_id: String,
+    pub raw_total_qty: u32,
+    pub effective_qty: f64,
+    pub returnable: bool,
+    pub unit_price_silver: i64,
+    pub subtotal_silver: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CraftingProfitReport {
+    pub crafts: u32,
+    pub total_output_units: u32,
+    pub city_bonus_active: bool,
+    pub total_production_bonus_pct: f64,
+    pub effective_rrr_pct: f64,
+    pub materials_cost_silver: i64,
+    pub station_fee_silver: i64,
+    pub recipe_silver_total: i64,
+    pub total_cost_silver: i64,
+    pub gross_revenue_silver: i64,
+    pub market_tax_pct: f64,
+    pub setup_fee_pct: f64,
+    pub tax_and_setup_silver: i64,
+    pub net_revenue_silver: i64,
+    pub net_profit_silver: i64,
+    pub profit_per_unit_silver: i64,
+    pub roi_pct: f64,
+    pub total_focus_used: u32,
+    pub silver_per_focus: Option<f64>,
+    pub materials: Vec<CraftingMaterialBreakdown>,
+}
+
+struct RecipeInner {
+    recipes: HashMap<String, CompactRecipe>,
+    source: RecipeSource,
+    updated_at: Option<i64>,
+}
+
+pub struct RecipeCatalog {
+    cache_path: Option<PathBuf>,
+    http: Client,
+    inner: RwLock<RecipeInner>,
+}
+
+impl Default for RecipeCatalog {
+    fn default() -> Self {
+        Self::new_in_memory()
+    }
+}
+
+impl RecipeCatalog {
+    pub fn open(app_data_dir: &Path) -> Self {
+        let cache_path = app_data_dir.join(RECIPES_CACHE_FILENAME);
+        let http = Client::builder()
+            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .gzip(true)
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(35))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
+        let inner = match load_recipe_cache_file(&cache_path) {
+            Some((recipes, updated_at)) if !recipes.is_empty() => RecipeInner {
+                recipes,
+                source: RecipeSource::Cached,
+                updated_at: Some(updated_at),
+            },
+            _ => RecipeInner {
+                recipes: HashMap::new(),
+                source: RecipeSource::VerifiedEmbedded,
+                updated_at: None,
+            },
+        };
+
+        Self {
+            cache_path: Some(cache_path),
+            http,
+            inner: RwLock::new(inner),
+        }
+    }
+
+    pub fn new_in_memory() -> Self {
+        let http = Client::builder()
+            .user_agent("Pandora/0.1.0")
+            .gzip(true)
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+        Self {
+            cache_path: None,
+            http,
+            inner: RwLock::new(RecipeInner {
+                recipes: HashMap::new(),
+                source: RecipeSource::VerifiedEmbedded,
+                updated_at: None,
+            }),
+        }
+    }
+
+    pub fn status(&self, warning: Option<String>) -> RecipeCatalogStatus {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        RecipeCatalogStatus {
+            total_recipes: guard.recipes.len(),
+            source: guard.source,
+            updated_at: guard.updated_at,
+            warning,
+        }
+    }
+
+    pub fn is_stale_or_empty(&self) -> bool {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if guard.recipes.is_empty() || guard.source == RecipeSource::VerifiedEmbedded {
+            return true;
+        }
+        let now = Utc::now().timestamp();
+        match guard.updated_at {
+            Some(ts) => (now - ts) > RECIPES_TTL_SECS,
+            None => true,
+        }
+    }
+
+    /// Downloads and caches the official `ao-bin-dumps/master/items.json` recipe table on disk.
+    /// Offline or on error, gracefully retains cached or verified embedded recipes.
+    pub async fn ensure_loaded(&self, force_refresh: bool) -> RecipeCatalogStatus {
+        if !force_refresh && !self.is_stale_or_empty() {
+            return self.status(None);
+        }
+
+        match self.http.get(AO_RAW_ITEMS_URL).send().await {
+            Ok(resp) if resp.status().is_success() => match resp.text().await {
+                Ok(body) => match parse_ao_bin_recipes_json(&body) {
+                    Ok(parsed) if !parsed.is_empty() => {
+                        let now = Utc::now().timestamp();
+                        if let Some(ref path) = self.cache_path {
+                            let _ = save_recipe_cache_file(path, &parsed, now);
+                        }
+                        let mut guard = self
+                            .inner
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        guard.recipes = parsed;
+                        guard.source = RecipeSource::Live;
+                        guard.updated_at = Some(now);
+                        RecipeCatalogStatus {
+                            total_recipes: guard.recipes.len(),
+                            source: guard.source,
+                            updated_at: guard.updated_at,
+                            warning: None,
+                        }
+                    }
+                    Ok(_) => self.status(Some(
+                        "Sin recetas en el origen remoto; usando catálogo verificado local."
+                            .to_string(),
+                    )),
+                    Err(e) => self.status(Some(format!(
+                        "No se pudieron leer las recetas remotas ({e}); usando catálogo local."
+                    ))),
+                },
+                Err(e) => self.status(Some(format!(
+                    "Error descargando recetas ({e}); usando catálogo local."
+                ))),
+            },
+            Ok(resp) => self.status(Some(format!(
+                "Servidor de recetas devolvió HTTP {}; usando catálogo local.",
+                resp.status()
+            ))),
+            Err(e) => self.status(Some(format!(
+                "Sin conexión para descargar recetas ({e}); usando catálogo local."
+            ))),
+        }
+    }
+
+    /// Resolves a verified crafting recipe for any Albion item ID (`base_id` + optional `enchantment`).
+    /// Prefers official `ao-bin-dumps` data when loaded/cached, falling back strictly to the
+    /// verified embedded Albion dataset. Never fabricates material counts for unknown items.
+    pub fn get_recipe(
+        &self,
+        catalog: &ItemCatalog,
+        raw_item_id: &str,
+        enchantment_override: Option<u8>,
+    ) -> Option<CraftingRecipe> {
+        let sanitized = sanitize_market_item_id(raw_item_id);
+        if sanitized.is_empty() {
+            return None;
+        }
+        let base_id = strip_enchantment_from_item_id(&sanitized);
+        let parsed_ench = parse_enchantment_from_item_id(&sanitized);
+        let ench = enchantment_override.unwrap_or(parsed_ench).min(4);
+        let target_id = build_enchanted_item_id(&base_id, ench);
+        let tier = parse_tier_from_item_id(&base_id);
+
+        // 1) Check official parsed ao-bin-dumps recipes first.
+        let from_store: Option<(CompactRecipe, RecipeSource)> = {
+            let guard = self
+                .inner
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            guard
+                .recipes
+                .get(&target_id)
+                .map(|r| (r.clone(), guard.source))
+        };
+
+        let (compact, source) = match from_store {
+            Some(found) => found,
+            None => {
+                let embedded = lookup_verified_embedded_recipe(&base_id, ench)?;
+                (embedded, RecipeSource::VerifiedEmbedded)
+            }
+        };
+
+        if compact.mats.is_empty() {
+            return None;
+        }
+
+        let (name_en, name_es) = catalog.resolve_display_names(&target_id);
+        let (bonus_city, bonus_pct, category) = crafting_bonus_for_item(&base_id)
+            .map(|(city, pct, cat)| (Some(city.to_string()), pct, cat.to_string()))
+            .unwrap_or_else(|| (None, 0, "Item".to_string()));
+
+        let materials = compact
+            .mats
+            .into_iter()
+            .map(|m| {
+                let canonical_mat_id = sanitize_market_item_id(&m.id);
+                let (mat_en, mat_es) = catalog.resolve_display_names(&canonical_mat_id);
+                CraftingMaterial {
+                    item_id: canonical_mat_id,
+                    name_en: mat_en,
+                    name_es: mat_es,
+                    quantity: m.qty.max(1),
+                    returnable: m.ret,
+                }
+            })
+            .collect();
+
+        Some(CraftingRecipe {
+            item_id: target_id,
+            base_item_id: base_id,
+            name_en,
+            name_es,
+            tier,
+            enchantment: ench,
+            category,
+            bonus_city,
+            bonus_pct,
+            amount_crafted: compact.amt.max(1),
+            item_value: compact.val,
+            base_focus_cost: compact.foc,
+            silver_cost: compact.sil.max(0),
+            materials,
+            source,
+        })
+    }
+}
+
+/// Official Albion Online city crafting & refining production bonuses:
+/// returns `(CityName, BonusPct, CategoryLabel)`.
+/// - Crafting specialties grant `+15%` production bonus (on top of the `18%` base city bonus).
+/// - Refining specialties grant `+40%` production bonus (on top of `18%` base).
+pub fn crafting_bonus_for_item(base_item_id: &str) -> Option<(&'static str, u32, &'static str)> {
+    let clean = strip_enchantment_from_item_id(base_item_id);
+    let tier = parse_tier_from_item_id(&clean);
+    let rest = if tier > 0 && clean.len() >= 3 {
+        &clean[3..]
+    } else {
+        clean.as_str()
+    };
+
+    // Refining specialties (+40%)
+    match rest {
+        "METALBAR" => return Some(("Thetford", 40, "Refining")),
+        "PLANKS" => return Some(("Fort Sterling", 40, "Refining")),
+        "CLOTH" => return Some(("Lymhurst", 40, "Refining")),
+        "LEATHER" => return Some(("Martlock", 40, "Refining")),
+        "STONEBLOCK" => return Some(("Bridgewatch", 40, "Refining")),
+        _ => {}
+    }
+
+    // Brecilien (+15%): Capes, Bags, Potions
+    if rest.starts_with("CAPE") || rest.contains("CAPEITEM_") {
+        return Some(("Brecilien", 15, "Cape"));
+    }
+    if rest.starts_with("BAG") {
+        return Some(("Brecilien", 15, "Bag"));
+    }
+    if rest.starts_with("POTION_") {
+        return Some(("Brecilien", 15, "Potion"));
+    }
+
+    // Caerleon (+15%): Food, Tools, Gathering Gear, War Gloves, Shapeshifter Staffs
+    if rest.starts_with("MEAL_") {
+        return Some(("Caerleon", 15, "Food"));
+    }
+    if rest.contains("TOOL_") {
+        return Some(("Caerleon", 15, "Tool"));
+    }
+    if rest.contains("_GATHERER_") {
+        return Some(("Caerleon", 15, "Gathering Gear"));
+    }
+    if rest.contains("KNUCKLES") {
+        return Some(("Caerleon", 15, "War Gloves"));
+    }
+    if rest.contains("SHAPESHIFTER") {
+        return Some(("Caerleon", 15, "Shapeshifter Staff"));
+    }
+
+    // Off-Hands -> Martlock (+15%)
+    if rest.starts_with("OFF_") {
+        return Some(("Martlock", 15, "Off-Hand"));
+    }
+
+    // Armor slots (exact Royal City splits)
+    if rest.starts_with("HEAD_PLATE_") {
+        return Some(("Fort Sterling", 15, "Plate Helmet"));
+    }
+    if rest.starts_with("ARMOR_PLATE_") {
+        return Some(("Bridgewatch", 15, "Plate Armor"));
+    }
+    if rest.starts_with("SHOES_PLATE_") {
+        return Some(("Martlock", 15, "Plate Boots"));
+    }
+    if rest.starts_with("HEAD_LEATHER_") {
+        return Some(("Lymhurst", 15, "Leather Hood"));
+    }
+    if rest.starts_with("ARMOR_LEATHER_") {
+        return Some(("Thetford", 15, "Leather Jacket"));
+    }
+    if rest.starts_with("SHOES_LEATHER_") {
+        return Some(("Lymhurst", 15, "Leather Shoes"));
+    }
+    if rest.starts_with("HEAD_CLOTH_") {
+        return Some(("Thetford", 15, "Cloth Cowl"));
+    }
+    if rest.starts_with("ARMOR_CLOTH_") {
+        return Some(("Fort Sterling", 15, "Cloth Robe"));
+    }
+    if rest.starts_with("SHOES_CLOTH_") {
+        return Some(("Bridgewatch", 15, "Cloth Sandals"));
+    }
+
+    // Weapons (exact Royal City splits)
+    if rest.contains("SWORD")
+        || rest.contains("CLAYMORE")
+        || rest.contains("CLEAVER")
+        || rest.contains("SCIMITAR")
+    {
+        return Some(("Lymhurst", 15, "Sword"));
+    }
+    if rest.contains("CROSSBOW") {
+        return Some(("Bridgewatch", 15, "Crossbow"));
+    }
+    if rest.contains("BOW") {
+        return Some(("Lymhurst", 15, "Bow"));
+    }
+    if rest.contains("ARCANE") || rest.contains("ENIGMATIC") {
+        return Some(("Lymhurst", 15, "Arcane Staff"));
+    }
+    if rest.contains("QUARTERSTAFF")
+        || rest.contains("IRONCLADEDSTAFF")
+        || rest.contains("DOUBLEBLADEDSTAFF")
+        || rest.contains("COMBATSTAFF")
+        || rest.contains("TWINSCYTHE")
+        || rest.contains("ROCKSTAFF")
+        || rest.contains("SOULSCYTHE")
+    {
+        return Some(("Martlock", 15, "Quarterstaff"));
+    }
+    if rest.contains("AXE") || rest.contains("HALBERD") || rest.contains("SCYTHE") {
+        return Some(("Martlock", 15, "Axe"));
+    }
+    if rest.contains("FROST") || rest.contains("GLACIAL") || rest.contains("ICE") {
+        return Some(("Martlock", 15, "Frost Staff"));
+    }
+    if rest.contains("DAGGER")
+        || rest.contains("CLAWPAIR")
+        || rest.contains("RAPIER")
+        || rest.contains("DUALSICKLE")
+    {
+        return Some(("Bridgewatch", 15, "Dagger"));
+    }
+    if rest.contains("CURSED") || rest.contains("DEMONICSTAFF") || rest.contains("SKULLORB") {
+        return Some(("Bridgewatch", 15, "Cursed Staff"));
+    }
+    if rest.contains("HAMMER") || rest.contains("RAM_KEEPER") {
+        return Some(("Fort Sterling", 15, "Hammer"));
+    }
+    if rest.contains("SPEAR")
+        || rest.contains("PIKE")
+        || rest.contains("GLAIVE")
+        || rest.contains("HARPOON")
+        || rest.contains("TRIDENT")
+    {
+        return Some(("Fort Sterling", 15, "Spear"));
+    }
+    if rest.contains("HOLY") || rest.contains("DIVINESTAFF") {
+        return Some(("Fort Sterling", 15, "Holy Staff"));
+    }
+    if rest.contains("MACE") || rest.contains("FLAIL") {
+        return Some(("Thetford", 15, "Mace"));
+    }
+    if rest.contains("NATURE") || rest.contains("WILDSTAFF") {
+        return Some(("Thetford", 15, "Nature Staff"));
+    }
+    if rest.contains("FIRE") || rest.contains("INFERNOSTAFF") {
+        return Some(("Thetford", 15, "Fire Staff"));
+    }
+
+    None
+}
+
+/// Computes the official Albion Online Resource Return Rate (%) from total production bonus:
+/// `RRR = Bonus / (100 + Bonus) * 100`.
+pub fn rrr_pct_from_production_bonus(total_bonus_pct: f64) -> f64 {
+    let clamped = total_bonus_pct.max(0.0);
+    if clamped == 0.0 {
+        return 0.0;
+    }
+    (clamped / (100.0 + clamped)) * 100.0
+}
+
+/// Computes the official Albion Online local production bonus (%) for a city + focus toggle.
+/// - Royal Cities, Caerleon, and Brecilien provide `18%` base production bonus.
+/// - Matching the item's bonus city adds `+15%` (crafting) or `+40%` (refining).
+/// - Using Focus adds `+59%`.
+pub fn compute_production_bonus_pct(
+    crafting_city: &str,
+    bonus_city: Option<&str>,
+    bonus_pct: u32,
+    use_focus: bool,
+) -> (f64, bool) {
+    let city_trimmed = crafting_city.trim();
+    let is_city_with_base = CRAFTING_CITIES
+        .iter()
+        .any(|c| c.eq_ignore_ascii_case(city_trimmed));
+    let base_bonus = if is_city_with_base { 18.0 } else { 0.0 };
+    let city_bonus_active = bonus_city
+        .is_some_and(|bc| !bc.trim().is_empty() && bc.eq_ignore_ascii_case(city_trimmed));
+    let specialty_bonus = if city_bonus_active {
+        f64::from(bonus_pct)
+    } else {
+        0.0
+    };
+    let focus_bonus = if use_focus { 59.0 } else { 0.0 };
+    (base_bonus + specialty_bonus + focus_bonus, city_bonus_active)
+}
+
+/// Deterministic Albion Online crafting profit & material calculator.
+pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitReport {
+    let crafts = input.crafts.max(1);
+    let amount_crafted = input.amount_crafted.max(1);
+    let total_output_units = crafts.saturating_mul(amount_crafted);
+
+    let (total_production_bonus_pct, city_bonus_active) = compute_production_bonus_pct(
+        &input.crafting_city,
+        input.bonus_city.as_deref(),
+        input.bonus_pct,
+        input.use_focus,
+    );
+
+    let effective_rrr_pct = match input.rrr_override_pct {
+        Some(override_pct) if override_pct.is_finite() => override_pct.clamp(0.0, 80.0),
+        _ => rrr_pct_from_production_bonus(total_production_bonus_pct),
+    };
+    let rrr_ratio = effective_rrr_pct / 100.0;
+
+    let mut materials_cost_silver: i64 = 0;
+    let mut material_breakdowns = Vec::with_capacity(input.materials.len());
+
+    for mat in &input.materials {
+        let raw_total_qty = mat.quantity.saturating_mul(crafts);
+        let effective_qty = if mat.returnable {
+            f64::from(raw_total_qty) * (1.0 - rrr_ratio)
+        } else {
+            f64::from(raw_total_qty)
+        };
+        let unit_price = mat.unit_price_silver.max(0);
+        let subtotal = (effective_qty * unit_price as f64).round() as i64;
+        materials_cost_silver = materials_cost_silver.saturating_add(subtotal);
+        material_breakdowns.push(CraftingMaterialBreakdown {
+            item_id: mat.item_id.clone(),
+            raw_total_qty,
+            effective_qty,
+            returnable: mat.returnable,
+            unit_price_silver: unit_price,
+            subtotal_silver: subtotal,
+        });
+    }
+
+    // Official Albion crafting station fee:
+    // Nutrition = ItemValue * 0.1125; Fee = Nutrition * (usage_fee_per_100 / 100) * crafts.
+    let fee_per_100 = if input.station_fee_per_100.is_finite() {
+        input.station_fee_per_100.clamp(0.0, 9999.0)
+    } else {
+        0.0
+    };
+    let station_fee_silver = (f64::from(input.item_value)
+        * 0.1125
+        * (fee_per_100 / 100.0)
+        * f64::from(crafts))
+    .round() as i64;
+
+    let recipe_silver_total = input.recipe_silver_cost.max(0).saturating_mul(i64::from(crafts));
+    let total_cost_silver = materials_cost_silver
+        .saturating_add(station_fee_silver)
+        .saturating_add(recipe_silver_total);
+
+    let sell_unit = input.sell_unit_price_silver.max(0);
+    let gross_revenue_silver = sell_unit.saturating_mul(i64::from(total_output_units));
+
+    let market_tax_pct = if input.premium_tax { 4.0 } else { 8.0 };
+    let setup_fee_pct = if input.include_setup_fee { 2.5 } else { 0.0 };
+    let total_tax_ratio = (market_tax_pct + setup_fee_pct) / 100.0;
+    let tax_and_setup_silver = (gross_revenue_silver as f64 * total_tax_ratio).round() as i64;
+    let net_revenue_silver = gross_revenue_silver.saturating_sub(tax_and_setup_silver);
+
+    let net_profit_silver = net_revenue_silver.saturating_sub(total_cost_silver);
+    let profit_per_unit_silver = if total_output_units > 0 {
+        (net_profit_silver as f64 / f64::from(total_output_units)).round() as i64
+    } else {
+        0
+    };
+    let roi_pct = if total_cost_silver > 0 {
+        (net_profit_silver as f64 / total_cost_silver as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    let focus_per_craft = input
+        .focus_per_craft_override
+        .unwrap_or(input.base_focus_cost);
+    let total_focus_used = if input.use_focus {
+        focus_per_craft.saturating_mul(crafts)
+    } else {
+        0
+    };
+    let silver_per_focus = if input.use_focus && total_focus_used > 0 {
+        Some(net_profit_silver as f64 / f64::from(total_focus_used))
+    } else {
+        None
+    };
+
+    CraftingProfitReport {
+        crafts,
+        total_output_units,
+        city_bonus_active,
+        total_production_bonus_pct,
+        effective_rrr_pct,
+        materials_cost_silver,
+        station_fee_silver,
+        recipe_silver_total,
+        total_cost_silver,
+        gross_revenue_silver,
+        market_tax_pct,
+        setup_fee_pct,
+        tax_and_setup_silver,
+        net_revenue_silver,
+        net_profit_silver,
+        profit_per_unit_silver,
+        roi_pct,
+        total_focus_used,
+        silver_per_focus,
+        materials: material_breakdowns,
+    }
+}
+
+fn is_non_returnable_material_id(item_id: &str) -> bool {
+    let upper = item_id.to_ascii_uppercase();
+    upper.contains("_ARTEFACT")
+        || upper.contains("_ARTIFACT")
+        || upper.contains("_TOKEN_")
+        || upper.contains("FACTION_")
+        || upper.contains("CAPEITEM_")
+        || upper.ends_with("_BP")
+        || upper.ends_with("_CAPE")
+        || upper.contains("_CAPE@")
+        || upper.contains("ROYAL_SIGIL")
+        || upper.contains("FISHSAUCE")
+        || upper.contains("_RUNE")
+        || upper.contains("_SOUL")
+        || upper.contains("_RELIC")
+        || upper.contains("_SHARD_")
+}
+
+fn json_str_attr<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
+    let at_key = format!("@{key}");
+    obj.get(&at_key)
+        .or_else(|| obj.get(key))
+        .and_then(Value::as_str)
+}
+
+fn json_u32_attr(obj: &serde_json::Map<String, Value>, key: &str) -> u32 {
+    let at_key = format!("@{key}");
+    match obj.get(&at_key).or_else(|| obj.get(key)) {
+        Some(Value::Number(n)) => n.as_u64().unwrap_or(0) as u32,
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0).max(0.0).round() as u32,
+        _ => 0,
+    }
+}
+
+fn json_i64_attr(obj: &serde_json::Map<String, Value>, key: &str) -> i64 {
+    let at_key = format!("@{key}");
+    match obj.get(&at_key).or_else(|| obj.get(key)) {
+        Some(Value::Number(n)) => n.as_i64().unwrap_or(0),
+        Some(Value::String(s)) => s.trim().parse::<f64>().unwrap_or(0.0).round() as i64,
+        _ => 0,
+    }
+}
+
+fn parse_crafting_requirements_node(
+    node: &Value,
+    default_item_value: u32,
+) -> Option<CompactRecipe> {
+    // `craftingrequirements` can be a single object or an array of alternative recipes.
+    // Pick the first recipe that has valid `craftresource` entries (preferring non-upgrade recipes).
+    let candidates: Vec<&serde_json::Map<String, Value>> = match node {
+        Value::Object(map) => vec![map],
+        Value::Array(arr) => arr.iter().filter_map(Value::as_object).collect(),
+        _ => return None,
+    };
+
+    for req in candidates {
+        let Some(res_node) = req.get("craftresource") else {
+            continue;
+        };
+        let res_objs: Vec<&serde_json::Map<String, Value>> = match res_node {
+            Value::Object(m) => vec![m],
+            Value::Array(arr) => arr.iter().filter_map(Value::as_object).collect(),
+            _ => continue,
+        };
+
+        let mut mats = Vec::new();
+        for r in res_objs {
+            let Some(raw_id) = json_str_attr(r, "uniquename") else {
+                continue;
+            };
+            let qty = json_u32_attr(r, "count");
+            if raw_id.trim().is_empty() || qty == 0 {
+                continue;
+            }
+            let ench_lvl = json_u32_attr(r, "enchantmentlevel") as u8;
+            let resolved_id = if ench_lvl > 0 {
+                build_enchanted_item_id(raw_id, ench_lvl)
+            } else {
+                sanitize_market_item_id(raw_id)
+            };
+            let max_ret_explicit = json_str_attr(r, "maxreturnamount").map(str::trim);
+            let returnable = match max_ret_explicit {
+                Some("0") => false,
+                _ => !is_non_returnable_material_id(&resolved_id),
+            };
+            mats.push(CompactMaterial {
+                id: resolved_id,
+                qty,
+                ret: returnable,
+            });
+        }
+
+        if mats.is_empty() {
+            continue;
+        }
+
+        let amt = json_u32_attr(req, "amountcrafted").max(1);
+        let foc = json_u32_attr(req, "craftingfocus");
+        let sil = json_i64_attr(req, "silver").max(0);
+
+        return Some(CompactRecipe {
+            amt,
+            val: default_item_value,
+            foc,
+            sil,
+            mats,
+        });
+    }
+
+    None
+}
+
+/// Parses the official `ao-bin-dumps/master/items.json` file into a compact recipe map
+/// keyed by canonical Albion Item ID (including `.1–.4` enchanted variants).
+fn parse_ao_bin_recipes_json(
+    raw_json: &str,
+) -> Result<HashMap<String, CompactRecipe>, serde_json::Error> {
+    let root: Value = serde_json::from_str(raw_json)?;
+    let items_root = root.get("items").unwrap_or(&root);
+    let Some(root_obj) = items_root.as_object() else {
+        return Ok(HashMap::new());
+    };
+
+    let mut recipes: HashMap<String, CompactRecipe> = HashMap::new();
+    let sections = [
+        "weapon",
+        "equipmentitem",
+        "consumableitem",
+        "simpleitem",
+        "mount",
+        "farmableitem",
+    ];
+
+    for section in sections {
+        let Some(section_val) = root_obj.get(section) else {
+            continue;
+        };
+        let entries: Vec<&serde_json::Map<String, Value>> = match section_val {
+            Value::Array(arr) => arr.iter().filter_map(Value::as_object).collect(),
+            Value::Object(map) => vec![map],
+            _ => continue,
+        };
+
+        for item in entries {
+            let Some(unique_name) = json_str_attr(item, "uniquename") else {
+                continue;
+            };
+            let base_id = sanitize_market_item_id(unique_name);
+            if base_id.is_empty() {
+                continue;
+            }
+            let base_item_value = json_u32_attr(item, "itemvalue");
+
+            if let Some(cr_node) = item.get("craftingrequirements") {
+                if let Some(recipe) = parse_crafting_requirements_node(cr_node, base_item_value) {
+                    recipes.entry(base_id.clone()).or_insert(recipe);
+                }
+            }
+
+            // Parse enchanted crafting recipes (`enchantments.enchantment`)
+            if let Some(ench_wrapper) = item.get("enchantments").and_then(Value::as_object) {
+                if let Some(ench_node) = ench_wrapper.get("enchantment") {
+                    let ench_list: Vec<&serde_json::Map<String, Value>> = match ench_node {
+                        Value::Array(arr) => arr.iter().filter_map(Value::as_object).collect(),
+                        Value::Object(map) => vec![map],
+                        _ => Vec::new(),
+                    };
+                    for ench_obj in ench_list {
+                        let lvl = json_u32_attr(ench_obj, "enchantmentlevel") as u8;
+                        if !(1..=4).contains(&lvl) {
+                            continue;
+                        }
+                        let ench_val = {
+                            let explicit = json_u32_attr(ench_obj, "itemvalue");
+                            if explicit > 0 {
+                                explicit
+                            } else {
+                                base_item_value.saturating_mul(1u32 << lvl)
+                            }
+                        };
+                        if let Some(cr_node) = ench_obj.get("craftingrequirements") {
+                            if let Some(recipe) =
+                                parse_crafting_requirements_node(cr_node, ench_val)
+                            {
+                                let full_id = build_enchanted_item_id(&base_id, lvl);
+                                recipes.entry(full_id).or_insert(recipe);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(recipes)
+}
+
+fn load_recipe_cache_file(path: &Path) -> Option<(HashMap<String, CompactRecipe>, i64)> {
+    let raw = std::fs::read_to_string(path).ok()?;
+    let parsed: CachedRecipesFile = serde_json::from_str(&raw).ok()?;
+    if parsed.version != RECIPES_CACHE_VERSION {
+        return None;
+    }
+    Some((parsed.recipes, parsed.updated_at))
+}
+
+fn save_recipe_cache_file(
+    path: &Path,
+    recipes: &HashMap<String, CompactRecipe>,
+    updated_at: i64,
+) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let payload = CachedRecipesFile {
+        version: RECIPES_CACHE_VERSION,
+        updated_at,
+        recipes: recipes.clone(),
+    };
+    let tmp_path = path.with_extension("json.tmp");
+    let json = serde_json::to_string(&payload)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(&tmp_path, json)?;
+    std::fs::rename(tmp_path, path)?;
+    Ok(())
+}
+
+/// Official Albion base Item Value scaling for standard gear by tier + enchantment + base material count.
+/// (1 refined T4 resource = 16 Item Value; each tier or enchantment level doubles Item Value.)
+fn standard_gear_item_value(tier: u8, ench: u8, total_refined_qty: u32, has_artifact: bool) -> u32 {
+    if !(4..=8).contains(&tier) {
+        return 0;
+    }
+    let exp = u32::from(tier - 4) + u32::from(ench.min(4));
+    let per_mat = 16u32.saturating_mul(1u32 << exp);
+    let base_val = per_mat.saturating_mul(total_refined_qty);
+    if has_artifact {
+        base_val.saturating_add(per_mat.saturating_mul(2))
+    } else {
+        base_val
+    }
+}
+
+/// Official Albion base crafting focus cost by tier & enchantment for standard gear.
+fn standard_gear_base_focus(tier: u8, ench: u8) -> u32 {
+    let base_t4: f64 = match tier {
+        4 => 145.0,
+        5 => 254.0,
+        6 => 444.0,
+        7 => 777.0,
+        8 => 1360.0,
+        _ => 145.0,
+    };
+    let ench_mult = 1.75_f64.powi(i32::from(ench.min(4)));
+    (base_t4 * ench_mult).round() as u32
+}
+
+fn mat_refined(tier: u8, ench: u8, stem: &str, qty: u32) -> CompactMaterial {
+    let id = build_enchanted_item_id(&format!("T{tier}_{stem}"), ench);
+    CompactMaterial {
+        id,
+        qty,
+        ret: true,
+    }
+}
+
+fn mat_non_returnable(item_id: String, qty: u32) -> CompactMaterial {
+    CompactMaterial {
+        id: item_id,
+        qty,
+        ret: false,
+    }
+}
+
+fn artifact_suffix_for_gear(rest: &str) -> bool {
+    let artifact_markers = [
+        "_HELL",
+        "_MORGANA",
+        "_UNDEAD",
+        "_KEEPER",
+        "_AVALON",
+        "_CRYSTAL",
+        "_FEY",
+    ];
+    artifact_markers.iter().any(|m| rest.contains(m))
+}
+
+fn is_royal_gear(rest: &str) -> bool {
+    rest.contains("_ROYAL")
+}
+
+/// Verified offline embedded recipe catalog strictly covering real, verified Albion Online recipes
+/// (standard & artifact weapons, armor, off-hands, bags, plain & faction capes, gathering tools,
+/// refined materials, and verified staples like Beef Stew).
+/// Returns `None` for any exotic/uncraftable item so fake material counts are NEVER invented.
+fn lookup_verified_embedded_recipe(base_id: &str, ench: u8) -> Option<CompactRecipe> {
+    let clean = strip_enchantment_from_item_id(base_id);
+    let tier = parse_tier_from_item_id(&clean);
+    if !(4..=8).contains(&tier) {
+        return None;
+    }
+    let rest = &clean[3..];
+
+    // Never invent recipes for raw resources, runes, artifacts, mounts, journals, or royal armor (wait for ao-bin-dumps)
+    if is_royal_gear(rest) {
+        return None;
+    }
+
+    // 1. Verified Refining Recipes (T4–T8)
+    if matches!(rest, "METALBAR" | "PLANKS" | "CLOTH" | "LEATHER") {
+        let (raw_stem, raw_qty): (&str, u32) = match (rest, tier) {
+            ("METALBAR", 4) => ("ORE", 2),
+            ("METALBAR", 5) => ("ORE", 3),
+            ("METALBAR", 6) => ("ORE", 4),
+            ("METALBAR", 7) | ("METALBAR", 8) => ("ORE", 5),
+            ("PLANKS", 4) => ("WOOD", 2),
+            ("PLANKS", 5) => ("WOOD", 3),
+            ("PLANKS", 6) => ("WOOD", 4),
+            ("PLANKS", 7) | ("PLANKS", 8) => ("WOOD", 5),
+            ("CLOTH", 4) => ("FIBER", 2),
+            ("CLOTH", 5) => ("FIBER", 3),
+            ("CLOTH", 6) => ("FIBER", 4),
+            ("CLOTH", 7) | ("CLOTH", 8) => ("FIBER", 5),
+            ("LEATHER", 4) => ("HIDE", 2),
+            ("LEATHER", 5) => ("HIDE", 3),
+            ("LEATHER", 6) => ("HIDE", 4),
+            ("LEATHER", 7) | ("LEATHER", 8) => ("HIDE", 5),
+            _ => return None,
+        };
+        let prev_tier = tier - 1;
+        let prev_refined = build_enchanted_item_id(&format!("T{prev_tier}_{rest}"), 0);
+        let raw_mat = build_enchanted_item_id(&format!("T{tier}_{raw_stem}"), ench);
+        let val = 16u32.saturating_mul(1u32 << (u32::from(tier - 4) + u32::from(ench)));
+        let foc = (54.0 * 1.75_f64.powi(i32::from(tier - 4) + i32::from(ench))).round() as u32;
+        return Some(CompactRecipe {
+            amt: 1,
+            val,
+            foc,
+            sil: 0,
+            mats: vec![
+                CompactMaterial {
+                    id: raw_mat,
+                    qty: raw_qty,
+                    ret: true,
+                },
+                CompactMaterial {
+                    id: prev_refined,
+                    qty: 1,
+                    ret: true,
+                },
+            ],
+        });
+    }
+
+    // 2. Verified Standard Bag & Plain Cape
+    if rest == "BAG" {
+        return Some(CompactRecipe {
+            amt: 1,
+            val: standard_gear_item_value(tier, ench, 16, false),
+            foc: standard_gear_base_focus(tier, ench),
+            sil: 0,
+            mats: vec![
+                mat_refined(tier, ench, "CLOTH", 8),
+                mat_refined(tier, ench, "LEATHER", 8),
+            ],
+        });
+    }
+    if rest == "CAPE" {
+        return Some(CompactRecipe {
+            amt: 1,
+            val: standard_gear_item_value(tier, ench, 8, false),
+            foc: standard_gear_base_focus(tier, ench),
+            sil: 0,
+            mats: vec![
+                mat_refined(tier, ench, "CLOTH", 4),
+                mat_refined(tier, ench, "LEATHER", 4),
+            ],
+        });
+    }
+
+    // 3. Verified Faction Capes (Plain Cape + Crest + Faction Hearts; non-returnable!)
+    if let Some(faction_heart) = faction_heart_for_cape(rest) {
+        let hearts_qty: u32 = match tier {
+            4 => 1,
+            5 | 6 => 3,
+            7 => 5,
+            8 => 10,
+            _ => return None,
+        };
+        let plain_cape_id = build_enchanted_item_id(&format!("T{tier}_CAPE"), ench);
+        let crest_id = format!("T{tier}_{rest}_BP");
+        return Some(CompactRecipe {
+            amt: 1,
+            val: standard_gear_item_value(tier, ench, 8, true),
+            foc: standard_gear_base_focus(tier, ench),
+            sil: 0,
+            mats: vec![
+                mat_non_returnable(plain_cape_id, 1),
+                mat_non_returnable(crest_id, 1),
+                mat_non_returnable(faction_heart.to_string(), hearts_qty),
+            ],
+        });
+    }
+
+    // 4. Verified Beef Stew (T8_MEAL_STEW, crafts 10)
+    if clean == "T8_MEAL_STEW" && ench == 0 {
+        return Some(CompactRecipe {
+            amt: 10,
+            val: 256,
+            foc: 235,
+            sil: 0,
+            mats: vec![
+                CompactMaterial {
+                    id: "T8_MEAT".to_string(),
+                    qty: 72,
+                    ret: true,
+                },
+                CompactMaterial {
+                    id: "T8_PUMPKIN".to_string(),
+                    qty: 36,
+                    ret: true,
+                },
+                CompactMaterial {
+                    id: "T4_BREAD".to_string(),
+                    qty: 36,
+                    ret: true,
+                },
+            ],
+        });
+    }
+
+    // 5. Verified Standard Gathering Tools (6 Metal Bars + 2 Planks, non-enchantable)
+    if ench == 0
+        && matches!(
+            rest,
+            "2H_TOOL_PICK"
+                | "2H_TOOL_AXE"
+                | "2H_TOOL_SICKLE"
+                | "2H_TOOL_KNIFE"
+                | "2H_TOOL_HAMMER"
+        )
+    {
+        return Some(CompactRecipe {
+            amt: 1,
+            val: standard_gear_item_value(tier, 0, 8, false),
+            foc: standard_gear_base_focus(tier, 0),
+            sil: 0,
+            mats: vec![
+                mat_refined(tier, 0, "METALBAR", 6),
+                mat_refined(tier, 0, "PLANKS", 2),
+            ],
+        });
+    }
+
+    // 6. Verified Standard & Artifact Armor (Head = 8, Chest = 16, Shoes = 8)
+    let armor_mat_and_qty: Option<(&str, u32)> = if rest.starts_with("HEAD_PLATE_") {
+        Some(("METALBAR", 8))
+    } else if rest.starts_with("ARMOR_PLATE_") {
+        Some(("METALBAR", 16))
+    } else if rest.starts_with("SHOES_PLATE_") {
+        Some(("METALBAR", 8))
+    } else if rest.starts_with("HEAD_LEATHER_") {
+        Some(("LEATHER", 8))
+    } else if rest.starts_with("ARMOR_LEATHER_") {
+        Some(("LEATHER", 16))
+    } else if rest.starts_with("SHOES_LEATHER_") {
+        Some(("LEATHER", 8))
+    } else if rest.starts_with("HEAD_CLOTH_") {
+        Some(("CLOTH", 8))
+    } else if rest.starts_with("ARMOR_CLOTH_") {
+        Some(("CLOTH", 16))
+    } else if rest.starts_with("SHOES_CLOTH_") {
+        Some(("CLOTH", 8))
+    } else {
+        None
+    };
+
+    if let Some((mat_stem, qty)) = armor_mat_and_qty {
+        let is_standard_set =
+            rest.ends_with("_SET1") || rest.ends_with("_SET2") || rest.ends_with("_SET3");
+        let is_art = artifact_suffix_for_gear(rest);
+        if is_standard_set || is_art {
+            let mut mats = vec![mat_refined(tier, ench, mat_stem, qty)];
+            if is_art {
+                mats.push(mat_non_returnable(format!("T{tier}_ARTEFACT_{rest}"), 1));
+            }
+            return Some(CompactRecipe {
+                amt: 1,
+                val: standard_gear_item_value(tier, ench, qty, is_art),
+                foc: standard_gear_base_focus(tier, ench),
+                sil: 0,
+                mats,
+            });
+        }
+    }
+
+    // 7. Verified Standard & Artifact Off-Hands (8 refined materials total + optional artifact)
+    let offhand_spec: Option<(&str, u32, &str, u32)> = match rest {
+        "OFF_SHIELD"
+        | "OFF_TOWERSHIELD_UNDEAD"
+        | "OFF_SHIELD_HELL"
+        | "OFF_SPIKEDSHIELD_MORGANA"
+        | "OFF_SHIELD_AVALON" => Some(("PLANKS", 4, "METALBAR", 4)),
+        "OFF_TORCH"
+        | "OFF_HORN_KEEPER"
+        | "OFF_LAMP_UNDEAD"
+        | "OFF_JESTERCANE_HELL"
+        | "OFF_TALISMAN_AVALON" => Some(("PLANKS", 4, "CLOTH", 4)),
+        "OFF_BOOK"
+        | "OFF_ORB_MORGANA"
+        | "OFF_DEMONSKULL_HELL"
+        | "OFF_TOTEM_KEEPER"
+        | "OFF_CENSER_AVALON" => Some(("CLOTH", 4, "LEATHER", 4)),
+        _ => None,
+    };
+    if let Some((m1, q1, m2, q2)) = offhand_spec {
+        let is_art = artifact_suffix_for_gear(rest);
+        let mut mats = vec![
+            mat_refined(tier, ench, m1, q1),
+            mat_refined(tier, ench, m2, q2),
+        ];
+        if is_art {
+            mats.push(mat_non_returnable(format!("T{tier}_ARTEFACT_{rest}"), 1));
+        }
+        return Some(CompactRecipe {
+            amt: 1,
+            val: standard_gear_item_value(tier, ench, q1 + q2, is_art),
+            foc: standard_gear_base_focus(tier, ench),
+            sil: 0,
+            mats,
+        });
+    }
+
+    // 8. Verified Standard & Artifact Weapons (exact 1H=24 / 2H=32 splits + optional artifact)
+    let weapon_mats = verified_weapon_materials(rest)?;
+    let is_art = artifact_suffix_for_gear(rest);
+    let total_qty: u32 = weapon_mats.iter().map(|(_, q)| *q).sum();
+    let mut mats: Vec<CompactMaterial> = weapon_mats
+        .into_iter()
+        .map(|(stem, qty)| mat_refined(tier, ench, stem, qty))
+        .collect();
+    if is_art {
+        mats.push(mat_non_returnable(format!("T{tier}_ARTEFACT_{rest}"), 1));
+    }
+
+    Some(CompactRecipe {
+        amt: 1,
+        val: standard_gear_item_value(tier, ench, total_qty, is_art),
+        foc: standard_gear_base_focus(tier, ench),
+        sil: 0,
+        mats,
+    })
+}
+
+fn faction_heart_for_cape(rest: &str) -> Option<&'static str> {
+    match rest {
+        "CAPEITEM_FW_MARTLOCK" => Some("T1_FACTION_HIGHLAND_TOKEN_1"),
+        "CAPEITEM_FW_BRIDGEWATCH" => Some("T1_FACTION_STEPPE_TOKEN_1"),
+        "CAPEITEM_FW_LYMHURST" => Some("T1_FACTION_FOREST_TOKEN_1"),
+        "CAPEITEM_FW_FORTSTERLING" => Some("T1_FACTION_MOUNTAIN_TOKEN_1"),
+        "CAPEITEM_FW_THETFORD" => Some("T1_FACTION_SWAMP_TOKEN_1"),
+        "CAPEITEM_FW_CAERLEON" => Some("T1_FACTION_CAERLEON_TOKEN_1"),
+        _ => None,
+    }
+}
+
+fn verified_weapon_materials(rest: &str) -> Option<Vec<(&'static str, u32)>> {
+    let is_2h = rest.starts_with("2H_");
+    let is_1h = rest.starts_with("MAIN_");
+    if !is_1h && !is_2h {
+        return None;
+    }
+
+    // Swords: 1H (16 Bar + 8 Leather), 2H (20 Bar + 12 Leather)
+    if matches!(
+        rest,
+        "MAIN_SWORD"
+            | "MAIN_SCIMITAR_MORGANA"
+            | "2H_CLAYMORE"
+            | "2H_DUALSWORD"
+            | "2H_CLEAVER_HELL"
+            | "2H_DUALSCIMITAR_UNDEAD"
+            | "2H_CLAYMORE_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("METALBAR", 20), ("LEATHER", 12)]
+        } else {
+            vec![("METALBAR", 16), ("LEATHER", 8)]
+        });
+    }
+
+    // Axes: 1H (16 Bar + 8 Planks), 2H (20 Bar + 12 Planks)
+    if matches!(
+        rest,
+        "MAIN_AXE"
+            | "2H_AXE"
+            | "2H_HALBERD"
+            | "2H_HALBERD_MORGANA"
+            | "2H_SCYTHE_HELL"
+            | "2H_DUALAXE_KEEPER"
+            | "2H_AXE_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("METALBAR", 20), ("PLANKS", 12)]
+        } else {
+            vec![("METALBAR", 16), ("PLANKS", 8)]
+        });
+    }
+
+    // Maces: 1H (16 Bar + 8 Cloth), 2H (20 Bar + 12 Cloth)
+    if matches!(
+        rest,
+        "MAIN_MACE"
+            | "MAIN_ROCKMACE_KEEPER"
+            | "MAIN_MACE_HELL"
+            | "2H_MACE"
+            | "2H_FLAIL"
+            | "2H_MACE_MORGANA"
+            | "2H_DUALMACE_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("METALBAR", 20), ("CLOTH", 12)]
+        } else {
+            vec![("METALBAR", 16), ("CLOTH", 8)]
+        });
+    }
+
+    // Hammers: 1H (24 Bar), 2H (20 Bar + 12 Cloth)
+    if matches!(
+        rest,
+        "MAIN_HAMMER"
+            | "2H_POLEHAMMER"
+            | "2H_HAMMER"
+            | "2H_HAMMER_UNDEAD"
+            | "2H_DUALHAMMER_HELL"
+            | "2H_RAM_KEEPER"
+            | "2H_HAMMER_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("METALBAR", 20), ("CLOTH", 12)]
+        } else {
+            vec![("METALBAR", 24)]
+        });
+    }
+
+    // Bows: 2H (32 Planks)
+    if matches!(
+        rest,
+        "2H_BOW"
+            | "2H_WARBOW"
+            | "2H_LONGBOW"
+            | "2H_LONGBOW_UNDEAD"
+            | "2H_BOW_HELL"
+            | "2H_BOW_KEEPER"
+            | "2H_BOW_AVALON"
+    ) {
+        return Some(vec![("PLANKS", 32)]);
+    }
+
+    // Crossbows: 1H (16 Planks + 8 Bar), 2H (20 Planks + 12 Bar)
+    if matches!(
+        rest,
+        "MAIN_1HCROSSBOW"
+            | "2H_CROSSBOW"
+            | "2H_CROSSBOWLARGE"
+            | "2H_REPEATINGCROSSBOW_UNDEAD"
+            | "2H_DUALCROSSBOW_HELL"
+            | "2H_CROSSBOWLARGE_MORGANA"
+            | "2H_CROSSBOW_CANNON_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("PLANKS", 20), ("METALBAR", 12)]
+        } else {
+            vec![("PLANKS", 16), ("METALBAR", 8)]
+        });
+    }
+
+    // Daggers: 1H (12 Bar + 12 Leather), 2H (16 Bar + 16 Leather)
+    if matches!(
+        rest,
+        "MAIN_DAGGER"
+            | "MAIN_RAPIER_MORGANA"
+            | "2H_DAGGERPAIR"
+            | "2H_CLAWPAIR"
+            | "2H_DUALSICKLE_UNDEAD"
+            | "2H_DAGGER_KATAR_AVALON"
+    ) {
+        return Some(if is_2h {
+            vec![("METALBAR", 16), ("LEATHER", 16)]
+        } else {
+            vec![("METALBAR", 12), ("LEATHER", 12)]
+        });
+    }
+
+    // Spears: 1H (16 Planks + 8 Bar), 2H (20 Planks + 12 Bar)
+    if matches!(
+        rest,
+        "MAIN_SPEAR"
+            | "MAIN_SPEAR_KEEPER"
+            | "MAIN_SPEAR_LANCE_AVALON"
+            | "2H_SPEAR"
+            | "2H_GLAIVE"
+            | "2H_HARPOON_HELL"
+            | "2H_TRIDENT_UNDEAD"
+    ) {
+        return Some(if is_2h {
+            vec![("PLANKS", 20), ("METALBAR", 12)]
+        } else {
+            vec![("PLANKS", 16), ("METALBAR", 8)]
+        });
+    }
+
+    // Quarterstaves & War Gloves: 2H (12 Bar + 20 Leather)
+    if matches!(
+        rest,
+        "2H_QUARTERSTAFF"
+            | "2H_IRONCLADEDSTAFF"
+            | "2H_DOUBLEBLADEDSTAFF"
+            | "2H_COMBATSTAFF_MORGANA"
+            | "2H_TWINSCYTHE_HELL"
+            | "2H_ROCKSTAFF_KEEPER"
+            | "2H_QUARTERSTAFF_AVALON"
+            | "2H_KNUCKLES_SET1"
+            | "2H_KNUCKLES_SET2"
+            | "2H_KNUCKLES_SET3"
+            | "2H_KNUCKLES_KEEPER"
+            | "2H_KNUCKLES_HELL"
+            | "2H_KNUCKLES_MORGANA"
+            | "2H_KNUCKLES_AVALON"
+    ) {
+        return Some(vec![("METALBAR", 12), ("LEATHER", 20)]);
+    }
+
+    // Holy & Nature Staves: 1H (16 Planks + 8 Cloth), 2H (20 Planks + 12 Cloth)
+    if matches!(
+        rest,
+        "MAIN_HOLYSTAFF"
+            | "MAIN_HOLYSTAFF_MORGANA"
+            | "MAIN_HOLYSTAFF_AVALON"
+            | "2H_HOLYSTAFF"
+            | "2H_DIVINESTAFF"
+            | "2H_HOLYSTAFF_HELL"
+            | "2H_HOLYSTAFF_UNDEAD"
+            | "MAIN_NATURESTAFF"
+            | "MAIN_NATURESTAFF_KEEPER"
+            | "MAIN_NATURESTAFF_AVALON"
+            | "2H_NATURESTAFF"
+            | "2H_WILDSTAFF"
+            | "2H_NATURESTAFF_HELL"
+            | "2H_NATURESTAFF_KEEPER"
+    ) {
+        return Some(if is_2h {
+            vec![("PLANKS", 20), ("CLOTH", 12)]
+        } else {
+            vec![("PLANKS", 16), ("CLOTH", 8)]
+        });
+    }
+
+    // Fire, Frost, Arcane, Cursed Staves: 1H (16 Planks + 8 Bar), 2H (20 Planks + 12 Bar)
+    if matches!(
+        rest,
+        "MAIN_FIRESTAFF"
+            | "MAIN_FIRESTAFF_KEEPER"
+            | "2H_FIRESTAFF"
+            | "2H_INFERNOSTAFF"
+            | "2H_FIRESTAFF_HELL"
+            | "2H_INFERNOSTAFF_MORGANA"
+            | "2H_FIRE_RINGPAIR_AVALON"
+            | "MAIN_FROSTSTAFF"
+            | "MAIN_FROSTSTAFF_KEEPER"
+            | "MAIN_FROSTSTAFF_AVALON"
+            | "2H_FROSTSTAFF"
+            | "2H_GLACIALSTAFF"
+            | "2H_ICEGAUNTLETS_HELL"
+            | "2H_ICECRYSTAL_UNDEAD"
+            | "2H_FROSTSTAFF_CRYSTAL"
+            | "MAIN_ARCANESTAFF"
+            | "MAIN_ARCANESTAFF_UNDEAD"
+            | "2H_ARCANESTAFF"
+            | "2H_ENIGMATICSTAFF"
+            | "2H_ARCANESTAFF_HELL"
+            | "2H_ENIGMATICORB_MORGANA"
+            | "2H_ARCANE_RINGPAIR_AVALON"
+            | "MAIN_CURSEDSTAFF"
+            | "MAIN_CURSEDSTAFF_UNDEAD"
+            | "MAIN_CURSEDSTAFF_AVALON"
+            | "2H_CURSEDSTAFF"
+            | "2H_DEMONICSTAFF"
+            | "2H_SKULLORB_HELL"
+            | "2H_CURSEDSTAFF_MORGANA"
+    ) {
+        return Some(if is_2h {
+            vec![("PLANKS", 20), ("METALBAR", 12)]
+        } else {
+            vec![("PLANKS", 16), ("METALBAR", 8)]
+        });
+    }
+
+    None
+}
+
+/// Collects the deduplicated list of item IDs (finished item + all recipe materials)
+/// to fetch in a single batched AODP request.
+pub fn collect_recipe_price_batch_ids(recipe: &CraftingRecipe) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut ids = Vec::with_capacity(recipe.materials.len() + 1);
+    if seen.insert(recipe.item_id.clone()) {
+        ids.push(recipe.item_id.clone());
+    }
+    for mat in &recipe.materials {
+        if seen.insert(mat.item_id.clone()) {
+            ids.push(mat.item_id.clone());
+        }
+    }
+    ids
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_verified_carving_sword_and_faction_cape_recipes_with_correct_city_bonuses() {
+        let catalog = ItemCatalog::default();
+        let recipes = RecipeCatalog::new_in_memory();
+
+        // T8.1 Carving Sword: 20 T8.1 Metal Bars + 12 T8.1 Leather + 1 T8 Artifact (non-returnable), bonus Lymhurst
+        let carving = recipes
+            .get_recipe(&catalog, "T8_2H_CLEAVER_HELL", Some(1))
+            .expect("carving sword recipe");
+        assert_eq!(carving.item_id, "T8_2H_CLEAVER_HELL@1");
+        assert_eq!(carving.bonus_city.as_deref(), Some("Lymhurst"));
+        assert_eq!(carving.bonus_pct, 15);
+        assert_eq!(carving.materials.len(), 3);
+        assert_eq!(carving.materials[0].item_id, "T8_METALBAR_LEVEL1@1");
+        assert_eq!(carving.materials[0].quantity, 20);
+        assert!(carving.materials[0].returnable);
+        assert_eq!(carving.materials[1].item_id, "T8_LEATHER_LEVEL1@1");
+        assert_eq!(carving.materials[1].quantity, 12);
+        assert!(carving.materials[1].returnable);
+        assert_eq!(carving.materials[2].item_id, "T8_ARTEFACT_2H_CLEAVER_HELL");
+        assert_eq!(carving.materials[2].quantity, 1);
+        assert!(!carving.materials[2].returnable);
+
+        // T6 Martlock Cape: 1 Plain Cape + 1 Crest + 3 Rockhearts (all non-returnable), bonus Brecilien
+        let cape = recipes
+            .get_recipe(&catalog, "T6_CAPEITEM_FW_MARTLOCK", Some(0))
+            .expect("martlock cape recipe");
+        assert_eq!(cape.bonus_city.as_deref(), Some("Brecilien"));
+        assert_eq!(cape.materials.len(), 3);
+        assert!(cape.materials.iter().all(|m| !m.returnable));
+        assert_eq!(cape.materials[2].item_id, "T1_FACTION_HIGHLAND_TOKEN_1");
+        assert_eq!(cape.materials[2].quantity, 3);
+
+        // Uncraftable raw ore returns None (never fabricates fake recipes)
+        assert!(recipes.get_recipe(&catalog, "T8_ORE", Some(0)).is_none());
+        assert!(recipes
+            .get_recipe(&catalog, "T8_MOUNT_MAMMOTH_TRANSPORT", Some(0))
+            .is_none());
+    }
+
+    #[test]
+    fn computes_exact_albion_rrr_station_fee_tax_profit_roi_and_silver_per_focus() {
+        // City bonus active (+15%) + base (18%) + focus (+59%) = 92% production bonus -> RRR = 92 / 192 = 47.916667%
+        let (bonus_pct, active) =
+            compute_production_bonus_pct("Lymhurst", Some("Lymhurst"), 15, true);
+        assert!(active);
+        assert!((bonus_pct - 92.0).abs() < 0.001);
+        let rrr = rrr_pct_from_production_bonus(bonus_pct);
+        assert!((rrr - 47.9166667).abs() < 0.01);
+
+        // Non-bonus city without focus: 18 / 118 = 15.2542%
+        let (non_bonus, active_nb) =
+            compute_production_bonus_pct("Martlock", Some("Lymhurst"), 15, false);
+        assert!(!active_nb);
+        assert!((rrr_pct_from_production_bonus(non_bonus) - 15.2542).abs() < 0.01);
+
+        // Profit calculation with returnable refined materials + non-returnable artifact
+        let report = calculate_crafting_profit(&CraftingProfitInput {
+            crafts: 10,
+            amount_crafted: 1,
+            item_value: 2048,
+            base_focus_cost: 500,
+            focus_per_craft_override: None,
+            recipe_silver_cost: 0,
+            crafting_city: "Lymhurst".to_string(),
+            bonus_city: Some("Lymhurst".to_string()),
+            bonus_pct: 15,
+            use_focus: true,
+            rrr_override_pct: None,
+            station_fee_per_100: 500.0,
+            sell_unit_price_silver: 400_000,
+            premium_tax: true,
+            include_setup_fee: true,
+            materials: vec![
+                CraftingMaterialInput {
+                    item_id: "T6_METALBAR".to_string(),
+                    quantity: 20,
+                    returnable: true,
+                    unit_price_silver: 4_000,
+                },
+                CraftingMaterialInput {
+                    item_id: "T6_LEATHER".to_string(),
+                    quantity: 12,
+                    returnable: true,
+                    unit_price_silver: 3_500,
+                },
+                CraftingMaterialInput {
+                    item_id: "T6_ARTEFACT_2H_CLEAVER_HELL".to_string(),
+                    quantity: 1,
+                    returnable: false,
+                    unit_price_silver: 180_000,
+                },
+            ],
+        });
+
+        assert_eq!(report.total_output_units, 10);
+        assert!(report.city_bonus_active);
+        // Artifact (non-returnable) must keep exact effective_qty == 10.0 (no RRR reduction!)
+        assert!((report.materials[2].effective_qty - 10.0).abs() < 0.0001);
+        assert_eq!(report.materials[2].subtotal_silver, 1_800_000);
+        // Returnable materials get 47.9167% RRR -> effective_qty = 200 * (100/192) = 104.1667
+        assert!((report.materials[0].effective_qty - (200.0 * 100.0 / 192.0)).abs() < 0.01);
+        // Station fee: 2048 * 0.1125 * (500/100) * 10 = 11520
+        assert_eq!(report.station_fee_silver, 11_520);
+        // Gross revenue = 4,000,000; tax 4% + setup 2.5% = 6.5% = 260,000 -> net revenue = 3,740,000
+        assert_eq!(report.gross_revenue_silver, 4_000_000);
+        assert_eq!(report.tax_and_setup_silver, 260_000);
+        assert_eq!(report.net_revenue_silver, 3_740_000);
+        assert_eq!(
+            report.net_profit_silver,
+            report.net_revenue_silver - report.total_cost_silver
+        );
+        assert!(report.net_profit_silver > 0);
+        assert!(report.roi_pct > 0.0);
+        assert_eq!(report.total_focus_used, 5_000);
+        let spf = report.silver_per_focus.expect("silver per focus");
+        assert!((spf - (report.net_profit_silver as f64 / 5_000.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn parses_official_ao_bin_dumps_items_json_with_enchantments_and_maxreturnamount() {
+        let sample = r#"{
+          "items": {
+            "weapon": [
+              {
+                "@uniquename": "T6_2H_CLEAVER_HELL",
+                "@itemvalue": "2048",
+                "craftingrequirements": {
+                  "@silver": "0",
+                  "@craftingfocus": "444",
+                  "craftresource": [
+                    { "@uniquename": "T6_METALBAR", "@count": "20" },
+                    { "@uniquename": "T6_LEATHER", "@count": "12" },
+                    { "@uniquename": "T6_ARTEFACT_2H_CLEAVER_HELL", "@count": "1", "@maxreturnamount": "0" }
+                  ]
+                },
+                "enchantments": {
+                  "enchantment": [
+                    {
+                      "@enchantmentlevel": "2",
+                      "@itemvalue": "8192",
+                      "craftingrequirements": {
+                        "@craftingfocus": "1360",
+                        "craftresource": [
+                          { "@uniquename": "T6_METALBAR_LEVEL2@2", "@count": "20" },
+                          { "@uniquename": "T6_LEATHER_LEVEL2@2", "@count": "12" },
+                          { "@uniquename": "T6_ARTEFACT_2H_CLEAVER_HELL", "@count": "1", "@maxreturnamount": "0" }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ],
+            "consumableitem": {
+              "@uniquename": "T8_MEAL_STEW",
+              "@itemvalue": "256",
+              "craftingrequirements": {
+                "@amountcrafted": "10",
+                "@craftingfocus": "235",
+                "craftresource": [
+                  { "@uniquename": "T8_MEAT", "@count": "72" },
+                  { "@uniquename": "T8_PUMPKIN", "@count": "36" },
+                  { "@uniquename": "T4_BREAD", "@count": "36" }
+                ]
+              }
+            }
+          }
+        }"#;
+
+        let parsed = parse_ao_bin_recipes_json(sample).expect("parse ao-bin items.json");
+        let base = parsed.get("T6_2H_CLEAVER_HELL").expect("base carving");
+        assert_eq!(base.val, 2048);
+        assert_eq!(base.foc, 444);
+        assert_eq!(base.mats.len(), 3);
+        assert!(base.mats[0].ret);
+        assert!(!base.mats[2].ret);
+
+        let ench2 = parsed
+            .get("T6_2H_CLEAVER_HELL@2")
+            .expect("enchanted carving @2");
+        assert_eq!(ench2.val, 8192);
+        assert_eq!(ench2.foc, 1360);
+        assert_eq!(ench2.mats[0].id, "T6_METALBAR_LEVEL2@2");
+
+        let stew = parsed.get("T8_MEAL_STEW").expect("beef stew");
+        assert_eq!(stew.amt, 10);
+        assert_eq!(stew.mats.len(), 3);
+        assert_eq!(stew.mats[0].qty, 72);
+    }
+}

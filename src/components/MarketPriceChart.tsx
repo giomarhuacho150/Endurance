@@ -227,12 +227,18 @@ export function MarketPriceChart({
   const primaryByTimeRef = useRef<Map<number, NormalizedPoint>>(new Map());
   const compareByTimeRef = useRef<Map<number, NormalizedPoint>>(new Map());
   const firstPrimaryPriceRef = useRef<number | null>(null);
+  const maxVolumeRef = useRef<number>(0);
 
   useMemo(() => {
     const pMap = new Map<number, NormalizedPoint>();
-    for (const pt of primaryPoints) pMap.set(pt.time as number, pt);
+    let maxV = 0;
+    for (const pt of primaryPoints) {
+      pMap.set(pt.time as number, pt);
+      if (pt.volume > maxV) maxV = pt.volume;
+    }
     primaryByTimeRef.current = pMap;
     firstPrimaryPriceRef.current = primaryPoints[0]?.price ?? null;
+    maxVolumeRef.current = maxV;
 
     const cMap = new Map<number, NormalizedPoint>();
     for (const pt of comparePoints) cMap.set(pt.time as number, pt);
@@ -293,8 +299,8 @@ export function MarketPriceChart({
       width: Math.max(260, container.clientWidth),
       height: CHART_HEIGHT,
       layout: {
-        background: { type: ColorType.Solid, color: "#121721" },
-        textColor: "#9CA3AF",
+        background: { type: ColorType.Solid, color: "#111113" },
+        textColor: "#A1A1AA",
         fontFamily:
           '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         fontSize: 11,
@@ -310,13 +316,13 @@ export function MarketPriceChart({
           color: "rgba(255, 255, 255, 0.24)",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1E293B",
+          labelBackgroundColor: "#232327",
         },
         horzLine: {
           color: "rgba(56, 189, 248, 0.28)",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1E293B",
+          labelBackgroundColor: "#232327",
         },
       },
       rightPriceScale: {
@@ -357,9 +363,27 @@ export function MarketPriceChart({
       priceScaleId: "",
       lastValueVisible: false,
       priceLineVisible: false,
+      autoscaleInfoProvider: () => {
+        const maxV = maxVolumeRef.current;
+        // Keep sparse low-volume trades proportionate (low subtle ticks instead of full-height blocks).
+        const ceiling =
+          maxV <= 0
+            ? 10
+            : maxV <= 3
+              ? Math.max(maxV * 3.5, 10)
+              : maxV <= 10
+                ? Math.max(maxV * 2.2, 16)
+                : maxV * 1.4;
+        return {
+          priceRange: {
+            minValue: 0,
+            maxValue: ceiling,
+          },
+        };
+      },
     });
     volumeSeries.priceScale().applyOptions({
-      scaleMargins: { top: 0.8, bottom: 0 },
+      scaleMargins: { top: 0.83, bottom: 0 },
     });
 
     const primarySeries = chart.addSeries(AreaSeries, {
@@ -369,7 +393,7 @@ export function MarketPriceChart({
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
-      crosshairMarkerBorderColor: "#0B0E14",
+      crosshairMarkerBorderColor: "#09090B",
       crosshairMarkerBackgroundColor: PRIMARY_COLOR,
       priceLineVisible: true,
       priceLineColor: "rgba(56, 189, 248, 0.35)",
@@ -382,7 +406,7 @@ export function MarketPriceChart({
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 3.5,
-      crosshairMarkerBorderColor: "#0B0E14",
+      crosshairMarkerBorderColor: "#09090B",
       crosshairMarkerBackgroundColor: COMPARE_CITY_COLOR,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -518,6 +542,12 @@ export function MarketPriceChart({
     volumeSeries.setData(volData);
     compareSeries.setData(cmpData);
     chart.timeScale().fitContent();
+    // Prevent very sparse series (2-10 points) from stretching histogram bars into oversized blocks.
+    if (primaryPoints.length > 0 && primaryPoints.length < 12) {
+      chart.timeScale().applyOptions({
+        barSpacing: Math.min(26, Math.max(12, Math.floor(320 / (primaryPoints.length + 3)))),
+      });
+    }
   }, [primaryPoints, comparePoints, compareColor, language, timeframe]);
 
   const primaryLabel =
@@ -637,7 +667,7 @@ export function MarketPriceChart({
             </div>
           )}
 
-          <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-0.5">
+          <div className="flex rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
             {TIMEFRAME_OPTIONS.map((tf) => (
               <button
                 key={tf.id}
@@ -658,7 +688,7 @@ export function MarketPriceChart({
 
       {/* Compact Top Legend Bar (60 FPS crosshair readout) */}
       {hasChartData && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-[#0E131C]/70 px-4 py-2 text-[12px] sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-[#0D0D10]/80 px-4 py-2 text-[12px] sm:px-5">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
             <span className="inline-flex items-center gap-1.5">
               <span
@@ -743,28 +773,12 @@ export function MarketPriceChart({
               <div className="border-t border-white/[0.12]" />
             </div>
 
-            {loading ? (
+            {loading || !requested ? (
               <div className="relative z-10 flex items-center gap-2 text-[13px] text-zinc-300">
                 <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
                 <span>
                   {isEs ? "Cargando histórico..." : "Loading price history..."}
                 </span>
-              </div>
-            ) : !requested ? (
-              <div className="relative z-10 space-y-2.5">
-                <p className="text-[12.5px] text-zinc-400">
-                  {isEs
-                    ? `Evolución de precio (${timeframe})`
-                    : `Price trend (${timeframe})`}
-                </p>
-                <button
-                  type="button"
-                  onClick={onLoadHistory}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px]"
-                >
-                  <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
-                  <span>{isEs ? "Cargar gráfico" : "Load chart"}</span>
-                </button>
               </div>
             ) : (
               <div className="relative z-10 space-y-2.5">

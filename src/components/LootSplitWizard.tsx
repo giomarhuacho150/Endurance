@@ -103,7 +103,7 @@ export function SplitSummaryCard({
   const displayTitle = data.title.trim() || activityLabel(data.activity, language);
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#121721] p-5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]">
+    <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113] p-5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]">
       {/* Card Header */}
       <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3.5">
         <div className="min-w-0">
@@ -607,7 +607,7 @@ export function LootSplitWizard({
               </div>
 
               {/* Optional Bank Repair */}
-              <div className="rounded-lg border border-white/[0.08] bg-[#0E131C] p-3">
+              <div className="rounded-lg border border-white/[0.08] bg-[#0D0D10] p-3">
                 {!showRepairInput && bankRepair === 0 ? (
                   <button
                     type="button"
@@ -692,7 +692,7 @@ export function LootSplitWizard({
                 >
                   <Minus className="h-5 w-5" />
                 </button>
-                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0E131C] px-5 py-2">
+                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D10] px-5 py-2">
                   <Users className="h-5 w-5 text-zinc-400" />
                   <input
                     type="number"
@@ -800,7 +800,7 @@ export function LootSplitWizard({
                       className={`tabular-nums rounded-lg border py-3 text-[15px] font-bold transition-all active:scale-[0.97] ${
                         selected
                           ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
-                          : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:border-white/[0.18]"
+                          : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:border-white/[0.18]"
                       }`}
                     >
                       {pct}%
@@ -813,7 +813,7 @@ export function LootSplitWizard({
                   className={`rounded-lg border py-3 text-[13px] font-semibold transition-all active:scale-[0.97] ${
                     callerManualMode
                       ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
-                      : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:border-white/[0.18] hover:text-white"
+                      : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:border-white/[0.18] hover:text-white"
                   }`}
                 >
                   {isEs ? "Manual" : "Custom"}
@@ -840,7 +840,7 @@ export function LootSplitWizard({
                 </div>
               )}
 
-              <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0E131C] px-4 py-2.5 text-[13px]">
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0D0D10] px-4 py-2.5 text-[13px]">
                 <span className="text-zinc-300">
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
@@ -902,7 +902,7 @@ export function LootSplitWizard({
                   className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     hasScouts
                       ? "border-white/25 bg-white/[0.1] text-white"
-                      : "border-white/[0.08] bg-[#0E131C] text-zinc-300 hover:border-white/[0.16] hover:text-white"
+                      : "border-white/[0.08] bg-[#0D0D10] text-zinc-300 hover:border-white/[0.16] hover:text-white"
                   }`}
                 >
                   <div className="flex items-center justify-center gap-1.5 text-[15px] font-bold">
@@ -998,7 +998,7 @@ export function LootSplitWizard({
                             className={`tabular-nums rounded-md border py-2 text-[13px] font-semibold ${
                               scoutTotalPct === pct
                                 ? "border-white/25 bg-zinc-100 text-zinc-950"
-                                : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:text-white"
+                                : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:text-white"
                             }`}
                           >
                             {pct}%

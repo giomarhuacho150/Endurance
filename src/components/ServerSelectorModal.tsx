@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { User, X } from "lucide-react";
 import type {
   AlbionServer,
-  AllServersStatusResponse,
   Language,
   RegionPlayerSession,
 } from "../types/pandora";
@@ -12,7 +11,6 @@ interface ServerSelectorModalProps {
   open: boolean;
   language: Language;
   activeServer: AlbionServer;
-  serverStatuses?: AllServersStatusResponse | null;
   regionSessions?: Record<string, RegionPlayerSession>;
   onSelectServer: (server: AlbionServer) => void;
   onClose: () => void;
@@ -42,7 +40,7 @@ const SERVER_PANELS: readonly ServerPanelMeta[] = [
     titleEn: "Europe",
     artwork: "/assets/server-europe.jpg",
     clipClass: "riot-panel-center",
-    objectPosition: "object-[52%_center]",
+    objectPosition: "object-[50%_center]",
   },
   {
     id: "asia",
@@ -65,7 +63,6 @@ export function ServerSelectorModal({
   open,
   language,
   activeServer,
-  serverStatuses,
   regionSessions = {},
   onSelectServer,
   onClose,
@@ -87,7 +84,7 @@ export function ServerSelectorModal({
 
   return createPortal(
     <div
-      className="wl-animate-fade fixed inset-0 z-50 flex flex-col bg-[#070A10]/96 backdrop-blur-md"
+      className="wl-animate-fade fixed inset-0 z-50 flex flex-col bg-[#09090B]/95 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={isEs ? "Seleccionar servidor" : "Select server"}
@@ -119,9 +116,6 @@ export function ServerSelectorModal({
             const isHovered = hovered === panel.id;
             const someOtherHovered = hovered !== null && hovered !== panel.id;
             const linkedSession = regionSessions[panel.id] ?? null;
-            const regionStatus = serverStatuses?.[panel.id] ?? null;
-            const isOnline = regionStatus?.status === "online";
-            const isMaintenance = regionStatus?.status === "maintenance";
 
             return (
               <button
@@ -142,31 +136,29 @@ export function ServerSelectorModal({
                   idx > 0 ? "md:-ml-[3.2%]" : ""
                 } ${isHovered ? "z-20" : isActive ? "z-10" : "z-0"}`}
               >
-                {/* Full-bleed region artwork */}
+                {/* Full-bleed HD region artwork — bright & vivid even at rest */}
                 <img
                   src={panel.artwork}
                   alt={isEs ? panel.titleEs : panel.titleEn}
                   draggable={false}
                   className={`absolute inset-0 h-full w-full object-cover transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${panel.objectPosition} ${
                     isHovered
-                      ? "scale-[1.06] brightness-[1.08] saturate-[1.15]"
+                      ? "scale-[1.06] brightness-[1.08] saturate-[1.14]"
                       : someOtherHovered
-                        ? "scale-100 brightness-[0.44] saturate-[0.65]"
+                        ? "scale-100 brightness-[0.62] saturate-[0.78]"
                         : isActive
-                          ? "scale-[1.02] brightness-[0.82] saturate-[1.05]"
-                          : "scale-100 brightness-[0.62] saturate-[0.82]"
+                          ? "scale-[1.02] brightness-[1.02] saturate-[1.08]"
+                          : "scale-100 brightness-[0.92] saturate-[1.04]"
                   }`}
                 />
 
-                {/* Clean obsidian vignette */}
+                {/* Clean bottom-only gradient strictly behind the region title for readability */}
                 <div
                   aria-hidden="true"
-                  className={`absolute inset-0 transition-opacity duration-500 ${
-                    isHovered ? "opacity-70" : "opacity-92"
-                  }`}
+                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%]"
                   style={{
                     background:
-                      "linear-gradient(180deg, rgba(11,14,20,0.45) 0%, rgba(11,14,20,0.08) 42%, rgba(11,14,20,0.48) 72%, rgba(11,14,20,0.92) 100%)",
+                      "linear-gradient(180deg, rgba(9,9,11,0) 0%, rgba(9,9,11,0.52) 55%, rgba(9,9,11,0.92) 100%)",
                   }}
                 />
 
@@ -180,55 +172,27 @@ export function ServerSelectorModal({
                   }`}
                 />
 
-                {/* Minimal Panel Content */}
+                {/* Minimal Panel Content: Active badge (if active) + Bold Region Name + Character */}
                 <div className="relative z-10 flex h-full flex-col justify-end p-8 md:px-14 md:py-12">
                   <div className="space-y-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isActive && (
-                        <div className="inline-flex items-center gap-1.5 rounded-full border border-white/25 bg-[#0B0E14]/75 px-2.5 py-0.5 text-[12px] font-medium text-zinc-100 backdrop-blur-sm">
-                          <span>{isEs ? "Activo" : "Active"}</span>
-                        </div>
-                      )}
-
-                      {(isOnline || isMaintenance) && (
-                        <div
-                          title={regionStatus?.message || undefined}
-                          className={`inline-flex items-center gap-1.5 rounded-full border bg-[#0B0E14]/75 px-2.5 py-0.5 text-[12px] font-medium backdrop-blur-sm ${
-                            isOnline
-                              ? "border-emerald-400/35 text-emerald-300"
-                              : "border-amber-400/40 text-amber-300"
-                          }`}
-                        >
-                          <span
-                            className={`h-1.5 w-1.5 rounded-full ${
-                              isOnline ? "bg-emerald-400" : "bg-amber-400"
-                            }`}
-                          />
-                          <span>
-                            {isOnline
-                              ? isEs
-                                ? "En línea"
-                                : "Online"
-                              : isEs
-                                ? "Mantenimiento"
-                                : "Maintenance"}
-                          </span>
-                        </div>
-                      )}
-                    </div>
+                    {isActive && (
+                      <div className="inline-flex items-center rounded-full border border-white/25 bg-[#09090B]/75 px-3 py-0.5 text-[12px] font-medium text-zinc-100 backdrop-blur-sm">
+                        <span>{isEs ? "Activo" : "Active"}</span>
+                      </div>
+                    )}
 
                     <h3
-                      className={`text-[34px] font-bold leading-none tracking-tight transition-colors duration-300 md:text-[44px] ${
+                      className={`text-[36px] font-bold leading-none tracking-tight transition-colors duration-300 md:text-[46px] ${
                         isHovered || isActive
-                          ? "text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)]"
-                          : "text-zinc-200"
+                          ? "text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.88)]"
+                          : "text-zinc-100 drop-shadow-[0_3px_14px_rgba(0,0,0,0.8)]"
                       }`}
                     >
                       {isEs ? panel.titleEs : panel.titleEn}
                     </h3>
 
                     {linkedSession && (
-                      <div className="inline-flex items-center gap-2 rounded-lg border border-white/[0.12] bg-[#0B0E14]/75 px-3 py-1.5 text-[13px] text-zinc-100 backdrop-blur-sm">
+                      <div className="inline-flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#09090B]/78 px-3 py-1.5 text-[13px] text-zinc-100 backdrop-blur-sm">
                         <User className="h-3.5 w-3.5 text-zinc-400" />
                         <span className="font-medium">
                           {linkedSession.player_name}

@@ -1,17 +1,15 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AtSign,
   ChevronDown,
   ChevronUp,
   Coins,
-  ExternalLink,
   Image as ImageIcon,
   MessageCircle,
   Pencil,
   RefreshCw,
   Search,
-  Shield,
   Swords,
   Trophy,
   Tv,
@@ -46,7 +44,6 @@ import {
   weaponFamilyKey,
 } from "../lib/weapons";
 import type {
-  AlbionNewsItem,
   AlbionServer,
   AppConfig,
   EquipmentSlot,
@@ -74,53 +71,6 @@ interface HomeViewProps {
 
 const INITIAL_PVP_VISIBLE = 10;
 const PVP_PAGE_STEP = 10;
-
-const BROWSER_FALLBACK_NEWS: readonly AlbionNewsItem[] = [
-  {
-    id: "fallback-albion-news",
-    title: "Albion Online · Portal Oficial de Noticias",
-    url: "https://albiononline.com/news",
-    published_at_utc: "",
-    summary:
-      "Últimos anuncios, eventos de temporada y desafíos mensuales oficiales.",
-    image_url: null,
-    category: "Oficial",
-    source: "albiononline.com",
-  },
-  {
-    id: "fallback-albion-changelog",
-    title: "Notas de Parche y Balance de Combate",
-    url: "https://albiononline.com/changelog",
-    published_at_utc: "",
-    summary:
-      "Cambios recientes de armas, armaduras, economía y ajustes por servidor.",
-    image_url: null,
-    category: "Parches",
-    source: "albiononline.com",
-  },
-  {
-    id: "fallback-albion-seasons",
-    title: "Temporadas de Gremios e Invasiones",
-    url: "https://albiononline.com/news",
-    published_at_utc: "",
-    summary:
-      "Calendario de días de invasión, castillos, territorios y clasificaciones.",
-    image_url: null,
-    category: "Temporada",
-    source: "albiononline.com",
-  },
-  {
-    id: "fallback-albion-wiki",
-    title: "Wiki Oficial y Guías de Albion Online",
-    url: "https://wiki.albiononline.com",
-    published_at_utc: "",
-    summary:
-      "Referencia comunitaria de builds, mazmorras avalonianas y caminos de Avalon.",
-    image_url: null,
-    category: "Comunidad",
-    source: "wiki.albiononline.com",
-  },
-];
 
 const GEAR_SLOTS: {
   key: keyof KillboardEquipment;
@@ -161,6 +111,11 @@ function friendlyWeaponLabel(
 ): string {
   if (!weaponId) return lang === "es" ? "Sin arma" : "No weapon";
   return fallbackShortWeaponName(weaponFamilyKey(weaponId), lang);
+}
+
+function isSoloDuel(combat: PlayerCombatEntry): boolean {
+  const participants = Number(combat.participants_count);
+  return Number.isFinite(participants) && participants <= 1;
 }
 
 function EquipmentStrip({
@@ -222,69 +177,6 @@ function EquipmentStrip({
   );
 }
 
-function isRealRemoteImageUrl(raw: string | null | undefined): string | null {
-  if (!raw) return null;
-  const trimmed = raw.trim();
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return null;
-}
-
-function NewsRow({
-  item,
-  language,
-}: {
-  item: AlbionNewsItem;
-  language: Language;
-}) {
-  const remoteImage = isRealRemoteImageUrl(item.image_url);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [remoteImage]);
-
-  const dateInfo = item.published_at_utc
-    ? formatHumanTimestamp(item.published_at_utc, language)
-    : null;
-
-  const showThumbnail = Boolean(remoteImage && !imgFailed);
-
-  return (
-    <button
-      type="button"
-      onClick={() => void api.openExternalUrl(item.url)}
-      className="group flex w-full items-center gap-3 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
-    >
-      {showThumbnail && remoteImage && (
-        <div className="h-[44px] w-[74px] shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#0B0E14]">
-          <img
-            src={remoteImage}
-            alt={item.title}
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
-          />
-        </div>
-      )}
-
-      <div className="min-w-0 flex-1">
-        <div className="line-clamp-2 text-[13px] font-medium leading-snug text-zinc-200 transition-colors group-hover:text-white">
-          {item.title}
-        </div>
-        <div
-          title={dateInfo?.exactUtc}
-          className="tabular-nums mt-0.5 truncate text-[11.5px] text-zinc-500"
-        >
-          {dateInfo && dateInfo.label !== "—" ? dateInfo.label : item.source}
-        </div>
-      </div>
-
-      <ExternalLink className="h-3.5 w-3.5 shrink-0 text-zinc-600 opacity-0 transition-opacity group-hover:text-zinc-300 group-hover:opacity-100" />
-    </button>
-  );
-}
-
 export function HomeView({
   language,
   config,
@@ -312,10 +204,6 @@ export function HomeView({
   const [switchError, setSwitchError] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
-  // Official Albion News
-  const [newsItems, setNewsItems] = useState<AlbionNewsItem[]>([]);
-  const [loadingNews, setLoadingNews] = useState(true);
-
   // PvP history filters, pagination & row expansion
   const [pvpFilter, setPvpFilter] = useState<"all" | "kill" | "death">("all");
   const [pvpQuery, setPvpQuery] = useState("");
@@ -341,31 +229,12 @@ export function HomeView({
     setVisibleCount(INITIAL_PVP_VISIBLE);
   }, [pvpFilter, pvpQuery]);
 
-  const loadAlbionNews = useCallback(
-    async (forceRefresh = false) => {
-      setLoadingNews(true);
-      try {
-        const resp = await api.fetchAlbionNews(language, forceRefresh, 4);
-        setNewsItems(resp.items);
-      } catch {
-        setNewsItems([...BROWSER_FALLBACK_NEWS]);
-      } finally {
-        setLoadingNews(false);
-      }
-    },
-    [language],
-  );
-
-  useEffect(() => {
-    void loadAlbionNews(false);
-  }, [loadAlbionNews]);
-
   const combats = useMemo(
     () => playerSnapshot?.combats ?? [],
     [playerSnapshot],
   );
 
-  const topWeapons = useMemo(() => computeTopWeapons(combats, 4), [combats]);
+  const topWeapons = useMemo(() => computeTopWeapons(combats, 5), [combats]);
 
   useEffect(() => {
     if (topWeapons.length === 0) return;
@@ -412,6 +281,58 @@ export function HomeView({
       active = false;
     };
   }, [topWeapons, resolvedWeaponNames]);
+
+  const recentSummary = useMemo(() => {
+    let kills = 0;
+    let deaths = 0;
+    let totalKillFame = 0;
+    let totalKillGear = 0;
+    let soloFights = 0;
+    let soloKills = 0;
+    let soloDeaths = 0;
+    let ipSum = 0;
+    let ipCount = 0;
+
+    for (const c of combats) {
+      const isSolo = isSoloDuel(c);
+      if (c.outcome === "kill") {
+        kills += 1;
+        totalKillFame += Math.max(0, c.fame);
+        totalKillGear += Math.max(0, c.estimated_gear_value ?? 0);
+        if (isSolo) soloKills += 1;
+      } else {
+        deaths += 1;
+        if (isSolo) soloDeaths += 1;
+      }
+      if (isSolo) {
+        soloFights += 1;
+      }
+      if (c.player_item_power > 0) {
+        ipSum += c.player_item_power;
+        ipCount += 1;
+      }
+    }
+
+    const total = kills + deaths;
+    const winRate = total > 0 ? Math.round((kills / total) * 100) : null;
+    const avgIp =
+      ipCount > 0
+        ? Math.round(ipSum / ipCount)
+        : (playerSnapshot?.latest_item_power ?? 0);
+
+    return {
+      total,
+      kills,
+      deaths,
+      winRate,
+      totalKillFame,
+      totalKillGear,
+      soloFights,
+      soloKills,
+      soloDeaths,
+      avgIp,
+    };
+  }, [combats, playerSnapshot?.latest_item_power]);
 
   const filteredCombats = useMemo(() => {
     const q = pvpQuery.trim().toLowerCase();
@@ -544,8 +465,8 @@ export function HomeView({
       : guildName
     : t.homeNoGuild;
 
-  const recentKills = playerSnapshot?.recent_kills ?? 0;
-  const recentDeaths = playerSnapshot?.recent_deaths ?? 0;
+  const recentKills = playerSnapshot?.recent_kills ?? recentSummary.kills;
+  const recentDeaths = playerSnapshot?.recent_deaths ?? recentSummary.deaths;
   const recentTotal = recentKills + recentDeaths;
   const kdValue =
     recentTotal === 0
@@ -553,6 +474,9 @@ export function HomeView({
       : recentDeaths === 0
         ? `${recentKills}.00`
         : (recentKills / recentDeaths).toFixed(2);
+
+  const avgIpDisplay =
+    recentSummary.avgIp > 0 ? formatSilver(recentSummary.avgIp, language) : "—";
 
   const maxWeaponUses = topWeapons[0]?.uses ?? 1;
   const avatarSrc = resolvePlayerAvatar(config, displayName);
@@ -563,25 +487,25 @@ export function HomeView({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {/* ====================================================================
-          COMPACT HERO PROFILE BANNER (~156px tall, inline 4 core stats)
+          COMMANDING FULL-BLEED HERO PROFILE BANNER (fades seamlessly into #09090B)
          ==================================================================== */}
-      <section className="wl-animate-card relative flex min-h-[154px] items-center overflow-hidden rounded-lg border border-white/[0.08] bg-[#121721]">
+      <section className="wl-animate-fade relative -mx-4 -mt-5 min-h-[228px] overflow-hidden sm:min-h-[244px] lg:-mx-8">
         <img
           src={bannerUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-center"
+          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.86]"
         />
 
-        {/* Clean neutral obsidian dark vignette (zero muddy yellow wash) */}
+        {/* Smooth full-bleed matte-black fades into #09090B on bottom & edges */}
         <div
           aria-hidden="true"
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(92deg, rgba(11,14,20,0.92) 0%, rgba(11,14,20,0.72) 45%, rgba(11,14,20,0.84) 100%)",
+              "linear-gradient(92deg, rgba(9,9,11,0.92) 0%, rgba(9,9,11,0.58) 44%, rgba(9,9,11,0.78) 100%)",
           }}
         />
         <div
@@ -589,221 +513,222 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(11,14,20,0.35) 0%, rgba(11,14,20,0.2) 45%, rgba(11,14,20,0.88) 100%)",
+              "linear-gradient(180deg, rgba(9,9,11,0.32) 0%, rgba(9,9,11,0.08) 38%, rgba(9,9,11,0.72) 78%, #09090B 100%)",
           }}
         />
 
-        {/* Main Hero Row: Identity Left + Ghost Actions & Inline 4 Stats Right */}
-        <div className="relative z-10 flex w-full flex-col justify-between gap-4 px-5 py-4 lg:flex-row lg:items-center lg:px-6">
-          {/* Left: Clickable Avatar + Bold Name + [ALLY] GUILD */}
-          <div className="flex min-w-0 items-center gap-4">
+        {/* Hero Content */}
+        <div className="relative z-10 mx-auto flex min-h-[228px] w-full max-w-[1380px] flex-col justify-between gap-5 px-4 pt-5 pb-6 sm:min-h-[244px] lg:px-8">
+          {/* Top-right subtle banner & refresh controls */}
+          <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
-              onClick={onOpenAvatarPicker}
-              title={isEs ? "Elegir avatar y marco" : "Choose avatar & frame"}
-              className="group relative h-[84px] w-[84px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.04] focus:outline-none sm:h-[92px] sm:w-[92px]"
+              onClick={() => setBannerEditorOpen(true)}
+              title={isEs ? "Editar portada" : "Edit banner"}
+              aria-label={isEs ? "Editar portada" : "Edit banner"}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#09090B]/65 px-3 text-[12px] font-medium text-zinc-200 backdrop-blur-sm transition-colors hover:border-white/[0.2] hover:bg-[#161619]/90 hover:text-white"
             >
-              <PlayerAvatar
-                src={avatarSrc}
-                playerName={displayName}
-                frame={avatarFrame}
-                className="h-full w-full"
-              />
-              <div className="absolute inset-1 flex items-center justify-center rounded-full bg-[#0B0E14]/65 opacity-0 transition-opacity group-hover:opacity-100">
-                <ImageIcon className="h-5 w-5 text-zinc-100" />
-              </div>
+              <ImageIcon className="h-3.5 w-3.5 text-zinc-300" />
+              <span>{isEs ? "Editar portada" : "Edit banner"}</span>
             </button>
 
-            <div className="min-w-0 space-y-1.5">
-              {editingIdentity ? (
-                <div className="space-y-1.5">
-                  <form
-                    onSubmit={(e) => void handleSubmitIdentity(e)}
-                    className="flex flex-wrap items-center gap-2"
-                  >
-                    <input
-                      value={nickInput}
-                      onChange={(e) => {
-                        setNickInput(e.target.value);
-                        if (switchError) setSwitchError(null);
-                      }}
-                      placeholder={t.homeNickPlaceholder}
-                      autoFocus
-                      spellCheck={false}
-                      className="wl-input w-48 rounded-md px-2.5 py-1.5 text-[13.5px] font-medium"
-                    />
-                    <button
-                      type="submit"
-                      disabled={syncingPlayer || !nickInput.trim()}
-                      className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
+            <button
+              type="button"
+              disabled={syncingPlayer}
+              onClick={() => void handleQuickRefresh()}
+              title={t.homeSyncBtn}
+              aria-label={t.homeSyncBtn}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] bg-[#09090B]/65 text-zinc-200 backdrop-blur-sm transition-colors hover:border-white/[0.2] hover:bg-[#161619]/90 hover:text-white disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
+              />
+            </button>
+          </div>
+
+          {/* Main Identity Row + Prominent 5-Stat Strip */}
+          <div className="flex flex-col justify-between gap-6 xl:flex-row xl:items-end">
+            {/* Left: Large Avatar (96-104px) + Bold Player Name + Clean [ALLY] GUILD */}
+            <div className="flex min-w-0 items-center gap-5">
+              <button
+                type="button"
+                onClick={onOpenAvatarPicker}
+                title={isEs ? "Cambiar avatar y marco" : "Change avatar & frame"}
+                className="group relative h-[96px] w-[96px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.04] focus:outline-none sm:h-[104px] sm:w-[104px]"
+              >
+                <PlayerAvatar
+                  src={avatarSrc}
+                  playerName={displayName}
+                  frame={avatarFrame}
+                  className="h-full w-full"
+                />
+                <div className="absolute inset-2 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
+                  <ImageIcon className="h-5 w-5 text-zinc-100" />
+                </div>
+              </button>
+
+              <div className="min-w-0 space-y-1.5">
+                {editingIdentity ? (
+                  <div className="space-y-1.5">
+                    <form
+                      onSubmit={(e) => void handleSubmitIdentity(e)}
+                      className="flex flex-wrap items-center gap-2"
                     >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
+                      <input
+                        value={nickInput}
+                        onChange={(e) => {
+                          setNickInput(e.target.value);
+                          if (switchError) setSwitchError(null);
+                        }}
+                        placeholder={t.homeNickPlaceholder}
+                        autoFocus
+                        spellCheck={false}
+                        className="wl-input w-52 rounded-md px-3 py-1.5 text-[14px] font-medium"
                       />
-                      <span>{t.homeStartBtn}</span>
-                    </button>
+                      <button
+                        type="submit"
+                        disabled={syncingPlayer || !nickInput.trim()}
+                        className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
+                        />
+                        <span>{t.homeStartBtn}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingIdentity(false);
+                          setSwitchError(null);
+                          setNickInput(displayName);
+                        }}
+                        className="wl-btn-secondary rounded-md p-1.5"
+                        aria-label={isEs ? "Cancelar" : "Cancel"}
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </form>
+                    {switchError && (
+                      <div className="flex items-center gap-1.5 text-[12px] text-rose-300">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                        <span>{switchError}</span>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2.5">
+                    <h1 className="truncate text-3xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] sm:text-[34px]">
+                      {displayName}
+                    </h1>
                     <button
                       type="button"
                       onClick={() => {
-                        setEditingIdentity(false);
-                        setSwitchError(null);
                         setNickInput(displayName);
+                        setSwitchError(null);
+                        setEditingIdentity(true);
                       }}
-                      className="wl-btn-secondary rounded-md p-1.5"
-                      aria-label={isEs ? "Cancelar" : "Cancel"}
+                      title={t.homeChangePlayer}
+                      className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
                     >
-                      <X className="h-3.5 w-3.5" />
+                      <Pencil className="h-3.5 w-3.5" />
                     </button>
-                  </form>
-                  {switchError && (
-                    <div className="flex items-center gap-1.5 text-[12px] text-rose-300">
-                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
-                      <span>{switchError}</span>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <h1 className="truncate text-[24px] font-bold leading-tight tracking-tight text-white sm:text-[26px]">
-                    {displayName}
-                  </h1>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setNickInput(displayName);
-                      setSwitchError(null);
-                      setEditingIdentity(true);
-                    }}
-                    title={t.homeChangePlayer}
-                    className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
-                  >
-                    <Pencil className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              )}
+                  </div>
+                )}
 
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-zinc-300">
-                <span className="inline-flex max-w-full items-center gap-1.5 font-medium">
-                  <Shield className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <span className="truncate">{guildFullDisplay}</span>
-                </span>
+                <div className="truncate text-[14.5px] font-medium tracking-tight text-zinc-300">
+                  {guildFullDisplay}
+                </div>
 
-                {playerSnapshot && playerSnapshot.latest_item_power > 0 && (
-                  <span className="tabular-nums text-[12.5px] font-medium text-zinc-400">
-                    {formatSilver(playerSnapshot.latest_item_power, language)}{" "}
-                    IP
-                  </span>
+                {hasContactLinks && (
+                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px] text-zinc-300">
+                    {showcase.discord && (
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyDiscord()}
+                        title={isEs ? "Copiar Discord" : "Copy Discord"}
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                      >
+                        <MessageCircle className="h-3 w-3 text-zinc-400" />
+                        <span>{showcase.discord}</span>
+                      </button>
+                    )}
+                    {showcase.twitch && (
+                      <button
+                        type="button"
+                        onClick={handleOpenTwitch}
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                      >
+                        <Tv className="h-3 w-3 text-zinc-400" />
+                        <span>{showcase.twitch}</span>
+                      </button>
+                    )}
+                    {showcase.social && (
+                      <button
+                        type="button"
+                        onClick={() => void handleSocialAction()}
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                      >
+                        <AtSign className="h-3 w-3 text-zinc-400" />
+                        <span>{showcase.social}</span>
+                      </button>
+                    )}
+                  </div>
                 )}
               </div>
-
-              {hasContactLinks && (
-                <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[11.5px] text-zinc-400">
-                  {showcase.discord && (
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyDiscord()}
-                      title={isEs ? "Copiar Discord" : "Copy Discord"}
-                      className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#0B0E14]/60 px-2 py-0.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                    >
-                      <MessageCircle className="h-3 w-3 text-zinc-400" />
-                      <span>{showcase.discord}</span>
-                    </button>
-                  )}
-                  {showcase.twitch && (
-                    <button
-                      type="button"
-                      onClick={handleOpenTwitch}
-                      className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#0B0E14]/60 px-2 py-0.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                    >
-                      <Tv className="h-3 w-3 text-zinc-400" />
-                      <span>{showcase.twitch}</span>
-                    </button>
-                  )}
-                  {showcase.social && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSocialAction()}
-                      className="inline-flex items-center gap-1 rounded border border-white/[0.08] bg-[#0B0E14]/60 px-2 py-0.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:text-white"
-                    >
-                      <AtSign className="h-3 w-3 text-zinc-400" />
-                      <span>{showcase.social}</span>
-                    </button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right: Subtle Ghost Actions + 4 Core Stats Inline inside Banner */}
-          <div className="flex shrink-0 flex-col items-start gap-2.5 lg:items-end">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setBannerEditorOpen(true)}
-                title={isEs ? "Editar portada" : "Edit banner"}
-                aria-label={isEs ? "Editar portada" : "Edit banner"}
-                className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#0B0E14]/60 px-2.5 text-[12px] font-medium text-zinc-300 backdrop-blur-sm transition-colors hover:border-white/[0.18] hover:bg-[#181F2C]/90 hover:text-white"
-              >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span>{isEs ? "Editar portada" : "Edit banner"}</span>
-              </button>
-
-              <button
-                type="button"
-                disabled={syncingPlayer}
-                onClick={() => void handleQuickRefresh()}
-                title={t.homeSyncBtn}
-                aria-label={t.homeSyncBtn}
-                className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#0B0E14]/60 text-zinc-300 backdrop-blur-sm transition-colors hover:border-white/[0.18] hover:bg-[#181F2C]/90 hover:text-white disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
-                />
-              </button>
             </div>
 
-            <div className="grid grid-cols-4 divide-x divide-white/[0.08] rounded-lg border border-white/[0.08] bg-[#0B0E14]/65 backdrop-blur-sm">
+            {/* Right: 5 High-Contrast Core Stat Blocks */}
+            <div className="grid shrink-0 grid-cols-2 divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113]/88 backdrop-blur-md sm:grid-cols-5 sm:divide-x sm:divide-y-0">
               <div
                 title={formatSilver(killFame, language)}
-                className="px-3.5 py-2 sm:px-4"
+                className="px-4 py-3 sm:min-w-[112px]"
               >
-                <div className="text-[11px] font-medium text-zinc-400">
+                <div className="text-[11.5px] font-medium text-zinc-400">
                   {t.homePvpFame}
                 </div>
-                <div className="tabular-nums mt-0.5 text-[18px] font-bold leading-tight text-white sm:text-[19px]">
+                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
                   {formatCompactFame(killFame)}
                 </div>
               </div>
 
               <div
                 title={formatSilver(pveFame, language)}
-                className="px-3.5 py-2 sm:px-4"
+                className="px-4 py-3 sm:min-w-[112px]"
               >
-                <div className="text-[11px] font-medium text-zinc-400">
+                <div className="text-[11.5px] font-medium text-zinc-400">
                   {t.homePveFame}
                 </div>
-                <div className="tabular-nums mt-0.5 text-[18px] font-bold leading-tight text-white sm:text-[19px]">
+                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
                   {formatCompactFame(pveFame)}
+                </div>
+              </div>
+
+              <div className="px-4 py-3 sm:min-w-[104px]">
+                <div className="text-[11.5px] font-medium text-zinc-400">
+                  {isEs ? "IP Medio" : "Avg IP"}
+                </div>
+                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                  {avgIpDisplay}
                 </div>
               </div>
 
               <div
                 title={`${recentKills}K / ${recentDeaths}D`}
-                className="px-3.5 py-2 sm:px-4"
+                className="px-4 py-3 sm:min-w-[96px]"
               >
-                <div className="text-[11px] font-medium text-zinc-400">
+                <div className="text-[11.5px] font-medium text-zinc-400">
                   K/D
                 </div>
-                <div className="tabular-nums mt-0.5 text-[18px] font-bold leading-tight text-white sm:text-[19px]">
+                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
                   {kdValue}
                 </div>
               </div>
 
-              <div className="px-3.5 py-2 sm:px-4">
-                <div className="text-[11px] font-medium text-zinc-400">
+              <div className="col-span-2 px-4 py-3 sm:col-span-1 sm:min-w-[96px]">
+                <div className="text-[11.5px] font-medium text-zinc-400">
                   {isEs ? "Ratio" : "Ratio"}
                 </div>
-                <div className="tabular-nums mt-0.5 text-[18px] font-bold leading-tight text-white sm:text-[19px]">
+                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
                   {fameRatio.toFixed(2)}
                 </div>
               </div>
@@ -815,7 +740,7 @@ export function HomeView({
       {syncError && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-400/30 bg-rose-500/10 px-4 py-2.5 text-[13px] text-rose-300"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-400/25 bg-rose-500/10 px-4 py-2.5 text-[13px] text-rose-300"
         >
           <div className="flex items-center gap-2">
             <AlertCircle className="h-4 w-4 shrink-0 text-rose-400" />
@@ -836,18 +761,18 @@ export function HomeView({
       )}
 
       {/* ====================================================================
-          2-COLUMN DESKTOP LAYOUT ABOVE THE FOLD (~66% PvP History | ~34% Side)
+          BALANCED 2-COLUMN DESKTOP LAYOUT (8 cols PvP History | 4 cols Weapons & Recent Summary)
          ==================================================================== */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-12">
-        {/* LEFT MAIN COLUMN (~66%): Historial PvP immediately visible */}
-        <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#121721] lg:col-span-8">
+        {/* LEFT MAIN COLUMN: Historial PvP */}
+        <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113] lg:col-span-8">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-4 py-3 sm:px-5">
             <h2 className="text-[15px] font-semibold tracking-tight text-zinc-100">
               {t.navPvpHistory}
             </h2>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#0B0E14] p-0.5">
+              <div className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
                 {(
                   [
                     ["all", `${t.combatsAll} (${combats.length})`],
@@ -862,9 +787,9 @@ export function HomeView({
                     className={`tabular-nums rounded px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       pvpFilter === key
                         ? key === "kill"
-                          ? "bg-emerald-500/20 text-emerald-300"
+                          ? "bg-emerald-500/18 text-emerald-300"
                           : key === "death"
-                            ? "bg-rose-500/20 text-rose-300"
+                            ? "bg-rose-500/18 text-rose-300"
                             : "bg-zinc-100 font-semibold text-zinc-950"
                         : "text-zinc-400 hover:text-zinc-100"
                     }`}
@@ -998,8 +923,8 @@ export function HomeView({
                                   {guildAllianceText}
                                 </span>
                               )}
-                              {combat.participants_count === 1 && (
-                                <span className="rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-zinc-300">
+                              {isSoloDuel(combat) && (
+                                <span className="rounded border border-white/[0.1] bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-medium leading-none text-zinc-300">
                                   1v1
                                 </span>
                               )}
@@ -1081,7 +1006,7 @@ export function HomeView({
                       </button>
 
                       {isExpanded && (
-                        <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] bg-[#0E131C] md:grid-cols-2 md:divide-y-0 md:divide-x">
+                        <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] bg-[#0D0D10] md:grid-cols-2 md:divide-x md:divide-y-0">
                           <EquipmentStrip
                             title={
                               isEs
@@ -1129,10 +1054,10 @@ export function HomeView({
           )}
         </section>
 
-        {/* RIGHT COLUMN (~34%): Armas más usadas + Noticias de Albion */}
+        {/* RIGHT COLUMN: Armas más usadas + Resumen PvP reciente */}
         <div className="space-y-4 lg:col-span-4">
-          {/* Compact Armas más usadas */}
-          <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#121721]">
+          {/* Card 1: Armas más usadas */}
+          <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
               <h2 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
                 {t.homeTopWeaponsTitle}
@@ -1172,7 +1097,7 @@ export function HomeView({
                       <AlbionItemIcon
                         itemId={weapon.sampleItemId}
                         quality={weapon.quality}
-                        size={34}
+                        size={36}
                         alt={shortName}
                       />
 
@@ -1227,60 +1152,124 @@ export function HomeView({
             )}
           </section>
 
-          {/* Compact Noticias de Albion */}
-          <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#121721]">
-            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+          {/* Card 2: Resumen PvP reciente */}
+          <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
               <h2 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                {isEs ? "Noticias de Albion" : "Albion News"}
+                {isEs ? "Resumen PvP reciente" : "Recent PvP summary"}
               </h2>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void api.openExternalUrl(
-                      isEs
-                        ? "https://albiononline.com/es/news"
-                        : "https://albiononline.com/en/news",
-                    )
-                  }
-                  className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
-                >
-                  <span>{isEs ? "Ver todas" : "View all"}</span>
-                  <ExternalLink className="h-3 w-3" />
-                </button>
-                <button
-                  type="button"
-                  disabled={loadingNews}
-                  onClick={() => void loadAlbionNews(true)}
-                  title={isEs ? "Actualizar noticias" : "Refresh news"}
-                  className="flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-zinc-400 transition-colors hover:bg-white/[0.1] hover:text-zinc-100 disabled:opacity-50"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${loadingNews ? "animate-spin" : ""}`}
-                  />
-                </button>
-              </div>
+              {recentSummary.total > 0 && (
+                <span className="tabular-nums text-[12px] text-zinc-500">
+                  {recentSummary.total}{" "}
+                  {isEs ? "combates" : "fights"}
+                </span>
+              )}
             </div>
 
-            {loadingNews && newsItems.length === 0 ? (
-              <div className="divide-y divide-white/[0.06]">
-                {Array.from({ length: 3 }, (_, i) => (
-                  <div key={`sk-${i}`} className="space-y-1.5 px-4 py-2.5">
-                    <div className="h-3.5 w-4/5 animate-pulse rounded bg-white/[0.06]" />
-                    <div className="h-3 w-2/5 animate-pulse rounded bg-white/[0.04]" />
-                  </div>
-                ))}
-              </div>
+            {recentSummary.total === 0 ? (
+              <InlineEmptyState
+                message={
+                  isEs
+                    ? "Sincroniza o juega PvP para ver tu rendimiento reciente."
+                    : "Sync or play PvP to view your recent performance."
+                }
+              />
             ) : (
-              <div className="divide-y divide-white/[0.06]">
-                {newsItems.slice(0, 4).map((item) => (
-                  <NewsRow
-                    key={item.id}
-                    item={item}
-                    language={language}
-                  />
-                ))}
+              <div className="space-y-4 p-4">
+                {/* Win Rate Meter */}
+                <div className="space-y-2">
+                  <div className="flex items-baseline justify-between">
+                    <span className="text-[12px] font-medium text-zinc-400">
+                      {isEs ? "Porcentaje de victorias" : "Win rate"}
+                    </span>
+                    <div className="tabular-nums flex items-baseline gap-2">
+                      <span
+                        className={`text-[20px] font-bold leading-none ${
+                          (recentSummary.winRate ?? 0) >= 50
+                            ? "text-emerald-400"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {recentSummary.winRate ?? 0}%
+                      </span>
+                      <span className="text-[12px] text-zinc-400">
+                        {recentSummary.kills}W · {recentSummary.deaths}L
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                    {recentSummary.kills > 0 && (
+                      <div
+                        className="h-full bg-emerald-400"
+                        style={{
+                          width: `${recentSummary.winRate ?? 0}%`,
+                        }}
+                      />
+                    )}
+                    {recentSummary.deaths > 0 && (
+                      <div
+                        className="h-full bg-rose-400/85"
+                        style={{
+                          width: `${100 - (recentSummary.winRate ?? 0)}%`,
+                        }}
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* Key Recent Metrics Grid */}
+                <div className="grid grid-cols-2 gap-2.5 pt-1">
+                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                    <div className="text-[11.5px] text-zinc-400">
+                      {isEs ? "Fama por bajas" : "Kill fame earned"}
+                    </div>
+                    <div
+                      title={formatSilver(recentSummary.totalKillFame, language)}
+                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100"
+                    >
+                      +{formatCompactFame(recentSummary.totalKillFame)}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                    <div className="text-[11.5px] text-zinc-400">
+                      {isEs ? "IP medio reciente" : "Recent avg IP"}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
+                      {avgIpDisplay}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                    <div className="text-[11.5px] text-zinc-400">
+                      {isEs ? "Botín PvP est." : "Est. PvP loot"}
+                    </div>
+                    <div
+                      title={formatSilver(recentSummary.totalKillGear, language)}
+                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-amber-300"
+                    >
+                      {recentSummary.totalKillGear > 0
+                        ? `~${formatCompactSilver(recentSummary.totalKillGear, language)}`
+                        : "—"}
+                    </div>
+                  </div>
+
+                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                    <div className="text-[11.5px] text-zinc-400">
+                      {isEs ? "Duelos 1v1" : "1v1 duels"}
+                    </div>
+                    <div
+                      title={
+                        recentSummary.soloFights > 0
+                          ? `${recentSummary.soloKills}W · ${recentSummary.soloDeaths}L`
+                          : undefined
+                      }
+                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100"
+                    >
+                      {recentSummary.soloFights}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
           </section>

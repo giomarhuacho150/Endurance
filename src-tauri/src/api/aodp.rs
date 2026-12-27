@@ -1605,6 +1605,290 @@ impl AodpClient {
         drop(inflight_guard);
         result
     }
+
+    /// Fetches live AODP prices for a crafting target AND all its required materials in a
+    /// SINGLE batched HTTP GET request (no quality-mode splitting, zero 429 burst spam),
+    /// persisting every quote into SQLite cache.
+    pub async fn fetch_crafting_prices_batched(
+        &self,
+        db: &Database,
+        catalog: &ItemCatalog,
+        req: &MarketPriceRequest<'_>,
+    ) -> Result<MarketQueryResponse, AodpError> {
+        let server = req.server;
+        let ttl = req.ttl_secs.max(60);
+        let now = Utc::now().timestamp();
+
+        let mut normalized_ids: Vec<String> = Vec::new();
+        for raw in req.item_ids {
+            let norm = sanitize_market_item_id(raw);
+            if !norm.is_empty() && !normalized_ids.contains(&norm) {
+                normalized_ids.push(norm);
+            }
+        }
+        if normalized_ids.is_empty() {
+            return Err(AodpError::EmptyItemList);
+        }
+
+        let target_cities: Vec<String> = if req.locations.is_empty() {
+            MARKET_CITIES.iter().map(|c| (*c).to_string()).collect()
+        } else {
+            req.locations.to_vec()
+        };
+
+        let cached_all = db.get_cached_prices(server, &normalized_ids)?;
+        let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
+        for entry in cached_all {
+            cache_by_item
+                .entry(entry.item_id.clone())
+                .or_default()
+                .push(entry);
+        }
+
+        let mut missing_ids: Vec<String> = Vec::new();
+        if !req.cache_only {
+            for id in &normalized_ids {
+                if req.force_refresh {
+                    missing_ids.push(id.clone());
+                    continue;
+                }
+                let mode = query_quality_mode_for_item(id, req.quality);
+                if !cache_is_fresh_for_mode(cache_by_item.get(id), mode, now, ttl) {
+                    missing_ids.push(id.clone());
+                }
+            }
+        }
+
+        let mut fetched_live_count = 0usize;
+        let mut did_live_request = false;
+        let mut warning: Option<String> = None;
+        let mut rate_limited = false;
+        let mut cooldown_secs = 0u64;
+
+        if !missing_ids.is_empty() {
+            if let Some(rem) = self.remaining_prices_cooldown_secs() {
+                rate_limited = true;
+                cooldown_secs = rem;
+            } else {
+                let candidate_keys: Vec<LivePriceDedupeKey> = missing_ids
+                    .iter()
+                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter))
+                    .collect();
+
+                let (keys_to_fetch, inflight_guard, waited_for_inflight) =
+                    acquire_dedupe_slots(&self.price_dedupe, &candidate_keys).await;
+
+                if waited_for_inflight {
+                    let refreshed = db.get_cached_prices(server, &normalized_ids)?;
+                    cache_by_item.clear();
+                    for entry in refreshed {
+                        cache_by_item
+                            .entry(entry.item_id.clone())
+                            .or_default()
+                            .push(entry);
+                    }
+                }
+
+                if let Some(rem) = self.remaining_prices_cooldown_secs() {
+                    drop(inflight_guard);
+                    rate_limited = true;
+                    cooldown_secs = rem;
+                } else if !keys_to_fetch.is_empty() {
+                    let batch_ids: Vec<String> =
+                        keys_to_fetch.into_iter().map(|(_, id, _)| id).collect();
+                    // Single batched request omitting `qualities=` returns quality 1 for materials
+                    // AND qualities 1..5 for gear in ONE HTTP call.
+                    let url = build_aodp_prices_url(server, &batch_ids, &target_cities, None);
+                    #[cfg(debug_assertions)]
+                    let started = Instant::now();
+
+                    match self.http.get(&url).send().await {
+                        Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
+                            let retry = parse_retry_after_secs(&resp);
+                            cooldown_secs = self.record_prices_rate_limit(retry);
+                            rate_limited = true;
+                        }
+                        Ok(resp) if resp.status().is_success() => {
+                            #[cfg(debug_assertions)]
+                            eprintln!(
+                                "[AODP-CRAFT] GET {url} -> {} ({}ms)",
+                                resp.status(),
+                                started.elapsed().as_millis()
+                            );
+                            did_live_request = true;
+                            record_recent_dedupe(
+                                &self.price_dedupe,
+                                batch_ids
+                                    .iter()
+                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                LIVE_FETCH_DEDUPE_WINDOW,
+                            );
+                            match resp.json::<Vec<AodpRawPrice>>().await {
+                                Ok(raw_prices) => {
+                                    let new_entries: Vec<PriceCacheEntry> = raw_prices
+                                        .into_iter()
+                                        .map(|raw| PriceCacheEntry {
+                                            server,
+                                            item_id: raw.item_id.to_ascii_uppercase(),
+                                            city: raw.city,
+                                            quality: raw.quality,
+                                            sell_price_min: raw.sell_price_min.max(0),
+                                            sell_price_min_date: raw.sell_price_min_date,
+                                            buy_price_max: raw.buy_price_max.max(0),
+                                            buy_price_max_date: raw.buy_price_max_date,
+                                            fetched_at: now,
+                                        })
+                                        .collect();
+
+                                    fetched_live_count += new_entries.len();
+                                    if !new_entries.is_empty() {
+                                        db.upsert_cached_prices(&new_entries)?;
+                                    }
+                                    for entry in new_entries {
+                                        let list = cache_by_item
+                                            .entry(entry.item_id.clone())
+                                            .or_default();
+                                        if let Some(existing) = list.iter_mut().find(|e| {
+                                            e.city.eq_ignore_ascii_case(&entry.city)
+                                                && e.quality == entry.quality
+                                        }) {
+                                            *existing = entry;
+                                        } else {
+                                            list.push(entry);
+                                        }
+                                    }
+                                }
+                                Err(e) => {
+                                    warning = Some(format!(
+                                        "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
+                                    ));
+                                }
+                            }
+                        }
+                        Ok(resp) => {
+                            let status = resp.status();
+                            record_recent_dedupe(
+                                &self.price_dedupe,
+                                batch_ids
+                                    .iter()
+                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                LIVE_ERROR_DEDUPE_WINDOW,
+                            );
+                            warning = Some(format!(
+                                "El servidor de precios devolvió HTTP {status}. Mostrando caché local."
+                            ));
+                        }
+                        Err(e) => {
+                            record_recent_dedupe(
+                                &self.price_dedupe,
+                                batch_ids
+                                    .iter()
+                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                LIVE_ERROR_DEDUPE_WINDOW,
+                            );
+                            warning = Some(format!(
+                                "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
+                            ));
+                        }
+                    }
+                    drop(inflight_guard);
+                } else {
+                    drop(inflight_guard);
+                }
+            }
+        }
+
+        let mut comparisons = Vec::with_capacity(normalized_ids.len());
+        for id in &normalized_ids {
+            let effective_q = effective_quality_for_item(id, req.quality);
+            let supports_q = item_supports_quality(id);
+            let supports_ench = item_supports_enchantment(id);
+            let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
+
+            let ordered_quotes =
+                aggregate_city_quotes(entries, &target_cities, effective_q, supports_q, now, ttl);
+
+            let mut cheapest_sell: Option<(String, i64, u8)> = None;
+            let mut highest_buy: Option<(String, i64, u8)> = None;
+            let mut bm_buy = 0i64;
+            let mut bm_buy_quality = 0u8;
+            let mut bm_sell = 0i64;
+
+            for q in &ordered_quotes {
+                if q.city.eq_ignore_ascii_case("Black Market") {
+                    bm_buy = q.buy_price_max;
+                    bm_buy_quality = q.buy_quality;
+                    bm_sell = q.sell_price_min;
+                } else if q.sell_price_min > 0 {
+                    match &cheapest_sell {
+                        Some((_, cur, _)) if q.sell_price_min >= *cur => {}
+                        _ => {
+                            cheapest_sell =
+                                Some((q.city.clone(), q.sell_price_min, q.sell_quality))
+                        }
+                    }
+                }
+                if q.buy_price_max > 0 {
+                    match &highest_buy {
+                        Some((_, cur, _)) if q.buy_price_max <= *cur => {}
+                        _ => {
+                            highest_buy = Some((q.city.clone(), q.buy_price_max, q.buy_quality))
+                        }
+                    }
+                }
+            }
+
+            let (cheapest_sell_city, cheapest_sell_price, cheapest_sell_quality) =
+                match cheapest_sell {
+                    Some((c, p, qual)) => (Some(c), p, qual),
+                    None => (None, 0, 0),
+                };
+            let (highest_buy_city, highest_buy_price, highest_buy_quality) = match highest_buy {
+                Some((c, p, qual)) => (Some(c), p, qual),
+                None => (None, 0, 0),
+            };
+
+            let best_exit = bm_buy.max(highest_buy_price);
+            let arbitrage_profit_silver =
+                if cheapest_sell_price > 0 && best_exit > cheapest_sell_price {
+                    best_exit - cheapest_sell_price
+                } else {
+                    0
+                };
+
+            let (display_name_en, display_name_es) = catalog.resolve_display_names(id);
+
+            comparisons.push(ItemMarketComparison {
+                item_id: id.clone(),
+                display_name_en,
+                display_name_es,
+                quality: effective_q,
+                supports_quality: supports_q,
+                supports_enchantment: supports_ench,
+                quotes: ordered_quotes,
+                cheapest_sell_city,
+                cheapest_sell_price,
+                cheapest_sell_quality,
+                highest_buy_city,
+                highest_buy_price,
+                highest_buy_quality,
+                black_market_buy_price: bm_buy,
+                black_market_buy_quality: bm_buy_quality,
+                black_market_sell_price: bm_sell,
+                arbitrage_profit_silver,
+            });
+        }
+
+        Ok(MarketQueryResponse {
+            server,
+            items: comparisons,
+            from_cache_only: !did_live_request,
+            fetched_live_count,
+            warning,
+            rate_limited,
+            cooldown_secs,
+        })
+    }
 }
 
 #[cfg(test)]

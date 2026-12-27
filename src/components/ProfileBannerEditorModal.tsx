@@ -103,7 +103,7 @@ export function ProfileBannerEditorModal({
         className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[680px] flex-col overflow-hidden rounded-xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0F141D] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
           <div className="flex items-center gap-2.5">
             <ImageIcon className="h-4 w-4 text-zinc-400" />
             <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
@@ -163,7 +163,7 @@ export function ProfileBannerEditorModal({
                 </div>
               </div>
 
-              <div className="relative h-[138px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#0B0E14]">
+              <div className="relative h-[138px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B]">
                 <img
                   src={previewBanner}
                   alt="Banner preview"
@@ -171,7 +171,7 @@ export function ProfileBannerEditorModal({
                 />
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-r from-[#0B0E14]/90 via-[#0B0E14]/45 to-[#0B0E14]/82"
+                  className="absolute inset-0 bg-gradient-to-r from-[#09090B]/90 via-[#09090B]/45 to-[#09090B]/82"
                 />
               </div>
             </div>
@@ -210,7 +210,7 @@ export function ProfileBannerEditorModal({
                         )
                       }
                       title={label}
-                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border bg-[#0B0E14] transition-all duration-150 ${
+                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border bg-[#09090B] transition-all duration-150 ${
                         isSelected
                           ? "border-zinc-100 ring-1 ring-white/50"
                           : "border-white/[0.08] hover:border-white/30"
@@ -228,7 +228,7 @@ export function ProfileBannerEditorModal({
                       />
                       <div
                         aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-[#0B0E14]/65 via-transparent to-transparent"
+                        className="absolute inset-0 bg-gradient-to-t from-[#09090B]/65 via-transparent to-transparent"
                       />
                       {isSelected && (
                         <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 shadow">
@@ -309,7 +309,7 @@ export function ProfileBannerEditorModal({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] bg-[#0F141D] px-5 py-3.5">
+          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
             <button
               type="button"
               onClick={onClose}

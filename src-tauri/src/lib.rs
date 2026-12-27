@@ -25,6 +25,10 @@ use crate::api::killboard::{
 use crate::api::news::{
     validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
 };
+use crate::api::recipes::{
+    calculate_crafting_profit, CraftingProfitInput, CraftingProfitReport, CraftingRecipe,
+    RecipeCatalog, RecipeCatalogStatus,
+};
 use crate::capture::source::{NetworkAdapterInfo, PermissionDiagnostic};
 use crate::capture::tracker::{
     CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
@@ -53,6 +57,7 @@ pub struct AppState {
     pub db: Arc<Database>,
     pub aodp: AodpClient,
     pub catalog: Arc<ItemCatalog>,
+    pub recipes: Arc<RecipeCatalog>,
     pub killboard: KillboardClient,
     pub news: AlbionNewsClient,
     pub capture: Arc<CaptureManager>,
@@ -733,6 +738,55 @@ async fn cmd_fetch_market_prices(
 }
 
 #[tauri::command]
+async fn cmd_fetch_crafting_prices(
+    state: State<'_, AppState>,
+    payload: MarketFetchPayload,
+) -> Result<MarketQueryResponse, String> {
+    let config = state.db.get_app_config().map_err(|e| e.to_string())?;
+    let req = MarketPriceRequest {
+        server: payload.server,
+        item_ids: &payload.item_ids,
+        locations: &payload.locations,
+        quality: payload.quality,
+        force_refresh: payload.force_refresh,
+        cache_only: payload.cache_only,
+        ttl_secs: config.price_cache_ttl_secs,
+    };
+    state
+        .aodp
+        .fetch_crafting_prices_batched(&state.db, &state.catalog, &req)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_get_crafting_recipe(
+    state: State<'_, AppState>,
+    item_id: String,
+    enchantment: Option<u8>,
+) -> Option<CraftingRecipe> {
+    state
+        .recipes
+        .get_recipe(&state.catalog, &item_id, enchantment)
+}
+
+#[tauri::command]
+async fn cmd_ensure_crafting_recipes(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+) -> Result<RecipeCatalogStatus, String> {
+    Ok(state
+        .recipes
+        .ensure_loaded(force_refresh.unwrap_or(false))
+        .await)
+}
+
+#[tauri::command]
+fn cmd_calculate_crafting_profit(input: CraftingProfitInput) -> CraftingProfitReport {
+    calculate_crafting_profit(&input)
+}
+
+#[tauri::command]
 async fn cmd_fetch_market_history(
     state: State<'_, AppState>,
     payload: MarketHistoryPayload,
@@ -1222,6 +1276,13 @@ pub fn run() {
                     let _ = bg_catalog.ensure_loaded(false).await;
                 });
             }
+            let recipes = Arc::new(RecipeCatalog::open(&app_data_dir));
+            if recipes.is_stale_or_empty() {
+                let bg_recipes = Arc::clone(&recipes);
+                tauri::async_runtime::spawn(async move {
+                    let _ = bg_recipes.ensure_loaded(false).await;
+                });
+            }
             let initial_cfg = db
                 .get_app_config()
                 .ok()
@@ -1247,6 +1308,7 @@ pub fn run() {
                 db,
                 aodp: AodpClient::new(),
                 catalog,
+                recipes,
                 killboard: KillboardClient::new(),
                 news: AlbionNewsClient::new(),
                 capture,
@@ -1280,6 +1342,10 @@ pub fn run() {
             cmd_get_market_catalog_status,
             cmd_ensure_market_catalog,
             cmd_fetch_market_prices,
+            cmd_fetch_crafting_prices,
+            cmd_get_crafting_recipe,
+            cmd_ensure_crafting_recipes,
+            cmd_calculate_crafting_profit,
             cmd_fetch_market_history,
             cmd_get_cache_stats,
             cmd_clear_price_cache,

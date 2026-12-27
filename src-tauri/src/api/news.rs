@@ -11,7 +11,7 @@ use crate::core::i18n::Language;
 
 const NEWS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SERVER_STATUS_CACHE_TTL: Duration = Duration::from_secs(60);
-const NEWS_USER_AGENT: &str = "Pandora-Albion-Companion/1.0";
+const NEWS_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const ALBION_NEWS_ES_URL: &str = "https://albiononline.com/es/news";
 const ALBION_NEWS_EN_URL: &str = "https://albiononline.com/en/news";
 const ALBION_RSS_URL: &str = "https://albiononline.com/news.rss";
@@ -301,16 +301,23 @@ impl AlbionNewsClient {
         language: Language,
         limit: usize,
     ) -> Option<(Vec<AlbionNewsItem>, String)> {
-        let fetch_cap = limit.max(8);
+        let fetch_cap = limit.max(10);
 
         // 1) Official Albion Online localized news portal (https://albiononline.com/{es|en}/news).
         let web_url = official_news_url(language);
+        let mut albion_web_items: Vec<AlbionNewsItem> = Vec::new();
         if let Ok(resp) = self.http.get(web_url).send().await {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
-                    let parsed = parse_albion_web_news_html(&body, language, fetch_cap);
+                    let mut parsed = parse_albion_web_news_html(&body, language, fetch_cap);
                     if !parsed.is_empty() {
-                        return Some((parsed, "albiononline.com".to_string()));
+                        // Enrich any cards missing cover thumbnails by reading og:image / twitter:image
+                        // from the official article pages concurrently.
+                        self.enrich_missing_og_images(&mut parsed).await;
+                        if parsed.iter().any(|item| item.image_url.is_some()) {
+                            return Some((parsed, "albiononline.com".to_string()));
+                        }
+                        albion_web_items = parsed;
                     }
                 }
             }
@@ -320,9 +327,15 @@ impl AlbionNewsClient {
         if let Ok(resp) = self.http.get(ALBION_RSS_URL).send().await {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
-                    let parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
+                    let mut parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
                     if !parsed.is_empty() {
-                        return Some((parsed, "albiononline.com".to_string()));
+                        self.enrich_missing_og_images(&mut parsed).await;
+                        if parsed.iter().any(|item| item.image_url.is_some()) {
+                            return Some((parsed, "albiononline.com".to_string()));
+                        }
+                        if albion_web_items.is_empty() {
+                            albion_web_items = parsed;
+                        }
                     }
                 }
             }
@@ -352,7 +365,50 @@ impl AlbionNewsClient {
             }
         }
 
+        if !albion_web_items.is_empty() {
+            return Some((albion_web_items, "albiononline.com".to_string()));
+        }
+
         None
+    }
+
+    async fn enrich_missing_og_images(&self, items: &mut [AlbionNewsItem]) {
+        let missing_indices: Vec<(usize, String)> = items
+            .iter()
+            .enumerate()
+            .filter(|(_, item)| item.image_url.is_none() && item.url.starts_with("https://"))
+            .take(8)
+            .map(|(idx, item)| (idx, item.url.clone()))
+            .collect();
+
+        if missing_indices.is_empty() {
+            return;
+        }
+
+        let mut handles = Vec::with_capacity(missing_indices.len());
+        for (idx, url) in missing_indices {
+            let client = self.status_http.clone();
+            handles.push(tokio::spawn(async move {
+                let Ok(resp) = client.get(&url).send().await else {
+                    return (idx, None);
+                };
+                if !resp.status().is_success() {
+                    return (idx, None);
+                }
+                let Ok(html) = resp.text().await else {
+                    return (idx, None);
+                };
+                (idx, extract_og_image_from_html(&html))
+            }));
+        }
+
+        for handle in handles {
+            if let Ok((idx, Some(img_url))) = handle.await {
+                if let Some(slot) = items.get_mut(idx) {
+                    slot.image_url = Some(img_url);
+                }
+            }
+        }
     }
 }
 
@@ -433,7 +489,7 @@ pub fn parse_albion_web_news_html(
     // wrap news cards directly in <a> tags or sibling card wrappers.
     if out.len() < limit {
         let anchor_blocks = extract_anchor_elements(html);
-        for (full_anchor, open_tag, inner_html) in anchor_blocks {
+        for (start_byte, end_byte, full_anchor, open_tag, inner_html) in anchor_blocks {
             let Some(raw_href) = extract_attr_value(&open_tag, "href") else {
                 continue;
             };
@@ -441,7 +497,14 @@ pub fn parse_albion_web_news_html(
                 continue;
             };
 
-            let image_url = extract_albion_artwork_url(&full_anchor);
+            let mut image_url = extract_albion_artwork_url(&full_anchor);
+            if image_url.is_none() {
+                // Check tightly scoped surrounding container bytes for sibling thumbnail divs/imgs
+                let win_start = floor_char_boundary(html, start_byte.saturating_sub(700));
+                let win_end = ceil_char_boundary(html, (end_byte + 450).min(html.len()));
+                let window = &html[win_start..win_end];
+                image_url = extract_albion_artwork_url(window);
+            }
             let title = extract_card_title(&inner_html, &open_tag);
             let published_at_utc = extract_card_date(&inner_html);
             let summary = extract_card_summary(&inner_html, &title);
@@ -556,7 +619,23 @@ fn extract_first_albion_article_url(block: &str, language: Language) -> Option<S
     None
 }
 
-fn extract_anchor_elements(html: &str) -> Vec<(String, String, String)> {
+fn floor_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx > 0 && !s.is_char_boundary(idx) {
+        idx -= 1;
+    }
+    idx
+}
+
+fn ceil_char_boundary(s: &str, mut idx: usize) -> usize {
+    idx = idx.min(s.len());
+    while idx < s.len() && !s.is_char_boundary(idx) {
+        idx += 1;
+    }
+    idx
+}
+
+fn extract_anchor_elements(html: &str) -> Vec<(usize, usize, String, String, String)> {
     let lower = html.to_ascii_lowercase();
     let mut results = Vec::new();
     let mut cursor = 0usize;
@@ -578,7 +657,13 @@ fn extract_anchor_elements(html: &str) -> Vec<(String, String, String)> {
         let content_end = open_end + 1 + close_rel;
         let inner = &html[open_end + 1..content_end];
         let full = &html[start..content_end + 4];
-        results.push((full.to_string(), open_tag.to_string(), inner.to_string()));
+        results.push((
+            start,
+            content_end + 4,
+            full.to_string(),
+            open_tag.to_string(),
+            inner.to_string(),
+        ));
         cursor = content_end + 4;
     }
     results
@@ -635,14 +720,84 @@ fn normalize_albion_article_url(raw_href: &str, language: Language) -> Option<St
     sanitize_http_url(&format!("https://albiononline.com{}", canonical_path))
 }
 
+fn normalize_candidate_image_url(raw: &str) -> Option<String> {
+    let expanded = expand_steam_clan_image_tokens(&decode_xml_entities(raw));
+    let trimmed = expanded.trim();
+    if trimmed.is_empty() || trimmed.starts_with("data:") {
+        return None;
+    }
+    // Pick the first URL if srcset format ("url1 1x, url2 2x") and trim stray delimiters.
+    let first = trimmed
+        .split(',')
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '(' | ')' | '[' | ']' | '<' | '>' | ';'));
+    let normalized = if first.starts_with("//") {
+        format!("https:{}", first)
+    } else if first.starts_with("/uploads/") || first.starts_with("/assets/") {
+        format!("https://albiononline.com{}", first)
+    } else {
+        first.to_string()
+    };
+    if is_likely_image_url(&normalized) {
+        sanitize_http_url(&normalized)
+    } else {
+        None
+    }
+}
+
+/// Extracts `<meta property="og:image" content="...">` or `<meta name="twitter:image" content="...">`.
+pub fn extract_og_image_from_html(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find("<meta") {
+        let start = cursor + rel;
+        let Some(end_rel) = html[start..].find('>') else {
+            break;
+        };
+        let tag = &html[start..=start + end_rel];
+        let prop = extract_attr_value(tag, "property")
+            .or_else(|| extract_attr_value(tag, "name"))
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        if matches!(
+            prop.as_str(),
+            "og:image" | "og:image:secure_url" | "twitter:image" | "twitter:image:src"
+        ) {
+            if let Some(content) = extract_attr_value(tag, "content") {
+                if let Some(clean) = normalize_candidate_image_url(&content) {
+                    return Some(clean);
+                }
+            }
+        }
+        cursor = start + end_rel + 1;
+    }
+    None
+}
+
 fn extract_albion_artwork_url(block: &str) -> Option<String> {
-    // 1) Look for explicit official assets.albiononline.com image URLs anywhere in attributes/styles.
-    let decoded = decode_xml_entities(block);
+    // 1) Look for explicit official assets.albiononline.com / steamstatic image URLs anywhere in attributes/styles/text.
+    let decoded = expand_steam_clan_image_tokens(&decode_xml_entities(block));
     let lower = decoded.to_ascii_lowercase();
     for needle in [
         "https://assets.albiononline.com/",
         "http://assets.albiononline.com/",
         "//assets.albiononline.com/",
+        "https://cdn.albiononline.com/",
+        "//cdn.albiononline.com/",
+        "https://clan.fastly.steamstatic.com/",
+        "//clan.fastly.steamstatic.com/",
+        "https://shared.fastly.steamstatic.com/",
+        "//shared.fastly.steamstatic.com/",
+        "https://clan.akamai.steamstatic.com/",
+        "//clan.akamai.steamstatic.com/",
+        "https://shared.akamai.steamstatic.com/",
+        "//shared.akamai.steamstatic.com/",
+        "https://images.steamusercontent.com/",
+        "//images.steamusercontent.com/",
     ] {
         let mut cursor = 0usize;
         while let Some(rel) = lower[cursor..].find(needle) {
@@ -650,47 +805,43 @@ fn extract_albion_artwork_url(block: &str) -> Option<String> {
             let rest = &decoded[start..];
             let end = rest
                 .find(|c: char| {
-                    c.is_whitespace() || matches!(c, '"' | '\'' | ')' | '<' | '>' | ',')
+                    c.is_whitespace()
+                        || matches!(c, '"' | '\'' | ')' | '<' | '>' | ',' | '[' | ']' | '\\')
                 })
                 .unwrap_or(rest.len());
             let candidate = &rest[..end];
-            let normalized = if candidate.starts_with("//") {
-                format!("https:{}", candidate)
-            } else {
-                candidate.to_string()
-            };
-            if is_likely_image_url(&normalized) {
-                if let Some(clean) = sanitize_http_url(&normalized) {
-                    return Some(clean);
-                }
+            if let Some(clean) = normalize_candidate_image_url(candidate) {
+                return Some(clean);
             }
             cursor = start + end.max(1);
         }
     }
 
-    // 2) Fallback to <img data-src / src> inside the card.
-    let mut cursor = 0usize;
-    while let Some(rel) = lower[cursor..].find("<img") {
-        let start = cursor + rel;
-        let Some(end_rel) = decoded[start..].find('>') else {
-            break;
-        };
-        let tag = &decoded[start..=start + end_rel];
-        for attr in ["data-src", "data-original", "src"] {
-            if let Some(val) = extract_attr_value(tag, attr) {
-                let normalized = if val.starts_with("//") {
-                    format!("https:{}", val)
-                } else {
-                    val
-                };
-                if is_likely_image_url(&normalized) {
-                    if let Some(clean) = sanitize_http_url(&normalized) {
+    // 2) Fallback to <img / <source data-src / data-lazy-src / srcset / src> inside the card.
+    for tag_prefix in ["<img", "<source"] {
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(tag_prefix) {
+            let start = cursor + rel;
+            let Some(end_rel) = decoded[start..].find('>') else {
+                break;
+            };
+            let tag = &decoded[start..=start + end_rel];
+            for attr in [
+                "data-src",
+                "data-lazy-src",
+                "data-original",
+                "data-srcset",
+                "srcset",
+                "src",
+            ] {
+                if let Some(val) = extract_attr_value(tag, attr) {
+                    if let Some(clean) = normalize_candidate_image_url(&val) {
                         return Some(clean);
                     }
                 }
             }
+            cursor = start + end_rel + 1;
         }
-        cursor = start + end_rel + 1;
     }
 
     None
@@ -698,12 +849,17 @@ fn extract_albion_artwork_url(block: &str) -> Option<String> {
 
 fn is_likely_image_url(url: &str) -> bool {
     let lower = url.to_ascii_lowercase();
+    if lower.contains("avatar") || lower.contains("favicon") || lower.ends_with(".svg") {
+        return false;
+    }
     let without_query = lower.split('?').next().unwrap_or(&lower);
     without_query.ends_with(".jpg")
         || without_query.ends_with(".jpeg")
         || without_query.ends_with(".png")
         || without_query.ends_with(".webp")
         || lower.contains("assets.albiononline.com/uploads/")
+        || lower.contains("steamstatic.com/images/")
+        || lower.contains("images.steamusercontent.com/")
 }
 
 fn extract_card_title(block: &str, open_tag: &str) -> String {
@@ -1218,7 +1374,9 @@ fn extract_enclosure_or_media_image(block: &str) -> Option<String> {
             let tag_str = &block[start..=start + end_rel];
             if let Some(url) = extract_attr_value(tag_str, "url") {
                 let expanded = expand_steam_clan_image_tokens(&decode_xml_entities(&url));
-                if let Some(clean) = sanitize_http_url(&expanded) {
+                if let Some(clean) = normalize_candidate_image_url(&expanded)
+                    .or_else(|| sanitize_http_url(&expanded))
+                {
                     return Some(clean);
                 }
             }
@@ -1244,7 +1402,7 @@ fn extract_attr_value(tag: &str, attr: &str) -> Option<String> {
 }
 
 fn extract_image_from_text(raw: &str) -> Option<String> {
-    let expanded = expand_steam_clan_image_tokens(raw);
+    let expanded = expand_steam_clan_image_tokens(&decode_xml_entities(raw));
     let lower = expanded.to_ascii_lowercase();
 
     // 1) Steam BBCode [img]...[/img] or [img src="..."]
@@ -1256,14 +1414,14 @@ fn extract_image_from_text(raw: &str) -> Option<String> {
         };
         let open_tag = &expanded[start..=start + open_end_rel];
         if let Some(src) = extract_attr_value(open_tag, "src") {
-            if let Some(url) = sanitize_http_url(&decode_xml_entities(&src)) {
+            if let Some(url) = normalize_candidate_image_url(&src) {
                 return Some(url);
             }
         }
         let content_start = start + open_end_rel + 1;
         if let Some(end_rel) = lower[content_start..].find("[/img]") {
             let candidate = expanded[content_start..content_start + end_rel].trim();
-            if let Some(url) = sanitize_http_url(&decode_xml_entities(candidate)) {
+            if let Some(url) = normalize_candidate_image_url(candidate) {
                 return Some(url);
             }
             bb_cursor = content_start + end_rel + 6;
@@ -1272,7 +1430,7 @@ fn extract_image_from_text(raw: &str) -> Option<String> {
         }
     }
 
-    // 2) HTML <img ... src="...">
+    // 2) HTML <img ... data-src / src="...">
     let mut cursor = 0usize;
     while let Some(rel) = lower[cursor..].find("<img") {
         let start = cursor + rel;
@@ -1280,15 +1438,17 @@ fn extract_image_from_text(raw: &str) -> Option<String> {
             break;
         };
         let tag = &expanded[start..=start + end_rel];
-        if let Some(src) = extract_attr_value(tag, "src") {
-            if let Some(url) = sanitize_http_url(&decode_xml_entities(&src)) {
-                return Some(url);
+        for attr in ["data-src", "data-lazy-src", "srcset", "src"] {
+            if let Some(src) = extract_attr_value(tag, attr) {
+                if let Some(url) = normalize_candidate_image_url(&src) {
+                    return Some(url);
+                }
             }
         }
         cursor = start + end_rel + 1;
     }
 
-    // 3) Direct assets.albiononline.com artwork URL embedded in text
+    // 3) Direct assets.albiononline.com / Steam CDN artwork URL embedded in text
     extract_albion_artwork_url(&expanded)
 }
 
@@ -1319,12 +1479,43 @@ fn decode_xml_entities(input: &str) -> String {
         .replace("&#8212;", "—")
 }
 
+fn remove_bbcode_media_blocks(raw: &str) -> String {
+    let mut current = raw.to_string();
+    for tag in ["img", "previewyoutube", "youtube", "video"] {
+        let open_pat = format!("[{}", tag);
+        let close_pat = format!("[/{}]", tag);
+        loop {
+            let lower = current.to_ascii_lowercase();
+            let Some(start) = lower.find(&open_pat) else {
+                break;
+            };
+            let after_name = start + open_pat.len();
+            let next_ch = current[after_name..].chars().next();
+            if !matches!(next_ch, Some(']') | Some(' ') | Some('=')) {
+                break;
+            }
+            let Some(close_rel) = lower[after_name..].find(&close_pat) else {
+                // Unclosed media tag: strip up to the closing ']' of the opening tag if present.
+                if let Some(end_bracket) = current[after_name..].find(']') {
+                    current.replace_range(start..=after_name + end_bracket, " ");
+                    continue;
+                }
+                break;
+            };
+            let end = after_name + close_rel + close_pat.len();
+            current.replace_range(start..end, " ");
+        }
+    }
+    current
+}
+
 fn strip_html_and_bbcode(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
+    let without_media = remove_bbcode_media_blocks(raw);
+    let mut out = String::with_capacity(without_media.len());
     let mut in_angle = false;
     let mut in_bracket = false;
 
-    for ch in raw.chars() {
+    for ch in without_media.chars() {
         match ch {
             '<' => {
                 in_angle = true;
@@ -1348,13 +1539,50 @@ fn strip_html_and_bbcode(raw: &str) -> String {
     out
 }
 
+fn is_raw_url_or_media_token(token: &str) -> bool {
+    let cleaned = token
+        .trim_matches(|c: char| matches!(c, '(' | ')' | '<' | '>' | '"' | '\'' | ',' | ';'))
+        .to_ascii_lowercase();
+    if cleaned.is_empty() {
+        return false;
+    }
+    if cleaned.starts_with("http://")
+        || cleaned.starts_with("https://")
+        || cleaned.starts_with("//")
+        || cleaned.starts_with("www.")
+        || cleaned.contains("{steam_clan_image}")
+        || cleaned.contains("assets.albiononline.com/")
+        || cleaned.contains("cdn.albiononline.com/")
+        || cleaned.contains("steamstatic.com/")
+        || cleaned.contains("steamusercontent.com/")
+    {
+        return true;
+    }
+    let without_query = cleaned.split('?').next().unwrap_or(&cleaned);
+    (without_query.contains('/') || without_query.contains('.'))
+        && (without_query.ends_with(".jpg")
+            || without_query.ends_with(".jpeg")
+            || without_query.ends_with(".png")
+            || without_query.ends_with(".webp")
+            || without_query.ends_with(".gif"))
+}
+
+fn strip_raw_urls_from_text(input: &str) -> String {
+    input
+        .split_whitespace()
+        .filter(|tok| !is_raw_url_or_media_token(tok))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn collapse_whitespace(input: &str) -> String {
     input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn build_clean_summary(raw: &str, max_chars: usize) -> String {
-    let stripped = strip_html_and_bbcode(&decode_xml_entities(raw));
-    let collapsed = collapse_whitespace(&stripped);
+    let decoded = decode_xml_entities(raw);
+    let stripped = strip_html_and_bbcode(&decoded);
+    let collapsed = strip_raw_urls_from_text(&stripped);
     if collapsed.chars().count() <= max_chars {
         return collapsed;
     }
@@ -1378,15 +1606,17 @@ fn normalize_feed_date(raw: &str) -> String {
 
 fn sanitize_http_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
-    if trimmed.starts_with("https://") || trimmed.starts_with("http://") {
-        let upgraded = if let Some(rest) = trimmed.strip_prefix("http://") {
-            format!("https://{}", rest)
-        } else {
-            trimmed.to_string()
-        };
-        if !upgraded.chars().any(char::is_whitespace) {
-            return Some(upgraded);
-        }
+    let normalized = if trimmed.starts_with("//") {
+        format!("https:{}", trimmed)
+    } else if let Some(rest) = trimmed.strip_prefix("http://") {
+        format!("https://{}", rest)
+    } else if trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else {
+        return None;
+    };
+    if !normalized.chars().any(char::is_whitespace) {
+        return Some(normalized);
     }
     None
 }
@@ -1733,5 +1963,106 @@ mod tests {
         assert!(validate_external_https_url("https://albiononline.com/es/news").is_ok());
         assert!(validate_external_https_url("http://albiononline.com").is_err());
         assert!(validate_external_https_url("javascript:alert(1)").is_err());
+    }
+
+    #[test]
+    fn extracts_og_image_and_sibling_card_thumbnails() {
+        let article_html = r#"
+        <html><head>
+          <meta property="og:title" content="Albion Update" />
+          <meta property="og:image" content="https://assets.albiononline.com/uploads/media/default/media/cover_hd.jpg" />
+        </head></html>"#;
+        assert_eq!(
+            extract_og_image_from_html(article_html).as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/cover_hd.jpg")
+        );
+
+        let sibling_html = r#"
+        <div class="news-card">
+          <div class="thumb" style="background-image: url('https://assets.albiononline.com/uploads/media/default/media/sibling_art.webp')"></div>
+          <div class="content">
+            <h3><a href="/es/news/nueva-temporada-albion">Nueva Temporada de Albion</a></h3>
+          </div>
+        </div>"#;
+        let items = parse_albion_web_news_html(sibling_html, Language::Es, 4);
+        assert_eq!(items.len(), 1);
+        assert_eq!(
+            items[0].image_url.as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/sibling_art.webp")
+        );
+    }
+
+    #[test]
+    fn normalizes_protocol_relative_steam_thumbnails_and_strips_raw_urls_from_excerpts() {
+        let steam_payload = r#"{
+          "appnews": {
+            "appid": 761890,
+            "newsitems": [
+              {
+                "gid": "77889900",
+                "title": "Albion Online: Wild Blood Update",
+                "url": "https://steamcommunity.com/games/761890/announcements/detail/77889900",
+                "contents": "[img]//assets.albiononline.com/uploads/media/default/media/wild_blood_cover.jpeg[/img]\n[url=https://albiononline.com/news]Read more[/url] //assets.albiononline.com/uploads/media/default/media/extra.png Discover shapeshifter weapons, tracking, and awakened items. Visit https://albiononline.com/changelog for details.",
+                "feedlabel": "Community Announcements",
+                "date": 1766500000
+              },
+              {
+                "gid": "77889901",
+                "title": "Guild Season 30 Recap",
+                "url": "https://steamcommunity.com/games/761890/announcements/detail/77889901",
+                "contents": "<img src=\"//assets.albiononline.com/uploads/media/default/media/season30.jpg\" /> [previewyoutube=dQw4w9WgXcQ;full][/previewyoutube] Territories reset this Saturday with new crystal rewards.",
+                "feedlabel": "Community Announcements",
+                "date": 1766490000
+              }
+            ]
+          }
+        }"#;
+
+        let items = parse_steam_news_json(steam_payload, 5);
+        assert_eq!(items.len(), 2);
+
+        // 1) Protocol-relative [img]//assets...[/img] resolves cleanly to https:// without trailing BBCode
+        assert_eq!(
+            items[0].image_url.as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/wild_blood_cover.jpeg")
+        );
+        assert!(!items[0].summary.contains("//assets.albiononline.com"));
+        assert!(!items[0].summary.contains("https://"));
+        assert!(!items[0].summary.contains("[img]"));
+        assert!(!items[0].summary.contains("[/img]"));
+        assert!(!items[0].summary.contains(".jpeg"));
+        assert!(!items[0].summary.contains(".png"));
+        assert!(items[0].summary.contains("Discover shapeshifter weapons"));
+
+        // 2) Protocol-relative HTML <img src="//assets..."> + [previewyoutube] stripped cleanly
+        assert_eq!(
+            items[1].image_url.as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/season30.jpg")
+        );
+        assert!(!items[1].summary.contains("//assets.albiononline.com"));
+        assert!(!items[1].summary.contains("previewyoutube"));
+        assert!(items[1].summary.contains("Territories reset this Saturday"));
+
+        // 3) Protocol-relative RSS media:thumbnail
+        let rss_proto_rel = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+          <channel>
+            <item>
+              <guid>rss-proto-1</guid>
+              <title>Crystal League Finals</title>
+              <link>https://albiononline.com/news/crystal-finals</link>
+              <media:thumbnail url="//assets.albiononline.com/uploads/media/default/media/crystal.webp" />
+              <description><![CDATA[<p>Watch live //assets.albiononline.com/uploads/media/inline.jpg finals this weekend.</p>]]></description>
+            </item>
+          </channel>
+        </rss>"#;
+        let rss_items = parse_rss_or_atom(rss_proto_rel, "albiononline.com", 4);
+        assert_eq!(rss_items.len(), 1);
+        assert_eq!(
+            rss_items[0].image_url.as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/crystal.webp")
+        );
+        assert!(!rss_items[0].summary.contains("//assets.albiononline.com"));
+        assert!(rss_items[0].summary.contains("Watch live finals this weekend."));
     }
 }

@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Eye,
   Power,
   QrCode,
 } from "lucide-react";
@@ -111,182 +110,176 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(status.qr_svg)}`
     : null;
 
-  const deviceCountLabel = isEs
-    ? status.connected_clients === 1
-      ? "1 conectado"
-      : `${status.connected_clients} conectados`
-    : status.connected_clients === 1
-      ? "1 connected"
-      : `${status.connected_clients} connected`;
+  const statusText = status.running
+    ? isEs
+      ? `Activa · ${status.connected_clients} ${status.connected_clients === 1 ? "conectado" : "conectados"}`
+      : `Active · ${status.connected_clients} connected`
+    : isEs
+      ? "Desactivada"
+      : "Off";
 
   return (
-    <div className="space-y-4 pb-6">
+    <div className="space-y-5 pb-8">
       <PageHeader
         title={isEs ? "Móvil QR" : "Mobile QR"}
-        actions={
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleToggle()}
-            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition-all active:scale-[0.98] disabled:opacity-50 ${
-              status.running
-                ? "border border-[#F87171]/40 bg-[#F87171]/14 text-[#FCA5A5] hover:bg-[#F87171]/22"
-                : "wl-btn-primary"
-            }`}
-          >
-            <Power className="h-4 w-4" />
-            <span>
-              {status.running
-                ? isEs
-                  ? "Detener"
-                  : "Stop"
-                : isEs
-                  ? "Activar pantalla móvil"
-                  : "Start mobile screen"}
-            </span>
-          </button>
+        subtitle={
+          isEs
+            ? "Consulta tu sesión de CombatLoot desde el navegador de tu teléfono."
+            : "View your live CombatLoot session in your phone browser."
         }
       />
 
-      {/* Single Clean QR Card */}
-      <Panel className="mx-auto max-w-[600px] overflow-hidden">
-        {/* Status Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3">
+      {/* Player-First Minimal QR Card */}
+      <Panel className="mx-auto max-w-[540px] overflow-hidden">
+        {/* Clean Minimal Status & Toggle Header (zero port/technical clutter) */}
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <span
               className={`h-2 w-2 rounded-full ${
-                status.running ? "bg-emerald-400" : "bg-zinc-500"
+                status.running ? "bg-emerald-400" : "bg-zinc-600"
               }`}
             />
-            <span className="text-[13px] font-semibold text-zinc-100">
-              {status.running
-                ? isEs
-                  ? "Activa en tu red local"
-                  : "Active on local network"
-                : isEs
-                  ? "Desactivada"
-                  : "Off"}
+            <span className="tabular-nums text-[13px] font-medium text-zinc-200">
+              {statusText}
             </span>
           </div>
 
-          <div className="tabular-nums flex items-center gap-3 text-[12px] text-zinc-300">
-            <span>
-              {isEs ? "Puerto" : "Port"} {activePort}
-            </span>
-            <span className="text-zinc-500">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Eye className="h-3.5 w-3.5 text-zinc-400" />
-              {deviceCountLabel}
-            </span>
-          </div>
+          {status.running && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleToggle()}
+              className="wl-btn-secondary inline-flex items-center gap-2 rounded-md px-3.5 py-1.5 text-[12.5px] font-semibold transition-all active:scale-[0.98] disabled:opacity-50"
+            >
+              <Power className="h-3.5 w-3.5" />
+              <span>{isEs ? "Desactivar" : "Turn off"}</span>
+            </button>
+          )}
         </div>
 
-        {/* Crisp QR Stage + 1 Short Caption */}
-        <div className="flex flex-col items-center px-5 py-6 text-center">
+        {/* Crisp QR Stage */}
+        <div className="flex flex-col items-center px-6 py-8 text-center">
           {status.running && qrImageSrc ? (
             <>
-              <div className="rounded-xl border border-white/[0.18] bg-[#FAFAFA] p-3 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
+              <div className="rounded-xl border border-white/[0.16] bg-white p-3.5 shadow-[0_18px_44px_rgba(0,0,0,0.65)]">
                 <img
                   src={qrImageSrc}
                   alt={isEs ? "Código QR de Pandora" : "Pandora QR code"}
-                  className="h-52 w-52 select-none"
+                  className="h-56 w-56 select-none"
                   draggable={false}
                 />
               </div>
-              <p className="mt-3.5 text-[13px] text-zinc-200">
+              <p className="mt-4 max-w-sm text-[13px] text-zinc-300">
                 {isEs
-                  ? "Escanea desde tu móvil en la misma red Wi-Fi (solo lectura)."
-                  : "Scan from your phone on the same Wi-Fi network (read-only)."}
+                  ? "Escanea el código con la cámara de tu móvil conectado a la misma red Wi-Fi."
+                  : "Scan the code with your phone camera on the same Wi-Fi network."}
               </p>
+
+              {status.url && (
+                <div className="mt-5 flex w-full items-center gap-2">
+                  <div className="wl-input code-mono flex-1 truncate rounded-md px-3 py-2 text-left text-[12px] text-zinc-200">
+                    {status.url}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyUrl()}
+                    className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-[12.5px]"
+                  >
+                    {copiedUrl ? (
+                      <>
+                        <Check className="h-3.5 w-3.5 text-emerald-400" />
+                        <span>{isEs ? "Copiado" : "Copied"}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>{isEs ? "Copiar enlace" : "Copy link"}</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
             </>
           ) : (
-            <div className="flex flex-col items-center gap-3 py-4">
-              <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.04] text-zinc-300">
-                <QrCode className="h-7 w-7" />
+            <div className="flex flex-col items-center gap-4 py-4">
+              <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#161619] text-zinc-400">
+                <QrCode className="h-8 w-8" />
               </div>
-              <p className="text-[13px] text-zinc-300">
-                {isEs
-                  ? "Activa la pantalla móvil para ver tu sesión y CombatLoot en el navegador de tu teléfono."
-                  : "Start the mobile screen to view your live session and CombatLoot in your phone browser."}
-              </p>
-            </div>
-          )}
-
-          {/* Compact Copyable Link Row when active */}
-          {status.running && status.url && (
-            <div className="mt-4 flex w-full items-center gap-2">
-              <div className="wl-input code-mono flex-1 truncate rounded-lg px-3 py-2 text-left text-[12px] text-zinc-200">
-                {status.url}
+              <div className="space-y-1">
+                <div className="text-[15px] font-semibold text-zinc-100">
+                  {isEs
+                    ? "Tu móvil como segunda pantalla"
+                    : "Use your phone as a second screen"}
+                </div>
+                <p className="max-w-xs text-[13px] text-zinc-400">
+                  {isEs
+                    ? "Activa la pantalla móvil y escanea el QR para seguir tu botín y tiempo en vivo."
+                    : "Enable the mobile screen and scan the QR code to follow your live loot and timer."}
+                </p>
               </div>
               <button
                 type="button"
-                onClick={() => void handleCopyUrl()}
-                className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px]"
+                disabled={busy}
+                onClick={() => void handleToggle()}
+                className="wl-btn-primary mt-1 inline-flex items-center gap-2 rounded-md px-5 py-2.5 text-[13px]"
               >
-                {copiedUrl ? (
-                  <>
-                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
-                    <span>{isEs ? "Copiado" : "Copied"}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3.5 w-3.5 text-zinc-300" />
-                    <span>{isEs ? "Copiar" : "Copy"}</span>
-                  </>
-                )}
+                <Power className="h-4 w-4" />
+                <span>
+                  {isEs ? "Activar pantalla móvil" : "Enable mobile screen"}
+                </span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Compact Collapsible Firewall Tip */}
-        <div className="border-t border-white/[0.08] bg-white/[0.02]">
+        {/* Collapsed Help Drawer (firewall & port details tucked neatly away) */}
+        <div className="border-t border-white/[0.08] bg-[#0D0D10]">
           <button
             type="button"
             onClick={() => setHelpOpen((prev) => !prev)}
             aria-expanded={helpOpen}
-            className="flex w-full items-center justify-between gap-2 px-5 py-2.5 text-left text-[12.5px] font-medium text-zinc-300 transition-colors hover:text-zinc-50"
+            className="flex w-full items-center justify-between gap-2 px-5 py-3 text-left text-[12.5px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
           >
             <span>
               {isEs ? "¿No carga en el móvil?" : "Not loading on your phone?"}
             </span>
             {helpOpen ? (
-              <ChevronUp className="h-4 w-4 text-zinc-400" />
+              <ChevronUp className="h-4 w-4 text-zinc-500" />
             ) : (
-              <ChevronDown className="h-4 w-4 text-zinc-400" />
+              <ChevronDown className="h-4 w-4 text-zinc-500" />
             )}
           </button>
 
           {helpOpen && (
-            <div className="space-y-2.5 border-t border-white/[0.07] px-5 py-3.5 text-[12.5px] text-zinc-300">
-              <p className="leading-relaxed">
+            <div className="space-y-3 border-t border-white/[0.07] px-5 py-4 text-[12.5px] text-zinc-300">
+              <p className="leading-relaxed text-zinc-400">
                 {isEs
-                  ? `Pandora usa el puerto TCP ${activePort} en tu red local. Solo necesitas permitirlo una vez en el firewall:`
-                  : `Pandora uses TCP port ${activePort} on your local network. Allow it once in your firewall:`}
+                  ? `Asegúrate de que tu PC y móvil estén en el mismo Wi-Fi. Si tu firewall bloquea la conexión, permite el puerto TCP ${activePort} una sola vez:`
+                  : `Make sure your PC and phone share the same Wi-Fi. If your firewall blocks the connection, allow TCP port ${activePort} once:`}
               </p>
 
               <div className="flex items-center gap-2">
-                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-1.5 text-[12px] text-zinc-100">
+                <code className="code-mono flex-1 overflow-x-auto rounded-md border border-white/[0.08] bg-[#09090B] px-3 py-2 text-[12px] text-zinc-200">
                   {linuxFirewallCmd}
                 </code>
                 <button
                   type="button"
                   onClick={() => void handleCopyFirewallCmd()}
-                  className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]"
+                  className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-2 text-[12px]"
                 >
                   {copiedFirewall ? (
-                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5 text-zinc-300" />
+                    <Copy className="h-3.5 w-3.5 text-zinc-400" />
                   )}
                   <span>{isEs ? "Copiar" : "Copy"}</span>
                 </button>
               </div>
 
-              <p className="text-[12px] text-zinc-400">
+              <p className="text-[12px] text-zinc-500">
                 {isEs
-                  ? `Windows: permite el acceso en red privada para Pandora (puerto TCP ${activePort}) en el Firewall de Windows.`
-                  : `Windows: allow private network access for Pandora (TCP port ${activePort}) in Windows Firewall.`}
+                  ? `Windows: permite Pandora en red privada (puerto TCP ${activePort}) en el Firewall de Windows.`
+                  : `Windows: allow Pandora on private networks (TCP port ${activePort}) in Windows Firewall.`}
               </p>
             </div>
           )}

@@ -17,19 +17,66 @@ export interface AvatarFrameMeta {
   id: AvatarFrameId;
   labelEs: string;
   labelEn: string;
+  image: string | null;
 }
 
 export const AVATAR_FRAMES: readonly AvatarFrameMeta[] = [
-  { id: "none", labelEs: "Sin marco", labelEn: "No frame" },
-  { id: "crystal", labelEs: "Cristal", labelEn: "Crystal" },
-  { id: "top3", labelEs: "Top 3", labelEn: "Top 3" },
-  { id: "top2", labelEs: "Top 2", labelEn: "Top 2" },
-  { id: "top1", labelEs: "Top 1", labelEn: "Top 1" },
-  { id: "gold", labelEs: "Oro", labelEn: "Gold" },
-  { id: "crucible", labelEs: "Crisol", labelEn: "Crucible" },
+  { id: "none", labelEs: "Sin marco", labelEn: "No frame", image: null },
+  {
+    id: "top1",
+    labelEs: "Top 1",
+    labelEn: "Top 1",
+    image: "/assets/frames/frame-top1.png",
+  },
+  {
+    id: "top2",
+    labelEs: "Top 2",
+    labelEn: "Top 2",
+    image: "/assets/frames/frame-top2.png",
+  },
+  {
+    id: "top3",
+    labelEs: "Top 3",
+    labelEn: "Top 3",
+    image: "/assets/frames/frame-top3.png",
+  },
+  {
+    id: "crystal",
+    labelEs: "Cristal",
+    labelEn: "Crystal",
+    image: "/assets/frames/frame-crystal.png",
+  },
+  {
+    id: "crucible",
+    labelEs: "Crisol",
+    labelEn: "Crucible",
+    image: "/assets/frames/frame-crucible.png",
+  },
+  {
+    id: "arena",
+    labelEs: "Arena",
+    labelEn: "Arena",
+    image: "/assets/frames/frame-arena.png",
+  },
 ];
 
 const VALID_FRAME_IDS = new Set<string>(AVATAR_FRAMES.map((f) => f.id));
+
+const FRAME_IMAGE_BY_ID: Record<AvatarFrameId, string | null> =
+  AVATAR_FRAMES.reduce(
+    (acc, item) => {
+      acc[item.id] = item.image;
+      return acc;
+    },
+    {} as Record<AvatarFrameId, string | null>,
+  );
+
+export function getAvatarFrameImage(
+  frame: AvatarFrameId | null | undefined,
+): string | null {
+  if (!frame) return null;
+  return FRAME_IMAGE_BY_ID[normalizeAvatarFrame(frame)] ?? null;
+}
 
 export function normalizeAvatarFrame(
   raw: string | null | undefined,
@@ -41,10 +88,26 @@ export function normalizeAvatarFrame(
   return "none";
 }
 
-export const ALBION_AVATARS: readonly string[] = Array.from(
-  { length: 18 },
-  (_, idx) => `/assets/avatars/avatar-${String(idx + 1).padStart(2, "0")}.png`,
-);
+/**
+ * Clean bare Albion Online faces only (excluding the 6 ringed duplicates 06..11,
+ * whose official rings live in `/assets/frames/frame-*.png`).
+ */
+export const ALBION_BARE_AVATARS: readonly string[] = [
+  "/assets/avatars/avatar-01.png",
+  "/assets/avatars/avatar-02.png",
+  "/assets/avatars/avatar-03.png",
+  "/assets/avatars/avatar-04.png",
+  "/assets/avatars/avatar-05.png",
+  "/assets/avatars/avatar-12.png",
+  "/assets/avatars/avatar-13.png",
+  "/assets/avatars/avatar-14.png",
+  "/assets/avatars/avatar-15.png",
+  "/assets/avatars/avatar-16.png",
+  "/assets/avatars/avatar-17.png",
+  "/assets/avatars/avatar-18.png",
+];
+
+export const ALBION_AVATARS: readonly string[] = ALBION_BARE_AVATARS;
 
 export const DEFAULT_PROFILE_BANNER = "/assets/default-banner.jpg";
 
@@ -123,21 +186,21 @@ export function resolvePlayerAvatarFrame(
 }
 
 /**
- * Deterministically assigns one of the 18 official Albion portraits from character name
+ * Deterministically assigns one of the 12 bare official Albion portraits from character name
  * using FNV-1a 32-bit hashing so the same character always gets the same portrait.
  */
 export function deterministicAlbionAvatar(
   name: string | null | undefined,
 ): string {
   const key = normalizeAvatarKey(name);
-  if (!key) return ALBION_AVATARS[0];
+  if (!key) return ALBION_BARE_AVATARS[0];
   let hash = 0x811c9dc5;
   for (let i = 0; i < key.length; i++) {
     hash ^= key.charCodeAt(i);
     hash = Math.imul(hash, 0x01000193);
   }
-  const index = (hash >>> 0) % ALBION_AVATARS.length;
-  return ALBION_AVATARS[index];
+  const index = (hash >>> 0) % ALBION_BARE_AVATARS.length;
+  return ALBION_BARE_AVATARS[index];
 }
 
 /**

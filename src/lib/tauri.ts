@@ -17,6 +17,9 @@ import type {
   ChestParseResult,
   ChestTimeFilter,
   CombatLootLiveUpdate,
+  CraftingProfitInput,
+  CraftingProfitReport,
+  CraftingRecipe,
   CreateMarketplaceListingPayload,
   ExternalLootParseResult,
   GuildMemberEntry,
@@ -34,6 +37,7 @@ import type {
   PingSplitRecord,
   PlayerProfileSnapshot,
   PlayerSearchHit,
+  RecipeCatalogStatus,
   SavePingSplitPayload,
   SplitComputationResponse,
   SplitDbRecord,
@@ -146,6 +150,27 @@ export const api = {
     force_refresh: boolean;
     cache_only?: boolean;
   }) => invoke<MarketQueryResponse>("cmd_fetch_market_prices", { payload }),
+
+  fetchCraftingPrices: (payload: {
+    server: AlbionServer;
+    item_ids: string[];
+    locations: string[];
+    quality: number;
+    force_refresh: boolean;
+    cache_only?: boolean;
+  }) => invoke<MarketQueryResponse>("cmd_fetch_crafting_prices", { payload }),
+
+  getCraftingRecipe: (itemId: string, enchantment?: number | null) =>
+    invoke<CraftingRecipe | null>("cmd_get_crafting_recipe", {
+      itemId,
+      enchantment: enchantment ?? null,
+    }),
+
+  ensureCraftingRecipes: (forceRefresh = false) =>
+    invoke<RecipeCatalogStatus>("cmd_ensure_crafting_recipes", { forceRefresh }),
+
+  calculateCraftingProfit: (input: CraftingProfitInput) =>
+    invoke<CraftingProfitReport>("cmd_calculate_crafting_profit", { input }),
 
   fetchMarketHistory: (payload: {
     server: AlbionServer;

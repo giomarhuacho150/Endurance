@@ -19,11 +19,12 @@ const ALBION_NEWS_EN_URL: &str = "https://albiononline.com/en/news";
 const ALBION_RSS_ES_URL: &str = "https://albiononline.com/es/news.rss";
 const ALBION_RSS_URL: &str = "https://albiononline.com/news.rss";
 const GOOGLE_TRANSLATE_GTX_URL: &str = "https://translate.googleapis.com/translate_a/single";
+const GOOGLE_TRANSLATE_CLIENTS5_URL: &str = "https://clients5.google.com/translate_a/t";
 const MYMEMORY_TRANSLATE_URL: &str = "https://api.mymemory.translated.net/get";
 const TRANSLATION_CACHE_MAX_ENTRIES: usize = 64;
-const TRANSLATION_CHUNK_CHAR_BUDGET: usize = 1500;
-const TRANSLATION_CHUNK_MAX_ITEMS: usize = 14;
-const TRANSLATION_MAX_CONCURRENCY: usize = 5;
+const TRANSLATION_CHUNK_CHAR_BUDGET: usize = 950;
+const TRANSLATION_CHUNK_MAX_ITEMS: usize = 8;
+const TRANSLATION_MAX_CONCURRENCY: usize = 3;
 const TRANSLATION_MARKER_BASE: usize = 9100;
 const STEAM_ALBION_NEWS_API_URL: &str = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=761890&count=12&feeds=steam_community_announcements&maxlength=0&format=json";
 const STEAM_ALBION_RSS_URL: &str = "https://steamcommunity.com/ogg/761890/announcements/rss";
@@ -136,19 +137,36 @@ pub struct TranslateNewsResult {
     pub provider: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewsArticleBodyResult {
+    pub body_blocks: Vec<NewsBodyBlock>,
+    pub image_url: Option<String>,
+    pub source: String,
+    pub is_spanish: bool,
+    pub blocked: bool,
+    pub cached: bool,
+}
+
 #[derive(Debug, Clone)]
 struct CachedTranslation {
     texts: Vec<String>,
     provider: String,
 }
 
+type ChunkTranslationOutput = (Vec<(usize, String)>, &'static str);
+
+const ARTICLE_BODY_CACHE_MAX_ENTRIES: usize = 64;
+
 pub struct AlbionNewsClient {
     http: Client,
+    article_http: Client,
     status_http: Client,
     translate_http: Client,
     cache: Mutex<HashMap<Language, CachedNews>>,
     status_cache: Mutex<Option<CachedServerStatus>>,
     translation_cache: Mutex<HashMap<String, CachedTranslation>>,
+    article_body_cache: Mutex<HashMap<String, NewsArticleBodyResult>>,
+    steam_feed_cache: Mutex<Option<(Instant, Vec<AlbionNewsItem>)>>,
 }
 
 impl Default for AlbionNewsClient {
@@ -166,6 +184,13 @@ impl AlbionNewsClient {
             .build()
             .unwrap_or_else(|_| Client::new());
 
+        let article_http = Client::builder()
+            .user_agent(NEWS_USER_AGENT)
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(6))
+            .build()
+            .unwrap_or_else(|_| Client::new());
+
         let status_http = Client::builder()
             .user_agent(NEWS_USER_AGENT)
             .connect_timeout(Duration::from_secs(3))
@@ -173,21 +198,24 @@ impl AlbionNewsClient {
             .build()
             .unwrap_or_else(|_| Client::new());
 
-        // Strict 5s per-request timeout for translation endpoints so slow/stalled chunks fail fast.
+        // 10s per-request timeout so long multi-paragraph batches never time out prematurely.
         let translate_http = Client::builder()
             .user_agent(NEWS_USER_AGENT)
-            .connect_timeout(Duration::from_secs(3))
-            .timeout(Duration::from_secs(5))
+            .connect_timeout(Duration::from_secs(4))
+            .timeout(Duration::from_secs(10))
             .build()
             .unwrap_or_else(|_| Client::new());
 
         Self {
             http,
+            article_http,
             status_http,
             translate_http,
             cache: Mutex::new(HashMap::new()),
             status_cache: Mutex::new(None),
             translation_cache: Mutex::new(HashMap::new()),
+            article_body_cache: Mutex::new(HashMap::new()),
+            steam_feed_cache: Mutex::new(None),
         }
     }
 
@@ -252,45 +280,24 @@ impl AlbionNewsClient {
             }
         }
 
-        // 3) Primary: concurrent batched Google GTX with unique numeric markers & 5s timeout
-        if let Ok(translated) = self
-            .translate_batch_google_gtx_concurrent(&capped, &target_lang)
+        // 3) Resilient chunked translation (max concurrency 3, POST primary + clients5/MyMemory fallback per chunk)
+        if let Ok((translated, provider)) = self
+            .translate_batch_resilient_concurrent(&capped, &target_lang)
             .await
         {
-            self.store_translation_cache(key.clone(), translated.clone(), "google-gtx");
+            self.store_translation_cache(key.clone(), translated.clone(), provider);
             if let Some(database) = db {
                 let _ = database.save_news_translation(
                     &key,
                     &target_lang,
-                    "google-gtx",
+                    provider,
                     &translated,
                 );
             }
             return Ok(TranslateNewsResult {
                 texts: translated,
                 cached: false,
-                provider: "google-gtx".to_string(),
-            });
-        }
-
-        // 4) Secondary fallback: concurrent MyMemory with 5s timeout
-        if let Ok(translated) = self
-            .translate_batch_mymemory_concurrent(&capped, &target_lang)
-            .await
-        {
-            self.store_translation_cache(key.clone(), translated.clone(), "mymemory");
-            if let Some(database) = db {
-                let _ = database.save_news_translation(
-                    &key,
-                    &target_lang,
-                    "mymemory",
-                    &translated,
-                );
-            }
-            return Ok(TranslateNewsResult {
-                texts: translated,
-                cached: false,
-                provider: "mymemory".to_string(),
+                provider: provider.to_string(),
             });
         }
 
@@ -312,102 +319,327 @@ impl AlbionNewsClient {
         }
     }
 
-    async fn translate_batch_google_gtx_concurrent(
+    fn store_article_body_cache(&self, url: String, result: NewsArticleBodyResult) {
+        if let Ok(mut guard) = self.article_body_cache.lock() {
+            if guard.len() >= ARTICLE_BODY_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+            guard.insert(url, result);
+        }
+    }
+
+    /// On-demand full article reader fetcher for official `albiononline.com` announcements.
+    /// 1) Checks in-memory and SQLite caches for instant reopen.
+    /// 2) Fetches the article page directly with browser-like Accept / Accept-Language headers (6s timeout).
+    /// 3) If Cloudflare blocks (403) or returns no substantial body, matches against Steam's official
+    ///    AppID 761890 feed and translates to Spanish when appropriate.
+    pub async fn fetch_article_body(
+        &self,
+        db: Option<&Database>,
+        url: &str,
+        title: &str,
+    ) -> Result<NewsArticleBodyResult, String> {
+        let clean_url = validate_external_https_url(url)?;
+        let wants_spanish = clean_url.to_ascii_lowercase().contains("/es/news/")
+            || !clean_url.to_ascii_lowercase().contains("/en/news/");
+
+        // 1) In-memory hot cache
+        if let Ok(guard) = self.article_body_cache.lock() {
+            if let Some(hit) = guard.get(&clean_url) {
+                let mut out = hit.clone();
+                out.cached = true;
+                return Ok(out);
+            }
+        }
+
+        // 2) Persistent SQLite cache (reject stale/corrupted cached bodies automatically)
+        if let Some(database) = db {
+            if let Ok(Some(record)) = database.get_news_article_body(&clean_url) {
+                if let Ok(blocks) = serde_json::from_str::<Vec<NewsBodyBlock>>(&record.body_blocks_json) {
+                    if has_substantial_article_body(&blocks) && is_clean_article_body(&blocks) {
+                        let cached_res = NewsArticleBodyResult {
+                            body_blocks: blocks,
+                            image_url: record.image_url,
+                            source: record.source,
+                            is_spanish: record.is_spanish,
+                            blocked: false,
+                            cached: true,
+                        };
+                        self.store_article_body_cache(clean_url.clone(), cached_res.clone());
+                        return Ok(cached_res);
+                    }
+                }
+            }
+        }
+
+        // 3) Direct fetch of the official article page (6s timeout)
+        let accept_lang = if wants_spanish {
+            "es-ES,es;q=0.9,en;q=0.3"
+        } else {
+            "en-US,en;q=0.9"
+        };
+
+        let mut blocked = false;
+        let mut discovered_image: Option<String> = None;
+
+        if let Ok(resp) = self
+            .article_http
+            .get(&clean_url)
+            .header(
+                reqwest::header::ACCEPT,
+                "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            )
+            .header(reqwest::header::ACCEPT_LANGUAGE, accept_lang)
+            .header(reqwest::header::CACHE_CONTROL, "no-cache")
+            .send()
+            .await
+        {
+            let status = resp.status();
+            let cf_mitigated = resp.headers().get("cf-mitigated").is_some();
+            if status.is_success() {
+                if let Ok(html) = resp.text().await {
+                    if is_cloudflare_challenge_html(&html) {
+                        blocked = true;
+                    } else {
+                        discovered_image = extract_og_image_from_html(&html);
+                        let blocks =
+                            extract_article_body_from_html(&html, discovered_image.as_deref());
+                        if has_substantial_article_body(&blocks) {
+                            let res = NewsArticleBodyResult {
+                                body_blocks: blocks,
+                                image_url: discovered_image,
+                                source: "albiononline.com".to_string(),
+                                is_spanish: wants_spanish,
+                                blocked: false,
+                                cached: false,
+                            };
+                            self.persist_article_body(db, &clean_url, &res);
+                            return Ok(res);
+                        }
+                    }
+                }
+            } else if status.as_u16() == 403 || cf_mitigated {
+                blocked = true;
+            }
+        }
+
+        // 4) Graceful Steam AppID 761890 announcement fallback
+        let steam_items = self.fetch_steam_announcements_cached().await;
+        if let Some(matched) = find_matching_steam_article(&steam_items, &clean_url, title) {
+            if has_substantial_article_body(&matched.body_blocks) {
+                let mut final_blocks = matched.body_blocks.clone();
+                let mut is_spanish = false;
+                if wants_spanish {
+                    if let Ok(translated) = self
+                        .translate_body_blocks(db, &matched.id, &final_blocks, "es")
+                        .await
+                    {
+                        final_blocks = translated;
+                        is_spanish = true;
+                    }
+                }
+                let res = NewsArticleBodyResult {
+                    body_blocks: final_blocks,
+                    image_url: discovered_image.or_else(|| matched.image_url.clone()),
+                    source: "Albion Online Official".to_string(),
+                    is_spanish,
+                    blocked: false,
+                    cached: false,
+                };
+                self.persist_article_body(db, &clean_url, &res);
+                return Ok(res);
+            }
+        }
+
+        // 5) Clean compact fallback state so modal offers direct external button without looking broken
+        Ok(NewsArticleBodyResult {
+            body_blocks: Vec::new(),
+            image_url: discovered_image,
+            source: "albiononline.com".to_string(),
+            is_spanish: wants_spanish,
+            blocked,
+            cached: false,
+        })
+    }
+
+    fn persist_article_body(
+        &self,
+        db: Option<&Database>,
+        url: &str,
+        res: &NewsArticleBodyResult,
+    ) {
+        self.store_article_body_cache(url.to_string(), res.clone());
+        if let Some(database) = db {
+            if let Ok(json) = serde_json::to_string(&res.body_blocks) {
+                let _ = database.save_news_article_body(
+                    url,
+                    res.image_url.as_deref(),
+                    &res.source,
+                    res.is_spanish,
+                    &json,
+                );
+            }
+        }
+    }
+
+    async fn fetch_steam_announcements_cached(&self) -> Vec<AlbionNewsItem> {
+        if let Ok(guard) = self.steam_feed_cache.lock() {
+            if let Some((fetched_at, items)) = guard.as_ref() {
+                if fetched_at.elapsed() < NEWS_CACHE_TTL {
+                    return items.clone();
+                }
+            }
+        }
+
+        if let Ok(resp) = self.article_http.get(STEAM_ALBION_NEWS_API_URL).send().await {
+            if resp.status().is_success() {
+                if let Ok(body) = resp.text().await {
+                    let parsed = parse_steam_news_json(&body, 15);
+                    if !parsed.is_empty() {
+                        if let Ok(mut guard) = self.steam_feed_cache.lock() {
+                            *guard = Some((Instant::now(), parsed.clone()));
+                        }
+                        return parsed;
+                    }
+                }
+            }
+        }
+        Vec::new()
+    }
+
+    async fn translate_body_blocks(
+        &self,
+        db: Option<&Database>,
+        cache_key: &str,
+        blocks: &[NewsBodyBlock],
+        target_lang: &str,
+    ) -> Result<Vec<NewsBodyBlock>, String> {
+        let mut segments: Vec<String> = Vec::new();
+        for block in blocks {
+            match block {
+                NewsBodyBlock::Heading { text } | NewsBodyBlock::Paragraph { text } => {
+                    segments.push(text.clone());
+                }
+                NewsBodyBlock::List { items } => {
+                    for li in items {
+                        segments.push(li.clone());
+                    }
+                }
+                NewsBodyBlock::Image { .. } => {}
+            }
+        }
+        if segments.is_empty() {
+            return Ok(blocks.to_vec());
+        }
+
+        let translated = self
+            .translate_texts_with_db(
+                db,
+                &TranslateNewsPayload {
+                    cache_key: format!("body-{cache_key}"),
+                    texts: segments,
+                    target_lang: target_lang.to_string(),
+                },
+            )
+            .await?;
+
+        let mut cursor = 0usize;
+        let out = blocks
+            .iter()
+            .map(|block| match block {
+                NewsBodyBlock::Heading { text } => {
+                    let next = translated
+                        .texts
+                        .get(cursor)
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| text.clone());
+                    cursor += 1;
+                    NewsBodyBlock::Heading { text: next }
+                }
+                NewsBodyBlock::Paragraph { text } => {
+                    let next = translated
+                        .texts
+                        .get(cursor)
+                        .filter(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| text.clone());
+                    cursor += 1;
+                    NewsBodyBlock::Paragraph { text: next }
+                }
+                NewsBodyBlock::List { items } => {
+                    let next_items = items
+                        .iter()
+                        .map(|li| {
+                            let next = translated
+                                .texts
+                                .get(cursor)
+                                .filter(|s| !s.is_empty())
+                                .cloned()
+                                .unwrap_or_else(|| li.clone());
+                            cursor += 1;
+                            next
+                        })
+                        .collect();
+                    NewsBodyBlock::List { items: next_items }
+                }
+                NewsBodyBlock::Image { url } => NewsBodyBlock::Image { url: url.clone() },
+            })
+            .collect();
+
+        Ok(out)
+    }
+
+    async fn translate_batch_resilient_concurrent(
         &self,
         segments: &[String],
         target_lang: &str,
-    ) -> Result<Vec<String>, String> {
-        let chunks = build_translation_chunks(
-            segments,
+    ) -> Result<(Vec<String>, &'static str), String> {
+        let pieces = expand_segments_to_safe_pieces(segments, TRANSLATION_CHUNK_CHAR_BUDGET);
+        if pieces.is_empty() {
+            return Ok((vec![String::new(); segments.len()], "none"));
+        }
+
+        let chunks = build_piece_translation_chunks(
+            &pieces,
             TRANSLATION_CHUNK_CHAR_BUDGET,
             TRANSLATION_CHUNK_MAX_ITEMS,
         );
-        let mut results = vec![String::new(); segments.len()];
-        if chunks.is_empty() {
-            return Ok(results);
-        }
+        let mut piece_results = vec![String::new(); pieces.len()];
+        let mut primary_provider: &'static str = "google-gtx";
 
-        let mut join_set: JoinSet<Result<Vec<(usize, String)>, String>> = JoinSet::new();
+        let mut join_set: JoinSet<Result<ChunkTranslationOutput, String>> = JoinSet::new();
         let mut chunk_iter = chunks.into_iter();
         let target_owned = target_lang.to_string();
 
-        // Fill initial bounded concurrency window (4-6 concurrent requests; here 5)
+        // Bounded concurrency window (max 3 concurrent requests)
         for _ in 0..TRANSLATION_MAX_CONCURRENCY {
             if let Some(chunk) = chunk_iter.next() {
                 let client = self.translate_http.clone();
                 let tl = target_owned.clone();
-                join_set.spawn(async move { translate_gtx_chunk(client, chunk, tl).await });
+                join_set.spawn(async move { translate_chunk_with_fallbacks(client, chunk, tl).await });
             }
         }
 
         while let Some(joined) = join_set.join_next().await {
-            let chunk_out = joined.map_err(|e| e.to_string())??;
-            for (slot_idx, translated_text) in chunk_out {
-                if let Some(slot) = results.get_mut(slot_idx) {
+            let (chunk_out, used_provider) = joined.map_err(|e| e.to_string())??;
+            if used_provider != "google-gtx" {
+                primary_provider = used_provider;
+            }
+            for (piece_idx, translated_text) in chunk_out {
+                if let Some(slot) = piece_results.get_mut(piece_idx) {
                     *slot = translated_text;
                 }
             }
             if let Some(next_chunk) = chunk_iter.next() {
                 let client = self.translate_http.clone();
                 let tl = target_owned.clone();
-                join_set.spawn(async move { translate_gtx_chunk(client, next_chunk, tl).await });
+                join_set.spawn(async move { translate_chunk_with_fallbacks(client, next_chunk, tl).await });
             }
         }
 
-        Ok(results)
-    }
-
-    async fn translate_batch_mymemory_concurrent(
-        &self,
-        segments: &[String],
-        target_lang: &str,
-    ) -> Result<Vec<String>, String> {
-        let langpair = if target_lang == "en" { "es|en" } else { "en|es" };
-        let mut results = vec![String::new(); segments.len()];
-
-        let tasks: Vec<(usize, String)> = segments
-            .iter()
-            .enumerate()
-            .filter_map(|(idx, seg)| {
-                let trimmed = seg.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some((idx, trimmed.to_string()))
-                }
-            })
-            .collect();
-
-        let mut join_set: JoinSet<Result<(usize, String), String>> = JoinSet::new();
-        let mut task_iter = tasks.into_iter();
-
-        for _ in 0..TRANSLATION_MAX_CONCURRENCY {
-            if let Some((idx, text)) = task_iter.next() {
-                let client = self.translate_http.clone();
-                let lp = langpair.to_string();
-                join_set.spawn(async move {
-                    let translated = translate_mymemory_segment(&client, &text, &lp).await?;
-                    Ok((idx, translated))
-                });
-            }
-        }
-
-        while let Some(joined) = join_set.join_next().await {
-            let (slot_idx, text) = joined.map_err(|e| e.to_string())??;
-            if let Some(slot) = results.get_mut(slot_idx) {
-                *slot = text;
-            }
-            if let Some((idx, next_text)) = task_iter.next() {
-                let client = self.translate_http.clone();
-                let lp = langpair.to_string();
-                join_set.spawn(async move {
-                    let translated = translate_mymemory_segment(&client, &next_text, &lp).await?;
-                    Ok((idx, translated))
-                });
-            }
-        }
-
-        Ok(results)
+        let reassembled = reassemble_translated_pieces(segments.len(), &pieces, &piece_results);
+        Ok((reassembled, primary_provider))
     }
 
     pub async fn fetch_news(
@@ -1861,7 +2093,7 @@ fn strip_cdata(raw: &str) -> String {
 }
 
 fn decode_xml_entities(input: &str) -> String {
-    input
+    let named = input
         .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
@@ -1870,9 +2102,82 @@ fn decode_xml_entities(input: &str) -> String {
         .replace("&#39;", "'")
         .replace("&#x27;", "'")
         .replace("&nbsp;", " ")
+        .replace("&ndash;", "–")
+        .replace("&mdash;", "—")
+        .replace("&lsquo;", "‘")
+        .replace("&rsquo;", "’")
+        .replace("&ldquo;", "“")
+        .replace("&rdquo;", "”")
+        .replace("&hellip;", "…")
+        .replace("&aacute;", "á")
+        .replace("&eacute;", "é")
+        .replace("&iacute;", "í")
+        .replace("&oacute;", "ó")
+        .replace("&uacute;", "ú")
+        .replace("&ntilde;", "ñ")
+        .replace("&uuml;", "ü")
+        .replace("&Aacute;", "Á")
+        .replace("&Eacute;", "É")
+        .replace("&Iacute;", "Í")
+        .replace("&Oacute;", "Ó")
+        .replace("&Uacute;", "Ú")
+        .replace("&Ntilde;", "Ñ")
+        .replace("&Uuml;", "Ü")
+        .replace("&iquest;", "¿")
+        .replace("&iexcl;", "¡")
+        .replace("&laquo;", "«")
+        .replace("&raquo;", "»")
+        .replace("&copy;", "©")
+        .replace("&reg;", "®")
+        .replace("&trade;", "™")
         .replace("&#8217;", "’")
+        .replace("&#8216;", "‘")
+        .replace("&#8220;", "“")
+        .replace("&#8221;", "”")
         .replace("&#8211;", "–")
         .replace("&#8212;", "—")
+        .replace("&#8230;", "…");
+
+    decode_numeric_html_entities(&named)
+}
+
+fn decode_numeric_html_entities(input: &str) -> String {
+    if !input.contains("&#") {
+        return input.to_string();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = input[cursor..].find("&#") {
+        let start = cursor + rel;
+        out.push_str(&input[cursor..start]);
+        let rest = &input[start + 2..];
+        if let Some(semi_rel) = rest.find(';') {
+            if semi_rel > 0 && semi_rel <= 8 {
+                let code_str = &rest[..semi_rel];
+                let parsed = if let Some(hex) = code_str
+                    .strip_prefix('x')
+                    .or_else(|| code_str.strip_prefix('X'))
+                {
+                    u32::from_str_radix(hex, 16).ok()
+                } else {
+                    code_str.parse::<u32>().ok()
+                };
+                if let Some(ch) = parsed.and_then(char::from_u32) {
+                    if ch == '\u{00a0}' {
+                        out.push(' ');
+                    } else if !ch.is_control() {
+                        out.push(ch);
+                    }
+                    cursor = start + 2 + semi_rel + 1;
+                    continue;
+                }
+            }
+        }
+        out.push_str("&#");
+        cursor = start + 2;
+    }
+    out.push_str(&input[cursor..]);
+    out
 }
 
 fn remove_bbcode_media_blocks(raw: &str) -> String {
@@ -1986,32 +2291,234 @@ fn build_clean_summary(raw: &str, max_chars: usize) -> String {
     format!("{}…", truncated.trim_end())
 }
 
+fn strip_html_comments(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = raw[cursor..].find("<!--") {
+        let start = cursor + rel;
+        out.push_str(&raw[cursor..start]);
+        let after = start + 4;
+        if let Some(end_rel) = raw[after..].find("-->") {
+            cursor = after + end_rel + 3;
+        } else {
+            return out;
+        }
+    }
+    out.push_str(&raw[cursor..]);
+    out
+}
+
+fn find_tag_close_gt(raw: &str, start: usize) -> Option<usize> {
+    let bytes = raw.as_bytes();
+    let mut i = start;
+    let mut quote: Option<u8> = None;
+    while i < bytes.len() {
+        let b = bytes[i];
+        match quote {
+            Some(q) => {
+                if b == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if b == b'"' || b == b'\'' {
+                    quote = Some(b);
+                } else if b == b'>' {
+                    return Some(i);
+                }
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
+fn is_tag_name_boundary(raw: &str, pos: usize) -> bool {
+    matches!(
+        raw.as_bytes().get(pos).copied(),
+        Some(b'>') | Some(b'/') | Some(b' ') | Some(b'\t') | Some(b'\n') | Some(b'\r')
+    )
+}
+
+fn find_balanced_element_end(lower: &str, raw: &str, tag: &str, open_end_gt: usize) -> usize {
+    let open_tag_slice = &raw[..=open_end_gt];
+    let trimmed_open = open_tag_slice.trim_end_matches('>').trim_end();
+    if trimmed_open.ends_with('/') {
+        return open_end_gt + 1;
+    }
+
+    let open_pat = format!("<{tag}");
+    let close_pat = format!("</{tag}");
+    let mut depth: usize = 1;
+    let mut scan = open_end_gt + 1;
+
+    while scan < lower.len() && depth > 0 {
+        let next_open = lower[scan..].find(&open_pat).map(|r| scan + r);
+        let next_close = lower[scan..].find(&close_pat).map(|r| scan + r);
+
+        match (next_open, next_close) {
+            (Some(o), Some(c)) if o < c => {
+                let after = o + open_pat.len();
+                if is_tag_name_boundary(lower, after) {
+                    if let Some(gt) = find_tag_close_gt(raw, after) {
+                        let is_self_closing = raw[o..gt].trim_end().ends_with('/');
+                        if !is_self_closing {
+                            depth += 1;
+                        }
+                        scan = gt + 1;
+                        continue;
+                    }
+                }
+                scan = after;
+            }
+            (_, Some(c)) => {
+                let after = c + close_pat.len();
+                if is_tag_name_boundary(lower, after) {
+                    let end = find_tag_close_gt(raw, after)
+                        .map(|gt| gt + 1)
+                        .unwrap_or(after);
+                    depth = depth.saturating_sub(1);
+                    scan = end;
+                    if depth == 0 {
+                        return scan;
+                    }
+                    continue;
+                }
+                scan = after;
+            }
+            _ => return raw.len(),
+        }
+    }
+
+    scan.min(raw.len())
+}
+
 fn strip_html_tag_containers(raw: &str, tags: &[&str]) -> String {
-    let mut current = raw.to_string();
+    let mut current = strip_html_comments(raw);
     for tag in tags {
         let open_pat = format!("<{tag}");
-        let close_pat = format!("</{tag}>");
-        loop {
-            let lower = current.to_ascii_lowercase();
-            let Some(start) = lower.find(&open_pat) else {
-                break;
-            };
+        let lower = current.to_ascii_lowercase();
+        let mut out = String::with_capacity(current.len());
+        let mut cursor = 0usize;
+        let mut changed = false;
+
+        while let Some(rel) = lower[cursor..].find(&open_pat) {
+            let start = cursor + rel;
             let after_name = start + open_pat.len();
-            let next_ch = current[after_name..].chars().next();
-            if !matches!(
-                next_ch,
-                Some('>') | Some(' ') | Some('\t') | Some('\n') | Some('\r')
-            ) {
-                break;
+            if !is_tag_name_boundary(&lower, after_name) {
+                out.push_str(&current[cursor..after_name]);
+                cursor = after_name;
+                continue;
             }
-            let Some(close_rel) = lower[after_name..].find(&close_pat) else {
+            let Some(open_gt) = find_tag_close_gt(&current, after_name) else {
+                out.push_str(&current[cursor..start]);
+                cursor = current.len();
+                changed = true;
                 break;
             };
-            let end = after_name + close_rel + close_pat.len();
-            current.replace_range(start..end, "\n");
+            out.push_str(&current[cursor..start]);
+            out.push('\n');
+            cursor = find_balanced_element_end(&lower, &current, tag, open_gt);
+            changed = true;
+        }
+        if changed {
+            out.push_str(&current[cursor..]);
+            current = out;
         }
     }
     current
+}
+
+fn strip_elements_by_attr_patterns(raw: &str, tags: &[&str], patterns: &[&str]) -> String {
+    let mut current = raw.to_string();
+    for tag in tags {
+        let open_pat = format!("<{tag}");
+        let lower = current.to_ascii_lowercase();
+        let mut out = String::with_capacity(current.len());
+        let mut cursor = 0usize;
+        let mut changed = false;
+
+        while let Some(rel) = lower[cursor..].find(&open_pat) {
+            let start = cursor + rel;
+            let after_name = start + open_pat.len();
+            if !is_tag_name_boundary(&lower, after_name) {
+                out.push_str(&current[cursor..after_name]);
+                cursor = after_name;
+                continue;
+            }
+            let Some(open_gt) = find_tag_close_gt(&current, after_name) else {
+                out.push_str(&current[cursor..]);
+                cursor = current.len();
+                break;
+            };
+            let open_tag = &current[start..=open_gt];
+            let class_val = extract_attr_value(open_tag, "class")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let id_val = extract_attr_value(open_tag, "id")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let role_val = extract_attr_value(open_tag, "role")
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let attr_blob = format!("{class_val} {id_val} {role_val}");
+
+            if patterns.iter().any(|p| attr_blob.contains(p)) {
+                out.push_str(&current[cursor..start]);
+                out.push('\n');
+                cursor = find_balanced_element_end(&lower, &current, tag, open_gt);
+                changed = true;
+            } else {
+                out.push_str(&current[cursor..=open_gt]);
+                cursor = open_gt + 1;
+            }
+        }
+        if changed {
+            out.push_str(&current[cursor..]);
+            current = out;
+        }
+    }
+    current
+}
+
+fn extract_balanced_elements_by_attr(
+    raw: &str,
+    tags: &[&str],
+    attr_markers: &[&str],
+) -> Vec<String> {
+    let lower = raw.to_ascii_lowercase();
+    let mut found = Vec::new();
+
+    for tag in tags {
+        let open_pat = format!("<{tag}");
+        let mut cursor = 0usize;
+        while let Some(rel) = lower[cursor..].find(&open_pat) {
+            let start = cursor + rel;
+            let after_name = start + open_pat.len();
+            if !is_tag_name_boundary(&lower, after_name) {
+                cursor = after_name;
+                continue;
+            }
+            let Some(open_gt) = find_tag_close_gt(raw, after_name) else {
+                break;
+            };
+            let open_tag = &raw[start..=open_gt];
+            let open_lower = open_tag.to_ascii_lowercase();
+            let matches_marker = attr_markers.iter().any(|m| open_lower.contains(m));
+            if matches_marker {
+                let end = find_balanced_element_end(&lower, raw, tag, open_gt);
+                let inner_end = end
+                    .checked_sub(tag.len() + 3)
+                    .filter(|&e| e > open_gt)
+                    .unwrap_or(end);
+                found.push(raw[open_gt + 1..inner_end].to_string());
+                cursor = end;
+            } else {
+                cursor = open_gt + 1;
+            }
+        }
+    }
+    found
 }
 
 fn replace_tag_with_marker_case_insensitive(raw: &str, tag_open: &str, marker: &str) -> String {
@@ -2021,16 +2528,245 @@ fn replace_tag_with_marker_case_insensitive(raw: &str, tag_open: &str, marker: &
     let mut cursor = 0usize;
     while let Some(rel) = lower[cursor..].find(&needle) {
         let start = cursor + rel;
+        let after_name = start + needle.len();
+        if !is_tag_name_boundary(&lower, after_name) {
+            out.push_str(&raw[cursor..after_name]);
+            cursor = after_name;
+            continue;
+        }
         out.push_str(&raw[cursor..start]);
-        let Some(end_rel) = raw[start..].find('>') else {
-            out.push_str(&raw[start..]);
+        let Some(gt) = find_tag_close_gt(raw, after_name) else {
             return out;
         };
         out.push_str(marker);
-        cursor = start + end_rel + 1;
+        cursor = gt + 1;
     }
     out.push_str(&raw[cursor..]);
     out
+}
+
+/// Strips ALL HTML tags (including multiline tags with quoted attributes such as
+/// `<svg\n xmlns="http://www.w3.org/2000/svg">` or `<a\n target="_blank"\n href="...">`)
+/// across the full document BEFORE line splitting so attribute fragments can never leak.
+fn strip_all_html_tags_multiline(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let bytes = raw.as_bytes();
+    let mut i = 0usize;
+    let mut last_copy = 0usize;
+
+    while i < bytes.len() {
+        if bytes[i] == b'<' {
+            let next = bytes.get(i + 1).copied();
+            let looks_like_tag = matches!(
+                next,
+                Some(b'a'..=b'z')
+                    | Some(b'A'..=b'Z')
+                    | Some(b'/')
+                    | Some(b'!')
+                    | Some(b'?')
+            );
+            if looks_like_tag {
+                out.push_str(&raw[last_copy..i]);
+                if let Some(gt) = find_tag_close_gt(raw, i + 1) {
+                    // Check if this tag was the only thing on its line (indented inline tag like
+                    // `\n  <a\n    href="...">\n` or `\n  </a>\n`). If so, trim the line-only
+                    // whitespace/newline so stripping an inline tag never splits a paragraph.
+                    let only_ws_since_nl = out
+                        .rfind('\n')
+                        .is_some_and(|nl| out[nl + 1..].bytes().all(|b| b == b' ' || b == b'\t'));
+                    let mut next_i = gt + 1;
+                    if only_ws_since_nl {
+                        let mut probe = next_i;
+                        while probe < bytes.len()
+                            && matches!(bytes[probe], b' ' | b'\t' | b'\r')
+                        {
+                            probe += 1;
+                        }
+                        if probe < bytes.len() && bytes[probe] == b'\n' {
+                            next_i = probe + 1;
+                        } else {
+                            out.push(' ');
+                        }
+                    } else {
+                        out.push(' ');
+                    }
+                    i = next_i;
+                    last_copy = i;
+                    continue;
+                } else {
+                    // Unclosed trailing tag fragment: drop it completely.
+                    last_copy = bytes.len();
+                    break;
+                }
+            }
+        }
+        i += 1;
+    }
+
+    if last_copy < raw.len() {
+        out.push_str(&raw[last_copy..]);
+    }
+    out
+}
+
+fn image_dedupe_parts(url: &str) -> (String, Option<String>) {
+    let trimmed = url.trim().to_ascii_lowercase();
+    let no_scheme = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .or_else(|| trimmed.strip_prefix("//"))
+        .unwrap_or(&trimmed);
+    let no_query = no_scheme
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(no_scheme)
+        .trim_end_matches('/')
+        .to_string();
+
+    let basename = no_query
+        .rsplit('/')
+        .next()
+        .filter(|file| {
+            file.len() >= 8
+                && (file.ends_with(".jpg")
+                    || file.ends_with(".jpeg")
+                    || file.ends_with(".png")
+                    || file.ends_with(".webp")
+                    || file.ends_with(".gif"))
+        })
+        .map(str::to_string);
+
+    (no_query, basename)
+}
+
+fn same_article_image(a: &str, b: &str) -> bool {
+    let (norm_a, base_a) = image_dedupe_parts(a);
+    let (norm_b, base_b) = image_dedupe_parts(b);
+    if norm_a == norm_b {
+        return true;
+    }
+    if let (Some(fa), Some(fb)) = (base_a, base_b) {
+        if fa == fb {
+            return true;
+        }
+    }
+    false
+}
+
+fn fold_spanish_ascii(input: &str) -> String {
+    input
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect()
+}
+
+fn looks_like_leaked_markup(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    lower.contains("xmlns=")
+        || lower.contains("xmlns:")
+        || lower.contains("target=\"_blank\"")
+        || lower.contains("target='_blank'")
+        || lower.contains("href=\"http")
+        || lower.contains("href='http")
+        || lower.contains("viewbox=")
+        || lower.contains("stroke-width=")
+        || lower.contains("aria-label=")
+        || lower.contains("</svg")
+        || lower.contains("<svg")
+}
+
+fn is_article_stop_marker(text: &str, is_heading_or_list: bool) -> bool {
+    let folded = fold_spanish_ascii(text);
+    let trimmed = folded.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+
+    const ALWAYS_STOP_PHRASES: &[&str] = &[
+        "noticias recientes",
+        "recent news",
+        "albion online en twitch",
+        "albion online on twitch",
+        "videos recientes",
+        "recent videos",
+        "sandbox interactive gmbh",
+        "todos los derechos reservados",
+        "all rights reserved",
+        "compartir en redes",
+        "share this article",
+    ];
+    if ALWAYS_STOP_PHRASES
+        .iter()
+        .any(|p| trimmed == *p || trimmed.starts_with(p) || (trimmed.len() <= 90 && trimmed.contains(p)))
+    {
+        return true;
+    }
+
+    // Short / standalone legal footer, app store badge, and navigation markers
+    if is_heading_or_list || trimmed.len() <= 75 {
+        const FOOTER_MARKERS: &[&str] = &[
+            "trabajos",
+            "google play",
+            "app store",
+            "política de privacidad",
+            "politica de privacidad",
+            "privacy policy",
+            "terminos y condiciones",
+            "terms and conditions",
+            "aviso legal",
+            "imprint",
+            "descargar en google play",
+            "download on the app store",
+        ];
+        if FOOTER_MARKERS
+            .iter()
+            .any(|m| trimmed == *m || trimmed.starts_with(m) || trimmed.contains(m))
+        {
+            return true;
+        }
+        if trimmed == "apple" || trimmed == "jobs" || trimmed == "careers" || trimmed == "legal" {
+            return true;
+        }
+    }
+
+    false
+}
+
+/// Checks whether a parsed/cached article body is free from leaked HTML/SVG markup or
+/// `albiononline.com` sidebar/footer pollution.
+pub fn is_clean_article_body(blocks: &[NewsBodyBlock]) -> bool {
+    for block in blocks {
+        match block {
+            NewsBodyBlock::Heading { text } => {
+                if looks_like_leaked_markup(text) || is_article_stop_marker(text, true) {
+                    return false;
+                }
+            }
+            NewsBodyBlock::Paragraph { text } => {
+                if looks_like_leaked_markup(text) || is_article_stop_marker(text, false) {
+                    return false;
+                }
+            }
+            NewsBodyBlock::List { items } => {
+                for li in items {
+                    if looks_like_leaked_markup(li) || is_article_stop_marker(li, true) {
+                        return false;
+                    }
+                }
+            }
+            NewsBodyBlock::Image { .. } => {}
+        }
+    }
+    true
 }
 
 fn replace_bbcode_images_with_markers(raw: &str) -> String {
@@ -2075,10 +2811,15 @@ fn replace_html_images_with_markers(raw: &str) -> String {
             break;
         };
         let start = search_from + rel;
-        let Some(end_rel) = current[start..].find('>') else {
+        let after_name = start + 4;
+        if !is_tag_name_boundary(&lower, after_name) {
+            search_from = after_name;
+            continue;
+        }
+        let Some(end_gt) = find_tag_close_gt(&current, after_name) else {
             break;
         };
-        let end = start + end_rel + 1;
+        let end = end_gt + 1;
         let tag = current[start..end].to_string();
         let mut extracted_url = None;
         for attr in ["data-src", "data-lazy-src", "data-original", "srcset", "src"] {
@@ -2101,7 +2842,12 @@ fn replace_html_images_with_markers(raw: &str) -> String {
 
 fn clean_block_text(raw: &str) -> String {
     let stripped = strip_html_and_bbcode(raw);
-    strip_raw_urls_from_text(&stripped)
+    let decoded = decode_xml_entities(&stripped);
+    let cleaned = strip_raw_urls_from_text(&decoded);
+    if looks_like_leaked_markup(&cleaned) {
+        return String::new();
+    }
+    cleaned
 }
 
 /// Converts raw Steam BBCode or HTML article bodies into structured headings, paragraphs,
@@ -2111,13 +2857,27 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
         return Vec::new();
     }
 
-    let mut text = expand_steam_clan_image_tokens(&decode_xml_entities(raw));
-    text = strip_html_tag_containers(&text, &["script", "style", "noscript", "nav", "footer"]);
+    // If an RSS/XML feed entity-encoded HTML tags (`&lt;p&gt;`), decode those first so
+    // structural HTML parsing works; plain HTML pages keep entities decoded after tag stripping.
+    let initial = if raw.contains("&lt;") && !raw.contains("<p") && !raw.contains("<div") {
+        decode_xml_entities(raw)
+    } else {
+        raw.to_string()
+    };
+
+    let mut text = expand_steam_clan_image_tokens(&initial);
+    text = strip_html_tag_containers(
+        &text,
+        &[
+            "script", "style", "noscript", "svg", "iframe", "header", "nav", "footer", "aside",
+            "form", "button", "template", "select", "textarea",
+        ],
+    );
     text = replace_bbcode_images_with_markers(&text);
     text = replace_html_images_with_markers(&text);
     text = remove_bbcode_media_blocks(&text);
 
-    // Mark BBCode headings & list items
+    // Mark BBCode & HTML headings
     for h in ["h1", "h2", "h3", "h4"] {
         let open_bb = format!("[{h}]");
         let close_bb = format!("[/{h}]");
@@ -2144,10 +2904,16 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
     // Paragraph & line breaks
     text = replace_tag_with_marker_case_insensitive(&text, "<p", "\n\n");
     text = replace_ci_literal(&text, "</p>", "\n\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<blockquote", "\n\n");
+    text = replace_ci_literal(&text, "</blockquote>", "\n\n");
     text = replace_tag_with_marker_case_insensitive(&text, "<div", "\n");
     text = replace_ci_literal(&text, "</div>", "\n");
     text = replace_tag_with_marker_case_insensitive(&text, "<br", "\n");
     text = replace_ci_literal(&text, "[hr][/hr]", "\n\n");
+
+    // Strip ALL remaining HTML tags (including multiline `<a\n target="_blank"\n href=...>` and
+    // `<svg\n xmlns=...>`) BEFORE splitting into lines so attributes can NEVER leak as prose.
+    text = strip_all_html_tags_multiline(&text);
     text = text.replace("\r\n", "\n").replace('\r', "\n");
 
     let mut blocks: Vec<NewsBodyBlock> = Vec::new();
@@ -2168,7 +2934,7 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
         if !pending.is_empty() {
             let joined = collapse_whitespace(&pending.join(" "));
             pending.clear();
-            if !joined.is_empty() {
+            if !joined.is_empty() && !looks_like_leaked_markup(&joined) {
                 out.push(NewsBodyBlock::Paragraph { text: joined });
             }
         }
@@ -2192,7 +2958,7 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
             flush_list(&mut pending_list, &mut blocks);
             let url = rest.trim_end_matches("@@").trim();
             if let Some(clean_url) = normalize_candidate_image_url(url) {
-                if !seen_images.iter().any(|u| u == &clean_url) {
+                if !seen_images.iter().any(|u| same_article_image(u, &clean_url)) {
                     seen_images.push(clean_url.clone());
                     blocks.push(NewsBodyBlock::Image { url: clean_url });
                 }
@@ -2205,6 +2971,9 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
             flush_list(&mut pending_list, &mut blocks);
             let cleaned = clean_block_text(rest.trim_end_matches("@@"));
             if !cleaned.is_empty() {
+                if is_article_stop_marker(&cleaned, true) {
+                    break;
+                }
                 blocks.push(NewsBodyBlock::Heading { text: cleaned });
             }
             continue;
@@ -2214,6 +2983,9 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
             flush_para(&mut pending_para, &mut blocks);
             let cleaned = clean_block_text(rest);
             if !cleaned.is_empty() {
+                if is_article_stop_marker(&cleaned, true) {
+                    break;
+                }
                 pending_list.push(cleaned);
             }
             continue;
@@ -2223,6 +2995,9 @@ pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Ve
         flush_list(&mut pending_list, &mut blocks);
         let cleaned = clean_block_text(trimmed);
         if !cleaned.is_empty() {
+            if is_article_stop_marker(&cleaned, false) {
+                break;
+            }
             pending_para.push(cleaned);
         }
     }
@@ -2252,27 +3027,262 @@ fn replace_ci_literal(raw: &str, needle: &str, replacement: &str) -> String {
     out
 }
 
+/// Returns true if an HTML response is a Cloudflare / anti-bot interstitial challenge.
+pub fn is_cloudflare_challenge_html(html: &str) -> bool {
+    let lower = html.to_ascii_lowercase();
+    lower.contains("just a moment...")
+        || lower.contains("cf-browser-verification")
+        || lower.contains("cf_chl_opt")
+        || lower.contains("enable javascript and cookies to continue")
+        || lower.contains("attention required! | cloudflare")
+}
+
+/// Checks whether extracted article blocks contain a meaningful article body
+/// rather than a single short teaser sentence.
+pub fn has_substantial_article_body(blocks: &[NewsBodyBlock]) -> bool {
+    let mut text_blocks = 0usize;
+    let mut total_chars = 0usize;
+    for block in blocks {
+        match block {
+            NewsBodyBlock::Paragraph { text } | NewsBodyBlock::Heading { text } => {
+                let len = text.trim().chars().count();
+                if len >= 20 {
+                    text_blocks += 1;
+                    total_chars += len;
+                }
+            }
+            NewsBodyBlock::List { items } => {
+                for li in items {
+                    let len = li.trim().chars().count();
+                    if len >= 10 {
+                        text_blocks += 1;
+                        total_chars += len;
+                    }
+                }
+            }
+            NewsBodyBlock::Image { .. } => {}
+        }
+    }
+    (text_blocks >= 2 && total_chars >= 160) || total_chars >= 260
+}
+
+fn normalize_match_token(raw: &str) -> String {
+    let lowered = raw.to_ascii_lowercase();
+    let folded: String = lowered
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'ä' | 'â' => 'a',
+            'é' | 'è' | 'ë' | 'ê' => 'e',
+            'í' | 'ì' | 'ï' | 'î' => 'i',
+            'ó' | 'ò' | 'ö' | 'ô' => 'o',
+            'ú' | 'ù' | 'ü' | 'û' => 'u',
+            'ñ' => 'n',
+            _ => c,
+        })
+        .collect();
+    match folded.as_str() {
+        "parche" | "parches" => "patch".to_string(),
+        "notas" => "notes".to_string(),
+        "temporada" | "temporadas" => "season".to_string(),
+        "desafio" | "desafios" => "challenge".to_string(),
+        "reinos" | "reino" => "realm".to_string(),
+        "divididos" | "dividido" => "divided".to_string(),
+        "charla" => "talk".to_string(),
+        "invierno" => "winter".to_string(),
+        "verano" => "summer".to_string(),
+        "primavera" => "spring".to_string(),
+        "otono" => "autumn".to_string(),
+        "gremio" | "gremios" => "guild".to_string(),
+        "guerra" => "warfare".to_string(),
+        "faccion" | "facciones" => "faction".to_string(),
+        "evento" | "eventos" => "event".to_string(),
+        "actualizacion" => "update".to_string(),
+        "sangre" => "blood".to_string(),
+        "salvaje" => "wild".to_string(),
+        "cristal" => "crystal".to_string(),
+        "nuevo" | "nueva" | "nuevos" | "nuevas" => "new".to_string(),
+        _ => folded,
+    }
+}
+
+fn extract_significant_tokens(text: &str) -> Vec<String> {
+    const STOPWORDS: &[&str] = &[
+        "the", "and", "for", "with", "from", "this", "that", "into", "your", "albion", "online",
+        "news", "los", "las", "del", "con", "por", "para", "una", "uno", "unos", "unas", "que",
+        "sus", "esta", "este", "sobre",
+    ];
+    let mut out = Vec::new();
+    for part in text.split(|c: char| !c.is_alphanumeric()) {
+        if part.len() < 2 {
+            continue;
+        }
+        let norm = normalize_match_token(part);
+        if norm.len() < 2 || STOPWORDS.contains(&norm.as_str()) {
+            continue;
+        }
+        if !out.contains(&norm) {
+            out.push(norm);
+        }
+    }
+    out
+}
+
+/// Matches an `albiononline.com` announcement against Steam's official AppID 761890 feed
+/// using slug/URL references and normalized bilingual keyword overlap.
+pub fn find_matching_steam_article<'a>(
+    steam_items: &'a [AlbionNewsItem],
+    article_url: &str,
+    title: &str,
+) -> Option<&'a AlbionNewsItem> {
+    let slug = article_url
+        .trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    if slug.len() >= 6 {
+        for item in steam_items {
+            if item.url.to_ascii_lowercase().contains(&slug) {
+                return Some(item);
+            }
+        }
+    }
+
+    let query_tokens = extract_significant_tokens(&format!("{} {}", title, slug.replace('-', " ")));
+    if query_tokens.is_empty() {
+        return None;
+    }
+
+    let mut best: Option<(usize, &AlbionNewsItem)> = None;
+    for item in steam_items {
+        let item_tokens = extract_significant_tokens(&format!("{} {}", item.title, item.summary));
+        if item_tokens.is_empty() {
+            continue;
+        }
+        let mut score = 0usize;
+        let mut matched_count = 0usize;
+        for tok in &query_tokens {
+            if item_tokens.iter().any(|t| t == tok || (tok.len() >= 5 && t.starts_with(tok))) {
+                matched_count += 1;
+                // Give extra weight to numbers (patch/season IDs) and distinctive words
+                score += if tok.chars().all(|c| c.is_ascii_digit()) {
+                    3
+                } else {
+                    2
+                };
+            }
+        }
+        if matched_count >= 2
+            && score >= 4
+            && best.is_none_or(|(best_score, _)| score > best_score)
+        {
+            best = Some((score, item));
+        }
+    }
+
+    best.map(|(_, item)| item)
+}
+
 /// Extracts the full structured article body from an official Albion Online HTML article page.
 pub fn extract_article_body_from_html(
     html: &str,
     cover_image_url: Option<&str>,
 ) -> Vec<NewsBodyBlock> {
-    let stripped = strip_html_tag_containers(
+    if is_cloudflare_challenge_html(html) {
+        return Vec::new();
+    }
+
+    let mut stripped = strip_html_tag_containers(
         html,
-        &["script", "style", "noscript", "header", "nav", "footer", "aside"],
+        &[
+            "script", "style", "noscript", "svg", "iframe", "header", "nav", "footer", "aside",
+            "form", "button", "template", "select", "textarea",
+        ],
     );
 
-    // Prefer the longest <article> block, falling back to <main>, then <body>.
-    let candidate = extract_tag_blocks(&stripped, "article")
-        .into_iter()
-        .max_by_key(|b| b.len())
-        .or_else(|| {
-            extract_tag_blocks(&stripped, "main")
-                .into_iter()
-                .max_by_key(|b| b.len())
-        })
-        .or_else(|| extract_first_tag_inner(&stripped, "body"))
-        .unwrap_or(stripped);
+    // Strip sidebar, social share, related/recent news, Twitch/video widgets, and legal footer containers.
+    const NON_ARTICLE_CONTAINER_PATTERNS: &[&str] = &[
+        "sidebar",
+        "side-bar",
+        "side_bar",
+        "recent-news",
+        "recent_news",
+        "news-recent",
+        "related-news",
+        "related_news",
+        "more-news",
+        "news-sidebar",
+        "social-share",
+        "share-buttons",
+        "share-links",
+        "social-links",
+        "social-bar",
+        "social-icons",
+        "social-media",
+        "share-bar",
+        "twitch",
+        "recent-videos",
+        "video-widget",
+        "footer",
+        "legal",
+        "copyright",
+        "cookie",
+        "newsletter",
+        "app-store",
+        "store-badges",
+        "google-play",
+    ];
+    stripped = strip_elements_by_attr_patterns(
+        &stripped,
+        &["div", "section", "ul"],
+        NON_ARTICLE_CONTAINER_PATTERNS,
+    );
+
+    // Prefer dedicated article-body containers on albiononline.com / CMS pages first,
+    // then longest <article>, then <main>, then <body>.
+    const ARTICLE_BODY_MARKERS: &[&str] = &[
+        "itemprop=\"articlebody\"",
+        "itemprop='articlebody'",
+        "news-item__body",
+        "news-item__content",
+        "news-detail__body",
+        "news-detail__content",
+        "news-article__body",
+        "news-article__content",
+        "article-body",
+        "article__body",
+        "article-content",
+        "article__content",
+        "news-content",
+        "news-body",
+        "post-content",
+        "entry-content",
+        "rich-text",
+        "richtext",
+        "ckeditor",
+    ];
+
+    let candidate = extract_balanced_elements_by_attr(
+        &stripped,
+        &["div", "section", "article"],
+        ARTICLE_BODY_MARKERS,
+    )
+    .into_iter()
+    .max_by_key(|b| b.len())
+    .filter(|b| b.len() >= 80)
+    .or_else(|| {
+        extract_tag_blocks(&stripped, "article")
+            .into_iter()
+            .max_by_key(|b| b.len())
+    })
+    .or_else(|| {
+        extract_tag_blocks(&stripped, "main")
+            .into_iter()
+            .max_by_key(|b| b.len())
+    })
+    .or_else(|| extract_first_tag_inner(&stripped, "body"))
+    .unwrap_or(stripped);
 
     parse_article_body_blocks(&candidate, cover_image_url)
 }
@@ -2345,9 +3355,117 @@ fn normalize_translate_target(raw: &str) -> String {
     }
 }
 
-/// Groups non-empty text blocks into chunks up to `max_chars` (~1,200–1,800 chars)
+/// Splits an oversized single paragraph cleanly at sentence boundaries (`. `, `! `, `? `, `; `)
+/// or word boundaries so no individual piece exceeds `max_chars`.
+pub fn split_long_paragraph(text: &str, max_chars: usize) -> Vec<String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Vec::new();
+    }
+    let limit = max_chars.max(80);
+    if trimmed.chars().count() <= limit {
+        return vec![trimmed.to_string()];
+    }
+
+    let mut out = Vec::new();
+    let mut remaining = trimmed;
+
+    while !remaining.is_empty() {
+        if remaining.chars().count() <= limit {
+            out.push(remaining.trim().to_string());
+            break;
+        }
+
+        // Byte index corresponding to at most `limit` chars
+        let hard_byte = remaining
+            .char_indices()
+            .nth(limit)
+            .map(|(i, _)| i)
+            .unwrap_or(remaining.len());
+        let window = &remaining[..hard_byte];
+
+        // Prefer a sentence boundary in the latter half of the window
+        let min_sentence_byte = hard_byte / 2;
+        let split_at = [". ", "! ", "? ", "; "]
+            .iter()
+            .filter_map(|pat| window.rfind(pat).map(|pos| pos + pat.len()))
+            .filter(|&pos| pos >= min_sentence_byte)
+            .max()
+            .or_else(|| window.rfind(char::is_whitespace).filter(|&pos| pos > 0))
+            .unwrap_or(hard_byte);
+
+        let piece = remaining[..split_at].trim();
+        if !piece.is_empty() {
+            out.push(piece.to_string());
+        }
+        remaining = remaining[split_at..].trim_start();
+    }
+
+    out
+}
+
+/// Flattens input paragraphs into safe pieces `<= max_chars` while tracking each piece's parent segment index.
+pub fn expand_segments_to_safe_pieces(segments: &[String], max_chars: usize) -> Vec<(usize, String)> {
+    let mut pieces = Vec::new();
+    for (seg_idx, seg) in segments.iter().enumerate() {
+        for part in split_long_paragraph(seg, max_chars) {
+            pieces.push((seg_idx, part));
+        }
+    }
+    pieces
+}
+
+/// Groups pre-split pieces into bounded batches up to `max_chars` and `max_items` per request.
+pub fn build_piece_translation_chunks(
+    pieces: &[(usize, String)],
+    max_chars: usize,
+    max_items: usize,
+) -> Vec<Vec<(usize, String)>> {
+    let mut chunks: Vec<Vec<(usize, String)>> = Vec::new();
+    let mut current: Vec<(usize, String)> = Vec::new();
+    let mut char_budget = 0usize;
+
+    for (piece_idx, (_, text)) in pieces.iter().enumerate() {
+        let seg_len = text.chars().count();
+        let add_cost = seg_len + if current.is_empty() { 0 } else { 14 };
+        if !current.is_empty()
+            && (current.len() >= max_items || char_budget + add_cost > max_chars)
+        {
+            chunks.push(std::mem::take(&mut current));
+            char_budget = 0;
+        }
+        char_budget += if current.is_empty() { seg_len } else { add_cost };
+        current.push((piece_idx, text.clone()));
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
+/// Reassembles translated sub-pieces back into the original paragraph slots in order.
+pub fn reassemble_translated_pieces(
+    original_len: usize,
+    pieces: &[(usize, String)],
+    translated_pieces: &[String],
+) -> Vec<String> {
+    let mut grouped: Vec<Vec<&str>> = vec![Vec::new(); original_len];
+    for (piece_idx, (orig_idx, _)) in pieces.iter().enumerate() {
+        if let Some(text) = translated_pieces.get(piece_idx) {
+            let clean = text.trim();
+            if !clean.is_empty() {
+                if let Some(bucket) = grouped.get_mut(*orig_idx) {
+                    bucket.push(clean);
+                }
+            }
+        }
+    }
+    grouped.into_iter().map(|parts| parts.join(" ")).collect()
+}
+
+/// Groups non-empty text blocks into chunks up to `max_chars` (~950 chars)
 /// and `max_items` per batch so we minimize round trips while staying safely inside
-/// Google GTX URL length limits.
+/// translation endpoint payload limits.
 pub fn build_translation_chunks(
     segments: &[String],
     max_chars: usize,
@@ -2479,15 +3597,75 @@ async fn translate_single_gtx_request(
     if trimmed.is_empty() {
         return Ok(String::new());
     }
-    let resp = client
-        .get(GOOGLE_TRANSLATE_GTX_URL)
+
+    // Use HTTP POST with form-encoded `q` so long paragraphs never hit GET URL-length limits (HTTP 414/400).
+    let post_resp = client
+        .post(GOOGLE_TRANSLATE_GTX_URL)
+        .header(reqwest::header::ACCEPT, "application/json, text/plain, */*")
         .query(&[
             ("client", "gtx"),
             ("sl", "auto"),
             ("tl", target_lang),
             ("dt", "t"),
-            ("q", trimmed),
         ])
+        .form(&[("q", trimmed)])
+        .send()
+        .await;
+
+    if let Ok(resp) = post_resp {
+        if resp.status().is_success() {
+            if let Ok(body) = resp.text().await {
+                if let Some(parsed) = parse_google_gtx_response(&body) {
+                    return Ok(parsed);
+                }
+            }
+        }
+    }
+
+    // Fallback to GET for short payloads if POST was rejected by a proxy/intermediary.
+    if trimmed.len() <= 900 {
+        let get_resp = client
+            .get(GOOGLE_TRANSLATE_GTX_URL)
+            .header(reqwest::header::ACCEPT, "application/json, text/plain, */*")
+            .query(&[
+                ("client", "gtx"),
+                ("sl", "auto"),
+                ("tl", target_lang),
+                ("dt", "t"),
+                ("q", trimmed),
+            ])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !get_resp.status().is_success() {
+            return Err(format!("HTTP {}", get_resp.status().as_u16()));
+        }
+        let body = get_resp.text().await.map_err(|e| e.to_string())?;
+        return parse_google_gtx_response(&body)
+            .ok_or_else(|| "invalid translation response".to_string());
+    }
+
+    Err("google-gtx request failed".to_string())
+}
+
+async fn translate_single_clients5_request(
+    client: &Client,
+    text: &str,
+    target_lang: &str,
+) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let resp = client
+        .post(GOOGLE_TRANSLATE_CLIENTS5_URL)
+        .header(reqwest::header::ACCEPT, "application/json, text/plain, */*")
+        .query(&[
+            ("client", "dict-chrome-ex"),
+            ("sl", "auto"),
+            ("tl", target_lang),
+        ])
+        .form(&[("q", trimmed)])
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -2495,41 +3673,74 @@ async fn translate_single_gtx_request(
         return Err(format!("HTTP {}", resp.status().as_u16()));
     }
     let body = resp.text().await.map_err(|e| e.to_string())?;
-    parse_google_gtx_response(&body).ok_or_else(|| "invalid translation response".to_string())
+    parse_google_clients5_response(&body)
+        .ok_or_else(|| "invalid clients5 translation response".to_string())
 }
 
-async fn translate_gtx_chunk(
+async fn translate_single_item_with_fallbacks(
+    client: &Client,
+    text: &str,
+    target_lang: &str,
+) -> Result<(String, &'static str), String> {
+    if let Ok(out) = translate_single_gtx_request(client, text, target_lang).await {
+        return Ok((out, "google-gtx"));
+    }
+    if let Ok(out) = translate_single_clients5_request(client, text, target_lang).await {
+        return Ok((out, "google-clients5"));
+    }
+    let langpair = if target_lang == "en" { "es|en" } else { "en|es" };
+    let out = translate_mymemory_segment(client, text, langpair).await?;
+    Ok((out, "mymemory"))
+}
+
+async fn translate_chunk_with_fallbacks(
     client: Client,
     chunk: Vec<(usize, String)>,
     target_lang: String,
-) -> Result<Vec<(usize, String)>, String> {
+) -> Result<ChunkTranslationOutput, String> {
     let refs: Vec<&str> = chunk.iter().map(|(_, s)| s.as_str()).collect();
     let joined = join_chunk_with_markers(&refs);
-    let translated_joined = translate_single_gtx_request(&client, &joined, &target_lang).await?;
 
-    if let Some(parts) = split_chunk_by_markers(&translated_joined, chunk.len()) {
-        return Ok(chunk
-            .into_iter()
-            .zip(parts)
-            .map(|((slot_idx, _), text)| (slot_idx, text))
-            .collect());
+    // 1) Primary: batched POST to Google GTX
+    if let Ok(translated_joined) = translate_single_gtx_request(&client, &joined, &target_lang).await {
+        if let Some(parts) = split_chunk_by_markers(&translated_joined, chunk.len()) {
+            return Ok((
+                chunk
+                    .into_iter()
+                    .zip(parts)
+                    .map(|((slot_idx, _), text)| (slot_idx, text))
+                    .collect(),
+                "google-gtx",
+            ));
+        }
     }
 
-    // Fallback: translate this single chunk's items concurrently instead of sequentially.
-    let mut sub_set: JoinSet<Result<(usize, String), String>> = JoinSet::new();
+    // 2) Secondary: batched POST to Google Clients5 endpoint
+    if let Ok(translated_joined) =
+        translate_single_clients5_request(&client, &joined, &target_lang).await
+    {
+        if let Some(parts) = split_chunk_by_markers(&translated_joined, chunk.len()) {
+            return Ok((
+                chunk
+                    .into_iter()
+                    .zip(parts)
+                    .map(|((slot_idx, _), text)| (slot_idx, text))
+                    .collect(),
+                "google-clients5",
+            ));
+        }
+    }
+
+    // 3) Per-paragraph resilient fallback (GTX -> Clients5 -> MyMemory)
+    let mut recovered = Vec::with_capacity(chunk.len());
+    let mut last_provider: &'static str = "google-gtx";
     for (slot_idx, text) in chunk {
-        let c = client.clone();
-        let tl = target_lang.clone();
-        sub_set.spawn(async move {
-            let out = translate_single_gtx_request(&c, &text, &tl).await?;
-            Ok((slot_idx, out))
-        });
+        let (out, provider) =
+            translate_single_item_with_fallbacks(&client, &text, &target_lang).await?;
+        last_provider = provider;
+        recovered.push((slot_idx, out));
     }
-    let mut recovered = Vec::new();
-    while let Some(res) = sub_set.join_next().await {
-        recovered.push(res.map_err(|e| e.to_string())??);
-    }
-    Ok(recovered)
+    Ok((recovered, last_provider))
 }
 
 async fn translate_mymemory_segment(
@@ -2584,6 +3795,23 @@ pub fn parse_google_gtx_response(raw: &str) -> Option<String> {
         }
     }
     let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn parse_google_clients5_response(raw: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let arr = root.as_array()?;
+    let first = arr.first()?;
+    let text = if let Some(s) = first.as_str() {
+        s
+    } else {
+        first.as_array()?.first()?.as_str()?
+    };
+    let trimmed = text.trim();
     if trimmed.is_empty() {
         None
     } else {
@@ -3187,5 +4415,257 @@ mod tests {
         assert!(loaded.cached);
         assert_eq!(loaded.provider, "google-gtx");
         assert_eq!(loaded.texts[0], "Notas de parche");
+    }
+
+    #[test]
+    fn matches_spanish_albion_announcement_against_steam_feed_and_reads_sqlite_article_cache() {
+        assert!(is_cloudflare_challenge_html(
+            "<html><title>Just a moment...</title><body>Enable JavaScript and cookies to continue</body></html>"
+        ));
+        assert!(!is_cloudflare_challenge_html(
+            "<html><body><article><p>Notas oficiales del parche.</p></article></body></html>"
+        ));
+
+        let steam_items = vec![
+            AlbionNewsItem {
+                id: "steam-1".to_string(),
+                title: "Patch Notes: Realm Divided #5".to_string(),
+                url: "https://steamcommunity.com/games/761890/announcements/detail/1".to_string(),
+                published_at_utc: "2026-12-22T14:00:00Z".to_string(),
+                summary: "Combat balance adjustments and faction warfare improvements.".to_string(),
+                image_url: Some("https://assets.albiononline.com/realm.jpg".to_string()),
+                category: "Patch Notes".to_string(),
+                source: "Albion Online".to_string(),
+                body_blocks: vec![
+                    NewsBodyBlock::Paragraph {
+                        text: "Combat balance adjustments have been deployed across all regions with improvements to faction warfare and territory scoring.".to_string(),
+                    },
+                    NewsBodyBlock::Paragraph {
+                        text: "Check the detailed weapon tables and armor cooldown changes included in this update.".to_string(),
+                    },
+                ],
+            },
+            AlbionNewsItem {
+                id: "steam-2".to_string(),
+                title: "Winter Challenge 2026".to_string(),
+                url: "https://steamcommunity.com/games/761890/announcements/detail/2".to_string(),
+                published_at_utc: "2026-12-14T10:00:00Z".to_string(),
+                summary: "Earn points all month for the Frost Ram mount.".to_string(),
+                image_url: None,
+                category: "Event".to_string(),
+                source: "Albion Online".to_string(),
+                body_blocks: vec![],
+            },
+        ];
+
+        let matched = find_matching_steam_article(
+            &steam_items,
+            "https://albiononline.com/es/news/reinos-divididos-parche-5",
+            "Notas de parche: Reinos Divididos #5",
+        )
+        .expect("should match Spanish announcement to Steam item");
+        assert_eq!(matched.id, "steam-1");
+        assert!(has_substantial_article_body(&matched.body_blocks));
+
+        // Verify cold client serves persisted article body from SQLite offline
+        let db = Database::open_in_memory().expect("in-memory sqlite");
+        let cached_url = "https://albiononline.com/es/news/reinos-divididos-parche-5";
+        let cached_blocks_json = serde_json::to_string(&matched.body_blocks).unwrap();
+        db.save_news_article_body(
+            cached_url,
+            Some("https://assets.albiononline.com/realm.jpg"),
+            "albiononline.com",
+            true,
+            &cached_blocks_json,
+        )
+        .expect("seed sqlite article body");
+
+        let client = AlbionNewsClient::new();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let res = rt
+            .block_on(client.fetch_article_body(
+                Some(&db),
+                cached_url,
+                "Notas de parche: Reinos Divididos #5",
+            ))
+            .expect("sqlite cached article body should load offline");
+        assert!(res.cached);
+        assert!(!res.blocked);
+        assert!(res.is_spanish);
+        assert_eq!(res.body_blocks.len(), 2);
+    }
+
+    #[test]
+    fn splits_long_paragraphs_at_sentence_boundaries_and_parses_clients5_responses() {
+        let long_para = (0..18)
+            .map(|i| {
+                format!(
+                    "Sentence number {i} describes detailed combat balance changes and new Avalonian dungeon rewards across Albion Online."
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(long_para.chars().count() > 1800);
+
+        let segments = vec![
+            "Updates From the Devs".to_string(),
+            long_para.clone(),
+            "See you in Albion!".to_string(),
+        ];
+
+        let pieces = expand_segments_to_safe_pieces(&segments, 950);
+        assert!(pieces.len() >= 4, "long paragraph should split into safe pieces");
+        assert!(pieces.iter().all(|(_, text)| text.chars().count() <= 950));
+
+        let chunks = build_piece_translation_chunks(&pieces, 950, 8);
+        assert!(chunks.len() >= 2);
+        for chunk in &chunks {
+            let total_chars: usize = chunk.iter().map(|(_, s)| s.chars().count()).sum();
+            assert!(total_chars <= 950);
+        }
+
+        // Reassembly preserves exact paragraph order and boundaries
+        let fake_translated: Vec<String> = pieces.iter().map(|(_, s)| s.clone()).collect();
+        let reassembled = reassemble_translated_pieces(segments.len(), &pieces, &fake_translated);
+        assert_eq!(reassembled.len(), 3);
+        assert_eq!(reassembled[0], "Updates From the Devs");
+        assert_eq!(reassembled[1], long_para);
+        assert_eq!(reassembled[2], "See you in Albion!");
+
+        // Clients5 response parser handles both nested and flat JSON array shapes
+        let c5_nested = r#"[["Novedades de los desarrolladores","en"]]"#;
+        assert_eq!(
+            parse_google_clients5_response(c5_nested).as_deref(),
+            Some("Novedades de los desarrolladores")
+        );
+        let c5_flat = r#"["Fuego: Foco de creadores"]"#;
+        assert_eq!(
+            parse_google_clients5_response(c5_flat).as_deref(),
+            Some("Fuego: Foco de creadores")
+        );
+        assert!(parse_google_clients5_response("[]").is_none());
+    }
+
+    #[test]
+    fn strips_albion_sidebar_svg_multiline_anchors_footer_and_duplicate_cover() {
+        let realistic_albion_html = r#"<!DOCTYPE html>
+        <html lang="es">
+          <head>
+            <meta property="og:image" content="https://assets.albiononline.com/uploads/media/default/media/reinos_hero.webp?w=1200" />
+          </head>
+          <body>
+            <header>
+              <nav><a href="/es/news">Noticias</a></nav>
+            </header>
+            <main class="news-page">
+              <div class="news-detail__content">
+                <img src="https://assets.albiononline.com/uploads/media/default/media/reinos_hero.webp" alt="Portada" />
+                <div class="social-share">
+                  <a
+                    class="social-link"
+                    target="_blank"
+                    href="https://www.facebook.com/albiononline">
+                    <svg
+                      class="icon-fb"
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 24 24">
+                      <path d="M12 2L2 22h20z" />
+                    </svg>
+                    Compartir
+                  </a>
+                </div>
+                <h2>Novedades de la temporada</h2>
+                <p>
+                  Llegan cambios importantes al combate en mundo abierto y
+                  <a
+                    target="_blank"
+                    href="https://albiononline.com/es/changelog">
+                    notas completas de balance
+                  </a>
+                  para todos los servidores.
+                </p>
+                <ul>
+                  <li>Nuevas recompensas de facción &amp; cofres mejorados.</li>
+                  <li>Ajustes de crafteo en escondites de Zona Negra.</li>
+                </ul>
+                <img data-src="//assets.albiononline.com/uploads/media/default/media/inline_combat.jpg" />
+                <h3>Noticias recientes</h3>
+                <p>Otro artículo del widget que nunca debe aparecer.</p>
+                <h3>Albion Online en Twitch</h3>
+                <p>Directos destacados de la comunidad.</p>
+                <h3>Videos recientes</h3>
+                <p>Dev Talk anterior.</p>
+                <p>Trabajos</p>
+                <p>Google Play</p>
+                <p>Apple</p>
+              </div>
+              <div class="news-sidebar">
+                <h3>Noticias recientes</h3>
+                <a
+                  target="_blank"
+                  href="https://www.facebook.com/albiononline">Facebook</a>
+              </div>
+            </main>
+            <footer>
+              <p>Trabajos · Google Play · Apple · Sandbox Interactive GmbH</p>
+            </footer>
+          </body>
+        </html>"#;
+
+        let cover = extract_og_image_from_html(realistic_albion_html);
+        assert_eq!(
+            cover.as_deref(),
+            Some("https://assets.albiononline.com/uploads/media/default/media/reinos_hero.webp?w=1200")
+        );
+
+        let blocks = extract_article_body_from_html(realistic_albion_html, cover.as_deref());
+        assert!(is_clean_article_body(&blocks));
+        assert!(blocks
+            .iter()
+            .any(|b| matches!(b, NewsBodyBlock::Heading { text } if text == "Novedades de la temporada")));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            NewsBodyBlock::Paragraph { text }
+                if text.contains("cambios importantes al combate")
+                    && text.contains("notas completas de balance")
+        )));
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            NewsBodyBlock::List { items }
+                if items.len() == 2 && items[0].contains("facción & cofres")
+        )));
+        // Distinct inline image preserved; hero cover image deduplicated!
+        assert!(blocks.iter().any(|b| matches!(
+            b,
+            NewsBodyBlock::Image { url }
+                if url == "https://assets.albiononline.com/uploads/media/default/media/inline_combat.jpg"
+        )));
+        assert!(!blocks.iter().any(|b| matches!(
+            b,
+            NewsBodyBlock::Image { url } if url.contains("reinos_hero.webp")
+        )));
+
+        // Zero leaked SVG, anchor attributes, sidebar widgets, or legal footer!
+        let serialized = serde_json::to_string(&blocks).unwrap();
+        for forbidden in [
+            "xmlns=",
+            "http://www.w3.org/2000/svg",
+            "target=",
+            "href=",
+            "facebook.com",
+            "Noticias recientes",
+            "Albion Online en Twitch",
+            "Videos recientes",
+            "Trabajos",
+            "Google Play",
+            "Apple",
+            "Sandbox Interactive",
+            "Otro artículo del widget",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "Leaked forbidden string `{forbidden}` in extracted blocks: {serialized}"
+            );
+        }
     }
 }

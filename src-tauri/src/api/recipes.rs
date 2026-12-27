@@ -29,6 +29,16 @@ pub const CRAFTING_CITIES: &[&str] = &[
     "Brecilien",
 ];
 
+pub const HIDEOUT_LOCATION_ID: &str = "Hideout";
+
+pub const HIDEOUT_BIOMES: &[&str] = &[
+    "Thetford",
+    "Lymhurst",
+    "Bridgewatch",
+    "Martlock",
+    "Fort Sterling",
+];
+
 pub const SELL_CITIES: &[&str] = &[
     "Black Market",
     "Caerleon",
@@ -133,6 +143,14 @@ pub struct CraftingProfitInput {
     pub premium_tax: bool,
     pub include_setup_fee: bool,
     pub materials: Vec<CraftingMaterialInput>,
+    #[serde(default)]
+    pub daily_bonus_pct: u32,
+    #[serde(default)]
+    pub ho_power_level: u8,
+    #[serde(default)]
+    pub ho_zone_quality: u8,
+    #[serde(default)]
+    pub ho_biome: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -150,6 +168,7 @@ pub struct CraftingProfitReport {
     pub crafts: u32,
     pub total_output_units: u32,
     pub city_bonus_active: bool,
+    pub has_returnable_materials: bool,
     pub total_production_bonus_pct: f64,
     pub effective_rrr_pct: f64,
     pub materials_cost_silver: i64,
@@ -165,6 +184,7 @@ pub struct CraftingProfitReport {
     pub profit_per_unit_silver: i64,
     pub roi_pct: f64,
     pub total_focus_used: u32,
+    pub focus_profit_gain_silver: i64,
     pub silver_per_focus: Option<f64>,
     pub materials: Vec<CraftingMaterialBreakdown>,
 }
@@ -363,21 +383,31 @@ impl RecipeCatalog {
             .map(|(city, pct, cat)| (Some(city.to_string()), pct, cat.to_string()))
             .unwrap_or_else(|| (None, 0, "Item".to_string()));
 
-        let materials = compact
+        let materials: Vec<CraftingMaterial> = compact
             .mats
             .into_iter()
             .map(|m| {
                 let canonical_mat_id = sanitize_market_item_id(&m.id);
                 let (mat_en, mat_es) = catalog.resolve_display_names(&canonical_mat_id);
+                let returnable = m.ret && !is_non_returnable_material_id(&canonical_mat_id);
                 CraftingMaterial {
                     item_id: canonical_mat_id,
                     name_en: mat_en,
                     name_es: mat_es,
                     quantity: m.qty.max(1),
-                    returnable: m.ret,
+                    returnable,
                 }
             })
             .collect();
+
+        let has_returnable = materials.iter().any(|m| m.returnable);
+        let base_focus_cost = if !has_returnable {
+            0
+        } else if compact.foc > 0 {
+            compact.foc
+        } else {
+            standard_gear_base_focus(tier.max(4), ench)
+        };
 
         Some(CraftingRecipe {
             item_id: target_id,
@@ -391,7 +421,7 @@ impl RecipeCatalog {
             bonus_pct,
             amount_crafted: compact.amt.max(1),
             item_value: compact.val,
-            base_focus_cost: compact.foc,
+            base_focus_cost,
             silver_cost: compact.sil.max(0),
             materials,
             source,
@@ -564,17 +594,68 @@ pub fn rrr_pct_from_production_bonus(total_bonus_pct: f64) -> f64 {
     (clamped / (100.0 + clamped)) * 100.0
 }
 
-/// Computes the official Albion Online local production bonus (%) for a city + focus toggle.
-/// - Royal Cities, Caerleon, and Brecilien provide `18%` base production bonus.
-/// - Matching the item's bonus city adds `+15%` (crafting) or `+40%` (refining).
-/// - Using Focus adds `+59%`.
-pub fn compute_production_bonus_pct(
+/// Computes Outlands Hideout Power Level generalist crafting bonus (`0%` at Lv 1 -> `+26%` at Lv 9).
+pub fn hideout_power_generalist_bonus_pct(power_level: u8) -> f64 {
+    let lv = power_level.clamp(1, 9);
+    f64::from(lv - 1) * (26.0 / 8.0)
+}
+
+/// Computes Outlands Hideout Power Level biome specialist bonus (`0%` at Lv 1 -> `+30%` at Lv 9).
+pub fn hideout_power_specialist_bonus_pct(power_level: u8) -> f64 {
+    let lv = power_level.clamp(1, 9);
+    f64::from(lv - 1) * (30.0 / 8.0)
+}
+
+/// Computes Outlands zone quality specialist bonus (`Q1: +1%` .. `Q6: +26%`).
+pub fn hideout_zone_quality_specialist_bonus_pct(zone_quality: u8) -> f64 {
+    match zone_quality.clamp(1, 6) {
+        1 => 1.0,
+        2 => 6.0,
+        3 => 11.0,
+        4 => 16.0,
+        5 => 21.0,
+        _ => 26.0,
+    }
+}
+
+/// Computes the official Albion Online local production bonus (%) for Cities or Black Zone Hideouts,
+/// plus Daily Production Bonus (`0%`, `+10%`, `+20%`) and optional Focus (`+59%`).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_location_production_bonus_pct(
     crafting_city: &str,
     bonus_city: Option<&str>,
     bonus_pct: u32,
+    daily_bonus_pct: u32,
+    ho_power_level: u8,
+    ho_zone_quality: u8,
+    ho_biome: Option<&str>,
     use_focus: bool,
 ) -> (f64, bool) {
     let city_trimmed = crafting_city.trim();
+    let daily = match daily_bonus_pct {
+        10 => 10.0,
+        20 => 20.0,
+        _ => 0.0,
+    };
+    let focus_bonus = if use_focus { 59.0 } else { 0.0 };
+
+    if city_trimmed.eq_ignore_ascii_case(HIDEOUT_LOCATION_ID) {
+        let generalist = hideout_power_generalist_bonus_pct(ho_power_level);
+        let biome_matches = match (bonus_city, ho_biome) {
+            (Some(bc), Some(biome)) => {
+                !bc.trim().is_empty() && bc.trim().eq_ignore_ascii_case(biome.trim())
+            }
+            _ => false,
+        };
+        let specialist = if biome_matches {
+            hideout_power_specialist_bonus_pct(ho_power_level)
+                + hideout_zone_quality_specialist_bonus_pct(ho_zone_quality)
+        } else {
+            0.0
+        };
+        return (generalist + specialist + daily + focus_bonus, biome_matches);
+    }
+
     let is_city_with_base = CRAFTING_CITIES
         .iter()
         .any(|c| c.eq_ignore_ascii_case(city_trimmed));
@@ -586,8 +667,52 @@ pub fn compute_production_bonus_pct(
     } else {
         0.0
     };
-    let focus_bonus = if use_focus { 59.0 } else { 0.0 };
-    (base_bonus + specialty_bonus + focus_bonus, city_bonus_active)
+    (
+        base_bonus + specialty_bonus + daily + focus_bonus,
+        city_bonus_active,
+    )
+}
+
+/// Computes the official Albion Online local production bonus (%) for a city + focus toggle.
+/// - Royal Cities, Caerleon, and Brecilien provide `18%` base production bonus.
+/// - Matching the item's bonus city adds `+15%` (crafting) or `+40%` (refining).
+/// - Using Focus adds `+59%`.
+pub fn compute_production_bonus_pct(
+    crafting_city: &str,
+    bonus_city: Option<&str>,
+    bonus_pct: u32,
+    use_focus: bool,
+) -> (f64, bool) {
+    compute_location_production_bonus_pct(
+        crafting_city,
+        bonus_city,
+        bonus_pct,
+        0,
+        1,
+        1,
+        None,
+        use_focus,
+    )
+}
+
+fn compute_materials_cost_for_rrr(
+    materials: &[CraftingMaterialInput],
+    crafts: u32,
+    rrr_ratio: f64,
+) -> i64 {
+    let mut total: i64 = 0;
+    for mat in materials {
+        let raw_total_qty = mat.quantity.saturating_mul(crafts);
+        let effective_qty = if mat.returnable {
+            f64::from(raw_total_qty) * (1.0 - rrr_ratio)
+        } else {
+            f64::from(raw_total_qty)
+        };
+        let unit_price = mat.unit_price_silver.max(0);
+        let subtotal = (effective_qty * unit_price as f64).round() as i64;
+        total = total.saturating_add(subtotal);
+    }
+    total
 }
 
 /// Deterministic Albion Online crafting profit & material calculator.
@@ -596,16 +721,32 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
     let amount_crafted = input.amount_crafted.max(1);
     let total_output_units = crafts.saturating_mul(amount_crafted);
 
-    let (total_production_bonus_pct, city_bonus_active) = compute_production_bonus_pct(
+    let has_returnable_materials = input.materials.iter().any(|m| m.returnable);
+
+    let (bonus_without_focus_pct, city_bonus_active) = compute_location_production_bonus_pct(
         &input.crafting_city,
         input.bonus_city.as_deref(),
         input.bonus_pct,
-        input.use_focus,
+        input.daily_bonus_pct,
+        input.ho_power_level.max(1),
+        input.ho_zone_quality.max(1),
+        input.ho_biome.as_deref(),
+        false,
     );
 
-    let effective_rrr_pct = match input.rrr_override_pct {
-        Some(override_pct) if override_pct.is_finite() => override_pct.clamp(0.0, 80.0),
-        _ => rrr_pct_from_production_bonus(total_production_bonus_pct),
+    let total_production_bonus_pct = if has_returnable_materials {
+        bonus_without_focus_pct + if input.use_focus { 59.0 } else { 0.0 }
+    } else {
+        0.0
+    };
+
+    let effective_rrr_pct = if !has_returnable_materials {
+        0.0
+    } else {
+        match input.rrr_override_pct {
+            Some(override_pct) if override_pct.is_finite() => override_pct.clamp(0.0, 80.0),
+            _ => rrr_pct_from_production_bonus(total_production_bonus_pct),
+        }
     };
     let rrr_ratio = effective_rrr_pct / 100.0;
 
@@ -674,21 +815,35 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
     let focus_per_craft = input
         .focus_per_craft_override
         .unwrap_or(input.base_focus_cost);
-    let total_focus_used = if input.use_focus {
+    let total_focus_used = if input.use_focus && has_returnable_materials {
         focus_per_craft.saturating_mul(crafts)
     } else {
         0
     };
-    let silver_per_focus = if input.use_focus && total_focus_used > 0 {
-        Some(net_profit_silver as f64 / f64::from(total_focus_used))
+
+    // Authentic Albion Silver per Focus = Net Profit Gain from Focus / Total Focus Spent
+    // (equals materials silver saved by Focus, since revenue/taxes/station fee are unchanged).
+    let focus_profit_gain_silver = if input.use_focus && has_returnable_materials {
+        let rrr_no_focus_ratio = rrr_pct_from_production_bonus(bonus_without_focus_pct) / 100.0;
+        let materials_cost_no_focus =
+            compute_materials_cost_for_rrr(&input.materials, crafts, rrr_no_focus_ratio);
+        materials_cost_no_focus.saturating_sub(materials_cost_silver)
     } else {
-        None
+        0
     };
+
+    let silver_per_focus =
+        if input.use_focus && has_returnable_materials && total_focus_used > 0 {
+            Some(focus_profit_gain_silver as f64 / f64::from(total_focus_used))
+        } else {
+            None
+        };
 
     CraftingProfitReport {
         crafts,
         total_output_units,
         city_bonus_active,
+        has_returnable_materials,
         total_production_bonus_pct,
         effective_rrr_pct,
         materials_cost_silver,
@@ -704,6 +859,7 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
         profit_per_unit_silver,
         roi_pct,
         total_focus_used,
+        focus_profit_gain_silver,
         silver_per_focus,
         materials: material_breakdowns,
     }
@@ -714,6 +870,7 @@ fn is_non_returnable_material_id(item_id: &str) -> bool {
     upper.contains("_ARTEFACT")
         || upper.contains("_ARTIFACT")
         || upper.contains("_TOKEN_")
+        || upper.contains("QUESTITEM_")
         || upper.contains("FACTION_")
         || upper.contains("CAPEITEM_")
         || upper.ends_with("_BP")
@@ -727,6 +884,18 @@ fn is_non_returnable_material_id(item_id: &str) -> bool {
         || upper.contains("_SOUL")
         || upper.contains("_RELIC")
         || upper.contains("_SHARD_")
+        || upper.contains("_CREST")
+        || upper.contains("CREST_")
+        // Base equipment items used as upgrade ingredients (e.g. Royal armor / faction upgrades)
+        || upper.contains("_HEAD_")
+        || upper.contains("_ARMOR_")
+        || upper.contains("_SHOES_")
+        || upper.contains("_2H_")
+        || upper.contains("_MAIN_")
+        || upper.contains("_OFF_")
+        || upper.ends_with("_BAG")
+        || upper.contains("_BAG@")
+        || upper.contains("_MOUNT_")
 }
 
 fn json_str_attr<'a>(obj: &'a serde_json::Map<String, Value>, key: &str) -> Option<&'a str> {
@@ -1770,7 +1939,7 @@ mod tests {
         assert!((rrr_pct_from_production_bonus(non_bonus) - 15.2542).abs() < 0.01);
 
         // Profit calculation with returnable refined materials + non-returnable artifact
-        let report = calculate_crafting_profit(&CraftingProfitInput {
+        let base_input = CraftingProfitInput {
             crafts: 10,
             amount_crafted: 1,
             item_value: 2048,
@@ -1780,12 +1949,16 @@ mod tests {
             crafting_city: "Lymhurst".to_string(),
             bonus_city: Some("Lymhurst".to_string()),
             bonus_pct: 15,
-            use_focus: true,
+            use_focus: false,
             rrr_override_pct: None,
             station_fee_per_100: 500.0,
             sell_unit_price_silver: 400_000,
             premium_tax: true,
             include_setup_fee: true,
+            daily_bonus_pct: 0,
+            ho_power_level: 1,
+            ho_zone_quality: 1,
+            ho_biome: None,
             materials: vec![
                 CraftingMaterialInput {
                     item_id: "T6_METALBAR".to_string(),
@@ -1806,10 +1979,15 @@ mod tests {
                     unit_price_silver: 180_000,
                 },
             ],
-        });
+        };
+        let report_no_focus = calculate_crafting_profit(&base_input);
+        let mut focus_input = base_input;
+        focus_input.use_focus = true;
+        let report = calculate_crafting_profit(&focus_input);
 
         assert_eq!(report.total_output_units, 10);
         assert!(report.city_bonus_active);
+        assert!(report.has_returnable_materials);
         // Artifact (non-returnable) must keep exact effective_qty == 10.0 (no RRR reduction!)
         assert!((report.materials[2].effective_qty - 10.0).abs() < 0.0001);
         assert_eq!(report.materials[2].subtotal_silver, 1_800_000);
@@ -1828,8 +2006,102 @@ mod tests {
         assert!(report.net_profit_silver > 0);
         assert!(report.roi_pct > 0.0);
         assert_eq!(report.total_focus_used, 5_000);
+        // Authentic Silver per Focus = (Net Profit with Focus - Net Profit without Focus) / Total Focus Spent
+        let expected_focus_gain = report.net_profit_silver - report_no_focus.net_profit_silver;
+        assert_eq!(report.focus_profit_gain_silver, expected_focus_gain);
         let spf = report.silver_per_focus.expect("silver per focus");
-        assert!((spf - (report.net_profit_silver as f64 / 5_000.0)).abs() < 0.01);
+        assert!((spf - (expected_focus_gain as f64 / 5_000.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn handles_hideout_daily_bonus_and_non_returnable_royal_recipes() {
+        // 1) Black Zone Hideout Lv 9 + Q6 + Matching Biome (Lymhurst):
+        //    26% generalist + 30% power specialist + 26% Q6 quality = 82% -> RRR = 82/182 = 45.0549%
+        let (ho_lv9_q6, ho_active) = compute_location_production_bonus_pct(
+            HIDEOUT_LOCATION_ID,
+            Some("Lymhurst"),
+            15,
+            0,
+            9,
+            6,
+            Some("Lymhurst"),
+            false,
+        );
+        assert!(ho_active);
+        assert!((ho_lv9_q6 - 82.0).abs() < 0.001);
+        assert!((rrr_pct_from_production_bonus(ho_lv9_q6) - 45.0549).abs() < 0.01);
+
+        // With Focus (+59%) + Daily Bonus (+20%): 82 + 20 + 59 = 161% -> RRR = 161/261 = 61.6858%
+        let (ho_max_focus, _) = compute_location_production_bonus_pct(
+            HIDEOUT_LOCATION_ID,
+            Some("Lymhurst"),
+            15,
+            20,
+            9,
+            6,
+            Some("Lymhurst"),
+            true,
+        );
+        assert!((ho_max_focus - 161.0).abs() < 0.001);
+        assert!((rrr_pct_from_production_bonus(ho_max_focus) - 61.6858).abs() < 0.01);
+
+        // Non-matching HO biome gets only generalist bonus (Lv 9 -> 26%, Q6 does NOT apply)
+        let (ho_mismatch, ho_mismatch_active) = compute_location_production_bonus_pct(
+            HIDEOUT_LOCATION_ID,
+            Some("Lymhurst"),
+            15,
+            0,
+            9,
+            6,
+            Some("Thetford"),
+            false,
+        );
+        assert!(!ho_mismatch_active);
+        assert!((ho_mismatch - 26.0).abs() < 0.001);
+
+        // 2) Royal armor upgrade recipe (base equipment item + Royal Sigil -> ALL non-returnable!)
+        assert!(is_non_returnable_material_id("T5_HEAD_CLOTH_SET1"));
+        assert!(is_non_returnable_material_id("QUESTITEM_TOKEN_ROYAL_T5"));
+        let royal_report = calculate_crafting_profit(&CraftingProfitInput {
+            crafts: 5,
+            amount_crafted: 1,
+            item_value: 256,
+            base_focus_cost: 254,
+            focus_per_craft_override: None,
+            recipe_silver_cost: 0,
+            crafting_city: "Thetford".to_string(),
+            bonus_city: Some("Thetford".to_string()),
+            bonus_pct: 15,
+            use_focus: true,
+            rrr_override_pct: None,
+            station_fee_per_100: 400.0,
+            sell_unit_price_silver: 120_000,
+            premium_tax: true,
+            include_setup_fee: true,
+            daily_bonus_pct: 10,
+            ho_power_level: 1,
+            ho_zone_quality: 1,
+            ho_biome: None,
+            materials: vec![
+                CraftingMaterialInput {
+                    item_id: "T5_HEAD_CLOTH_SET1".to_string(),
+                    quantity: 1,
+                    returnable: false,
+                    unit_price_silver: 10_000,
+                },
+                CraftingMaterialInput {
+                    item_id: "QUESTITEM_TOKEN_ROYAL_T5".to_string(),
+                    quantity: 4,
+                    returnable: false,
+                    unit_price_silver: 15_000,
+                },
+            ],
+        });
+        assert!(!royal_report.has_returnable_materials);
+        assert!((royal_report.effective_rrr_pct - 0.0).abs() < 0.0001);
+        assert_eq!(royal_report.total_focus_used, 0);
+        assert_eq!(royal_report.focus_profit_gain_silver, 0);
+        assert!(royal_report.silver_per_focus.is_none());
     }
 
     #[test]
@@ -2026,6 +2298,10 @@ mod tests {
             sell_unit_price_silver: 15_000,
             premium_tax: true,
             include_setup_fee: true,
+            daily_bonus_pct: 0,
+            ho_power_level: 1,
+            ho_zone_quality: 1,
+            ho_biome: None,
             materials: vec![
                 CraftingMaterialInput {
                     item_id: "T8_MEAT".to_string(),

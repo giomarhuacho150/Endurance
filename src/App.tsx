@@ -24,6 +24,11 @@ import {
   type NotificationCategory,
 } from "./lib/notifications";
 import {
+  loadPlayerShowcase,
+  resolveBannerUrl,
+  subscribeShowcaseChange,
+} from "./lib/profileShowcase";
+import {
   loadSavedProfiles,
   mergeProfilesFromConfig,
   removeSavedProfile,
@@ -39,13 +44,11 @@ import type {
   AlbionServer,
   AppConfig,
   AvatarFrameId,
-  BattleScope,
   GuildProfile,
   Language,
   ListenerConnectionState,
   PlayerProfileSnapshot,
   RegionPlayerSession,
-  VerifiedLocalPlayer,
 } from "./types/pandora";
 import { CombatLootView } from "./views/CombatLootView";
 import { BattlesView } from "./views/BattlesView";
@@ -84,6 +87,9 @@ export interface SyncPlayerResult {
 export default function App() {
   const [bootstrapping, setBootstrapping] = useState(true);
   const [showProfileGate, setShowProfileGate] = useState(true);
+  const [gateInitialStep, setGateInitialStep] = useState<"server" | "profiles">(
+    "server",
+  );
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
@@ -93,22 +99,13 @@ export default function App() {
   const [savedProfiles, setSavedProfiles] = useState<SavedPlayerProfile[]>(() =>
     loadSavedProfiles(),
   );
-  const [verifiedLocalPlayers, setVerifiedLocalPlayers] = useState<
-    VerifiedLocalPlayer[]
-  >([]);
-  const [liveDetectedPlayerName, setLiveDetectedPlayerName] = useState<
-    string | null
-  >(null);
   const [syncingPlayer, setSyncingPlayer] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
   // Global overlays
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
-  const [battlesHint, setBattlesHint] = useState<{
-    scope?: BattleScope;
-    battleId?: number | null;
-  } | null>(null);
+  const [showcaseRevision, setShowcaseRevision] = useState(0);
 
   // Meaningful player alerts bell feed
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
@@ -167,7 +164,6 @@ export default function App() {
         nextSnaps[payload.player_snapshot.server] = payload.player_snapshot;
       }
       setRegionSnapshots(nextSnaps);
-      setVerifiedLocalPlayers(payload.verified_local_players ?? []);
       setSavedProfiles((prev) =>
         mergeProfilesFromConfig(prev, payload.config, nextSnaps),
       );
@@ -207,6 +203,21 @@ export default function App() {
     return snap.player_id === activePlayerId ? snap : null;
   }, [regionSnapshots, activeServer, activePlayerId]);
 
+  const activeShowcasePlayerName =
+    playerSnapshot?.name ?? activePlayerName ?? null;
+
+  useEffect(() => {
+    return subscribeShowcaseChange(() => {
+      setShowcaseRevision((n) => n + 1);
+    });
+  }, []);
+
+  const globalAmbientBannerUrl = useMemo(() => {
+    void showcaseRevision;
+    if (!hasVerifiedPlayer || !activeShowcasePlayerName) return null;
+    return resolveBannerUrl(loadPlayerShowcase(activeShowcasePlayerName));
+  }, [hasVerifiedPlayer, activeShowcasePlayerName, showcaseRevision]);
+
   // Subscribe to genuinely meaningful player alerts only:
   // Albion live session connected/disconnected & high-value loot drop milestones.
   useEffect(() => {
@@ -218,9 +229,6 @@ export default function App() {
       .then((st) => {
         if (!active) return;
         prevListenerStateRef.current = st.state;
-        if (st.detected_player_name) {
-          setLiveDetectedPlayerName(st.detected_player_name);
-        }
       })
       .catch(() => {
         /* outside Tauri */
@@ -229,17 +237,6 @@ export default function App() {
     let unlistenStatus = () => {};
     void subscribeListenerStatus((st) => {
       if (!active) return;
-      if (st.detected_player_name) {
-        setLiveDetectedPlayerName(st.detected_player_name);
-        api
-          .listVerifiedLocalPlayers()
-          .then((list) => {
-            if (active) setVerifiedLocalPlayers(list);
-          })
-          .catch(() => {
-            /* ignore */
-          });
-      }
       const prev = prevListenerStateRef.current;
       prevListenerStateRef.current = st.state;
       if (prev === null || prev === st.state) return;
@@ -367,12 +364,22 @@ export default function App() {
             c.estimated_gear_value === 0,
         ),
     );
+    const missingVictimInventoryField = Boolean(
+      playerSnapshot &&
+        playerSnapshot.combats.length > 0 &&
+        playerSnapshot.combats.some((c) => !Array.isArray(c.victim_inventory)),
+    );
+    const staleSchemaVersion = Boolean(
+      playerSnapshot && (playerSnapshot.schema_version ?? 0) < 2,
+    );
     const needsRefresh =
       !playerSnapshot ||
       playerSnapshot.player_id !== activePlayerId ||
       typeof playerSnapshot.pve_fame !== "number" ||
       (playerSnapshot.pve_fame === 0 && playerSnapshot.kill_fame > 0) ||
-      missingPvpValuation;
+      missingPvpValuation ||
+      missingVictimInventoryField ||
+      staleSchemaVersion;
     if (!needsRefresh) return;
 
     autoRefreshedKeysRef.current.add(refreshKey);
@@ -448,6 +455,23 @@ export default function App() {
     void handleSaveConfig({ ...config, language: lang });
   }
 
+  function handleSelectGateServer(server: AlbionServer) {
+    if (server === config.active_server) return;
+    const targetSession = (config.region_sessions ?? {})[server] ?? null;
+    const nextAvatar = targetSession
+      ? resolveCustomPlayerAvatar(config, targetSession.player_name)
+      : null;
+    const nextConfig: AppConfig = {
+      ...config,
+      active_server: server,
+      player_name: targetSession?.player_name ?? null,
+      player_id: targetSession?.player_id ?? null,
+      player_main_weapon: targetSession?.player_main_weapon ?? null,
+      player_avatar: nextAvatar,
+    };
+    void handleSaveConfig(nextConfig);
+  }
+
   function handleChangeServer(server: AlbionServer) {
     if (server === config.active_server) return;
     const targetSession = (config.region_sessions ?? {})[server] ?? null;
@@ -464,8 +488,9 @@ export default function App() {
     };
     void handleSaveConfig(nextConfig);
 
-    // If inside the client and switching to a region with no linked character, open Profile Gate
+    // If inside the client and switching to a region with no linked character, open Profile Gate directly on that server's picker
     if (!showProfileGate && !targetSession) {
+      setGateInitialStep("profiles");
       setShowProfileGate(true);
     }
 
@@ -697,9 +722,34 @@ export default function App() {
   }
 
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
+  const showAmbientWallpaper =
+    !bootstrapping && !gateVisible && Boolean(globalAmbientBannerUrl);
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
+    <div className="relative isolate flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
+      {/* Single static GPU-composited global ambient profile wallpaper across all views */}
+      {showAmbientWallpaper && globalAmbientBannerUrl && (
+        <div
+          aria-hidden="true"
+          className="wl-ambient-backdrop pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+        >
+          <img
+            src={globalAmbientBannerUrl}
+            alt=""
+            draggable={false}
+            decoding="async"
+            className="wl-ambient-backdrop-img h-full w-full object-cover object-center"
+          />
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(180deg, rgba(9,9,11,0.88) 0%, rgba(9,9,11,0.90) 48%, rgba(9,9,11,0.92) 100%)",
+            }}
+          />
+        </div>
+      )}
+
       {bootstrapping ? (
         <div className="relative z-10 flex h-full w-full items-center justify-center">
           <div className="animate-pulse">
@@ -711,9 +761,10 @@ export default function App() {
           language={config.language}
           config={config}
           activeServer={activeServer}
+          initialStep={gateInitialStep}
           savedProfiles={savedProfiles}
           verifying={syncingPlayer}
-          onOpenServerSelector={() => setServerModalOpen(true)}
+          onSelectServer={handleSelectGateServer}
           onEnterSavedProfile={handleEnterSavedProfile}
           onVerifyNewPlayer={handleVerifyNewWelcomePlayer}
           onRemoveSavedProfile={handleRemoveSavedProfile}
@@ -733,10 +784,13 @@ export default function App() {
             onClearNotifications={handleClearNotifications}
             onOpenServerSelector={() => setServerModalOpen(true)}
             onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
-            onSwitchAccount={() => setShowProfileGate(true)}
+            onSwitchAccount={() => {
+              setGateInitialStep("server");
+              setShowProfileGate(true);
+            }}
           />
 
-          <main className="relative z-10 flex flex-1 flex-col overflow-y-auto bg-[#09090B]">
+          <main className="wl-app-canvas relative z-10 flex flex-1 flex-col overflow-y-auto bg-transparent">
             <div className="w-full flex-1 px-5 pt-5 pb-8 xl:px-7">
               {activeTab === "home" && (
                 <HomeView
@@ -744,15 +798,9 @@ export default function App() {
                   config={config}
                   activeServer={activeServer}
                   playerSnapshot={playerSnapshot}
-                  verifiedLocalPlayers={verifiedLocalPlayers}
-                  liveDetectedPlayerName={liveDetectedPlayerName}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
                   onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
-                  onOpenBattles={(opts) => {
-                    setBattlesHint(opts ?? null);
-                    setActiveTab("battles");
-                  }}
                   onNotify={notify}
                 />
               )}
@@ -772,9 +820,6 @@ export default function App() {
                   language={config.language}
                   server={activeServer}
                   playerSnapshot={playerSnapshot}
-                  initialScope={battlesHint?.scope}
-                  initialBattleId={battlesHint?.battleId ?? null}
-                  onConsumeInitialHint={() => setBattlesHint(null)}
                 />
               )}
               {activeTab === "market" && (

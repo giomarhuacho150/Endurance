@@ -246,11 +246,20 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     <div className="flex min-h-[calc(100vh-120px)] w-full items-center py-6">
       {/* Spacious Full-Width 2-Column Matte-Black Layout */}
       <div className="grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-12 xl:gap-10">
-        {/* LEFT COLUMN (5 cols): Live Smartphone OLED Preview */}
-        <div className="flex flex-col items-center lg:col-span-5">
-          <div className="w-full max-w-[356px] rounded-[36px] border-[5px] border-zinc-800/95 bg-[#050506] p-3 shadow-[0_24px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]">
+        {/* LEFT COLUMN (5 cols): Live Smartphone OLED Preview with Subtle Ambient Backlight */}
+        <div className="relative flex flex-col items-center lg:col-span-5">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-1/2 left-1/2 -z-0 h-[560px] w-[440px] -translate-x-1/2 -translate-y-1/2 rounded-full"
+            style={{
+              background:
+                "radial-gradient(ellipse 62% 58% at 50% 48%, rgba(212, 180, 117, 0.085) 0%, rgba(255, 255, 255, 0.025) 42%, transparent 72%)",
+            }}
+          />
+
+          <div className="relative z-10 w-full max-w-[356px] rounded-[38px] border-[5px] border-zinc-700/85 bg-[#050507] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_28px_72px_rgba(0,0,0,0.86)] ring-1 ring-white/[0.11]">
             {/* Subtle hardware speaker pill */}
-            <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-zinc-800" />
+            <div className="mx-auto mb-3 h-1.5 w-16 rounded-full bg-zinc-700/90" />
 
             {/* OLED Mobile HUD Screen */}
             <div className="flex h-[518px] flex-col gap-2.5 overflow-hidden rounded-[24px] border border-white/[0.07] bg-[#09090B] p-3 text-zinc-100">
@@ -461,7 +470,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                                 {m.player_name}
                               </span>
                               <span className="tabular-nums text-[10px] text-zinc-500">
-                                {m.looted_items.length} loot
+                                {m.looted_items.length}{" "}
+                                {isEs ? "botín" : "loot"}
                               </span>
                             </div>
                             {m.damage > 0 && (
@@ -583,7 +593,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             </div>
           </div>
 
-          <div className="mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-zinc-500">
+          <div className="relative z-10 mt-3 inline-flex items-center gap-1.5 text-[11.5px] text-zinc-500">
             <Smartphone className="h-3.5 w-3.5" />
             <span>
               {isEs
@@ -638,6 +648,57 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     : "Enable mobile screen"}
               </span>
             </button>
+          </div>
+
+          {/* Compact 3-Step Visual Strip */}
+          <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-b border-white/[0.08] bg-[#0D0D10]/55 text-[12px]">
+            {[
+              {
+                num: "1",
+                label: isEs ? "Activa" : "Enable",
+                done: status.running,
+                active: !status.running,
+              },
+              {
+                num: "2",
+                label: isEs ? "Escanea" : "Scan",
+                done: status.running && status.connected_clients > 0,
+                active: status.running && status.connected_clients === 0,
+              },
+              {
+                num: "3",
+                label: isEs ? "Juega" : "Play",
+                done:
+                  status.running &&
+                  status.connected_clients > 0 &&
+                  session.status === "active",
+                active: status.running && status.connected_clients > 0,
+              },
+            ].map((step) => (
+              <div
+                key={step.num}
+                className="flex items-center justify-center gap-2 px-3 py-2.5"
+              >
+                <span
+                  className={`tabular-nums flex h-5 w-5 shrink-0 items-center justify-center rounded-full border text-[11px] font-semibold leading-none ${
+                    step.done
+                      ? "border-[#52B788]/40 bg-[#52B788]/15 text-[#52B788]"
+                      : step.active
+                        ? "border-white/30 bg-zinc-100 text-zinc-950"
+                        : "border-white/[0.1] bg-white/[0.04] text-zinc-500"
+                  }`}
+                >
+                  {step.done ? <Check className="h-3 w-3" /> : step.num}
+                </span>
+                <span
+                  className={`font-medium ${
+                    step.done || step.active ? "text-zinc-100" : "text-zinc-500"
+                  }`}
+                >
+                  {step.num}. {step.label}
+                </span>
+              </div>
+            ))}
           </div>
 
           {/* QR Code Stage (or Quiet Standby Prompt) */}

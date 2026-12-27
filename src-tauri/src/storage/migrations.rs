@@ -215,6 +215,21 @@ CREATE TABLE IF NOT EXISTS news_translations (
 );
 "#;
 
+const MIGRATION_V6_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS news_article_bodies (
+    url TEXT PRIMARY KEY,
+    image_url TEXT,
+    source TEXT NOT NULL,
+    is_spanish INTEGER NOT NULL DEFAULT 0,
+    body_blocks_json TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"#;
+
+const MIGRATION_V7_SQL: &str = r#"
+DELETE FROM news_article_bodies;
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -277,6 +292,26 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![5_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 6 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V6_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![6_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 7 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V7_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![7_i64, Utc::now().to_rfc3339()],
         )?;
         tx.commit()?;
     }

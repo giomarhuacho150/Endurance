@@ -43,6 +43,7 @@ import type {
   MarketQueryResponse,
   MobileViewMode,
   NetworkAdapterInfo,
+  NewsArticleBodyResult,
   PermissionDiagnostic,
   PingSplitRecord,
   PlayerProfileSnapshot,
@@ -325,6 +326,12 @@ export const api = {
       language: language ?? null,
       forceRefresh,
       limit,
+    }),
+
+  fetchNewsArticleBody: (url: string, title: string) =>
+    invoke<NewsArticleBodyResult>("cmd_fetch_news_article_body", {
+      url,
+      title,
     }),
 
   translateNewsText: (

@@ -145,8 +145,11 @@ const NON_ENCHANT_PREFIXES = [
 ];
 
 export function parseItemTier(itemId: string): number {
-  const m = itemId.trim().toUpperCase().match(/^T([1-8])_/);
-  return m ? Number(m[1]) : 0;
+  const upper = itemId.trim().toUpperCase();
+  const m = upper.match(/^T([1-8])_/);
+  if (m) return Number(m[1]);
+  const royal = upper.match(/^QUESTITEM_TOKEN_ROYAL_T([4-8])$/);
+  return royal ? Number(royal[1]) : 0;
 }
 
 export function parseEnchantmentFromItemId(itemId: string): number {

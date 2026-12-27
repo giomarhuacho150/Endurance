@@ -132,7 +132,7 @@ export function Panel({
   const preset = getCardTintPreset(tint);
   return (
     <section
-      className={`wl-animate-card relative rounded-lg border bg-[#111113] shadow-[0_8px_24px_rgba(0,0,0,0.34)] transition-colors duration-150 ${preset.panelBorderClass} ${className}`}
+      className={`wl-animate-card relative rounded-lg border bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] transition-colors duration-150 ${preset.panelBorderClass} ${className}`}
     >
       {preset.topGlowBackground && (
         <div
@@ -176,7 +176,7 @@ export function MetricBand({
 
   return (
     <section
-      className={`wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113] shadow-[0_8px_24px_rgba(0,0,0,0.34)] ${className}`}
+      className={`wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] ${className}`}
     >
       <div
         className={`grid divide-y divide-white/[0.07] sm:divide-y-0 ${gridCols}`}
@@ -240,7 +240,7 @@ export function KpiCard({
           : "text-zinc-100";
 
   return (
-    <div className="wl-animate-card rounded-lg border border-white/[0.08] bg-[#111113] px-4 py-3.5 transition-colors hover:border-white/[0.14]">
+    <div className="wl-animate-card rounded-lg border border-white/[0.08] bg-[#111113]/84 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors hover:border-white/[0.14]">
       <div className="truncate text-[12px] font-medium text-zinc-400">
         {label}
       </div>

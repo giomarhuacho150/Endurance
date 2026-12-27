@@ -585,6 +585,16 @@ export interface KillboardEquipment {
   Cape: EquipmentSlot | null;
   Bag: EquipmentSlot | null;
   Mount: EquipmentSlot | null;
+  Food?: EquipmentSlot | null;
+  Potion?: EquipmentSlot | null;
+}
+
+export interface VictimInventoryItem {
+  type_id: string;
+  name_es: string;
+  name_en: string;
+  quality: number;
+  count: number;
 }
 
 export interface PlayerSearchHit {
@@ -614,6 +624,7 @@ export interface PlayerCombatEntry {
   participants_count: number;
   player_equipment: KillboardEquipment;
   opponent_equipment?: KillboardEquipment;
+  victim_inventory?: VictimInventoryItem[];
   estimated_gear_value?: number;
 }
 
@@ -635,6 +646,7 @@ export interface PlayerLifetimeStats {
 }
 
 export interface PlayerProfileSnapshot {
+  schema_version?: number;
   server: AlbionServer;
   player_id: string;
   name: string;
@@ -991,6 +1003,15 @@ export interface TranslateNewsResult {
   provider: string;
 }
 
+export interface NewsArticleBodyResult {
+  body_blocks: NewsBodyBlock[];
+  image_url: string | null;
+  source: string;
+  is_spanish: boolean;
+  blocked: boolean;
+  cached: boolean;
+}
+
 export type ServerAvailability = "online" | "maintenance" | "unknown";
 
 export interface RegionServerStatus {
@@ -1068,6 +1089,10 @@ export interface CraftingProfitInput {
   premium_tax: boolean;
   include_setup_fee: boolean;
   materials: CraftingMaterialInput[];
+  daily_bonus_pct?: number;
+  ho_power_level?: number;
+  ho_zone_quality?: number;
+  ho_biome?: string | null;
 }
 
 export interface CraftingMaterialBreakdown {
@@ -1083,6 +1108,7 @@ export interface CraftingProfitReport {
   crafts: number;
   total_output_units: number;
   city_bonus_active: boolean;
+  has_returnable_materials: boolean;
   total_production_bonus_pct: number;
   effective_rrr_pct: number;
   materials_cost_silver: number;
@@ -1098,6 +1124,7 @@ export interface CraftingProfitReport {
   profit_per_unit_silver: number;
   roi_pct: number;
   total_focus_used: number;
+  focus_profit_gain_silver: number;
   silver_per_focus: number | null;
   materials: CraftingMaterialBreakdown[];
 }

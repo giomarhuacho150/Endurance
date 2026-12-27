@@ -1456,12 +1456,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                 {isEs ? "Explorar catálogo" : "Explore catalog"}
               </span>
             </button>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400">
-              <Globe className="h-3.5 w-3.5 text-zinc-500" />
-              <span>{serverLabel(server, language)}</span>
-            </span>
-          )
+          ) : undefined
         }
       />
 
@@ -1696,11 +1691,6 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     );
                   })}
                 </div>
-
-                <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1 text-[12px] text-zinc-300">
-                  <Globe className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>{serverLabel(server, language)}</span>
-                </span>
               </div>
 
               {/* Contextual Sub-filters per Branch */}

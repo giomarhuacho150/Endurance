@@ -31,7 +31,6 @@ import {
   SplitSummaryCard,
   type MissingPlayerAlert,
 } from "../components/LootSplitWizard";
-import { SilverInput } from "../components/SilverInput";
 import {
   InlineEmptyState,
   Panel,
@@ -279,8 +278,11 @@ function buildDefaultSessionTitle(
   act: ActivityProfile,
   lang: Language,
   utcHHMM: string,
+  note?: string,
 ): string {
-  return `${activityLabel(act, lang)} · ${utcHHMM} UTC`;
+  const base = `${activityLabel(act, lang)} · ${utcHHMM} UTC`;
+  const cleanNote = (note ?? "").trim();
+  return cleanNote ? `${base} · ${cleanNote}` : base;
 }
 
 export function CombatLootView({
@@ -393,10 +395,7 @@ export function CombatLootView({
   const initialUtcHHMM = useMemo(() => currentUtcHourHHMM(), []);
   const [activity, setActivity] = useState<ActivityProfile>(initialActivity);
   const [sessionUtcHHMM, setSessionUtcHHMM] = useState<string>(initialUtcHHMM);
-  const [hasCustomTitle, setHasCustomTitle] = useState(false);
-  const [contentTitle, setContentTitle] = useState<string>(() =>
-    buildDefaultSessionTitle(initialActivity, language, initialUtcHHMM),
-  );
+  const [sessionNote, setSessionNote] = useState<string>("");
   const [timePreset, setTimePreset] = useState<TimePreset>("manual");
   const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
   const [utcPickerOpen, setUtcPickerOpen] = useState(false);
@@ -416,10 +415,6 @@ export function CombatLootView({
     useState<CombatLootLiveUpdate | null>(null);
 
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
-  const [manualSilverOverride, setManualSilverOverride] = useState<
-    number | null
-  >(null);
-  const [editingSilver, setEditingSilver] = useState(false);
 
   const [resolvedIcons, setResolvedIcons] = useState<Record<string, string>>(
     {},
@@ -431,19 +426,19 @@ export function CombatLootView({
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardKey, setWizardKey] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [enablingCapture, setEnablingCapture] = useState(false);
+  const [copiedSummary, setCopiedSummary] = useState(false);
 
   const [pingHistory, setPingHistory] = useState<PingSplitRecord[]>([]);
   const [pingFilter, setPingFilter] = useState<"all" | ActivityProfile>("all");
   const [viewingPing, setViewingPing] = useState<PingSplitRecord | null>(null);
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (!hasCustomTitle) {
-      setContentTitle(
-        buildDefaultSessionTitle(activity, language, sessionUtcHHMM),
-      );
-    }
-  }, [activity, language, sessionUtcHHMM, hasCustomTitle]);
+  const contentTitle = useMemo(
+    () =>
+      buildDefaultSessionTitle(activity, language, sessionUtcHHMM, sessionNote),
+    [activity, language, sessionUtcHHMM, sessionNote],
+  );
 
   useEffect(() => {
     if (!utcPickerOpen) return;
@@ -463,33 +458,10 @@ export function CombatLootView({
     setCustomUtcDraft(clean);
     setTimePreset("manual");
     setManualSinceUtc(clean);
-    if (!hasCustomTitle) {
-      setContentTitle(buildDefaultSessionTitle(activity, language, clean));
-    } else if (/·\s*\d{2}:\d{2}\s*UTC$/i.test(contentTitle.trim())) {
-      setContentTitle(
-        contentTitle.trim().replace(/·\s*\d{2}:\d{2}\s*UTC$/i, `· ${clean} UTC`),
-      );
-    }
   }
 
   function handleActivityChange(nextAct: ActivityProfile) {
     setActivity(nextAct);
-    if (!hasCustomTitle) {
-      setContentTitle(
-        buildDefaultSessionTitle(nextAct, language, sessionUtcHHMM),
-      );
-    }
-  }
-
-  function handleTitleInputChange(nextTitle: string) {
-    setContentTitle(nextTitle);
-    const defaultForCurrent = buildDefaultSessionTitle(
-      activity,
-      language,
-      sessionUtcHHMM,
-    );
-    const trimmed = nextTitle.trim();
-    setHasCustomTitle(trimmed.length > 0 && trimmed !== defaultForCurrent);
   }
 
   useEffect(() => {
@@ -793,15 +765,13 @@ export function CombatLootView({
     setCustomUtcDraft(freshHHMM);
     setTimePreset("manual");
     setManualSinceUtc(freshHHMM);
-    setHasCustomTitle(false);
-    setContentTitle(buildDefaultSessionTitle(activity, language, freshHHMM));
+    setSessionNote("");
     setRawChestLog("");
     setChestPreview(null);
     setDeathLosses([]);
     setResolutions([]);
     setCombatMetrics({});
     setAuditReport(null);
-    setManualSilverOverride(null);
     setRowFilter("all");
     void api
       .resetLiveSession()
@@ -999,21 +969,31 @@ export function CombatLootView({
     return playerRows;
   }, [playerRows, rowFilter]);
 
-  const estimatedChestSilver = useMemo(() => {
-    if (!auditReport) return 0;
-    const depositedSum = auditReport.items.reduce(
-      (sum, item) => sum + item.quantity_deposited * item.estimated_unit_value,
+  const activeChestSilver = useMemo(() => {
+    if (auditReport) {
+      const depositedSum = auditReport.items.reduce(
+        (sum, item) => sum + item.quantity_deposited * item.estimated_unit_value,
+        0,
+      );
+      if (depositedSum > 0) return depositedSum;
+      const lootedSum = auditReport.items.reduce(
+        (sum, item) => sum + item.quantity_looted * item.estimated_unit_value,
+        0,
+      );
+      if (lootedSum > 0) return lootedSum;
+    }
+    if (!liveCombatLoot) return 0;
+    return liveCombatLoot.party_members.reduce(
+      (partySum, member) =>
+        partySum +
+        member.looted_items.reduce(
+          (itemSum, item) =>
+            itemSum + item.quantity * item.estimated_unit_value,
+          0,
+        ),
       0,
     );
-    if (depositedSum > 0) return depositedSum;
-    return auditReport.items.reduce(
-      (sum, item) => sum + item.quantity_looted * item.estimated_unit_value,
-      0,
-    );
-  }, [auditReport]);
-
-  const activeChestSilver =
-    manualSilverOverride !== null ? manualSilverOverride : estimatedChestSilver;
+  }, [auditReport, liveCombatLoot]);
 
   const missingPlayersAlert = useMemo<MissingPlayerAlert[]>(() => {
     return playerRows
@@ -1046,6 +1026,122 @@ export function CombatLootView({
     () => filteredPings.reduce((sum, p) => sum + p.net_chest_silver, 0),
     [filteredPings],
   );
+
+  async function handleEnableLiveDetection() {
+    if (needsPermission && onOpenSettings) {
+      onOpenSettings();
+      return;
+    }
+    setEnablingCapture(true);
+    try {
+      const next = await api.configureLiveCapture({
+        enabled: true,
+        adapter_id: listenerStatus?.adapter_id ?? null,
+        debug_log_enabled: listenerStatus?.debug_log_enabled ?? false,
+      });
+      setListenerStatus(next);
+      if (
+        (next.state === "permission_required" || next.state === "error") &&
+        onOpenSettings
+      ) {
+        onOpenSettings();
+      } else {
+        onNotify(
+          isEs
+            ? "Detección en vivo activada."
+            : "Live detection enabled.",
+        );
+      }
+    } catch (err) {
+      if (onOpenSettings) {
+        onOpenSettings();
+      } else {
+        onNotify(String(err));
+      }
+    } finally {
+      setEnablingCapture(false);
+    }
+  }
+
+  async function handleCopyPartySummary() {
+    if (playerRows.length === 0) return;
+
+    const ranked = [...playerRows]
+      .map((row) => {
+        const lootedSilver = row.lootedItems.reduce(
+          (sum, it) => sum + it.quantity_looted * it.estimated_unit_value,
+          0,
+        );
+        const depositedSilver = row.depositedItems.reduce(
+          (sum, it) => sum + it.quantity_deposited * it.estimated_unit_value,
+          0,
+        );
+        const displaySilver =
+          lootedSilver > 0 ? lootedSilver : depositedSilver;
+        const itemCount =
+          row.totalLooted > 0 ? row.totalLooted : row.totalDeposited;
+        return { row, displaySilver, itemCount };
+      })
+      .sort((a, b) => {
+        if (b.displaySilver !== a.displaySilver) {
+          return b.displaySilver - a.displaySilver;
+        }
+        if (b.itemCount !== a.itemCount) return b.itemCount - a.itemCount;
+        return a.row.playerName.localeCompare(b.row.playerName);
+      });
+
+    const currency = isEs ? "plata" : "silver";
+    const lines: string[] = [
+      `**${isEs ? "Resumen de botín" : "Party loot summary"} · ${contentTitle}**`,
+    ];
+
+    ranked.forEach(({ row, displaySilver, itemCount }, idx) => {
+      const itemLabel =
+        itemCount === 1
+          ? isEs
+            ? "1 objeto"
+            : "1 item"
+          : isEs
+            ? `${itemCount} objetos`
+            : `${itemCount} items`;
+      const parts: string[] = [];
+      if (itemCount > 0) parts.push(itemLabel);
+      if (displaySilver > 0) {
+        parts.push(`~${formatCompactSilver(displaySilver, language)} ${currency}`);
+      }
+      if (row.totalMissing > 0) {
+        const missingNote =
+          row.missingSilver > 0
+            ? `${isEs ? "Faltan" : "Missing"} ${row.totalMissing} (~${formatCompactSilver(row.missingSilver, language)} ${currency})`
+            : `${isEs ? "Faltan" : "Missing"} ${row.totalMissing}`;
+        parts.push(missingNote);
+      } else if (row.withdrawals.length > 0) {
+        const wdTotal = row.withdrawals.reduce((s, w) => s + w.net_withdrawn, 0);
+        parts.push(
+          isEs
+            ? `Retiros sin devolver: ${wdTotal}`
+            : `Unreturned withdrawals: ${wdTotal}`,
+        );
+      } else if (itemCount > 0) {
+        parts.push(isEs ? "Al día" : "All clear");
+      }
+
+      const detail = parts.length > 0 ? ` — ${parts.join(" · ")}` : "";
+      lines.push(`${idx + 1}. ${row.playerName}${detail}`);
+    });
+
+    if (activeChestSilver > 0) {
+      lines.push(
+        `${isEs ? "Total estimado" : "Estimated total"}: ${formatSilver(activeChestSilver, language)} ${currency}`,
+      );
+    }
+
+    const ok = await copyToClipboard(lines.join("\n"));
+    if (!ok) return;
+    setCopiedSummary(true);
+    onNotify(t.copied);
+    setTimeout(() => setCopiedSummary(false), 1800);
+  }
 
   function openSplitWizard() {
     setWizardKey((k) => k + 1);
@@ -1666,10 +1762,15 @@ export function CombatLootView({
             </div>
 
             <input
-              value={contentTitle}
-              onChange={(e) => handleTitleInputChange(e.target.value)}
-              placeholder={isEs ? "Nombre del contenido" : "Content title"}
-              className="wl-input w-48 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-zinc-50 sm:w-64"
+              value={sessionNote}
+              onChange={(e) => setSessionNote(e.target.value)}
+              placeholder={
+                isEs
+                  ? "Nota opcional (ej. CTA Lymhurst)"
+                  : "Optional note (e.g. Lymhurst CTA)"
+              }
+              aria-label={isEs ? "Nota opcional" : "Optional note"}
+              className="wl-input w-56 rounded-lg px-3 py-1.5 text-[13px] text-zinc-100 sm:w-64"
             />
           </div>
 
@@ -1766,43 +1867,19 @@ export function CombatLootView({
   function renderPartyKpiStrip() {
     return (
       <section className="wl-animate-card grid grid-cols-1 gap-y-5 border-b border-white/[0.08] pb-5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.08]">
-        {/* KPI 1: Plata acumulada */}
+        {/* KPI 1: Plata acumulada (strictly read-only calculated total) */}
         <div className="sm:pr-6">
           <div className="text-[12px] font-medium text-zinc-400">
             {t.accumulatedSilver}
           </div>
-          {editingSilver ? (
-            <div className="mt-1.5 flex items-center gap-1.5">
-              <SilverInput
-                value={activeChestSilver}
-                onChange={(next) => setManualSilverOverride(next)}
-                language={language}
-                autoFocus
-                onBlur={() => setEditingSilver(false)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === "Escape") {
-                    setEditingSilver(false);
-                  }
-                }}
-                className="wl-input font-display tabular-nums w-full max-w-[260px] rounded-lg px-2.5 py-1 text-xl font-semibold text-[#D4B475]"
-                ariaLabel={t.accumulatedSilver}
-              />
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setEditingSilver(true)}
-              title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
-              className="mt-1.5 flex items-baseline gap-2 text-left transition-opacity hover:opacity-85"
-            >
-              <span className="font-display tabular-nums text-2xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-3xl">
-                {formatSilver(activeChestSilver, language)}
-              </span>
-              <span className="text-[12.5px] font-medium text-zinc-500">
-                {isEs ? "plata" : "silver"}
-              </span>
-            </button>
-          )}
+          <div className="mt-1.5 flex items-baseline gap-2">
+            <span className="font-display tabular-nums text-2xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-3xl">
+              {formatSilver(activeChestSilver, language)}
+            </span>
+            <span className="text-[12.5px] font-medium text-zinc-500">
+              {isEs ? "plata" : "silver"}
+            </span>
+          </div>
         </div>
 
         {/* KPI 2: Participantes */}
@@ -1890,8 +1967,12 @@ export function CombatLootView({
   }
 
   function renderPartyRosterCard() {
+    const isLiveDetectionOn = Boolean(
+      listenerStatus?.enabled && !isListenerDisabled && !needsPermission,
+    );
+
     return (
-      <div className="relative">
+      <div className="relative flex flex-1 flex-col">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
             <h3 className="text-[15px] font-semibold text-zinc-100">
@@ -1905,38 +1986,63 @@ export function CombatLootView({
             )}
           </div>
 
-          {playerRows.length > 0 && (
-            <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
-              {(
-                [
-                  ["all", `${t.statusAll} (${playerRows.length})`],
+          <div className="flex flex-wrap items-center gap-2">
+            {playerRows.length > 0 && (
+              <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
+                {(
                   [
-                    "missing",
-                    `${t.missingLabel} (${missingPlayersAlert.length})`,
-                  ],
-                  [
-                    "clear",
-                    `${t.allClearLabel} (${playerRows.length - missingPlayersAlert.length})`,
-                  ],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setRowFilter(key)}
-                  className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
-                    rowFilter === key
-                      ? key === "missing" && missingPlayersAlert.length > 0
-                        ? "bg-[#D9535F] text-white"
-                        : "bg-zinc-50 text-[#08080A]"
-                      : "text-zinc-300 hover:text-zinc-50"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
+                    ["all", `${t.statusAll} (${playerRows.length})`],
+                    [
+                      "missing",
+                      `${t.missingLabel} (${missingPlayersAlert.length})`,
+                    ],
+                    [
+                      "clear",
+                      `${t.allClearLabel} (${playerRows.length - missingPlayersAlert.length})`,
+                    ],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setRowFilter(key)}
+                    className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                      rowFilter === key
+                        ? key === "missing" && missingPlayersAlert.length > 0
+                          ? "bg-[#D9535F] text-white"
+                          : "bg-zinc-50 text-[#08080A]"
+                        : "text-zinc-300 hover:text-zinc-50"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={playerRows.length === 0}
+              onClick={() => void handleCopyPartySummary()}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                copiedSummary
+                  ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
+                  : "border-white/[0.08] bg-white/[0.05] text-zinc-200 hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
+              }`}
+            >
+              {copiedSummary ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{isEs ? "Copiado" : "Copied"}</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{isEs ? "Copiar resumen" : "Copy summary"}</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Suspicious Withdrawals Alert inside roster card */}
@@ -1963,37 +2069,41 @@ export function CombatLootView({
         )}
 
         {playerRows.length === 0 ? (
-          <div className="flex min-h-[290px] flex-col items-center justify-center gap-3.5 px-6 py-12 text-center">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
-              <ClipboardPaste className="h-5 w-5" />
-            </div>
-            <div className="max-w-md space-y-1.5">
-              <div className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                {isEs
-                  ? "Aún no hay jugadores registrados en esta sesión"
-                  : "No players recorded in this session yet"}
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+            {isLiveDetectionOn ? (
+              <div className="flex items-center gap-2.5 text-[14px] font-medium text-zinc-300">
+                <span className="relative flex h-2 w-2">
+                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
+                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#52B788]" />
+                </span>
+                <span>
+                  {isEs
+                    ? "Esperando botín del grupo..."
+                    : "Waiting for party loot..."}
+                </span>
               </div>
-              <p className="text-[13px] leading-relaxed text-zinc-400">
-                {isEs
-                  ? "Pega el registro del cofre del gremio o juega con la detección en vivo para auditar entregas y precargar el reparto."
-                  : "Paste your guild chest log or play with live detection to audit deposits and preload the loot split."}
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2 pt-1 text-[12.5px] text-zinc-500">
-              <span>{isEs ? "Pulsa" : "Press"}</span>
-              <kbd className="rounded border border-white/[0.12] bg-[#0D0D10] px-2 py-0.5 font-mono text-[11.5px] font-semibold text-zinc-300">
-                Ctrl+V
-              </kbd>
-              <span>{isEs ? "para pegar al instante o" : "to paste right away or"}</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => setChestModalOpen(true)}
-                className="font-medium text-zinc-300 underline decoration-white/25 underline-offset-4 transition-colors hover:text-white disabled:opacity-50"
-              >
-                {isEs ? "abrir el editor del cofre" : "open chest editor"}
-              </button>
-            </div>
+            ) : (
+              <>
+                <p className="max-w-sm text-[14px] font-medium text-zinc-200">
+                  {isEs
+                    ? "Activa la detección para registrar el botín del grupo en tiempo real"
+                    : "Enable detection to track party loot in real time"}
+                </p>
+                <button
+                  type="button"
+                  disabled={enablingCapture}
+                  onClick={() => void handleEnableLiveDetection()}
+                  className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
+                >
+                  {isEs ? "Activar detección" : "Enable detection"}
+                </button>
+                <p className="text-[12px] text-zinc-500">
+                  {isEs
+                    ? "Usa «Pegar Cofre» arriba para comparar con el cofre del gremio."
+                    : "Use «Paste Chest» above to compare against the guild chest."}
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -2245,7 +2355,7 @@ export function CombatLootView({
 
   function renderPartyHistoryCard() {
     return (
-      <div className="relative">
+      <div className="relative flex flex-1 flex-col">
         <div className="space-y-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -2505,11 +2615,11 @@ export function CombatLootView({
         <div className="space-y-6">
           {renderPartyTopBar()}
           {renderPartyKpiStrip()}
-          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(380px,0.85fr)]">
-            <Panel className="min-w-0 overflow-hidden">
+          <div className="grid min-h-[calc(100vh-290px)] grid-cols-1 items-stretch gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(380px,0.85fr)]">
+            <Panel className="flex min-w-0 flex-col overflow-hidden">
               {renderPartyRosterCard()}
             </Panel>
-            <Panel className="min-w-0 overflow-hidden">
+            <Panel className="flex min-w-0 flex-col overflow-hidden">
               {renderPartyHistoryCard()}
             </Panel>
           </div>

@@ -297,6 +297,16 @@ pub struct NewsTranslationRecord {
     pub created_at: String,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct NewsArticleBodyCacheRecord {
+    pub url: String,
+    pub image_url: Option<String>,
+    pub source: String,
+    pub is_spanish: bool,
+    pub body_blocks_json: String,
+    pub updated_at: String,
+}
+
 pub struct Database {
     conn: Mutex<Connection>,
 }
@@ -1662,6 +1672,65 @@ impl Database {
         )?;
         Ok(())
     }
+
+    pub fn get_news_article_body(
+        &self,
+        url: &str,
+    ) -> Result<Option<NewsArticleBodyCacheRecord>, StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let row: Option<(Option<String>, String, i64, String, String)> = conn
+            .query_row(
+                "SELECT image_url, source, is_spanish, body_blocks_json, updated_at
+                 FROM news_article_bodies
+                 WHERE url = ?1",
+                params![url],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .optional()?;
+        Ok(row.map(
+            |(image_url, source, is_spanish, body_blocks_json, updated_at)| {
+                NewsArticleBodyCacheRecord {
+                    url: url.to_string(),
+                    image_url,
+                    source,
+                    is_spanish: is_spanish != 0,
+                    body_blocks_json,
+                    updated_at,
+                }
+            },
+        ))
+    }
+
+    pub fn save_news_article_body(
+        &self,
+        url: &str,
+        image_url: Option<&str>,
+        source: &str,
+        is_spanish: bool,
+        body_blocks_json: &str,
+    ) -> Result<(), StorageError> {
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO news_article_bodies (url, image_url, source, is_spanish, body_blocks_json, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(url) DO UPDATE SET
+               image_url = excluded.image_url,
+               source = excluded.source,
+               is_spanish = excluded.is_spanish,
+               body_blocks_json = excluded.body_blocks_json,
+               updated_at = excluded.updated_at",
+            params![
+                url,
+                image_url,
+                source,
+                if is_spanish { 1_i64 } else { 0_i64 },
+                body_blocks_json,
+                now
+            ],
+        )?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -2136,5 +2205,32 @@ mod tests {
             .get_news_translation("es:missing:1")
             .expect("missing key query")
             .is_none());
+    }
+
+    #[test]
+    fn news_article_bodies_persist_and_reload_from_sqlite() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let url = "https://albiononline.com/es/news/reinos-divididos";
+        let blocks_json = r#"[{"kind":"paragraph","text":"Contenido completo del artículo oficial."}]"#;
+        db.save_news_article_body(
+            url,
+            Some("https://assets.albiononline.com/cover.jpg"),
+            "albiononline.com",
+            true,
+            blocks_json,
+        )
+        .expect("save article body");
+
+        let loaded = db
+            .get_news_article_body(url)
+            .expect("load article body")
+            .expect("article body should exist");
+        assert_eq!(loaded.source, "albiononline.com");
+        assert!(loaded.is_spanish);
+        assert_eq!(
+            loaded.image_url.as_deref(),
+            Some("https://assets.albiononline.com/cover.jpg")
+        );
+        assert_eq!(loaded.body_blocks_json, blocks_json);
     }
 }

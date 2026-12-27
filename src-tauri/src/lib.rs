@@ -24,12 +24,12 @@ use crate::api::catalog::{
     CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
 };
 use crate::api::killboard::{
-    enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
-    PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
+    enrich_snapshot_gear_values, enrich_snapshot_inventory_names, GuildSearchHit, KillboardClient,
+    PlayerProfileSnapshot, PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
 use crate::api::news::{
     validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
-    TranslateNewsPayload, TranslateNewsResult,
+    NewsArticleBodyResult, TranslateNewsPayload, TranslateNewsResult,
 };
 use crate::api::recipes::{
     calculate_crafting_profit, CraftingProfitInput, CraftingProfitReport, CraftingRecipe,
@@ -907,6 +907,7 @@ async fn cmd_sync_player_profile(
         .map_err(|e| e.to_string())?;
 
     enrich_snapshot_gear_values(&mut snapshot, &state.db);
+    enrich_snapshot_inventory_names(&mut snapshot, &state.catalog);
 
     if let Ok(json) = serde_json::to_string(&snapshot) {
         let _ = state
@@ -1322,6 +1323,18 @@ async fn cmd_translate_news_text(
 }
 
 #[tauri::command]
+async fn cmd_fetch_news_article_body(
+    state: State<'_, AppState>,
+    url: String,
+    title: String,
+) -> Result<NewsArticleBodyResult, String> {
+    state
+        .news
+        .fetch_article_body(Some(&state.db), &url, &title)
+        .await
+}
+
+#[tauri::command]
 async fn cmd_fetch_server_status(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
@@ -1541,6 +1554,7 @@ pub fn run() {
             cmd_stop_lan_qr,
             cmd_update_lan_qr_prefs,
             cmd_fetch_albion_news,
+            cmd_fetch_news_article_body,
             cmd_translate_news_text,
             cmd_fetch_server_status,
             cmd_fetch_battles,

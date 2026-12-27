@@ -179,6 +179,11 @@ impl CatalogInner {
                 continue;
             }
             item.item_id = key.clone();
+            if let Some((sigil_en, sigil_es)) = royal_sigil_display_names(&key) {
+                item.name_en = sigil_en.to_string();
+                item.name_es = sigil_es.to_string();
+                item.tier = parse_tier_from_item_id(&key);
+            }
             item.category = infer_category(&key).to_string();
             item.supports_quality = item_supports_quality(&key);
             let rule_max_ench = item_max_enchantment(&key);
@@ -420,6 +425,9 @@ impl ItemCatalog {
     /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4` and `_LEVEL1@1`).
     pub fn resolve_display_names(&self, item_id: &str) -> (String, String) {
         let upper = sanitize_market_item_id(item_id);
+        if let Some((sigil_en, sigil_es)) = royal_sigil_display_names(&upper) {
+            return (sigil_en.to_string(), sigil_es.to_string());
+        }
         let guard = self
             .inner
             .read()
@@ -770,6 +778,27 @@ fn default_suggestions(
     out
 }
 
+pub fn royal_sigil_display_names(item_id: &str) -> Option<(&'static str, &'static str)> {
+    match item_id.trim().to_ascii_uppercase().as_str() {
+        "QUESTITEM_TOKEN_ROYAL_T4" | "T4_ROYAL_SIGIL" => {
+            Some(("Adept's Royal Sigil", "Sello real del adepto"))
+        }
+        "QUESTITEM_TOKEN_ROYAL_T5" | "T5_ROYAL_SIGIL" => {
+            Some(("Expert's Royal Sigil", "Sello real del experto"))
+        }
+        "QUESTITEM_TOKEN_ROYAL_T6" | "T6_ROYAL_SIGIL" => {
+            Some(("Master's Royal Sigil", "Sello real del maestro"))
+        }
+        "QUESTITEM_TOKEN_ROYAL_T7" | "T7_ROYAL_SIGIL" => {
+            Some(("Grandmaster's Royal Sigil", "Sello real del gran maestro"))
+        }
+        "QUESTITEM_TOKEN_ROYAL_T8" | "T8_ROYAL_SIGIL" => {
+            Some(("Elder's Royal Sigil", "Sello real del anciano"))
+        }
+        _ => None,
+    }
+}
+
 pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
     let bytes = item_id.as_bytes();
     if bytes.len() >= 3
@@ -778,6 +807,15 @@ pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
         && (b'1'..=b'8').contains(&bytes[1])
     {
         return bytes[1] - b'0';
+    }
+    let upper = item_id.trim().to_ascii_uppercase();
+    if let Some(rest) = upper.strip_prefix("QUESTITEM_TOKEN_ROYAL_T") {
+        if rest.len() == 1 {
+            let b = rest.as_bytes()[0];
+            if (b'4'..=b'8').contains(&b) {
+                return b - b'0';
+            }
+        }
     }
     0
 }
@@ -830,6 +868,9 @@ pub fn is_tradable_catalog_item(item_id: &str, name_en: &str, name_es: &str) -> 
     let upper = item_id.trim().to_ascii_uppercase();
     if upper.is_empty() {
         return false;
+    }
+    if royal_sigil_display_names(&upper).is_some() {
+        return true;
     }
     let (_, rest) = split_tier_and_rest(&upper);
 
@@ -1683,22 +1724,26 @@ pub fn parse_ao_items_and_indices(
         if is_redundant_enchanted_variant(&item_id, &base_ids) {
             continue;
         }
-        let Some(names) = raw.localized_names else {
-            continue;
-        };
-        let en_opt = names
-            .en_us
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let es_opt = names
-            .es_es
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty());
-        let (name_en, name_es) = match (en_opt, es_opt) {
-            (Some(en), Some(es)) => (en, es),
-            (Some(en), None) => (en.clone(), en),
-            (None, Some(es)) => (es.clone(), es),
-            (None, None) => continue,
+        let (name_en, name_es) = if let Some((sigil_en, sigil_es)) = royal_sigil_display_names(&item_id) {
+            (sigil_en.to_string(), sigil_es.to_string())
+        } else {
+            let Some(names) = raw.localized_names else {
+                continue;
+            };
+            let en_opt = names
+                .en_us
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let es_opt = names
+                .es_es
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            match (en_opt, es_opt) {
+                (Some(en), Some(es)) => (en, es),
+                (Some(en), None) => (en.clone(), en),
+                (None, Some(es)) => (es.clone(), es),
+                (None, None) => continue,
+            }
         };
 
         if !is_tradable_catalog_item(&item_id, &name_en, &name_es) {
@@ -1829,6 +1874,9 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T4_CAPEITEM_FW_MARTLOCK", "Adept's Martlock Cape", "Capa de Martlock del adepto", "Cape", 4),
         ("T8_CAPEITEM_FW_FORTSTERLING", "Elder's Fort Sterling Cape", "Capa de Fort Sterling del anciano", "Cape", 8),
         ("T8_CAPEITEM_FW_LYMHURST", "Elder's Lymhurst Cape", "Capa de Lymhurst del anciano", "Cape", 8),
+        ("T8_CAPEITEM_FW_BRECILIEN", "Elder's Brecilien Cape", "Capa de Brecilien del anciano", "Cape", 8),
+        ("T8_CAPEITEM_UNDEAD", "Elder's Undead Cape", "Capa de no muerto del anciano", "Cape", 8),
+        ("T8_CAPEITEM_DEMON", "Elder's Demon Cape", "Capa demoníaca del anciano", "Cape", 8),
         ("T8_CAPE", "Elder's Cape", "Capa del anciano", "Cape", 8),
         ("T8_2H_SCYTHE_HELL", "Elder's Infernal Scythe", "Guadaña infernal del anciano", "Weapon", 8),
         ("T8_2H_AXE_AVALON", "Elder's Realmbreaker", "Romperreinos del anciano", "Weapon", 8),
@@ -1876,6 +1924,7 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_OFF_TORCH", "Elder's Torch", "Antorcha del anciano", "Off-Hand", 8),
         ("T8_OFF_HORN_KEEPER", "Elder's Mistcaller", "Llamador de niebla del anciano", "Off-Hand", 8),
         ("T8_OFF_CENSER_AVALON", "Elder's Celestial Censer", "Incensario celestial del anciano", "Off-Hand", 8),
+        ("T8_OFF_DEMONSKULL_HELL", "Elder's Muisak", "Muisak del anciano", "Off-Hand", 8),
         ("T6_MOUNT_DIREWOLF", "Saddled Direwolf", "Huargo ensillado", "Mount", 6),
         ("T5_MOUNT_COUGAR_KEEPER", "Saddled Swiftclaw", "Garra veloz ensillada", "Mount", 5),
         ("T4_MOUNT_HORSE", "Adept's Riding Horse", "Caballo de montar del adepto", "Mount", 4),
@@ -1890,6 +1939,11 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T1_FACTION_MOUNTAIN_TOKEN_1", "Mountainheart", "Corazón de montaña", "Resource", 1),
         ("T1_FACTION_SWAMP_TOKEN_1", "Vineheart", "Corazón de vid", "Resource", 1),
         ("T1_FACTION_CAERLEON_TOKEN_1", "Shadowheart", "Corazón de sombra", "Resource", 1),
+        ("QUESTITEM_TOKEN_ROYAL_T4", "Adept's Royal Sigil", "Sello real del adepto", "Resource", 4),
+        ("QUESTITEM_TOKEN_ROYAL_T5", "Expert's Royal Sigil", "Sello real del experto", "Resource", 5),
+        ("QUESTITEM_TOKEN_ROYAL_T6", "Master's Royal Sigil", "Sello real del maestro", "Resource", 6),
+        ("QUESTITEM_TOKEN_ROYAL_T7", "Grandmaster's Royal Sigil", "Sello real del gran maestro", "Resource", 7),
+        ("QUESTITEM_TOKEN_ROYAL_T8", "Elder's Royal Sigil", "Sello real del anciano", "Resource", 8),
         ("T4_SKILLBOOK_STANDARD", "Tome of Insight", "Tomo de conocimiento", "Consumable", 4),
         ("T6_POTION_HEAL", "Major Healing Potion", "Poción curativa mayor", "Consumable", 6),
         ("T7_POTION_STONESKIN", "Major Resistance Potion", "Poción de resistencia mayor", "Consumable", 7),
@@ -1984,6 +2038,9 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_2H_TOOL_SICKLE", "Elder's Sickle", "Hoz del anciano", "Tool", 8),
         ("T8_2H_TOOL_KNIFE", "Elder's Skinning Knife", "Cuchillo de desollador del anciano", "Tool", 8),
         ("T8_2H_TOOL_HAMMER", "Elder's Stone Hammer", "Martillo de piedra del anciano", "Tool", 8),
+        ("T8_2H_TOOL_FISHINGROD", "Elder's Fishing Rod", "Caña de pescar del anciano", "Tool", 8),
+        ("T8_JOURNAL_WARRIOR_EMPTY", "Blacksmith's Journal (Empty)", "Diario de herrero del anciano (vacío)", "Journal", 8),
+        ("T8_SHARD_AVALONIAN", "Elder's Avalonian Shard", "Fragmento avaloniano del anciano", "Resource", 8),
     ];
 
     items
@@ -2453,5 +2510,43 @@ mod tests {
             .items
             .iter()
             .any(|i| i.item_id == "T1_FACTION_FOREST_TOKEN_1"));
+    }
+
+    #[test]
+    fn resolves_royal_sigils_with_clean_spanish_and_english_names() {
+        let catalog = ItemCatalog::default();
+        let expected = [
+            ("QUESTITEM_TOKEN_ROYAL_T4", "Adept's Royal Sigil", "Sello real del adepto", 4),
+            ("QUESTITEM_TOKEN_ROYAL_T5", "Expert's Royal Sigil", "Sello real del experto", 5),
+            ("QUESTITEM_TOKEN_ROYAL_T6", "Master's Royal Sigil", "Sello real del maestro", 6),
+            ("QUESTITEM_TOKEN_ROYAL_T7", "Grandmaster's Royal Sigil", "Sello real del gran maestro", 7),
+            ("QUESTITEM_TOKEN_ROYAL_T8", "Elder's Royal Sigil", "Sello real del anciano", 8),
+        ];
+
+        for (id, en, es, tier) in expected {
+            assert_eq!(parse_tier_from_item_id(id), tier);
+            assert!(is_tradable_catalog_item(id, "Glamchen Token Royal T5", "Glamchen Token Royal T5"));
+            assert!(!item_supports_quality(id));
+            assert!(!item_supports_enchantment(id));
+            let (res_en, res_es) = catalog.resolve_display_names(id);
+            assert_eq!(res_en, en);
+            assert_eq!(res_es, es);
+        }
+
+        // Even if ao-bin-dumps or disk cache had broken "Glamchen" labels, parsing overrides them cleanly.
+        let broken_dump = r#"[
+            {
+                "UniqueName": "QUESTITEM_TOKEN_ROYAL_T5",
+                "LocalizedNames": {
+                    "EN-US": "Glamchen Token Royal T5",
+                    "ES-ES": "Glamchen Token Royal T5"
+                }
+            }
+        ]"#;
+        let parsed = parse_ao_items_json(broken_dump).expect("parse royal sigil");
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name_en, "Expert's Royal Sigil");
+        assert_eq!(parsed[0].name_es, "Sello real del experto");
+        assert_eq!(parsed[0].tier, 5);
     }
 }

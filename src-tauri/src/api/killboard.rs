@@ -8,12 +8,15 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
-use crate::api::catalog::parse_tier_from_item_id;
+use crate::api::catalog::{parse_tier_from_item_id, ItemCatalog};
 use crate::core::config::AlbionServer;
 use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, RegearReviewRecord, StorageError};
 
 const GUILD_SEARCH_CACHE_TTL_SECS: u64 = 300;
+/// Increment whenever `PlayerProfileSnapshot` gains new Killboard fields (e.g. `victim_inventory`, `Food`, `Potion`)
+/// so stale SQLite snapshots automatically trigger a fresh background sync on first load.
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Error)]
 pub enum KillboardError {
@@ -78,6 +81,19 @@ pub struct PlayerSearchHit {
     pub death_fame: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VictimInventoryItem {
+    pub type_id: String,
+    #[serde(default)]
+    pub name_es: String,
+    #[serde(default)]
+    pub name_en: String,
+    #[serde(default)]
+    pub quality: u8,
+    #[serde(default)]
+    pub count: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerCombatEntry {
     pub event_id: i64,
@@ -98,6 +114,8 @@ pub struct PlayerCombatEntry {
     pub player_equipment: KillboardEquipment,
     #[serde(default)]
     pub opponent_equipment: KillboardEquipment,
+    #[serde(default)]
+    pub victim_inventory: Vec<VictimInventoryItem>,
     #[serde(default)]
     pub estimated_gear_value: i64,
 }
@@ -134,6 +152,8 @@ pub struct PlayerLifetimeStats {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerProfileSnapshot {
+    #[serde(default)]
+    pub schema_version: u32,
     pub server: AlbionServer,
     pub player_id: String,
     pub name: String,
@@ -165,6 +185,13 @@ pub struct EquipmentSlot {
     pub count: i64,
 }
 
+fn de_opt_inventory<'de, D>(deserializer: D) -> Result<Vec<Option<EquipmentSlot>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<Vec<Option<EquipmentSlot>>>::deserialize(deserializer)?.unwrap_or_default())
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KillboardEquipment {
     #[serde(rename = "MainHand")]
@@ -183,6 +210,10 @@ pub struct KillboardEquipment {
     pub bag: Option<EquipmentSlot>,
     #[serde(rename = "Mount")]
     pub mount: Option<EquipmentSlot>,
+    #[serde(rename = "Food", default)]
+    pub food: Option<EquipmentSlot>,
+    #[serde(rename = "Potion", default)]
+    pub potion: Option<EquipmentSlot>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -203,6 +234,8 @@ pub struct KillboardActor {
     pub average_item_power: f64,
     #[serde(rename = "Equipment", default)]
     pub equipment: KillboardEquipment,
+    #[serde(rename = "Inventory", default, deserialize_with = "de_opt_inventory")]
+    pub inventory: Vec<Option<EquipmentSlot>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1200,6 +1233,50 @@ pub fn enrich_snapshot_gear_values(snapshot: &mut PlayerProfileSnapshot, db: &Da
     }
 }
 
+fn extract_victim_inventory(actor: &KillboardActor) -> Vec<VictimInventoryItem> {
+    let mut aggregated: Vec<VictimInventoryItem> = Vec::new();
+    let mut index_by_key: HashMap<(String, u8), usize> = HashMap::new();
+
+    for slot in actor.inventory.iter().flatten() {
+        let type_id = slot.item_type.trim().to_string();
+        if type_id.is_empty() {
+            continue;
+        }
+        let quality = slot.quality.clamp(1, 5);
+        let count = slot.count.max(1);
+        let key = (type_id.to_ascii_uppercase(), quality);
+        if let Some(&idx) = index_by_key.get(&key) {
+            aggregated[idx].count = aggregated[idx].count.saturating_add(count);
+        } else {
+            let idx = aggregated.len();
+            index_by_key.insert(key, idx);
+            aggregated.push(VictimInventoryItem {
+                type_id,
+                name_es: String::new(),
+                name_en: String::new(),
+                quality,
+                count,
+            });
+        }
+    }
+
+    aggregated
+}
+
+/// Populates localized Spanish & English names for every item in each combat's `victim_inventory`.
+pub fn enrich_snapshot_inventory_names(snapshot: &mut PlayerProfileSnapshot, catalog: &ItemCatalog) {
+    for combat in &mut snapshot.combats {
+        for item in &mut combat.victim_inventory {
+            if !item.name_es.is_empty() && !item.name_en.is_empty() {
+                continue;
+            }
+            let (name_en, name_es) = catalog.resolve_display_names(&item.type_id);
+            item.name_en = name_en;
+            item.name_es = name_es;
+        }
+    }
+}
+
 fn equipment_has_gear(eq: &KillboardEquipment) -> bool {
     eq.main_hand.is_some()
         || eq.head.is_some()
@@ -1244,6 +1321,7 @@ fn build_player_snapshot(
             .max(ev.participants.len() as u32)
             .max(1);
         let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
+        let victim_inventory = extract_victim_inventory(&ev.victim);
         combats.push(PlayerCombatEntry {
             event_id: ev.event_id,
             timestamp: ev.timestamp.clone(),
@@ -1261,6 +1339,7 @@ fn build_player_snapshot(
             participants_count,
             player_equipment: ev.killer.equipment.clone(),
             opponent_equipment: ev.victim.equipment.clone(),
+            victim_inventory,
             estimated_gear_value,
         });
     }
@@ -1290,6 +1369,7 @@ fn build_player_snapshot(
             .max(ev.participants.len() as u32)
             .max(1);
         let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
+        let victim_inventory = extract_victim_inventory(&ev.victim);
         combats.push(PlayerCombatEntry {
             event_id: ev.event_id,
             timestamp: ev.timestamp.clone(),
@@ -1307,6 +1387,7 @@ fn build_player_snapshot(
             participants_count,
             player_equipment: ev.victim.equipment.clone(),
             opponent_equipment: ev.killer.equipment.clone(),
+            victim_inventory,
             estimated_gear_value,
         });
     }
@@ -1375,6 +1456,7 @@ fn build_player_snapshot(
     let pve_fame = lifetime_stats.pve.total;
 
     PlayerProfileSnapshot {
+        schema_version: SNAPSHOT_SCHEMA_VERSION,
         server,
         player_id: detail.id,
         name: detail.name.trim().to_string(),
@@ -1743,5 +1825,84 @@ mod tests {
         enrich_snapshot_gear_values(&mut snap, &db);
         // Should include the exact 1,500,000 cached bow price plus fallback armor estimate
         assert!(snap.combats[0].estimated_gear_value > 1_500_000);
+    }
+
+    #[test]
+    fn deserializes_victim_inventory_food_and_potion_filtering_null_slots() {
+        let raw_ev = r#"{
+            "EventId": 9090,
+            "TimeStamp": "2026-12-27T12:00:00Z",
+            "BattleId": 42,
+            "TotalVictimKillFame": 520000,
+            "numberOfParticipants": 1,
+            "groupMemberCount": 1,
+            "Killer": {
+                "Id": "p-1",
+                "Name": "Kaelen",
+                "AverageItemPower": 1450.0,
+                "Equipment": {
+                    "MainHand": { "Type": "T8_2H_CLEAVER_HELL@2", "Count": 1, "Quality": 3 },
+                    "Food": { "Type": "T8_MEAL_STEW", "Count": 2, "Quality": 1 },
+                    "Potion": { "Type": "T8_POTION_HEAL", "Count": 5, "Quality": 1 }
+                },
+                "Inventory": null
+            },
+            "Victim": {
+                "Id": "p-2",
+                "Name": "TargetOne",
+                "GuildName": "EnemyGuild",
+                "AverageItemPower": 1390.0,
+                "Equipment": {
+                    "MainHand": { "Type": "T7_2H_BOW_KEEPER", "Count": 1, "Quality": 2 }
+                },
+                "Inventory": [
+                    null,
+                    { "Type": "T4_RUNE", "Count": 12, "Quality": 1 },
+                    null,
+                    { "Type": "T4_RUNE", "Count": 5, "Quality": 1 },
+                    { "Type": "T8_BAG", "Count": 1, "Quality": 3 }
+                ]
+            },
+            "Participants": []
+        }"#;
+
+        let ev: KillboardEventRaw = serde_json::from_str(raw_ev).expect("should deserialize");
+        assert_eq!(
+            ev.killer.equipment.food.as_ref().map(|s| s.item_type.as_str()),
+            Some("T8_MEAL_STEW")
+        );
+        assert_eq!(
+            ev.killer.equipment.potion.as_ref().map(|s| s.item_type.as_str()),
+            Some("T8_POTION_HEAL")
+        );
+
+        let detail = PlayerDetailRaw {
+            id: "p-1".to_string(),
+            name: "Kaelen".to_string(),
+            guild_id: None,
+            guild_name: None,
+            alliance_name: None,
+            alliance_tag: None,
+            kill_fame: 500_000,
+            death_fame: 100_000,
+            fame_ratio: 5.0,
+            lifetime_statistics: None,
+        };
+        let snap = build_player_snapshot(
+            AlbionServer::Americas,
+            detail,
+            &[ev],
+            &[],
+            "2026-12-27T12:05:00Z".to_string(),
+        );
+        assert_eq!(snap.schema_version, SNAPSHOT_SCHEMA_VERSION);
+        assert_eq!(snap.combats.len(), 1);
+        let inv = &snap.combats[0].victim_inventory;
+        assert_eq!(inv.len(), 2);
+        assert_eq!(inv[0].type_id, "T4_RUNE");
+        assert_eq!(inv[0].count, 17);
+        assert_eq!(inv[1].type_id, "T8_BAG");
+        assert_eq!(inv[1].quality, 3);
+        assert_eq!(inv[1].count, 1);
     }
 }

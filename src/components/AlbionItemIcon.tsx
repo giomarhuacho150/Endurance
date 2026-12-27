@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ComponentType } from "react";
 import { Package } from "lucide-react";
 
 interface AlbionItemIconProps {
@@ -7,6 +7,7 @@ interface AlbionItemIconProps {
   size?: number;
   alt?: string;
   className?: string;
+  fallbackIcon?: ComponentType<{ className?: string }>;
 }
 
 export function buildAlbionItemIconUrl(
@@ -26,8 +27,9 @@ export function AlbionItemIcon({
   size = 40,
   alt,
   className = "",
+  fallbackIcon: FallbackIcon = Package,
 }: AlbionItemIconProps) {
-  const renderSize = size >= 44 ? 128 : 64;
+  const renderSize = size >= 36 ? 128 : 64;
   const src = buildAlbionItemIconUrl(itemId, quality, renderSize);
   const [failed, setFailed] = useState(false);
 
@@ -45,8 +47,8 @@ export function AlbionItemIcon({
         className={`flex shrink-0 flex-col items-center justify-center rounded-md border border-white/[0.08] bg-[#161619] text-zinc-400 ${className}`}
         title={alt ?? itemId}
       >
-        <Package className="h-1/2 w-1/2" />
-        {tierBadge && size >= 40 && (
+        <FallbackIcon className="h-1/2 w-1/2" />
+        {tierBadge && size >= 44 && (
           <span className="tabular-nums mt-0.5 text-[10px] font-semibold leading-none text-zinc-300">
             {tierBadge}
           </span>

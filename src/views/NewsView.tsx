@@ -1,18 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import {
-  ExternalLink,
-  Languages,
-  Newspaper,
-  RefreshCw,
-  X,
-} from "lucide-react";
+import { ExternalLink, Languages, RefreshCw, X } from "lucide-react";
 import { formatHumanTimestamp } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type { AlbionNewsItem, Language, NewsBodyBlock } from "../types/pandora";
 
 interface NewsViewProps {
   language: Language;
+}
+
+const NEWS_FALLBACK_BANNERS: readonly string[] = [
+  "/assets/banners/banner-01.jpg",
+  "/assets/banners/banner-05.jpg",
+  "/assets/banners/banner-12.jpg",
+  "/assets/banners/banner-15.jpg",
+  "/assets/banners/banner-19.jpg",
+  "/assets/default-banner.jpg",
+];
+
+function fallbackBannerForNewsItem(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return NEWS_FALLBACK_BANNERS[hash % NEWS_FALLBACK_BANNERS.length];
 }
 
 const BROWSER_FALLBACK_NEWS: readonly AlbionNewsItem[] = [
@@ -29,7 +40,7 @@ const BROWSER_FALLBACK_NEWS: readonly AlbionNewsItem[] = [
     body_blocks: [
       {
         kind: "paragraph",
-        text: "No se pudo conectar al feed en vivo en este momento. Puedes actualizar más tarde o abrir el portal oficial de Albion Online desde el botón superior.",
+        text: "No se pudo conectar al portal de noticias en este momento. Puedes actualizar más tarde o abrir el portal oficial de Albion Online desde el botón superior.",
       },
     ],
   },
@@ -120,6 +131,61 @@ function validImageUrl(raw: string | null | undefined): string | null {
   return /^https?:\/\//i.test(normalized) ? normalized : null;
 }
 
+function normalizeImageDedupeKey(raw: string): {
+  pathKey: string;
+  basename: string | null;
+} {
+  const noScheme = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^\/\//, "");
+  const pathKey = noScheme.split(/[?#]/)[0].replace(/\/+$/, "");
+  const lastSegment = pathKey.split("/").pop() ?? "";
+  const basename =
+    lastSegment.length >= 8 &&
+    /\.(jpg|jpeg|png|webp|gif)$/.test(lastSegment)
+      ? lastSegment
+      : null;
+  return { pathKey, basename };
+}
+
+function sameArticleImage(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  if (!a || !b) return false;
+  const ka = normalizeImageDedupeKey(a);
+  const kb = normalizeImageDedupeKey(b);
+  if (ka.pathKey === kb.pathKey) return true;
+  return Boolean(ka.basename && kb.basename && ka.basename === kb.basename);
+}
+
+function measureBlocksTextLength(blocks: NewsBodyBlock[] | undefined): number {
+  if (!blocks || blocks.length === 0) return 0;
+  let total = 0;
+  for (const b of blocks) {
+    if (b.kind === "heading" || b.kind === "paragraph") {
+      total += b.text.trim().length;
+    } else if (b.kind === "list") {
+      for (const li of b.items) {
+        total += li.trim().length;
+      }
+    }
+  }
+  return total;
+}
+
+function isFetchableAlbionArticleUrl(url: string): boolean {
+  const lower = url.toLowerCase();
+  return (
+    lower.startsWith("https://albiononline.com/") &&
+    (lower.includes("/es/news/") ||
+      lower.includes("/en/news/") ||
+      lower.includes("/news/"))
+  );
+}
+
 function InlineArticleImage({ url, alt }: { url: string; alt: string }) {
   const [failed, setFailed] = useState(false);
   const cleanUrl = validImageUrl(url);
@@ -148,12 +214,23 @@ function NewsArticleReaderModal({
   onClose: () => void;
 }) {
   const isEs = language === "es";
-  const coverUrl = validImageUrl(item.image_url);
+  const initialCoverUrl = validImageUrl(item.image_url);
+  const [fetchedCoverUrl, setFetchedCoverUrl] = useState<string | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
   const [webCooldown, setWebCooldown] = useState(false);
   const webLockRef = useRef(false);
 
-  // In-app Spanish translation state (backed by cached Rust cmd_translate_news_text)
+  // On-demand full article body state
+  const [fetchedBlocks, setFetchedBlocks] = useState<NewsBodyBlock[] | null>(
+    null,
+  );
+  const [fetchedIsSpanish, setFetchedIsSpanish] = useState<boolean | null>(
+    null,
+  );
+  const [loadingBody, setLoadingBody] = useState(false);
+  const [bodyUnavailable, setBodyUnavailable] = useState(false);
+
+  // In-app Spanish translation state
   const [translatedData, setTranslatedData] = useState<{
     title: string;
     blocks: NewsBodyBlock[];
@@ -162,13 +239,57 @@ function NewsArticleReaderModal({
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState<string | null>(null);
 
+  const initialBlocksLen = useMemo(
+    () => measureBlocksTextLength(item.body_blocks),
+    [item.body_blocks],
+  );
+  const needsOnDemandBody =
+    initialBlocksLen < 240 && isFetchableAlbionArticleUrl(item.url);
+
   useEffect(() => {
     setCoverFailed(false);
+    setFetchedCoverUrl(null);
+    setFetchedBlocks(null);
+    setFetchedIsSpanish(null);
+    setBodyUnavailable(false);
     setTranslatedData(null);
     setShowTranslated(false);
     setTranslating(false);
     setTranslateError(null);
-  }, [item.id, coverUrl]);
+
+    if (!needsOnDemandBody) {
+      setLoadingBody(false);
+      return;
+    }
+
+    let active = true;
+    setLoadingBody(true);
+    api
+      .fetchNewsArticleBody(item.url, item.title)
+      .then((res) => {
+        if (!active) return;
+        if (res.image_url) {
+          setFetchedCoverUrl(validImageUrl(res.image_url));
+        }
+        if (res.body_blocks && res.body_blocks.length > 0) {
+          setFetchedBlocks(res.body_blocks);
+          setFetchedIsSpanish(res.is_spanish);
+          setBodyUnavailable(false);
+        } else {
+          setBodyUnavailable(true);
+        }
+      })
+      .catch(() => {
+        if (active) setBodyUnavailable(true);
+      })
+      .finally(() => {
+        if (active) setLoadingBody(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [item.id, item.url, item.title, needsOnDemandBody]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -178,14 +299,20 @@ function NewsArticleReaderModal({
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
 
-  const originalBlocks = useMemo<NewsBodyBlock[]>(
+  const effectiveBlocks = useMemo<NewsBodyBlock[]>(() => {
+    if (fetchedBlocks && fetchedBlocks.length > 0) return fetchedBlocks;
+    if (item.body_blocks && item.body_blocks.length > 0) {
+      return item.body_blocks;
+    }
+    return item.summary ? [{ kind: "paragraph", text: item.summary }] : [];
+  }, [fetchedBlocks, item.body_blocks, item.summary]);
+
+  const hasFullArticleBody = useMemo(
     () =>
-      item.body_blocks && item.body_blocks.length > 0
-        ? item.body_blocks
-        : item.summary
-          ? [{ kind: "paragraph", text: item.summary }]
-          : [],
-    [item.body_blocks, item.summary],
+      !bodyUnavailable &&
+      measureBlocksTextLength(effectiveBlocks) >= 220 &&
+      effectiveBlocks.length >= 1,
+    [bodyUnavailable, effectiveBlocks],
   );
 
   async function handleToggleTranslate() {
@@ -202,9 +329,8 @@ function NewsArticleReaderModal({
       return;
     }
 
-    // Flatten title + textual body blocks in exact order, keeping Image blocks untouched.
     const segments: string[] = [item.title];
-    for (const block of originalBlocks) {
+    for (const block of effectiveBlocks) {
       if (block.kind === "heading" || block.kind === "paragraph") {
         segments.push(block.text);
       } else if (block.kind === "list") {
@@ -216,11 +342,12 @@ function NewsArticleReaderModal({
 
     setTranslating(true);
     try {
-      const res = await api.translateNewsText(item.id, segments, "es");
+      const cacheKey = item.url.trim() || item.id;
+      const res = await api.translateNewsText(cacheKey, segments, "es");
       const out = res.texts;
       let cursor = 0;
       const nextTitle = out[cursor++] || item.title;
-      const nextBlocks: NewsBodyBlock[] = originalBlocks.map((block) => {
+      const nextBlocks: NewsBodyBlock[] = effectiveBlocks.map((block) => {
         if (block.kind === "heading") {
           const text = out[cursor++] || block.text;
           return { kind: "heading", text };
@@ -262,15 +389,40 @@ function NewsArticleReaderModal({
     }
   }
 
+  const coverUrl =
+    (!coverFailed && (initialCoverUrl || fetchedCoverUrl)) ||
+    fallbackBannerForNewsItem(item.id);
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
   const categoryBadge = distinctCategoryBadge(item.category, language);
-  const alreadyNativeSpanish = item.url.toLowerCase().includes("/es/news/");
+  const alreadyNativeSpanish =
+    fetchedIsSpanish === true || item.url.toLowerCase().includes("/es/news/");
   const displayedTitle =
     showTranslated && translatedData ? translatedData.title : item.title;
-  const blocks: NewsBodyBlock[] =
-    showTranslated && translatedData ? translatedData.blocks : originalBlocks;
+  const rawBlocks: NewsBodyBlock[] =
+    showTranslated && translatedData ? translatedData.blocks : effectiveBlocks;
+  const blocks = useMemo<NewsBodyBlock[]>(() => {
+    const seenInlineImages: string[] = [];
+    return rawBlocks.filter((block) => {
+      if (block.kind !== "image") return true;
+      const clean = validImageUrl(block.url);
+      if (!clean) return false;
+      if (
+        sameArticleImage(clean, initialCoverUrl) ||
+        sameArticleImage(clean, fetchedCoverUrl) ||
+        sameArticleImage(clean, coverUrl)
+      ) {
+        return false;
+      }
+      if (seenInlineImages.some((prev) => sameArticleImage(prev, clean))) {
+        return false;
+      }
+      seenInlineImages.push(clean);
+      return true;
+    });
+  }, [rawBlocks, initialCoverUrl, fetchedCoverUrl, coverUrl]);
+  const isCompactUnavailable = !loadingBody && bodyUnavailable;
 
   return createPortal(
     <div
@@ -282,7 +434,11 @@ function NewsArticleReaderModal({
       }}
       className="wl-modal-backdrop wl-animate-fade fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      <div className="wl-modal-surface wl-animate-gate flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl">
+      <div
+        className={`wl-modal-surface wl-animate-gate flex max-h-[88vh] w-full flex-col overflow-hidden rounded-xl ${
+          isCompactUnavailable ? "max-w-xl" : "max-w-3xl"
+        }`}
+      >
         {/* Sticky Reader Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-400">
@@ -303,7 +459,7 @@ function NewsArticleReaderModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
-            {isEs && !alreadyNativeSpanish && (
+            {isEs && !alreadyNativeSpanish && hasFullArticleBody && (
               <button
                 type="button"
                 disabled={translating}
@@ -368,29 +524,87 @@ function NewsArticleReaderModal({
             </div>
           )}
 
-          {coverUrl && !coverFailed && (
-            <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.08] bg-[#09090B]">
-              <img
-                src={coverUrl}
-                alt={displayedTitle}
-                decoding="async"
-                onError={() => setCoverFailed(true)}
-                className="h-full w-full object-cover object-center"
-              />
-            </div>
-          )}
+          <div
+            className={`relative w-full overflow-hidden border-b border-white/[0.08] bg-[#09090B] ${
+              isCompactUnavailable ? "aspect-[21/9]" : "aspect-[16/9]"
+            }`}
+          >
+            <img
+              src={coverUrl}
+              alt={displayedTitle}
+              decoding="async"
+              onError={() => setCoverFailed(true)}
+              className="h-full w-full object-cover object-center"
+            />
+          </div>
 
           <div className="space-y-4 px-6 py-6 sm:px-8 sm:py-7">
             <h2 className="font-display text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[26px]">
               {displayedTitle}
             </h2>
 
-            {blocks.length === 0 ? (
-              <p className="text-[14px] leading-relaxed text-zinc-400">
-                {isEs
-                  ? "Este artículo no incluye texto completo en el resumen. Usa «Abrir en web» para verlo en albiononline.com."
-                  : "This article has no full text excerpt attached. Use «Open on web» to read it on albiononline.com."}
-              </p>
+            {loadingBody ? (
+              <div className="space-y-3 pt-1">
+                {item.summary && (
+                  <p className="text-[14px] leading-[1.7] text-zinc-300">
+                    {item.summary}
+                  </p>
+                )}
+                <div className="space-y-2.5 pt-2">
+                  <div className="h-3.5 w-11/12 animate-pulse rounded bg-white/[0.07]" />
+                  <div className="h-3.5 w-full animate-pulse rounded bg-white/[0.06]" />
+                  <div className="h-3.5 w-4/5 animate-pulse rounded bg-white/[0.05]" />
+                </div>
+              </div>
+            ) : isCompactUnavailable ? (
+              <div className="space-y-5">
+                {item.summary && (
+                  <p className="text-[14px] leading-[1.7] text-zinc-300">
+                    {item.summary}
+                  </p>
+                )}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#0D0D10] p-4">
+                  <p className="text-[12.5px] text-zinc-400">
+                    {isEs
+                      ? "El contenido completo está disponible en el portal oficial."
+                      : "The full article is available on the official website."}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={webCooldown}
+                    onClick={() => void handleOpenExternalGuarded()}
+                    className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                  >
+                    <span>
+                      {isEs
+                        ? "Leer artículo completo en albiononline.com"
+                        : "Read full article on albiononline.com"}
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ) : blocks.length === 0 ? (
+              <div className="space-y-4">
+                <p className="text-[14px] leading-relaxed text-zinc-400">
+                  {isEs
+                    ? "Este anuncio solo incluye un breve resumen."
+                    : "This announcement only includes a brief summary."}
+                </p>
+                <button
+                  type="button"
+                  disabled={webCooldown}
+                  onClick={() => void handleOpenExternalGuarded()}
+                  className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                >
+                  <span>
+                    {isEs
+                      ? "Leer artículo completo en albiononline.com"
+                      : "Read full article on albiononline.com"}
+                  </span>
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </button>
+              </div>
             ) : (
               <div className="space-y-4">
                 {blocks.map((block, idx) => {
@@ -461,6 +675,10 @@ function FeaturedNewsHero({
     setImgFailed(false);
   }, [imgUrl]);
 
+  const resolvedImg =
+    imgUrl && !imgFailed ? imgUrl : fallbackBannerForNewsItem(item.id);
+  const isFallbackArt = !imgUrl || imgFailed;
+
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
@@ -470,21 +688,23 @@ function FeaturedNewsHero({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-animate-card group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left transition-colors hover:border-white/[0.2] lg:grid-cols-12"
+      className="wl-animate-card group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)] transition-colors hover:border-white/[0.2] lg:grid-cols-12"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#161619] lg:col-span-7 lg:aspect-auto lg:min-h-[340px] xl:min-h-[380px]">
-        {imgUrl && !imgFailed ? (
-          <img
-            src={imgUrl}
-            alt={item.title}
-            decoding="async"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03]"
+        <img
+          src={resolvedImg}
+          alt={item.title}
+          decoding="async"
+          onError={() => setImgFailed(true)}
+          className={`h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
+            isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""
+          }`}
+        />
+        {isFallbackArt && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/70 via-transparent to-[#09090B]/20"
           />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-[#141417]">
-            <Newspaper className="h-12 w-12 text-zinc-700" />
-          </div>
         )}
       </div>
 
@@ -543,6 +763,10 @@ function NewsGridCard({
     setImgFailed(false);
   }, [imgUrl]);
 
+  const resolvedImg =
+    imgUrl && !imgFailed ? imgUrl : fallbackBannerForNewsItem(item.id);
+  const isFallbackArt = !imgUrl || imgFailed;
+
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
@@ -552,22 +776,24 @@ function NewsGridCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-animate-card group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left transition-all duration-150 hover:border-white/[0.18] hover:bg-[#161619]"
+      className="wl-animate-card group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] transition-all duration-150 hover:border-white/[0.18] hover:bg-[#161619]"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-[#161619]">
-        {imgUrl && !imgFailed ? (
-          <img
-            src={imgUrl}
-            alt={item.title}
-            loading="lazy"
-            decoding="async"
-            onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04]"
+        <img
+          src={resolvedImg}
+          alt={item.title}
+          loading="lazy"
+          decoding="async"
+          onError={() => setImgFailed(true)}
+          className={`h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04] ${
+            isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""
+          }`}
+        />
+        {isFallbackArt && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/65 via-transparent to-[#09090B]/20"
           />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-[#141417]">
-            <Newspaper className="h-8 w-8 text-zinc-700" />
-          </div>
         )}
       </div>
 

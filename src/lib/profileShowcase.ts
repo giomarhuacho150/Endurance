@@ -99,7 +99,28 @@ export function savePlayerShowcase(
   if (!key) return false;
   const env = readEnvelope();
   env.players[key] = sanitizePrefs(prefs);
-  return writeEnvelope(env);
+  const ok = writeEnvelope(env);
+  if (ok) {
+    emitShowcaseUpdate(key);
+  }
+  return ok;
+}
+
+const showcaseChangeListeners = new Set<(playerKey: string) => void>();
+
+function emitShowcaseUpdate(playerKey: string): void {
+  for (const listener of showcaseChangeListeners) {
+    listener(playerKey);
+  }
+}
+
+export function subscribeShowcaseChange(
+  listener: (playerKey: string) => void,
+): () => void {
+  showcaseChangeListeners.add(listener);
+  return () => {
+    showcaseChangeListeners.delete(listener);
+  };
 }
 
 export function resolveBannerUrl(prefs: PlayerShowcasePrefs): string {

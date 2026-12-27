@@ -8,6 +8,10 @@ pub fn render_mobile_html(token: &str, language: Language) -> String {
         Language::Es => "es",
         Language::En => "en",
     };
+    let page_title = match language {
+        Language::Es => "Pandora · Segunda pantalla",
+        Language::En => "Pandora · Second screen",
+    };
 
     format!(
         r##"<!DOCTYPE html>
@@ -16,7 +20,7 @@ pub fn render_mobile_html(token: &str, language: Language) -> String {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#09090B" />
-  <title>Pandora · Segunda pantalla</title>
+  <title>{page_title}</title>
   <style>
     :root {{
       --bg: #09090b;

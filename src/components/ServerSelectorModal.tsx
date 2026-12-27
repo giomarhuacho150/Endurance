@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { User, X } from "lucide-react";
+import { PandoraShieldMark } from "./TopNav";
 import type {
   AlbionServer,
   Language,
   RegionPlayerSession,
 } from "../types/pandora";
+
+interface DiagonalServerSelectorProps {
+  language: Language;
+  activeServer: AlbionServer;
+  regionSessions?: Record<string, RegionPlayerSession>;
+  onboardingMode?: boolean;
+  onSelectServer: (server: AlbionServer) => void;
+  onClose?: () => void;
+}
 
 interface ServerSelectorModalProps {
   open: boolean;
@@ -59,60 +69,55 @@ export function serverArtworkPath(server: AlbionServer): string {
   );
 }
 
-export function ServerSelectorModal({
-  open,
+export function DiagonalServerSelector({
   language,
   activeServer,
   regionSessions = {},
+  onboardingMode = false,
   onSelectServer,
   onClose,
-}: ServerSelectorModalProps) {
+}: DiagonalServerSelectorProps) {
   const isEs = language === "es";
   const [hovered, setHovered] = useState<AlbionServer | null>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    setHovered(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
-
-  return createPortal(
-    <div
-      className="wl-animate-fade fixed inset-0 z-50 flex flex-col bg-[#09090B]/95 backdrop-blur-md"
-      role="dialog"
-      aria-modal="true"
-      aria-label={isEs ? "Seleccionar servidor" : "Select server"}
-      onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-    >
+  return (
+    <div className="wl-animate-fade flex h-full w-full flex-col bg-[#09090B]">
       {/* Slim Clean Top Bar */}
       <div className="relative z-20 flex items-center justify-between px-5 py-3.5 sm:px-7">
-        <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
-          {isEs ? "Seleccionar servidor" : "Select region"}
-        </h2>
+        {onboardingMode ? (
+          <div className="flex items-center gap-3">
+            <PandoraShieldMark size={30} />
+            <span className="font-display text-[17px] font-semibold tracking-tight text-zinc-100">
+              Pandora
+            </span>
+            <span className="text-zinc-600">·</span>
+            <span className="text-[13.5px] font-medium text-zinc-400">
+              {isEs ? "Elige tu servidor" : "Choose your server"}
+            </span>
+          </div>
+        ) : (
+          <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
+            {isEs ? "Seleccionar servidor" : "Select region"}
+          </h2>
+        )}
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px]"
-        >
-          <span className="code-mono text-[11px] text-zinc-400">ESC</span>
-          <X className="h-4 w-4" />
-        </button>
+        {!onboardingMode && onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px]"
+          >
+            <span className="code-mono text-[11px] text-zinc-400">ESC</span>
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       {/* Full-Bleed 3-Panel Slanted Artwork Showcase */}
       <div className="relative flex flex-1 overflow-hidden px-2 pb-2 sm:px-3 sm:pb-3">
         <div className="relative z-10 flex h-full w-full flex-col gap-2 md:flex-row md:gap-0">
           {SERVER_PANELS.map((panel, idx) => {
-            const isActive = activeServer === panel.id;
+            const isActive = !onboardingMode && activeServer === panel.id;
             const isHovered = hovered === panel.id;
             const someOtherHovered = hovered !== null && hovered !== panel.id;
             const linkedSession = regionSessions[panel.id] ?? null;
@@ -127,7 +132,7 @@ export function ServerSelectorModal({
                 onBlur={() => setHovered(null)}
                 onClick={() => {
                   onSelectServer(panel.id);
-                  onClose();
+                  if (!onboardingMode) onClose?.();
                 }}
                 style={{
                   flexGrow: isHovered ? 1.42 : someOtherHovered ? 0.86 : 1,
@@ -172,7 +177,7 @@ export function ServerSelectorModal({
                   }`}
                 />
 
-                {/* Minimal Panel Content: Active badge (if active) + Bold Region Name + Character */}
+                {/* Minimal Panel Content: Active badge (modal only) + Bold Region Name + Character */}
                 <div className="relative z-10 flex h-full flex-col justify-end p-8 md:px-14 md:py-12">
                   <div className="space-y-3">
                     {isActive && (
@@ -206,6 +211,48 @@ export function ServerSelectorModal({
           })}
         </div>
       </div>
+    </div>
+  );
+}
+
+export function ServerSelectorModal({
+  open,
+  language,
+  activeServer,
+  regionSessions = {},
+  onSelectServer,
+  onClose,
+}: ServerSelectorModalProps) {
+  const isEs = language === "es";
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div
+      className="fixed inset-0 z-50 flex flex-col bg-[#09090B]/95 backdrop-blur-md"
+      role="dialog"
+      aria-modal="true"
+      aria-label={isEs ? "Seleccionar servidor" : "Select server"}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <DiagonalServerSelector
+        language={language}
+        activeServer={activeServer}
+        regionSessions={regionSessions}
+        onSelectServer={onSelectServer}
+        onClose={onClose}
+      />
     </div>,
     document.body,
   );

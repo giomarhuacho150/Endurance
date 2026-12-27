@@ -81,6 +81,60 @@ function buildZvzYoutubeSearchUrl(detail: BattleDetail): string {
   return `https://www.youtube.com/results?search_query=${encodeURIComponent(parts.join(" "))}`;
 }
 
+function renderStyledEntityLabel(
+  rawLabel: string,
+  options?: {
+    tagClassName?: string;
+    nameClassName?: string;
+    extraClassName?: string;
+  },
+) {
+  const trimmed = rawLabel.trim();
+  const tagCls = options?.tagClassName ?? "font-medium text-zinc-400";
+  const nameCls = options?.nameClassName ?? "font-semibold text-zinc-100";
+  const extraCls = options?.extraClassName ?? "font-medium text-zinc-500";
+
+  const match = trimmed.match(/^(\[[^\]]+\])\s*(.*)$/);
+  const tag = match ? match[1] : null;
+  const remainder = match ? match[2] : trimmed;
+  const extraMatch = remainder.match(/^(.*?)(\s+\+\d+)$/);
+  const guildName = extraMatch ? extraMatch[1] : remainder;
+  const extraCount = extraMatch ? extraMatch[2] : null;
+
+  return (
+    <>
+      {tag && <span className={`${tagCls} mr-1.5`}>{tag}</span>}
+      {guildName && <span className={nameCls}>{guildName}</span>}
+      {extraCount && <span className={extraCls}>{extraCount}</span>}
+    </>
+  );
+}
+
+function renderStyledMatchupLabel(
+  matchupLabel: string,
+  options?: {
+    tagClassName?: string;
+    nameClassName?: string;
+    vsClassName?: string;
+  },
+) {
+  const parts = matchupLabel.split(/\s+vs\s+/i);
+  if (parts.length < 2) {
+    return renderStyledEntityLabel(matchupLabel, options);
+  }
+  const vsCls = options?.vsClassName ?? "mx-2 font-normal text-zinc-500";
+  return (
+    <>
+      {parts.map((part, idx) => (
+        <span key={`${part}-${idx}`}>
+          {idx > 0 && <span className={vsCls}>vs</span>}
+          {renderStyledEntityLabel(part, options)}
+        </span>
+      ))}
+    </>
+  );
+}
+
 export function BattlesView({
   language,
   server,
@@ -297,8 +351,8 @@ export function BattlesView({
     <div className="pb-8">
       {/* Edge-to-Edge Master-Detail Tactical Layout */}
       <div className="flex flex-col items-start gap-6 lg:flex-row">
-        {/* LEFT COLUMN (340–380px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
-        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113] lg:sticky lg:top-0 lg:max-h-[calc(100vh-100px)] lg:w-[340px] xl:w-[380px]">
+        {/* LEFT COLUMN (360–410px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
+        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113] lg:sticky lg:top-0 lg:max-h-[calc(100vh-100px)] lg:w-[360px] xl:w-[410px]">
           {/* Scope Tabs, Search & Refresh */}
           <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10] p-3.5">
             <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
@@ -453,11 +507,17 @@ export function BattlesView({
 
                     <div className="flex items-start justify-between gap-2">
                       <span
-                        className={`line-clamp-1 text-[13.5px] font-semibold tracking-tight ${
+                        className={`line-clamp-1 text-[14px] font-semibold tracking-tight ${
                           selected ? "text-white" : "text-zinc-100"
                         }`}
                       >
-                        {battle.matchup_label}
+                        {renderStyledMatchupLabel(battle.matchup_label, {
+                          tagClassName: "font-medium text-zinc-400",
+                          nameClassName: selected
+                            ? "font-semibold text-white"
+                            : "font-semibold text-zinc-100",
+                          vsClassName: "mx-1.5 font-normal text-zinc-500",
+                        })}
                       </span>
                       <span
                         title={timeInfo.exactUtc}
@@ -596,8 +656,14 @@ export function BattlesView({
                       )}
                     </div>
 
-                    <h2 className="font-display text-2xl font-semibold leading-tight tracking-[-0.02em] text-white xl:text-[28px]">
-                      {detail.matchup_label}
+                    <h2 className="font-display text-2xl font-semibold leading-tight tracking-tight text-white xl:text-[30px]">
+                      {renderStyledMatchupLabel(detail.matchup_label, {
+                        tagClassName:
+                          "font-medium text-zinc-400 text-[0.82em] tracking-normal",
+                        nameClassName: "font-semibold text-white",
+                        vsClassName:
+                          "mx-2.5 text-[0.72em] font-normal text-zinc-500",
+                      })}
                     </h2>
                   </div>
 
@@ -669,8 +735,12 @@ export function BattlesView({
                       <div className="min-w-0 space-y-1">
                         <div className="flex items-center gap-2">
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-zinc-200" />
-                          <span className="font-display truncate text-[16px] font-semibold text-zinc-100">
-                            {sideA.label}
+                          <span className="font-display truncate text-base font-semibold tracking-tight text-zinc-100 xl:text-lg">
+                            {renderStyledEntityLabel(sideA.label, {
+                              tagClassName:
+                                "font-medium text-zinc-400 text-[0.88em]",
+                              nameClassName: "font-semibold text-white",
+                            })}
                           </span>
                         </div>
                         <div className="tabular-nums flex flex-wrap items-center gap-x-3.5 gap-y-0.5 text-[12.5px] text-zinc-400">
@@ -692,8 +762,12 @@ export function BattlesView({
                       {/* Side B */}
                       <div className="min-w-0 space-y-1 text-right">
                         <div className="flex items-center justify-end gap-2">
-                          <span className="font-display truncate text-[16px] font-semibold text-zinc-100">
-                            {sideB.label}
+                          <span className="font-display truncate text-base font-semibold tracking-tight text-zinc-100 xl:text-lg">
+                            {renderStyledEntityLabel(sideB.label, {
+                              tagClassName:
+                                "font-medium text-zinc-400 text-[0.88em]",
+                              nameClassName: "font-semibold text-white",
+                            })}
                           </span>
                           <span className="h-2.5 w-2.5 shrink-0 rounded-sm bg-zinc-600" />
                         </div>
@@ -822,7 +896,7 @@ export function BattlesView({
                                     : "hover:bg-white/[0.025]"
                                 }`}
                               >
-                                <td className="relative px-5 py-3">
+                                <td className="relative px-5 py-3.5">
                                   {ownGuild && (
                                     <span
                                       aria-hidden="true"
@@ -830,36 +904,36 @@ export function BattlesView({
                                     />
                                   )}
                                   <div className="flex items-center gap-2">
-                                    <span className="font-semibold text-zinc-100">
+                                    <span className="text-[15px] font-semibold text-zinc-100">
                                       {g.guild_name}
                                     </span>
                                     {g.alliance_name && (
-                                      <span className="shrink-0 text-[11.5px] font-medium text-zinc-400">
+                                      <span className="shrink-0 text-[12.5px] font-medium text-zinc-400">
                                         [{g.alliance_name}]
                                       </span>
                                     )}
                                     {ownGuild && (
-                                      <span className="shrink-0 text-[11px] font-semibold text-zinc-300">
+                                      <span className="shrink-0 text-[11.5px] font-semibold text-zinc-300">
                                         · {isEs ? "Tú" : "You"}
                                       </span>
                                     )}
                                   </div>
                                 </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-right text-zinc-300">
+                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right text-zinc-300">
                                   {g.players}
                                 </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-right font-semibold text-zinc-100">
+                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right font-semibold text-zinc-100">
                                   {g.kills}
                                 </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-right text-zinc-400">
+                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right text-zinc-400">
                                   {g.deaths}
                                 </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3 text-right font-medium text-zinc-200">
+                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right font-medium text-zinc-200">
                                   {g.kd_ratio.toFixed(2)}
                                 </td>
                                 <td
                                   title={formatSilver(g.kill_fame, language)}
-                                  className="tabular-nums whitespace-nowrap py-3 pr-5 pl-3.5 text-right font-semibold text-[#D4B475]"
+                                  className="tabular-nums whitespace-nowrap py-3.5 pr-5 pl-3.5 text-right font-semibold text-[#D4B475]"
                                 >
                                   {formatCompactFame(g.kill_fame)}
                                 </td>

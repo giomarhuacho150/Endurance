@@ -737,7 +737,7 @@ export default function App() {
           />
 
           <main className="relative z-10 flex flex-1 flex-col overflow-y-auto bg-[#09090B]">
-            <div className="mx-auto w-full max-w-[1840px] flex-1 px-6 pt-5 pb-8 xl:px-8">
+            <div className="w-full flex-1 px-5 pt-5 pb-8 xl:px-7">
               {activeTab === "home" && (
                 <HomeView
                   language={config.language}

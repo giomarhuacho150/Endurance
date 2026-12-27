@@ -1529,13 +1529,13 @@ export function CombatLootView({
     );
   }
 
-  // ── PARTY TAB CARD RENDERERS ──────────────────────────────────────────────
+  // ── PARTY TAB RENDERERS ───────────────────────────────────────────────────
 
-  function renderPartySessionCard() {
+  function renderPartyTopBar() {
     return (
-      <div className="relative">
-        {/* Top Controls: Activity + UTC Picker + Title + Primary Paste Chest */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+      <section className="relative z-20 space-y-2.5 border-b border-white/[0.08] pb-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {/* Left: Activity + UTC Picker + Session Title */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={activity}
@@ -1669,12 +1669,12 @@ export function CombatLootView({
               value={contentTitle}
               onChange={(e) => handleTitleInputChange(e.target.value)}
               placeholder={isEs ? "Nombre del contenido" : "Content title"}
-              className="wl-input w-48 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-zinc-50 sm:w-56"
+              className="wl-input w-48 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-zinc-50 sm:w-64"
             />
           </div>
 
+          {/* Right: Paste Chest + Repartir Loot */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Primary Action 1: Paste Chest (Ctrl+V) */}
             <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.16] bg-zinc-50 text-[#08080A] shadow-sm">
               <button
                 type="button"
@@ -1702,7 +1702,6 @@ export function CombatLootView({
               </button>
             </div>
 
-            {/* Primary Action 2: Repartir Loot */}
             <button
               type="button"
               onClick={openSplitWizard}
@@ -1725,140 +1724,14 @@ export function CombatLootView({
           </div>
         </div>
 
-        {/* Hairline Metrics Strip */}
-        <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.08] sm:grid-cols-12 sm:divide-x sm:divide-y-0">
-          <div className="px-5 py-4 sm:col-span-5">
-            <div className="text-[12px] font-medium text-zinc-400">
-              {t.accumulatedSilver}
-            </div>
-            {editingSilver ? (
-              <div className="mt-1.5 flex items-center gap-1.5">
-                <SilverInput
-                  value={activeChestSilver}
-                  onChange={(next) => setManualSilverOverride(next)}
-                  language={language}
-                  autoFocus
-                  onBlur={() => setEditingSilver(false)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === "Escape") {
-                      setEditingSilver(false);
-                    }
-                  }}
-                  className="wl-input font-display tabular-nums w-full rounded-lg px-2.5 py-1 text-[18px] font-bold text-[#D4B475]"
-                  ariaLabel={t.accumulatedSilver}
-                />
-              </div>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setEditingSilver(true)}
-                title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
-                className="font-display tabular-nums mt-1.5 block w-full truncate text-left text-[28px] font-bold leading-none tracking-tight text-[#D4B475] transition-opacity hover:opacity-85 sm:text-[32px]"
-              >
-                {formatSilver(activeChestSilver, language)}
-                <span className="ml-1.5 font-sans text-[12.5px] font-medium text-zinc-400">
-                  {isEs ? "plata" : "silver"}
-                </span>
-              </button>
-            )}
-          </div>
-
-          <div className="px-5 py-4 sm:col-span-4">
-            <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-400">
-              <span>{t.participantsLabel}</span>
-              {isOverCap ? (
-                <span className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
-                  +{partyCount - partyCap} {isEs ? "extra" : "over"}
-                </span>
-              ) : isAtCap ? (
-                <span className="text-[11.5px] font-semibold text-zinc-200">
-                  {isEs ? "Completo" : "Full"}
-                </span>
-              ) : partyCap === null ? (
-                <span className="text-[11.5px] text-zinc-400">
-                  {isEs ? "Abierto" : "Open"}
-                </span>
-              ) : null}
-            </div>
-            <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-none">
-              <span
-                className={`font-display text-[28px] font-bold tracking-tight ${
-                  isOverCap
-                    ? "text-[#D9535F]"
-                    : "text-zinc-50"
-                }`}
-              >
-                {partyCount}
-              </span>
-              {partyCap !== null && (
-                <span className="text-[15px] font-medium text-zinc-400">
-                  / {partyCap}
-                </span>
-              )}
-              {chestPreview && (
-                <span className="ml-1 truncate text-[12px] font-medium text-zinc-300">
-                  · +{chestPreview.total_deposits}{" "}
-                  {isEs ? "en cofre" : "in chest"}
-                </span>
-              )}
-            </div>
-            {partyCap !== null && partyCount > 0 && (
-              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                <div
-                  className={`wl-bar-smooth h-full rounded-full ${
-                    isOverCap
-                      ? "bg-[#D9535F]"
-                      : "bg-zinc-200"
-                  }`}
-                  style={{ width: `${partyFillPct}%` }}
-                />
-              </div>
-            )}
-          </div>
-
-          <div
-            className={`px-5 py-4 transition-colors sm:col-span-3 ${
-              missingPlayersAlert.length > 0 ? "bg-[#D9535F]/[0.07]" : ""
-            }`}
-          >
-            <div className="text-[12px] font-medium text-zinc-400">
-              {t.missingLabel}
-            </div>
-            <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-none">
-              {missingPlayersAlert.length > 0 ? (
-                <>
-                  <span className="font-display text-[28px] font-bold tracking-tight text-[#D9535F]">
-                    {missingPlayersAlert.length}
-                  </span>
-                  <span className="truncate text-[12px] font-medium text-[#D9535F]/85">
-                    {isEs
-                      ? missingPlayersAlert.length === 1
-                        ? "pendiente"
-                        : "pendientes"
-                      : "pending"}
-                  </span>
-                </>
-              ) : (
-                <span className="font-display text-[24px] font-bold tracking-tight text-zinc-100">
-                  {playerRows.length > 0
-                    ? isEs
-                      ? "Al día"
-                      : "All clear"
-                    : "—"}
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* UTC Filter Strip */}
+        {/* Optional subtle UTC Filter Line */}
         {filterSummary && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] px-5 py-2 text-[12px] text-zinc-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-zinc-400">
             <div className="inline-flex items-center gap-2">
-              <Clock className="h-3.5 w-3.5 text-zinc-400" />
+              <Clock className="h-3.5 w-3.5 text-zinc-500" />
               <span className="tabular-nums">
                 {isEs ? "Ventana UTC:" : "UTC window:"}{" "}
-                <strong className="text-zinc-50">
+                <strong className="font-medium text-zinc-200">
                   {timePreset === "all"
                     ? isEs
                       ? "Todo"
@@ -1871,7 +1744,7 @@ export function CombatLootView({
                 </strong>
               </span>
               {filterSummary.discarded_entries > 0 && (
-                <span className="tabular-nums text-[12px] font-medium text-zinc-400">
+                <span className="tabular-nums text-zinc-500">
                   · {filterSummary.discarded_entries}{" "}
                   {isEs ? "anteriores ignorados" : "older ignored"}
                 </span>
@@ -1880,13 +1753,139 @@ export function CombatLootView({
             <button
               type="button"
               onClick={() => setChestModalOpen(true)}
-              className="text-[12px] font-medium text-zinc-200 underline decoration-white/25 underline-offset-4 hover:text-zinc-50"
+              className="text-[12px] font-medium text-zinc-300 underline decoration-white/25 underline-offset-4 transition-colors hover:text-zinc-50"
             >
               {isEs ? "Cambiar ventana" : "Change window"}
             </button>
           </div>
         )}
-      </div>
+      </section>
+    );
+  }
+
+  function renderPartyKpiStrip() {
+    return (
+      <section className="wl-animate-card grid grid-cols-1 gap-y-5 border-b border-white/[0.08] pb-5 sm:grid-cols-3 sm:gap-0 sm:divide-x sm:divide-white/[0.08]">
+        {/* KPI 1: Plata acumulada */}
+        <div className="sm:pr-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {t.accumulatedSilver}
+          </div>
+          {editingSilver ? (
+            <div className="mt-1.5 flex items-center gap-1.5">
+              <SilverInput
+                value={activeChestSilver}
+                onChange={(next) => setManualSilverOverride(next)}
+                language={language}
+                autoFocus
+                onBlur={() => setEditingSilver(false)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === "Escape") {
+                    setEditingSilver(false);
+                  }
+                }}
+                className="wl-input font-display tabular-nums w-full max-w-[260px] rounded-lg px-2.5 py-1 text-xl font-semibold text-[#D4B475]"
+                ariaLabel={t.accumulatedSilver}
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setEditingSilver(true)}
+              title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
+              className="mt-1.5 flex items-baseline gap-2 text-left transition-opacity hover:opacity-85"
+            >
+              <span className="font-display tabular-nums text-2xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-3xl">
+                {formatSilver(activeChestSilver, language)}
+              </span>
+              <span className="text-[12.5px] font-medium text-zinc-500">
+                {isEs ? "plata" : "silver"}
+              </span>
+            </button>
+          )}
+        </div>
+
+        {/* KPI 2: Participantes */}
+        <div className="sm:px-6">
+          <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-400">
+            <span>{t.participantsLabel}</span>
+            {isOverCap ? (
+              <span className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
+                +{partyCount - partyCap} {isEs ? "extra" : "over"}
+              </span>
+            ) : isAtCap ? (
+              <span className="text-[11.5px] font-semibold text-zinc-200">
+                {isEs ? "Completo" : "Full"}
+              </span>
+            ) : partyCap === null ? (
+              <span className="text-[11.5px] text-zinc-500">
+                {isEs ? "Abierto" : "Open"}
+              </span>
+            ) : null}
+          </div>
+          <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-none">
+            <span
+              className={`font-display text-2xl font-semibold tracking-[-0.02em] xl:text-3xl ${
+                isOverCap ? "text-[#D9535F]" : "text-white"
+              }`}
+            >
+              {partyCount}
+            </span>
+            {partyCap !== null && (
+              <span className="text-[15px] font-medium text-zinc-500">
+                / {partyCap}
+              </span>
+            )}
+            {chestPreview && (
+              <span className="ml-1 truncate text-[12px] font-medium text-zinc-400">
+                · +{chestPreview.total_deposits}{" "}
+                {isEs ? "en cofre" : "in chest"}
+              </span>
+            )}
+          </div>
+          {partyCap !== null && partyCount > 0 && (
+            <div className="mt-2.5 h-1 w-full max-w-[260px] overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className={`wl-bar-smooth h-full rounded-full ${
+                  isOverCap ? "bg-[#D9535F]" : "bg-zinc-200"
+                }`}
+                style={{ width: `${partyFillPct}%` }}
+              />
+            </div>
+          )}
+        </div>
+
+        {/* KPI 3: Faltantes */}
+        <div className="sm:pl-6">
+          <div className="text-[12px] font-medium text-zinc-400">
+            {t.missingLabel}
+          </div>
+          <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-none">
+            {missingPlayersAlert.length > 0 ? (
+              <>
+                <span className="font-display text-2xl font-semibold tracking-[-0.02em] text-[#D9535F] xl:text-3xl">
+                  {missingPlayersAlert.length}
+                </span>
+                <span className="truncate text-[12.5px] font-medium text-[#D9535F]/85">
+                  {isEs
+                    ? missingPlayersAlert.length === 1
+                      ? "pendiente"
+                      : "pendientes"
+                    : "pending"}
+                </span>
+              </>
+            ) : (
+              <span className="font-display text-2xl font-semibold tracking-[-0.02em] text-zinc-100 xl:text-3xl">
+                {playerRows.length > 0
+                  ? isEs
+                    ? "Al día"
+                    : "All clear"
+                  : "—"}
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
     );
   }
 
@@ -2222,12 +2221,14 @@ export function CombatLootView({
   function renderPartyHistoryCard() {
     return (
       <div className="relative">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <History className="h-4 w-4 text-zinc-400" />
-            <h3 className="text-[15px] font-semibold text-zinc-100">
-              {isEs ? "Historial de Pagos" : "Payout History"}
-            </h3>
+        <div className="space-y-3 border-b border-white/[0.08] px-5 py-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <History className="h-4 w-4 text-zinc-400" />
+              <h3 className="text-[15px] font-semibold tracking-[-0.01em] text-zinc-100">
+                {isEs ? "Historial de Pagos" : "Payout History"}
+              </h3>
+            </div>
             <span className="tabular-nums text-[12px] font-medium text-zinc-400">
               {filteredPings.length}{" "}
               {filteredPings.length === 1
@@ -2238,8 +2239,9 @@ export function CombatLootView({
                   ? "pagos"
                   : "payouts"}{" "}
               ·{" "}
-              <span className="text-[#D4B475]">
-                {formatCompactSilver(totalFilteredPingSilver, language)} silver
+              <span className="font-semibold text-[#D4B475]">
+                {formatCompactSilver(totalFilteredPingSilver, language)}{" "}
+                {isEs ? "plata" : "silver"}
               </span>
             </span>
           </div>
@@ -2248,10 +2250,10 @@ export function CombatLootView({
             <button
               type="button"
               onClick={() => setPingFilter("all")}
-              className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+              className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                 pingFilter === "all"
                   ? "bg-zinc-50 text-[#08080A]"
-                  : "border border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
+                  : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
               }`}
             >
               {isEs ? "Todos" : "All"}
@@ -2261,10 +2263,10 @@ export function CombatLootView({
                 key={act}
                 type="button"
                 onClick={() => setPingFilter(act)}
-                className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                   pingFilter === act
                     ? "bg-zinc-50 text-[#08080A]"
-                    : "border border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
+                    : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
                 }`}
               >
                 {activityLabel(act, language)}
@@ -2286,7 +2288,7 @@ export function CombatLootView({
             }
           />
         ) : (
-          <div className="divide-y divide-white/[0.07]">
+          <div className="max-h-[620px] divide-y divide-white/[0.07] overflow-y-auto">
             {filteredPings.map((ping) => {
               const pingOverCap =
                 ping.party_cap !== null &&
@@ -2306,82 +2308,42 @@ export function CombatLootView({
               return (
                 <div
                   key={ping.id}
-                  className="flex flex-col gap-3 px-5 py-3 transition-colors hover:bg-white/[0.025] lg:flex-row lg:items-center lg:justify-between"
+                  className="space-y-2.5 px-5 py-3.5 transition-colors hover:bg-white/[0.025]"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
-                        {activityLabel(ping.activity_type, language)}
-                      </span>
-                      <span className="truncate text-[14px] font-semibold text-zinc-50">
-                        {ping.title}
-                      </span>
-                      <span className="tabular-nums shrink-0 text-[12px] text-zinc-400">
-                        {ping.utc_stamp}
-                      </span>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-zinc-300">
-                      {extraParts.length > 0 ? (
-                        <span className="tabular-nums">
-                          {extraParts.join(" · ")}
+                  {/* Row 1: Activity + Title + Actions */}
+                  <div className="flex items-start justify-between gap-2.5">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
+                          {activityLabel(ping.activity_type, language)}
                         </span>
-                      ) : (
-                        <span className="text-zinc-400">
-                          {isEs ? "Reparto directo" : "Direct split"}
+                        <span className="truncate text-[13.5px] font-semibold text-zinc-50">
+                          {ping.title}
                         </span>
-                      )}
-                      {ping.bank_repair_silver > 0 && (
-                        <span className="tabular-nums text-zinc-400">
-                          · −{formatCompactSilver(ping.bank_repair_silver, language)}{" "}
-                          {isEs ? "reparación" : "repair"}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-zinc-400">
+                        <span className="tabular-nums text-zinc-500">
+                          {ping.utc_stamp}
                         </span>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end sm:gap-5">
-                    <div className="flex items-center gap-5">
-                      <div className="min-w-[58px]">
-                        <div className="text-[11px] font-medium text-zinc-400">
-                          {isEs ? "Grupo" : "Party"}
-                        </div>
-                        <div
-                          className={`tabular-nums mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold ${
-                            pingOverCap
-                              ? "text-[#D9535F]"
-                              : "text-zinc-50"
-                          }`}
-                        >
-                          <Users className="h-3.5 w-3.5 text-zinc-400" />
-                          <span>
-                            {ping.party_cap !== null
-                              ? `${ping.participants_count}/${ping.party_cap}`
-                              : ping.participants_count}
+                        {extraParts.length > 0 ? (
+                          <span className="tabular-nums">
+                            · {extraParts.join(" · ")}
                           </span>
-                        </div>
-                      </div>
-
-                      <div className="min-w-[96px] text-right">
-                        <div className="text-[11px] font-medium text-zinc-400">
-                          {isEs ? "Cofre neto" : "Net chest"}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-50">
-                          {formatSilver(ping.net_chest_silver, language)}
-                        </div>
-                      </div>
-
-                      <div className="min-w-[104px] text-right">
-                        <div className="text-[11px] font-medium text-zinc-400">
-                          {isEs ? "Por persona" : "Per person"}
-                        </div>
-                        <div className="font-display tabular-nums mt-0.5 text-[15.5px] font-bold text-[#D4B475]">
-                          {formatSilver(ping.per_person_silver, language)}
-                        </div>
+                        ) : (
+                          <span>
+                            · {isEs ? "Reparto directo" : "Direct split"}
+                          </span>
+                        )}
+                        {ping.bank_repair_silver > 0 && (
+                          <span className="tabular-nums text-zinc-500">
+                            · −{formatCompactSilver(ping.bank_repair_silver, language)}{" "}
+                            {isEs ? "reparación" : "repair"}
+                          </span>
+                        )}
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setViewingPing(ping)}
@@ -2393,7 +2355,7 @@ export function CombatLootView({
                         }
                         className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
                       >
-                        <Eye className="h-4 w-4" />
+                        <Eye className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
@@ -2407,9 +2369,9 @@ export function CombatLootView({
                         }`}
                       >
                         {copiedPingId === ping.id ? (
-                          <Check className="h-4 w-4" />
+                          <Check className="h-3.5 w-3.5" />
                         ) : (
-                          <Copy className="h-4 w-4" />
+                          <Copy className="h-3.5 w-3.5" />
                         )}
                       </button>
                       <button
@@ -2419,8 +2381,50 @@ export function CombatLootView({
                         aria-label={isEs ? "Eliminar" : "Delete"}
                         className="rounded-lg border border-white/[0.1] bg-[#161619] p-1.5 text-zinc-300 transition-colors hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-3.5 w-3.5" />
                       </button>
+                    </div>
+                  </div>
+
+                  {/* Row 2: Hairline-aligned payout metrics */}
+                  <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-t border-white/[0.06] pt-2.5">
+                    <div className="pr-3">
+                      <div className="text-[11px] font-medium text-zinc-500">
+                        {isEs ? "Grupo" : "Party"}
+                      </div>
+                      <div
+                        className={`tabular-nums mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold ${
+                          pingOverCap ? "text-[#D9535F]" : "text-zinc-100"
+                        }`}
+                      >
+                        <Users className="h-3.5 w-3.5 text-zinc-500" />
+                        <span>
+                          {ping.party_cap !== null
+                            ? `${ping.participants_count}/${ping.party_cap}`
+                            : ping.participants_count}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="px-3">
+                      <div className="text-[11px] font-medium text-zinc-500">
+                        {isEs ? "Cofre neto" : "Net chest"}
+                      </div>
+                      <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-100">
+                        {formatCompactSilver(ping.net_chest_silver, language)}
+                      </div>
+                    </div>
+
+                    <div className="pl-3 text-right">
+                      <div className="text-[11px] font-medium text-zinc-500">
+                        {isEs ? "Por persona" : "Per person"}
+                      </div>
+                      <div
+                        title={formatSilver(ping.per_person_silver, language)}
+                        className="font-display tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#D4B475]"
+                      >
+                        {formatSilver(ping.per_person_silver, language)}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2473,10 +2477,17 @@ export function CombatLootView({
           </div>
         </div>
       ) : (
-        <div className="space-y-5">
-          <Panel className="relative z-20">{renderPartySessionCard()}</Panel>
-          <Panel className="overflow-hidden">{renderPartyRosterCard()}</Panel>
-          <Panel className="overflow-hidden">{renderPartyHistoryCard()}</Panel>
+        <div className="space-y-6">
+          {renderPartyTopBar()}
+          {renderPartyKpiStrip()}
+          <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.45fr)_minmax(380px,0.85fr)]">
+            <Panel className="min-w-0 overflow-hidden">
+              {renderPartyRosterCard()}
+            </Panel>
+            <Panel className="min-w-0 overflow-hidden">
+              {renderPartyHistoryCard()}
+            </Panel>
+          </div>
         </div>
       )}
 

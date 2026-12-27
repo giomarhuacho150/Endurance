@@ -243,9 +243,9 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   ];
 
   return (
-    <div className="w-full space-y-6 pt-1 pb-10">
+    <div className="flex min-h-[calc(100vh-120px)] w-full items-center py-6">
       {/* Spacious Full-Width 2-Column Matte-Black Layout */}
-      <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12 xl:gap-10">
+      <div className="grid w-full grid-cols-1 items-center gap-8 lg:grid-cols-12 xl:gap-10">
         {/* LEFT COLUMN (5 cols): Live Smartphone OLED Preview */}
         <div className="flex flex-col items-center lg:col-span-5">
           <div className="w-full max-w-[356px] rounded-[36px] border-[5px] border-zinc-800/95 bg-[#050506] p-3 shadow-[0_24px_64px_rgba(0,0,0,0.78)] ring-1 ring-white/[0.06]">

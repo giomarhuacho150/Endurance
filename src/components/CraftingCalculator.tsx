@@ -482,15 +482,7 @@ export function CraftingCalculator({
     setEnchantment(nextEnch);
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
-    if (initialItem.nameEs || initialItem.nameEn) {
-      recordRecentCraft({
-        baseId: clean,
-        enchantment: nextEnch,
-        nameEs: initialItem.nameEs ?? initialItem.nameEn ?? clean,
-        nameEn: initialItem.nameEn ?? initialItem.nameEs ?? clean,
-      });
-    }
-  }, [initialItem, recordRecentCraft]);
+  }, [initialItem]);
 
   // Silently ensure official ao-bin-dumps recipes are cached on disk
   useEffect(() => {
@@ -605,7 +597,7 @@ export function CraftingCalculator({
       .then((found) => {
         if (!active) return;
         setRecipe(found);
-        if (found) {
+        if (found && found.materials.length > 0) {
           const nextEs = !isRawAlbionItemId(found.name_es)
             ? found.name_es.replace(/\s+\.[1-4]$/, "")
             : selectedNamesRef.current.es;
@@ -625,6 +617,8 @@ export function CraftingCalculator({
               nameEn: nextEn || nextEs,
             });
           }
+        } else if (!found) {
+          removeRecentCraft(selectedBaseId);
         }
       })
       .catch(() => {
@@ -636,7 +630,13 @@ export function CraftingCalculator({
     return () => {
       active = false;
     };
-  }, [selectedBaseId, effectiveEnchantment, recipesVersion, recordRecentCraft]);
+  }, [
+    selectedBaseId,
+    effectiveEnchantment,
+    recipesVersion,
+    recordRecentCraft,
+    removeRecentCraft,
+  ]);
 
   // Single batched AODP fetch for finished item + all materials (cache-first or force live)
   const fetchBatchedPrices = useCallback(
@@ -752,14 +752,8 @@ export function CraftingCalculator({
       setFocusOverrideStr("");
       setSearchQuery("");
       setDropdownOpen(false);
-      recordRecentCraft({
-        baseId: cleanBase,
-        enchantment: nextEnch,
-        nameEs: cleanEs,
-        nameEn: cleanEn,
-      });
     },
-    [recordRecentCraft],
+    [],
   );
 
   async function handleTierSwitch(nextTier: number) {
@@ -790,7 +784,6 @@ export function CraftingCalculator({
     setMaterialPriceOverrides({});
     setRrrOverrideStr("");
     setFocusOverrideStr("");
-    recordRecentCraft(item);
   }
 
   async function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
@@ -1752,7 +1745,7 @@ export function CraftingCalculator({
                       {Math.round(animatedNetProfit) > 0 ? "+" : ""}
                       {formatSilver(Math.round(animatedNetProfit), language)}
                       <span className="ml-2 font-sans text-[13px] font-medium text-zinc-400">
-                        silver
+                        {isEs ? "plata" : "silver"}
                       </span>
                     </div>
                   </div>
@@ -2044,20 +2037,25 @@ export function CraftingCalculator({
 
                 {/* Station & Item Value Footnote */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-[#0D0D10] px-5 py-2.5 text-[12px] text-zinc-400">
-                  <span className="tabular-nums inline-flex items-center gap-1.5">
-                    <Info className="h-3.5 w-3.5 text-zinc-500" />
-                    <span>
-                      {isEs ? "Valor base:" : "Item value:"}{" "}
-                      <strong className="text-zinc-200">
-                        {formatSilver(recipe.item_value, language)}
-                      </strong>{" "}
-                      · {isEs ? "Tasa estación:" : "Station fee:"}{" "}
-                      <strong className="text-zinc-200">
-                        {formatSilver(profitReport.station_fee_silver, language)}
-                      </strong>
+                  {recipe.item_value > 0 && (
+                    <span className="tabular-nums inline-flex items-center gap-1.5">
+                      <Info className="h-3.5 w-3.5 text-zinc-500" />
+                      <span>
+                        {isEs ? "Valor base:" : "Item value:"}{" "}
+                        <strong className="text-zinc-200">
+                          {formatSilver(recipe.item_value, language)}
+                        </strong>{" "}
+                        · {isEs ? "Tasa estación:" : "Station fee:"}{" "}
+                        <strong className="text-zinc-200">
+                          {formatSilver(
+                            profitReport.station_fee_silver,
+                            language,
+                          )}
+                        </strong>
+                      </span>
                     </span>
-                  </span>
-                  <span className="tabular-nums">
+                  )}
+                  <span className="tabular-nums ml-auto">
                     {isEs ? "Materiales:" : "Materials:"}{" "}
                     <strong className="text-zinc-100">
                       {formatSilver(

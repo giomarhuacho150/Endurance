@@ -17,7 +17,9 @@ use crate::api::aodp::{
     default_history_time_scale, AodpClient, MarketHistoryRequest, MarketHistoryResponse,
     MarketPriceRequest, MarketQueryResponse,
 };
-use crate::api::battles::{BattleDetail, BattleListResponse, BattlesClient};
+use crate::api::battles::{
+    BattleDetail, BattleListResponse, BattleNotableKillsResponse, BattlesClient,
+};
 use crate::api::catalog::{
     CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
 };
@@ -27,6 +29,7 @@ use crate::api::killboard::{
 };
 use crate::api::news::{
     validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
+    TranslateNewsPayload, TranslateNewsResult,
 };
 use crate::api::recipes::{
     calculate_crafting_profit, CraftingProfitInput, CraftingProfitReport, CraftingRecipe,
@@ -1279,6 +1282,14 @@ async fn cmd_fetch_albion_news(
 }
 
 #[tauri::command]
+async fn cmd_translate_news_text(
+    state: State<'_, AppState>,
+    payload: TranslateNewsPayload,
+) -> Result<TranslateNewsResult, String> {
+    state.news.translate_texts(&payload).await
+}
+
+#[tauri::command]
 async fn cmd_fetch_server_status(
     state: State<'_, AppState>,
     force_refresh: Option<bool>,
@@ -1315,6 +1326,18 @@ async fn cmd_fetch_battle_detail(
     battle_id: i64,
 ) -> Result<BattleDetail, String> {
     state.battles.fetch_battle_detail(server, battle_id).await
+}
+
+#[tauri::command]
+async fn cmd_fetch_battle_notable_kills(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    battle_id: i64,
+) -> Result<BattleNotableKillsResponse, String> {
+    state
+        .battles
+        .fetch_battle_notable_kills(server, battle_id)
+        .await
 }
 
 #[tauri::command]
@@ -1460,9 +1483,11 @@ pub fn run() {
             cmd_stop_lan_qr,
             cmd_update_lan_qr_prefs,
             cmd_fetch_albion_news,
+            cmd_translate_news_text,
             cmd_fetch_server_status,
             cmd_fetch_battles,
             cmd_fetch_battle_detail,
+            cmd_fetch_battle_notable_kills,
             cmd_open_external_url,
         ])
         .run(tauri::generate_context!())

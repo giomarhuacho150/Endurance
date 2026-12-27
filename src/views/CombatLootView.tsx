@@ -126,11 +126,11 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Green",
     rarityEs: "Poco común",
     rarityEn: "Uncommon",
-    barCls: "bg-emerald-400",
-    textCls: "text-emerald-300",
+    barCls: "bg-[#52B788]/75",
+    textCls: "text-zinc-200",
     tileActiveCls:
       "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-200 border-white/[0.1]",
+    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
   },
   {
     key: "blue",
@@ -138,11 +138,11 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Blue",
     rarityEs: "Raro",
     rarityEn: "Rare",
-    barCls: "bg-sky-400",
-    textCls: "text-sky-300",
+    barCls: "bg-zinc-400",
+    textCls: "text-zinc-200",
     tileActiveCls:
       "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-200 border-white/[0.1]",
+    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
   },
   {
     key: "purple",
@@ -150,11 +150,11 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Purple",
     rarityEs: "Épico",
     rarityEn: "Epic",
-    barCls: "bg-purple-400",
-    textCls: "text-purple-300",
+    barCls: "bg-zinc-300",
+    textCls: "text-zinc-200",
     tileActiveCls:
       "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-200 border-white/[0.1]",
+    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
   },
   {
     key: "gold",
@@ -162,11 +162,11 @@ const CHEST_RARITIES: ChestMeta[] = [
     labelEn: "Gold",
     rarityEs: "Legendario",
     rarityEn: "Legendary",
-    barCls: "bg-amber-400",
-    textCls: "text-amber-300",
+    barCls: "bg-[#D4B475]",
+    textCls: "text-[#D4B475]",
     tileActiveCls:
       "border-white/[0.14] bg-[#161619] hover:border-white/[0.22]",
-    badgeCls: "bg-white/[0.06] text-zinc-200 border-white/[0.1]",
+    badgeCls: "bg-white/[0.06] text-zinc-300 border-white/[0.1]",
   },
 ];
 
@@ -1116,18 +1116,18 @@ export function CombatLootView({
               <span
                 className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-0.5 text-[12px] font-medium ${
                   isSessionActive
-                    ? "border-emerald-400/25 bg-emerald-500/10 text-emerald-300"
+                    ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
                     : "border-white/[0.08] bg-[#161619] text-zinc-300"
                 }`}
               >
                 <span className="relative flex h-2 w-2">
                   {isSessionActive && (
-                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-65" />
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
                   )}
                   <span
                     className={`relative inline-flex h-2 w-2 rounded-full ${
                       isSessionActive
-                        ? "bg-emerald-400"
+                        ? "bg-[#52B788]"
                         : isListenerDisabled
                           ? "bg-zinc-600"
                           : "bg-zinc-400"
@@ -1174,7 +1174,7 @@ export function CombatLootView({
             <div className="text-[11.5px] font-medium text-zinc-400">
               {isEs ? "Tiempo" : "Time"}
             </div>
-            <div className="tabular-nums mt-1.5 text-[28px] font-bold leading-none tracking-tight text-white sm:text-[32px]">
+            <div className="font-display tabular-nums mt-1.5 text-[28px] font-bold leading-none tracking-tight text-white sm:text-[32px]">
               {formatDurationHms(effectiveElapsedMs)}
             </div>
           </div>
@@ -1186,7 +1186,7 @@ export function CombatLootView({
             <div className="mt-1.5 flex items-baseline gap-2">
               <span
                 title={formatSilver(session.estimatedSilver, language)}
-                className="tabular-nums text-[28px] font-bold leading-none tracking-tight text-amber-300 sm:text-[32px]"
+                className="font-display tabular-nums text-[28px] font-bold leading-none tracking-tight text-[#D4B475] sm:text-[32px]"
               >
                 {session.estimatedSilver >= 1_000_000
                   ? formatCompactSilver(session.estimatedSilver, language)
@@ -1202,7 +1202,7 @@ export function CombatLootView({
             <div className="text-[11.5px] font-medium text-zinc-400">
               {isEs ? "Plata/h" : "Silver/h"}
             </div>
-            <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
+            <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
               {silverPerHour > 0
                 ? `${formatCompactSilver(silverPerHour, language)}/h`
                 : "0/h"}
@@ -1213,7 +1213,7 @@ export function CombatLootView({
             <div className="text-[11.5px] font-medium text-zinc-400">
               {isEs ? "Mazmorras" : "Dungeons"}
             </div>
-            <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
+            <div className="font-display tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-zinc-100">
               {session.dungeonsCompleted}
             </div>
           </div>
@@ -1455,7 +1455,7 @@ export function CombatLootView({
                           {sourceLabel}
                         </span>
                         {item.estimatedSilver > 0 && (
-                          <span className="tabular-nums text-[12px] font-semibold text-amber-300">
+                          <span className="tabular-nums text-[12px] font-semibold text-[#D4B475]">
                             {formatCompactSilver(item.estimatedSilver, language)}
                           </span>
                         )}
@@ -1523,7 +1523,7 @@ export function CombatLootView({
                         {itemName}
                       </div>
                       <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="tabular-nums text-[13px] font-semibold text-amber-300">
+                        <span className="tabular-nums text-[13px] font-semibold text-[#D4B475]">
                           {formatCompactSilver(item.estimatedSilver, language)}
                         </span>
                         <span className="text-[11px] text-zinc-400">
@@ -1720,7 +1720,7 @@ export function CombatLootView({
               onClick={openSplitWizard}
               className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold text-zinc-100"
             >
-              <Coins className="h-3.5 w-3.5 text-amber-300" />
+              <Coins className="h-3.5 w-3.5 text-[#D4B475]" />
               <span>{t.splitLootBtn}</span>
             </button>
 
@@ -1756,7 +1756,7 @@ export function CombatLootView({
                       setEditingSilver(false);
                     }
                   }}
-                  className="wl-input tabular-nums w-full rounded-lg px-2.5 py-1 text-[18px] font-bold text-amber-300"
+                  className="wl-input font-display tabular-nums w-full rounded-lg px-2.5 py-1 text-[18px] font-bold text-[#D4B475]"
                   ariaLabel={t.accumulatedSilver}
                 />
               </div>
@@ -1765,10 +1765,10 @@ export function CombatLootView({
                 type="button"
                 onClick={() => setEditingSilver(true)}
                 title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
-                className="tabular-nums mt-1.5 block w-full truncate text-left text-[28px] font-bold leading-none tracking-tight text-amber-300 transition-opacity hover:opacity-85 sm:text-[32px]"
+                className="font-display tabular-nums mt-1.5 block w-full truncate text-left text-[28px] font-bold leading-none tracking-tight text-[#D4B475] transition-opacity hover:opacity-85 sm:text-[32px]"
               >
                 {formatSilver(activeChestSilver, language)}
-                <span className="ml-1.5 text-[12.5px] font-medium text-zinc-400">
+                <span className="ml-1.5 font-sans text-[12.5px] font-medium text-zinc-400">
                   {isEs ? "plata" : "silver"}
                 </span>
               </button>
@@ -1779,11 +1779,11 @@ export function CombatLootView({
             <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-400">
               <span>{t.participantsLabel}</span>
               {isOverCap ? (
-                <span className="tabular-nums text-[11.5px] font-semibold text-rose-300">
+                <span className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
                   +{partyCount - partyCap} {isEs ? "extra" : "over"}
                 </span>
               ) : isAtCap ? (
-                <span className="text-[11.5px] font-semibold text-[#34D399]">
+                <span className="text-[11.5px] font-semibold text-zinc-200">
                   {isEs ? "Completo" : "Full"}
                 </span>
               ) : partyCap === null ? (
@@ -1794,12 +1794,10 @@ export function CombatLootView({
             </div>
             <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-none">
               <span
-                className={`text-[28px] font-bold tracking-tight ${
+                className={`font-display text-[28px] font-bold tracking-tight ${
                   isOverCap
-                    ? "text-rose-300"
-                    : isAtCap
-                      ? "text-[#34D399]"
-                      : "text-zinc-50"
+                    ? "text-[#D9535F]"
+                    : "text-zinc-50"
                 }`}
               >
                 {partyCount}
@@ -1821,10 +1819,8 @@ export function CombatLootView({
                 <div
                   className={`wl-bar-smooth h-full rounded-full ${
                     isOverCap
-                      ? "bg-rose-400"
-                      : isAtCap
-                        ? "bg-emerald-400"
-                        : "bg-sky-400"
+                      ? "bg-[#D9535F]"
+                      : "bg-zinc-200"
                   }`}
                   style={{ width: `${partyFillPct}%` }}
                 />
@@ -1834,7 +1830,7 @@ export function CombatLootView({
 
           <div
             className={`px-5 py-4 transition-colors sm:col-span-3 ${
-              missingPlayersAlert.length > 0 ? "bg-[#F87171]/[0.07]" : ""
+              missingPlayersAlert.length > 0 ? "bg-[#D9535F]/[0.07]" : ""
             }`}
           >
             <div className="text-[12px] font-medium text-zinc-400">
@@ -1843,10 +1839,10 @@ export function CombatLootView({
             <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-none">
               {missingPlayersAlert.length > 0 ? (
                 <>
-                  <span className="text-[28px] font-bold tracking-tight text-[#F87171]">
+                  <span className="font-display text-[28px] font-bold tracking-tight text-[#D9535F]">
                     {missingPlayersAlert.length}
                   </span>
-                  <span className="truncate text-[12px] font-medium text-[#FCA5A5]">
+                  <span className="truncate text-[12px] font-medium text-[#D9535F]/85">
                     {isEs
                       ? missingPlayersAlert.length === 1
                         ? "pendiente"
@@ -1855,7 +1851,7 @@ export function CombatLootView({
                   </span>
                 </>
               ) : (
-                <span className="text-[24px] font-bold tracking-tight text-[#34D399]">
+                <span className="font-display text-[24px] font-bold tracking-tight text-zinc-100">
                   {playerRows.length > 0
                     ? isEs
                       ? "Al día"
@@ -1887,7 +1883,7 @@ export function CombatLootView({
                 </strong>
               </span>
               {filterSummary.discarded_entries > 0 && (
-                <span className="tabular-nums text-[12px] font-medium text-[#34D399]">
+                <span className="tabular-nums text-[12px] font-medium text-zinc-400">
                   · {filterSummary.discarded_entries}{" "}
                   {isEs ? "anteriores ignorados" : "older ignored"}
                 </span>
@@ -1915,8 +1911,8 @@ export function CombatLootView({
               {isEs ? "Resumen por jugador" : "Player summary"}
             </h3>
             {liveCombatLoot?.connected && (
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[11.5px] font-semibold text-[#6EE7B7]">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-[#52B788]/30 bg-[#52B788]/10 px-2 py-0.5 text-[11.5px] font-semibold text-[#52B788]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#52B788]" />
                 <span>{isEs ? "En vivo" : "Live"}</span>
               </span>
             )}
@@ -1944,7 +1940,7 @@ export function CombatLootView({
                   className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                     rowFilter === key
                       ? key === "missing" && missingPlayersAlert.length > 0
-                        ? "bg-[#F87171] text-[#08080A]"
+                        ? "bg-[#D9535F] text-white"
                         : "bg-zinc-50 text-[#08080A]"
                       : "text-zinc-300 hover:text-zinc-50"
                   }`}
@@ -1958,8 +1954,8 @@ export function CombatLootView({
 
         {/* Suspicious Withdrawals Alert inside roster card */}
         {auditReport && auditReport.suspicious_withdrawals.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#F87171]/30 bg-[#F87171]/10 px-5 py-2.5 text-[12.5px] text-[#FCA5A5]">
-            <div className="flex items-center gap-2 font-semibold text-[#F87171]">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#D9535F]/28 bg-[#D9535F]/10 px-5 py-2.5 text-[12.5px] text-zinc-200">
+            <div className="flex items-center gap-2 font-semibold text-[#D9535F]">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>{t.suspiciousWithdrawalsTitle}</span>
             </div>
@@ -1967,9 +1963,9 @@ export function CombatLootView({
               {auditReport.suspicious_withdrawals.map((w, idx) => (
                 <span
                   key={`${w.player_name}-${w.item_name}-${idx}`}
-                  className="tabular-nums rounded-md border border-[#F87171]/35 bg-[#08080C]/85 px-2 py-0.5 text-[12px] text-zinc-50"
+                  className="tabular-nums rounded-md border border-[#D9535F]/30 bg-[#09090B]/85 px-2 py-0.5 text-[12px] text-zinc-100"
                 >
-                  <strong className="text-[#FCA5A5]">{w.player_name}</strong> ·{" "}
+                  <strong className="text-[#D9535F]">{w.player_name}</strong> ·{" "}
                   {w.item_name}
                   {w.enchantment > 0 ? ` .${w.enchantment}` : ""} (-
                   {w.net_withdrawn})
@@ -2018,7 +2014,7 @@ export function CombatLootView({
                       key={row.playerName}
                       className={`align-top transition-colors ${
                         row.hasIssue
-                          ? "bg-[#F87171]/[0.07] hover:bg-[#F87171]/[0.11]"
+                          ? "bg-[#D9535F]/[0.06] hover:bg-[#D9535F]/[0.1]"
                           : "hover:bg-white/[0.025]"
                       }`}
                     >
@@ -2032,7 +2028,7 @@ export function CombatLootView({
                           <div className="min-w-0">
                             <div
                               className={`truncate text-[13.5px] font-semibold ${
-                                row.hasIssue ? "text-[#FCA5A5]" : "text-zinc-50"
+                                row.hasIssue ? "text-[#D9535F]" : "text-zinc-50"
                               }`}
                             >
                               {row.playerName}
@@ -2052,14 +2048,14 @@ export function CombatLootView({
                             {row.damage > 0 && (
                               <div>
                                 <div className="tabular-nums flex items-center justify-between text-[12px]">
-                                  <span className="inline-flex items-center gap-1 text-[#FCA5A5]">
-                                    <Flame className="h-3 w-3 text-[#F87171]" />
+                                  <span className="inline-flex items-center gap-1 text-zinc-200">
+                                    <Flame className="h-3 w-3 text-zinc-400" />
                                     {formatCompactStat(row.damage)}
                                   </span>
                                 </div>
                                 <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                   <div
-                                    className="h-full rounded-full bg-gradient-to-r from-rose-500 to-rose-300"
+                                    className="h-full rounded-full bg-zinc-200"
                                     style={{ width: `${dmgPct}%` }}
                                   />
                                 </div>
@@ -2068,14 +2064,14 @@ export function CombatLootView({
                             {row.healing > 0 && (
                               <div>
                                 <div className="tabular-nums flex items-center justify-between text-[12px]">
-                                  <span className="inline-flex items-center gap-1 text-[#6EE7B7]">
-                                    <Heart className="h-3 w-3 text-[#34D399]" />
+                                  <span className="inline-flex items-center gap-1 text-zinc-300">
+                                    <Heart className="h-3 w-3 text-zinc-500" />
                                     {formatCompactStat(row.healing)}
                                   </span>
                                 </div>
                                 <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                   <div
-                                    className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300"
+                                    className="h-full rounded-full bg-zinc-500"
                                     style={{ width: `${healPct}%` }}
                                   />
                                 </div>
@@ -2122,17 +2118,17 @@ export function CombatLootView({
                             {row.depositedItems.map((item) => (
                               <div
                                 key={`dep-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-[#34D399]/30 bg-[#34D399]/[0.09] py-0.5 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#161619] py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
                                   size={22}
                                   alt={item.item_name}
                                 />
-                                <span className="max-w-[140px] truncate font-medium text-zinc-50">
+                                <span className="max-w-[140px] truncate font-medium text-zinc-100">
                                   {item.item_name}
                                 </span>
-                                <span className="tabular-nums text-[11.5px] font-semibold text-[#6EE7B7]">
+                                <span className="tabular-nums text-[11.5px] font-semibold text-zinc-300">
                                   ×{item.quantity_deposited}
                                 </span>
                               </div>
@@ -2143,8 +2139,8 @@ export function CombatLootView({
 
                       <td className="py-3 pr-5 pl-3">
                         {!row.hasIssue ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-1 text-[12px] font-semibold text-[#6EE7B7]">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-1 text-[12px] font-medium text-zinc-300">
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[#52B788]" />
                             <span>{t.allClearLabel}</span>
                           </span>
                         ) : (
@@ -2152,7 +2148,7 @@ export function CombatLootView({
                             {row.missingItems.map((item) => (
                               <div
                                 key={`miss-${item.item_key}-${item.player_name}`}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-[#F87171]/40 bg-[#F87171]/14 py-1 pr-2 pl-1.5"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#D9535F]/35 bg-[#D9535F]/10 py-1 pr-2 pl-1.5"
                               >
                                 <div className="flex min-w-0 items-center gap-2">
                                   <AlbionItemIcon
@@ -2167,7 +2163,7 @@ export function CombatLootView({
                                         ? ` .${item.enchantment}`
                                         : ""}
                                     </div>
-                                    <div className="tabular-nums text-[11.5px] font-semibold text-[#FCA5A5]">
+                                    <div className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
                                       {isEs ? "Falta" : "Missing"} ×
                                       {item.quantity_missing}
                                       {item.estimated_missing_value > 0
@@ -2186,7 +2182,7 @@ export function CombatLootView({
                                         ? "Marcar como devuelto"
                                         : "Mark as returned"
                                     }
-                                    className="rounded-md border border-[#34D399]/35 bg-[#34D399]/15 p-1 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/25"
+                                    className="rounded-md border border-[#52B788]/30 bg-[#52B788]/12 p-1 text-[#52B788] transition-colors hover:bg-[#52B788]/22"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                   </button>
@@ -2211,9 +2207,9 @@ export function CombatLootView({
                             {row.withdrawals.map((w, idx) => (
                               <div
                                 key={`wd-${w.item_name}-${idx}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-[#F87171]/40 bg-[#F87171]/14 px-2.5 py-1 text-[12px] font-semibold text-[#FCA5A5]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#D9535F]/35 bg-[#D9535F]/10 px-2.5 py-1 text-[12px] font-semibold text-[#D9535F]"
                               >
-                                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D9535F]" />
                                 <span className="tabular-nums">
                                   {isEs ? "Retiró" : "Withdrew"} ×
                                   {w.net_withdrawn} {w.item_name}
@@ -2247,7 +2243,7 @@ export function CombatLootView({
             <span className="tabular-nums text-[12px] font-medium text-zinc-400">
               {filteredPings.length}{" "}
               {filteredPings.length === 1 ? "ping" : "pings"} ·{" "}
-              <span className="text-amber-300">
+              <span className="text-[#D4B475]">
                 {formatCompactSilver(totalFilteredPingSilver, language)} silver
               </span>
             </span>
@@ -2300,9 +2296,6 @@ export function CombatLootView({
               const pingOverCap =
                 ping.party_cap !== null &&
                 ping.participants_count > ping.party_cap;
-              const pingAtCap =
-                ping.party_cap !== null &&
-                ping.participants_count === ping.party_cap;
               const extraParts: string[] = [];
               if (ping.caller_silver > 0) {
                 extraParts.push(
@@ -2361,10 +2354,8 @@ export function CombatLootView({
                         <div
                           className={`tabular-nums mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold ${
                             pingOverCap
-                              ? "text-rose-300"
-                              : pingAtCap
-                                ? "text-[#34D399]"
-                                : "text-zinc-50"
+                              ? "text-[#D9535F]"
+                              : "text-zinc-50"
                           }`}
                         >
                           <Users className="h-3.5 w-3.5 text-zinc-400" />
@@ -2389,7 +2380,7 @@ export function CombatLootView({
                         <div className="text-[11px] font-medium text-zinc-400">
                           {isEs ? "Por persona" : "Per person"}
                         </div>
-                        <div className="tabular-nums mt-0.5 text-[15.5px] font-bold text-amber-300">
+                        <div className="font-display tabular-nums mt-0.5 text-[15.5px] font-bold text-[#D4B475]">
                           {formatSilver(ping.per_person_silver, language)}
                         </div>
                       </div>
@@ -2416,7 +2407,7 @@ export function CombatLootView({
                         aria-label={t.copyTextBtn}
                         className={`rounded-lg border p-1.5 transition-colors ${
                           copiedPingId === ping.id
-                            ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#6EE7B7]"
+                            ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
                             : "border-white/[0.1] bg-[#161619] text-zinc-200 hover:border-white/[0.2] hover:text-zinc-50"
                         }`}
                       >
@@ -2431,7 +2422,7 @@ export function CombatLootView({
                         onClick={() => void handleDeletePing(ping.id)}
                         title={isEs ? "Eliminar" : "Delete"}
                         aria-label={isEs ? "Eliminar" : "Delete"}
-                        className="rounded-lg border border-white/[0.1] bg-[#161619] p-1.5 text-zinc-300 transition-colors hover:border-[#F87171]/40 hover:bg-[#F87171]/12 hover:text-[#F87171]"
+                        className="rounded-lg border border-white/[0.1] bg-[#161619] p-1.5 text-zinc-300 transition-colors hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>

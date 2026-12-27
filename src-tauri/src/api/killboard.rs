@@ -102,6 +102,36 @@ pub struct PlayerCombatEntry {
     pub estimated_gear_value: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlayerPveBreakdown {
+    #[serde(default)]
+    pub total: i64,
+    #[serde(default)]
+    pub outlands: i64,
+    #[serde(default)]
+    pub avalon: i64,
+    #[serde(default)]
+    pub mists: i64,
+    #[serde(default)]
+    pub hellgate: i64,
+    #[serde(default)]
+    pub corrupted_dungeon: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlayerLifetimeStats {
+    #[serde(default)]
+    pub pve: PlayerPveBreakdown,
+    #[serde(default)]
+    pub gathering_total: i64,
+    #[serde(default)]
+    pub crafting_total: i64,
+    #[serde(default)]
+    pub fishing_fame: i64,
+    #[serde(default)]
+    pub farming_fame: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlayerProfileSnapshot {
     pub server: AlbionServer,
@@ -114,6 +144,8 @@ pub struct PlayerProfileSnapshot {
     pub death_fame: i64,
     #[serde(default)]
     pub pve_fame: i64,
+    #[serde(default)]
+    pub lifetime_stats: PlayerLifetimeStats,
     pub fame_ratio: f64,
     pub recent_kills: usize,
     pub recent_deaths: usize,
@@ -221,16 +253,59 @@ struct SearchPlayerRaw {
     death_fame: i64,
 }
 
+fn de_opt_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<i64>::deserialize(deserializer)?.unwrap_or(0))
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 struct PveStatisticsRaw {
-    #[serde(rename = "Total", default)]
+    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
+    total: i64,
+    #[serde(rename = "Outlands", default, deserialize_with = "de_opt_i64")]
+    outlands: i64,
+    #[serde(rename = "Avalon", default, deserialize_with = "de_opt_i64")]
+    avalon: i64,
+    #[serde(rename = "Mists", default, deserialize_with = "de_opt_i64")]
+    mists: i64,
+    #[serde(rename = "Hellgate", default, deserialize_with = "de_opt_i64")]
+    hellgate: i64,
+    #[serde(rename = "CorruptedDungeon", default, deserialize_with = "de_opt_i64")]
+    corrupted_dungeon: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct GatheringTotalRaw {
+    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
+    total: i64,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct GatheringStatisticsRaw {
+    #[serde(rename = "All", default)]
+    all: Option<GatheringTotalRaw>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+struct CraftingStatisticsRaw {
+    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
     total: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct LifetimeStatisticsRaw {
     #[serde(rename = "PvE", default)]
-    pve: PveStatisticsRaw,
+    pve: Option<PveStatisticsRaw>,
+    #[serde(rename = "Gathering", default)]
+    gathering: Option<GatheringStatisticsRaw>,
+    #[serde(rename = "Crafting", default)]
+    crafting: Option<CraftingStatisticsRaw>,
+    #[serde(rename = "FishingFame", default, deserialize_with = "de_opt_i64")]
+    fishing_fame: i64,
+    #[serde(rename = "FarmingFame", default, deserialize_with = "de_opt_i64")]
+    farming_fame: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -247,14 +322,14 @@ struct PlayerDetailRaw {
     alliance_name: Option<String>,
     #[serde(rename = "AllianceTag", default)]
     alliance_tag: Option<String>,
-    #[serde(rename = "KillFame", default)]
+    #[serde(rename = "KillFame", default, deserialize_with = "de_opt_i64")]
     kill_fame: i64,
-    #[serde(rename = "DeathFame", default)]
+    #[serde(rename = "DeathFame", default, deserialize_with = "de_opt_i64")]
     death_fame: i64,
     #[serde(rename = "FameRatio", default)]
     fame_ratio: f64,
     #[serde(rename = "LifetimeStatistics", default)]
-    lifetime_statistics: LifetimeStatisticsRaw,
+    lifetime_statistics: Option<LifetimeStatisticsRaw>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -1274,6 +1349,31 @@ fn build_player_snapshot(
                 .filter(|s| !s.is_empty())
         });
 
+    let raw_life = detail.lifetime_statistics.unwrap_or_default();
+    let raw_pve = raw_life.pve.unwrap_or_default();
+    let lifetime_stats = PlayerLifetimeStats {
+        pve: PlayerPveBreakdown {
+            total: raw_pve.total.max(0),
+            outlands: raw_pve.outlands.max(0),
+            avalon: raw_pve.avalon.max(0),
+            mists: raw_pve.mists.max(0),
+            hellgate: raw_pve.hellgate.max(0),
+            corrupted_dungeon: raw_pve.corrupted_dungeon.max(0),
+        },
+        gathering_total: raw_life
+            .gathering
+            .and_then(|g| g.all)
+            .map(|a| a.total.max(0))
+            .unwrap_or(0),
+        crafting_total: raw_life
+            .crafting
+            .map(|c| c.total.max(0))
+            .unwrap_or(0),
+        fishing_fame: raw_life.fishing_fame.max(0),
+        farming_fame: raw_life.farming_fame.max(0),
+    };
+    let pve_fame = lifetime_stats.pve.total;
+
     PlayerProfileSnapshot {
         server,
         player_id: detail.id,
@@ -1286,7 +1386,8 @@ fn build_player_snapshot(
         alliance_name,
         kill_fame: detail.kill_fame.max(0),
         death_fame: detail.death_fame.max(0),
-        pve_fame: detail.lifetime_statistics.pve.total.max(0),
+        pve_fame,
+        lifetime_stats,
         fame_ratio: computed_ratio,
         recent_kills,
         recent_deaths,
@@ -1407,9 +1508,13 @@ mod tests {
             kill_fame: 42_500_000,
             death_fame: 8_500_000,
             fame_ratio: 5.0,
-            lifetime_statistics: LifetimeStatisticsRaw {
-                pve: PveStatisticsRaw { total: 128_400_000 },
-            },
+            lifetime_statistics: Some(LifetimeStatisticsRaw {
+                pve: Some(PveStatisticsRaw {
+                    total: 128_400_000,
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
         };
         let kill_ev = KillboardEventRaw {
             event_id: 2002,
@@ -1525,7 +1630,22 @@ mod tests {
             "DeathFame": 4000000,
             "FameRatio": 3.8,
             "LifetimeStatistics": {
-                "PvE": { "Total": 340500000 }
+                "PvE": {
+                    "Total": 340500000,
+                    "Outlands": 210000000,
+                    "Avalon": 65000000,
+                    "Mists": 38500000,
+                    "Hellgate": 12000000,
+                    "CorruptedDungeon": 15000000
+                },
+                "Gathering": {
+                    "All": { "Total": 18250000 }
+                },
+                "Crafting": {
+                    "Total": 42700000
+                },
+                "FishingFame": 1250000,
+                "FarmingFame": 3400000
             }
         }"#;
         let detail: PlayerDetailRaw = serde_json::from_str(raw).unwrap();
@@ -1540,6 +1660,16 @@ mod tests {
         assert_eq!(snap.alliance_name.as_deref(), Some("NW"));
         assert_eq!(snap.kill_fame, 15_200_000);
         assert_eq!(snap.pve_fame, 340_500_000);
+        assert_eq!(snap.lifetime_stats.pve.total, 340_500_000);
+        assert_eq!(snap.lifetime_stats.pve.outlands, 210_000_000);
+        assert_eq!(snap.lifetime_stats.pve.avalon, 65_000_000);
+        assert_eq!(snap.lifetime_stats.pve.mists, 38_500_000);
+        assert_eq!(snap.lifetime_stats.pve.hellgate, 12_000_000);
+        assert_eq!(snap.lifetime_stats.pve.corrupted_dungeon, 15_000_000);
+        assert_eq!(snap.lifetime_stats.gathering_total, 18_250_000);
+        assert_eq!(snap.lifetime_stats.crafting_total, 42_700_000);
+        assert_eq!(snap.lifetime_stats.fishing_fame, 1_250_000);
+        assert_eq!(snap.lifetime_stats.farming_fame, 3_400_000);
         assert!((snap.fame_ratio - 3.8).abs() < 0.001);
     }
 
@@ -1572,7 +1702,7 @@ mod tests {
             kill_fame: 1000,
             death_fame: 100,
             fame_ratio: 10.0,
-            lifetime_statistics: LifetimeStatisticsRaw::default(),
+            lifetime_statistics: None,
         };
         let kill_ev = KillboardEventRaw {
             event_id: 3001,

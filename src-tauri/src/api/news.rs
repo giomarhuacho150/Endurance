@@ -14,7 +14,11 @@ const SERVER_STATUS_CACHE_TTL: Duration = Duration::from_secs(60);
 const NEWS_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 const ALBION_NEWS_ES_URL: &str = "https://albiononline.com/es/news";
 const ALBION_NEWS_EN_URL: &str = "https://albiononline.com/en/news";
+const ALBION_RSS_ES_URL: &str = "https://albiononline.com/es/news.rss";
 const ALBION_RSS_URL: &str = "https://albiononline.com/news.rss";
+const GOOGLE_TRANSLATE_GTX_URL: &str = "https://translate.googleapis.com/translate_a/single";
+const MYMEMORY_TRANSLATE_URL: &str = "https://api.mymemory.translated.net/get";
+const TRANSLATION_CACHE_MAX_ENTRIES: usize = 64;
 const STEAM_ALBION_NEWS_API_URL: &str = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=761890&count=12&feeds=steam_community_announcements&maxlength=0&format=json";
 const STEAM_ALBION_RSS_URL: &str = "https://steamcommunity.com/ogg/761890/announcements/rss";
 const STEAM_CLAN_IMAGE_CDN: &str = "https://clan.fastly.steamstatic.com/images/";
@@ -107,11 +111,37 @@ struct CachedServerStatus {
     asia: RegionServerStatus,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TranslateNewsPayload {
+    pub cache_key: String,
+    pub texts: Vec<String>,
+    #[serde(default = "default_target_lang")]
+    pub target_lang: String,
+}
+
+fn default_target_lang() -> String {
+    "es".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TranslateNewsResult {
+    pub texts: Vec<String>,
+    pub cached: bool,
+    pub provider: String,
+}
+
+#[derive(Debug, Clone)]
+struct CachedTranslation {
+    texts: Vec<String>,
+    provider: String,
+}
+
 pub struct AlbionNewsClient {
     http: Client,
     status_http: Client,
     cache: Mutex<HashMap<Language, CachedNews>>,
     status_cache: Mutex<Option<CachedServerStatus>>,
+    translation_cache: Mutex<HashMap<String, CachedTranslation>>,
 }
 
 impl Default for AlbionNewsClient {
@@ -141,7 +171,204 @@ impl AlbionNewsClient {
             status_http,
             cache: Mutex::new(HashMap::new()),
             status_cache: Mutex::new(None),
+            translation_cache: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub async fn translate_texts(
+        &self,
+        payload: &TranslateNewsPayload,
+    ) -> Result<TranslateNewsResult, String> {
+        let target_lang = normalize_translate_target(&payload.target_lang);
+        if payload.texts.is_empty() {
+            return Ok(TranslateNewsResult {
+                texts: Vec::new(),
+                cached: true,
+                provider: "none".to_string(),
+            });
+        }
+
+        let capped: Vec<String> = payload
+            .texts
+            .iter()
+            .take(120)
+            .map(|s| s.replace(['\r', '\n'], " ").trim().to_string())
+            .collect();
+
+        let key = build_translation_cache_key(&target_lang, &payload.cache_key, &capped);
+        if let Ok(guard) = self.translation_cache.lock() {
+            if let Some(hit) = guard.get(&key) {
+                return Ok(TranslateNewsResult {
+                    texts: hit.texts.clone(),
+                    cached: true,
+                    provider: hit.provider.clone(),
+                });
+            }
+        }
+
+        // Primary: lightweight no-key Google GTX endpoint with batched chunking.
+        if let Ok(translated) = self.translate_batch_google_gtx(&capped, &target_lang).await {
+            self.store_translation_cache(key, translated.clone(), "google-gtx");
+            return Ok(TranslateNewsResult {
+                texts: translated,
+                cached: false,
+                provider: "google-gtx".to_string(),
+            });
+        }
+
+        // Secondary fallback: free no-key MyMemory endpoint.
+        if let Ok(translated) = self.translate_batch_mymemory(&capped, &target_lang).await {
+            self.store_translation_cache(key, translated.clone(), "mymemory");
+            return Ok(TranslateNewsResult {
+                texts: translated,
+                cached: false,
+                provider: "mymemory".to_string(),
+            });
+        }
+
+        Err("No se pudo traducir este artículo ahora. Comprueba tu conexión e inténtalo más tarde.".to_string())
+    }
+
+    fn store_translation_cache(&self, key: String, texts: Vec<String>, provider: &str) {
+        if let Ok(mut guard) = self.translation_cache.lock() {
+            if guard.len() >= TRANSLATION_CACHE_MAX_ENTRIES {
+                guard.clear();
+            }
+            guard.insert(
+                key,
+                CachedTranslation {
+                    texts,
+                    provider: provider.to_string(),
+                },
+            );
+        }
+    }
+
+    async fn translate_single_google_gtx(
+        &self,
+        text: &str,
+        target_lang: &str,
+    ) -> Result<String, String> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Ok(String::new());
+        }
+        let resp = self
+            .http
+            .get(GOOGLE_TRANSLATE_GTX_URL)
+            .query(&[
+                ("client", "gtx"),
+                ("sl", "auto"),
+                ("tl", target_lang),
+                ("dt", "t"),
+                ("q", trimmed),
+            ])
+            .send()
+            .await
+            .map_err(|e| e.to_string())?;
+        if !resp.status().is_success() {
+            return Err(format!("HTTP {}", resp.status().as_u16()));
+        }
+        let body = resp.text().await.map_err(|e| e.to_string())?;
+        parse_google_gtx_response(&body)
+            .ok_or_else(|| "invalid translation response".to_string())
+    }
+
+    async fn translate_batch_google_gtx(
+        &self,
+        segments: &[String],
+        target_lang: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut results = vec![String::new(); segments.len()];
+        let mut idx = 0usize;
+
+        while idx < segments.len() {
+            if segments[idx].is_empty() {
+                idx += 1;
+                continue;
+            }
+
+            let mut batch_indices = Vec::new();
+            let mut batch_texts = Vec::new();
+            let mut char_budget = 0usize;
+
+            while idx < segments.len() && batch_indices.len() < 12 {
+                let seg = &segments[idx];
+                if seg.is_empty() {
+                    idx += 1;
+                    continue;
+                }
+                let seg_len = seg.chars().count();
+                if !batch_indices.is_empty() && char_budget + seg_len + 1 > 1600 {
+                    break;
+                }
+                batch_indices.push(idx);
+                batch_texts.push(seg.as_str());
+                char_budget += seg_len + 1;
+                idx += 1;
+            }
+
+            let joined = batch_texts.join("\n");
+            let translated_joined = self
+                .translate_single_google_gtx(&joined, target_lang)
+                .await?;
+            let split_lines: Vec<&str> = translated_joined.lines().collect();
+
+            if split_lines.len() == batch_indices.len() {
+                for (slot_idx, line) in batch_indices.into_iter().zip(split_lines) {
+                    results[slot_idx] = line.trim().to_string();
+                }
+            } else {
+                // Alignment fallback: translate each segment in this chunk individually.
+                for slot_idx in batch_indices {
+                    let translated = self
+                        .translate_single_google_gtx(&segments[slot_idx], target_lang)
+                        .await?;
+                    results[slot_idx] = translated;
+                }
+            }
+        }
+
+        Ok(results)
+    }
+
+    async fn translate_batch_mymemory(
+        &self,
+        segments: &[String],
+        target_lang: &str,
+    ) -> Result<Vec<String>, String> {
+        let langpair = if target_lang == "en" { "es|en" } else { "en|es" };
+        let mut out = Vec::with_capacity(segments.len());
+
+        for seg in segments {
+            let trimmed = seg.trim();
+            if trimmed.is_empty() {
+                out.push(String::new());
+                continue;
+            }
+            // MyMemory free tier caps single queries at ~500 chars; split cleanly on sentence/word bounds.
+            let chunks = split_for_mymemory(trimmed, 440);
+            let mut translated_parts = Vec::with_capacity(chunks.len());
+            for chunk in chunks {
+                let resp = self
+                    .http
+                    .get(MYMEMORY_TRANSLATE_URL)
+                    .query(&[("q", chunk.as_str()), ("langpair", langpair)])
+                    .send()
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if !resp.status().is_success() {
+                    return Err(format!("HTTP {}", resp.status().as_u16()));
+                }
+                let body = resp.text().await.map_err(|e| e.to_string())?;
+                let part = parse_mymemory_response(&body)
+                    .ok_or_else(|| "invalid mymemory response".to_string())?;
+                translated_parts.push(part);
+            }
+            out.push(translated_parts.join(" "));
+        }
+
+        Ok(out)
     }
 
     pub async fn fetch_news(
@@ -313,19 +540,33 @@ impl AlbionNewsClient {
         limit: usize,
     ) -> Option<(Vec<AlbionNewsItem>, String)> {
         let fetch_cap = limit.max(10);
+        let accept_lang = match language {
+            Language::Es => "es-ES,es;q=0.95,en;q=0.3",
+            Language::En => "en-US,en;q=0.9",
+        };
 
         // 1) Official Albion Online localized news portal (https://albiononline.com/{es|en}/news).
+        // When UI language is `es`, always prioritize official Spanish announcements from
+        // https://albiononline.com/es/news and only fall back to Steam if unavailable/empty.
         let web_url = official_news_url(language);
         let mut albion_web_items: Vec<AlbionNewsItem> = Vec::new();
-        if let Ok(resp) = self.http.get(web_url).send().await {
+        if let Ok(resp) = self
+            .http
+            .get(web_url)
+            .header(reqwest::header::ACCEPT_LANGUAGE, accept_lang)
+            .send()
+            .await
+        {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
                     let mut parsed = parse_albion_web_news_html(&body, language, fetch_cap);
                     if !parsed.is_empty() {
                         // Enrich missing cover thumbnails & full article bodies concurrently
-                        // from the official article pages.
-                        self.enrich_albion_articles(&mut parsed).await;
-                        if parsed.iter().any(|item| item.image_url.is_some()) {
+                        // from the official localized article pages.
+                        self.enrich_albion_articles(&mut parsed, accept_lang).await;
+                        if language == Language::Es
+                            || parsed.iter().any(|item| item.image_url.is_some())
+                        {
                             return Some((parsed, "albiononline.com".to_string()));
                         }
                         albion_web_items = parsed;
@@ -334,14 +575,26 @@ impl AlbionNewsClient {
             }
         }
 
-        // 2) Official Albion Online RSS feed if available.
-        if let Ok(resp) = self.http.get(ALBION_RSS_URL).send().await {
+        // 2) Official Albion Online localized RSS feed if available.
+        let rss_url = match language {
+            Language::Es => ALBION_RSS_ES_URL,
+            Language::En => ALBION_RSS_URL,
+        };
+        if let Ok(resp) = self
+            .http
+            .get(rss_url)
+            .header(reqwest::header::ACCEPT_LANGUAGE, accept_lang)
+            .send()
+            .await
+        {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
                     let mut parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
                     if !parsed.is_empty() {
-                        self.enrich_albion_articles(&mut parsed).await;
-                        if parsed.iter().any(|item| item.image_url.is_some()) {
+                        self.enrich_albion_articles(&mut parsed, accept_lang).await;
+                        if language == Language::Es
+                            || parsed.iter().any(|item| item.image_url.is_some())
+                        {
                             return Some((parsed, "albiononline.com".to_string()));
                         }
                         if albion_web_items.is_empty() {
@@ -383,7 +636,7 @@ impl AlbionNewsClient {
         None
     }
 
-    async fn enrich_albion_articles(&self, items: &mut [AlbionNewsItem]) {
+    async fn enrich_albion_articles(&self, items: &mut [AlbionNewsItem], accept_lang: &'static str) {
         let targets: Vec<(usize, String, Option<String>, bool, bool)> = items
             .iter()
             .enumerate()
@@ -411,7 +664,12 @@ impl AlbionNewsClient {
         for (idx, url, existing_img, need_img, need_body) in targets {
             let client = self.status_http.clone();
             handles.push(tokio::spawn(async move {
-                let Ok(resp) = client.get(&url).send().await else {
+                let Ok(resp) = client
+                    .get(&url)
+                    .header(reqwest::header::ACCEPT_LANGUAGE, accept_lang)
+                    .send()
+                    .await
+                else {
                     return (idx, None, Vec::new());
                 };
                 if !resp.status().is_success() {
@@ -2025,6 +2283,83 @@ fn infer_category(title: &str, raw_cat: &str) -> String {
     "News".to_string()
 }
 
+fn normalize_translate_target(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "en" | "en-us" | "en-gb" => "en".to_string(),
+        _ => "es".to_string(),
+    }
+}
+
+fn build_translation_cache_key(target_lang: &str, cache_key: &str, segments: &[String]) -> String {
+    let clean = cache_key.trim();
+    if !clean.is_empty() {
+        return format!("{target_lang}:{clean}:{}", segments.len());
+    }
+    let mut hash: u64 = 14695981039346656037;
+    for seg in segments {
+        for b in seg.as_bytes() {
+            hash ^= u64::from(*b);
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        hash ^= 0xff;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    format!("{target_lang}:h{hash:016x}:{}", segments.len())
+}
+
+pub fn parse_google_gtx_response(raw: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let sentences = root.as_array()?.first()?.as_array()?;
+    let mut out = String::new();
+    for seg in sentences {
+        if let Some(piece) = seg.as_array().and_then(|arr| arr.first()).and_then(|v| v.as_str()) {
+            out.push_str(piece);
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+pub fn parse_mymemory_response(raw: &str) -> Option<String> {
+    let root: serde_json::Value = serde_json::from_str(raw).ok()?;
+    let translated = root
+        .get("responseData")
+        .and_then(|d| d.get("translatedText"))
+        .and_then(|v| v.as_str())?
+        .trim();
+    if translated.is_empty() || translated.starts_with("MYMEMORY WARNING") {
+        None
+    } else {
+        Some(decode_xml_entities(translated))
+    }
+}
+
+fn split_for_mymemory(text: &str, max_chars: usize) -> Vec<String> {
+    if text.chars().count() <= max_chars {
+        return vec![text.to_string()];
+    }
+    let mut chunks = Vec::new();
+    let mut current = String::new();
+    for word in text.split_whitespace() {
+        let word_len = word.chars().count();
+        if !current.is_empty() && current.chars().count() + 1 + word_len > max_chars {
+            chunks.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    chunks
+}
+
 /// Validates an external URL before handing it to the OS browser launcher.
 pub fn validate_external_https_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -2498,5 +2833,37 @@ mod tests {
         assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::List { items } if items.len() == 2)));
         assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::Image { url } if url == "https://assets.albiononline.com/uploads/detail_shot.jpg")));
         assert!(!html_blocks.iter().any(|b| format!("{b:?}").contains("console.log")));
+    }
+
+    #[test]
+    fn parses_translation_endpoints_and_serves_cached_translations() {
+        let gtx_json = r#"[[["Notas de parche: Reinos Divididos\n","Patch Notes: Realm Divided\n",null,null,10],["Ajustes de combate y botín.","Combat and loot adjustments.",null,null,10]],null,"en"]"#;
+        let gtx = parse_google_gtx_response(gtx_json).expect("gtx should parse");
+        assert_eq!(
+            gtx,
+            "Notas de parche: Reinos Divididos\nAjustes de combate y botín."
+        );
+
+        let mm_json = r#"{"responseData":{"translatedText":"Nuevas recompensas de temporada &amp; cofres."}}"#;
+        let mm = parse_mymemory_response(mm_json).expect("mymemory should parse");
+        assert_eq!(mm, "Nuevas recompensas de temporada & cofres.");
+
+        let mm_warn = r#"{"responseData":{"translatedText":"MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS"}}"#;
+        assert!(parse_mymemory_response(mm_warn).is_none());
+
+        let client = AlbionNewsClient::new();
+        let key = build_translation_cache_key("es", "steam-123", &["Hello world".to_string()]);
+        client.store_translation_cache(key, vec!["Hola mundo".to_string()], "google-gtx");
+
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let res = rt
+            .block_on(client.translate_texts(&TranslateNewsPayload {
+                cache_key: "steam-123".to_string(),
+                texts: vec!["Hello world".to_string()],
+                target_lang: "es".to_string(),
+            }))
+            .expect("cached translation should succeed offline");
+        assert!(res.cached);
+        assert_eq!(res.texts, vec!["Hola mundo".to_string()]);
     }
 }

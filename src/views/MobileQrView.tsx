@@ -266,10 +266,10 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               {/* Mobile Top Bar */}
               <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2">
                 <div className="min-w-0">
-                  <div className="text-[13px] font-bold tracking-tight text-white">
+                  <div className="font-display text-[13.5px] font-bold tracking-tight text-white">
                     Pandora
                   </div>
-                  <div className="truncate text-[10px] text-zinc-400">
+                  <div className="truncate text-[10px] text-zinc-500">
                     {session.zoneName ||
                       combatLoot?.zone_name ||
                       (isEs ? "Red local · En vivo" : "Local Wi-Fi · Live")}
@@ -278,14 +278,14 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
                     session.status === "active" || status.running
-                      ? "border-emerald-400/30 bg-emerald-500/12 text-emerald-300"
+                      ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
                       : "border-white/[0.08] bg-white/[0.04] text-zinc-400"
                   }`}
                 >
                   <span
                     className={`h-1.5 w-1.5 rounded-full ${
                       session.status === "active" || status.running
-                        ? "bg-emerald-400"
+                        ? "bg-[#52B788]"
                         : "bg-zinc-500"
                     }`}
                   />
@@ -331,95 +331,71 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               <div className="flex flex-1 flex-col gap-2.5 overflow-hidden">
                 {viewMode === "solo" && (
                   <>
-                    {/* KPI Trio: Timer | Dungeons | Silver/h */}
-                    <div className="grid grid-cols-3 divide-x divide-white/[0.06] overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-                      <div className="p-2.5">
-                        <div className="text-[9.5px] text-zinc-500">
-                          {isEs ? "Tiempo" : "Timer"}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[12.5px] font-bold text-zinc-100">
-                          {formatDurationHms(effectiveElapsedMs)}
-                        </div>
-                      </div>
-                      <div className="p-2.5">
-                        <div className="text-[9.5px] text-zinc-500">
-                          {isEs ? "Cofres" : "Chests"}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[13.5px] font-bold text-zinc-100">
-                          {totalChests}
-                        </div>
-                      </div>
-                      <div className="p-2.5">
-                        <div className="text-[9.5px] text-zinc-500">
-                          {isEs ? "Plata/h" : "Silver/h"}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[13px] font-bold text-[#F5C06B]">
+                    {/* Minimal OLED Hero Silver Readout */}
+                    <div className="rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 py-3">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="text-[10px] font-medium text-zinc-500">
+                          {isEs ? "Plata estimada" : "Estimated silver"}
+                        </span>
+                        <span className="tabular-nums text-[10.5px] font-medium text-zinc-400">
                           {formatCompactSilver(silverPerHour, language)}/h
+                        </span>
+                      </div>
+                      <div className="font-display tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight text-[#D4B475]">
+                        {formatCompactSilver(session.estimatedSilver, language)}
+                      </div>
+                      <div className="mt-2.5 grid grid-cols-3 divide-x divide-white/[0.06] border-t border-white/[0.06] pt-2">
+                        <div className="pr-2">
+                          <div className="text-[9.5px] text-zinc-500">
+                            {isEs ? "Tiempo" : "Timer"}
+                          </div>
+                          <div className="font-display tabular-nums mt-0.5 text-[12px] font-semibold text-zinc-100">
+                            {formatDurationHms(effectiveElapsedMs)}
+                          </div>
+                        </div>
+                        <div className="px-2">
+                          <div className="text-[9.5px] text-zinc-500">
+                            {isEs ? "Mazmorras" : "Dungeons"}
+                          </div>
+                          <div className="font-display tabular-nums mt-0.5 text-[12px] font-semibold text-zinc-100">
+                            {session.dungeonsCompleted}
+                          </div>
+                        </div>
+                        <div className="pl-2">
+                          <div className="text-[9.5px] text-zinc-500">
+                            {isEs ? "Cofres" : "Chests"}
+                          </div>
+                          <div className="font-display tabular-nums mt-0.5 text-[12px] font-semibold text-zinc-100">
+                            {totalChests}
+                          </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* Chests Grid */}
-                    <div className="rounded-xl border border-white/[0.08] bg-[#111113] p-2.5">
-                      <div className="mb-2 flex items-center justify-between text-[10.5px] font-semibold text-zinc-300">
+                    {/* Minimal Monochrome Chest Breakdown Strip */}
+                    <div className="rounded-xl border border-white/[0.08] bg-[#111113] px-3 py-2.5">
+                      <div className="mb-2 flex items-center justify-between text-[10px] font-medium text-zinc-400">
                         <span>{isEs ? "Cofres abiertos" : "Chests opened"}</span>
                         <span className="tabular-nums text-zinc-500">
                           {totalChests}
                         </span>
                       </div>
-                      <div className="grid grid-cols-2 gap-1.5">
+                      <div className="grid grid-cols-4 divide-x divide-white/[0.06] rounded-lg border border-white/[0.06] bg-[#0D0D10] py-1.5 text-center">
                         {[
-                          {
-                            lbl: isEs ? "Verde" : "Green",
-                            val: session.chests.green,
-                            cls: "text-emerald-400",
-                            bar: "bg-emerald-400",
-                          },
-                          {
-                            lbl: isEs ? "Azul" : "Blue",
-                            val: session.chests.blue,
-                            cls: "text-sky-400",
-                            bar: "bg-sky-400",
-                          },
-                          {
-                            lbl: isEs ? "Morado" : "Purple",
-                            val: session.chests.purple,
-                            cls: "text-purple-400",
-                            bar: "bg-purple-400",
-                          },
-                          {
-                            lbl: isEs ? "Dorado" : "Gold",
-                            val: session.chests.gold,
-                            cls: "text-[#F5C06B]",
-                            bar: "bg-[#F5C06B]",
-                          },
-                        ].map((ch) => {
-                          const pct =
-                            totalChests > 0
-                              ? Math.round((ch.val / totalChests) * 100)
-                              : 0;
-                          return (
-                            <div
-                              key={ch.lbl}
-                              className="rounded-lg border border-white/[0.06] bg-[#161619] px-2 py-1.5"
-                            >
-                              <div className="flex items-center justify-between text-[10px]">
-                                <span className={`font-semibold ${ch.cls}`}>
-                                  {ch.lbl}
-                                </span>
-                                <span className="tabular-nums font-bold text-zinc-100">
-                                  {ch.val}
-                                </span>
-                              </div>
-                              <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                                <div
-                                  className={`h-full rounded-full ${ch.bar}`}
-                                  style={{ width: `${pct}%` }}
-                                />
-                              </div>
+                          { lbl: isEs ? "Verde" : "Green", val: session.chests.green },
+                          { lbl: isEs ? "Azul" : "Blue", val: session.chests.blue },
+                          { lbl: isEs ? "Morado" : "Purple", val: session.chests.purple },
+                          { lbl: isEs ? "Dorado" : "Gold", val: session.chests.gold },
+                        ].map((ch) => (
+                          <div key={ch.lbl} className="px-1">
+                            <div className="truncate text-[9px] text-zinc-500">
+                              {ch.lbl}
                             </div>
-                          );
-                        })}
+                            <div className="font-display tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-100">
+                              {ch.val}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
 
@@ -435,7 +411,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                       </div>
                       <div className="divide-y divide-white/[0.05]">
                         {recentDrops.length === 0 ? (
-                          <div className="px-3 py-5 text-center text-[11px] text-zinc-500">
+                          <div className="px-3 py-6 text-center text-[11px] text-zinc-500">
                             {isEs
                               ? "Tus drops aparecerán aquí en vivo."
                               : "Your live drops will appear here."}
@@ -452,7 +428,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                                   ×{drop.quantity}
                                 </span>
                               </span>
-                              <span className="tabular-nums shrink-0 font-semibold text-[#F5C06B]">
+                              <span className="tabular-nums shrink-0 font-semibold text-[#D4B475]">
                                 {drop.estimatedSilver > 0
                                   ? formatCompactSilver(
                                       drop.estimatedSilver,
@@ -499,12 +475,12 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                             </div>
                             {m.damage > 0 && (
                               <div className="flex items-center gap-2 text-[10px]">
-                                <span className="tabular-nums w-12 font-semibold text-rose-400">
+                                <span className="tabular-nums w-12 font-semibold text-zinc-200">
                                   {formatCompactNum(m.damage)}
                                 </span>
                                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
                                   <div
-                                    className="h-full rounded-full bg-rose-400/80"
+                                    className="h-full rounded-full bg-zinc-200"
                                     style={{
                                       width: `${Math.max(10, Math.round((m.damage / maxPartyDmg) * 100))}%`,
                                     }}
@@ -514,12 +490,12 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                             )}
                             {m.healing > 0 && (
                               <div className="flex items-center gap-2 text-[10px]">
-                                <span className="tabular-nums w-12 font-semibold text-emerald-400">
+                                <span className="tabular-nums w-12 font-semibold text-zinc-400">
                                   {formatCompactNum(m.healing)}
                                 </span>
                                 <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.07]">
                                   <div
-                                    className="h-full rounded-full bg-emerald-400/80"
+                                    className="h-full rounded-full bg-zinc-500"
                                     style={{
                                       width: `${Math.max(10, Math.round((m.healing / maxPartyHeal) * 100))}%`,
                                     }}
@@ -541,7 +517,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                         <div className="text-[10px] text-zinc-500">
                           {isEs ? "Plata estimada" : "Estimated silver"}
                         </div>
-                        <div className="tabular-nums mt-0.5 text-[17px] font-bold text-[#F5C06B]">
+                        <div className="font-display tabular-nums mt-0.5 text-[18px] font-bold text-[#D4B475]">
                           {formatCompactSilver(
                             session.estimatedSilver,
                             language,
@@ -552,7 +528,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                         <div className="text-[10px] text-zinc-500">
                           {isEs ? "Ritmo actual" : "Current rate"}
                         </div>
-                        <div className="tabular-nums mt-0.5 text-[17px] font-bold text-zinc-100">
+                        <div className="font-display tabular-nums mt-0.5 text-[18px] font-bold text-zinc-100">
                           {formatCompactSilver(silverPerHour, language)}/h
                         </div>
                       </div>
@@ -586,7 +562,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                                   ×{drop.quantity}
                                 </span>
                               </span>
-                              <span className="tabular-nums shrink-0 font-semibold text-[#F5C06B]">
+                              <span className="tabular-nums shrink-0 font-semibold text-[#D4B475]">
                                 {drop.estimatedSilver > 0
                                   ? formatCompactSilver(
                                       drop.estimatedSilver,
@@ -609,7 +585,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 {keepAwake && (
                   <span className="inline-flex items-center gap-1 text-zinc-500">
                     <Sun className="h-2.5 w-2.5" />
-                    <span>{isEs ? "Pantalla activa" : "Wake Lock"}</span>
+                    <span>{isEs ? "Pantalla activa" : "Screen awake"}</span>
                   </span>
                 )}
               </div>
@@ -633,7 +609,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             <div className="flex items-center gap-2.5">
               <span
                 className={`h-2.5 w-2.5 rounded-full ${
-                  status.running ? "bg-emerald-400" : "bg-zinc-600"
+                  status.running ? "bg-[#52B788]" : "bg-zinc-600"
                 }`}
               />
               <div>
@@ -706,7 +682,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     >
                       {copiedUrl ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 text-[#52B788]" />
                           <span>{isEs ? "Enlace copiado" : "Link copied"}</span>
                         </>
                       ) : (
@@ -776,7 +752,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               </div>
             </div>
 
-            {/* Keep Screen Awake (Wake Lock API) */}
+            {/* Keep Screen Awake */}
             <div className="flex items-center justify-between gap-4 py-4">
               <div>
                 <div className="text-[13.5px] font-medium text-zinc-100">
@@ -786,8 +762,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 </div>
                 <div className="mt-0.5 text-[12px] text-zinc-500">
                   {isEs
-                    ? "Evita que el móvil bloquee la pantalla mientras farmeas (Wake Lock API)."
-                    : "Prevents your phone from sleeping while farming (Wake Lock API)."}
+                    ? "Evita que la pantalla del teléfono se apague mientras juegas"
+                    : "Prevents your phone screen from turning off while you play"}
                 </div>
               </div>
 
@@ -851,7 +827,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                         className="wl-btn-secondary inline-flex shrink-0 items-center gap-1 rounded-md px-2.5 py-2 text-[12px]"
                       >
                         {copiedUrl ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                          <Check className="h-3.5 w-3.5 text-[#52B788]" />
                         ) : (
                           <Copy className="h-3.5 w-3.5 text-zinc-400" />
                         )}
@@ -877,7 +853,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-2 text-[12px]"
                   >
                     {copiedFirewall ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-[#52B788]" />
                     ) : (
                       <Copy className="h-3.5 w-3.5 text-zinc-400" />
                     )}

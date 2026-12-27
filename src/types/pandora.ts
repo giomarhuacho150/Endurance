@@ -599,6 +599,23 @@ export interface PlayerCombatEntry {
   estimated_gear_value?: number;
 }
 
+export interface PlayerPveBreakdown {
+  total: number;
+  outlands: number;
+  avalon: number;
+  mists: number;
+  hellgate: number;
+  corrupted_dungeon: number;
+}
+
+export interface PlayerLifetimeStats {
+  pve: PlayerPveBreakdown;
+  gathering_total: number;
+  crafting_total: number;
+  fishing_fame: number;
+  farming_fame: number;
+}
+
 export interface PlayerProfileSnapshot {
   server: AlbionServer;
   player_id: string;
@@ -609,6 +626,7 @@ export interface PlayerProfileSnapshot {
   kill_fame: number;
   death_fame: number;
   pve_fame: number;
+  lifetime_stats?: PlayerLifetimeStats;
   fame_ratio: number;
   recent_kills: number;
   recent_deaths: number;
@@ -915,12 +933,44 @@ export interface BattleDetail {
   cached: boolean;
 }
 
+export interface BattleNotableKill {
+  event_id: number;
+  timestamp: string;
+  killer_name: string;
+  killer_guild: string | null;
+  killer_alliance: string | null;
+  killer_weapon: string | null;
+  killer_weapon_quality: number;
+  killer_ip: number;
+  victim_name: string;
+  victim_guild: string | null;
+  victim_alliance: string | null;
+  victim_weapon: string | null;
+  victim_weapon_quality: number;
+  victim_ip: number;
+  kill_fame: number;
+  participants: number;
+}
+
+export interface BattleNotableKillsResponse {
+  battle_id: number;
+  server: AlbionServer;
+  kills: BattleNotableKill[];
+  cached: boolean;
+}
+
 export interface AlbionNewsResponse {
   items: AlbionNewsItem[];
   cached: boolean;
   is_fallback: boolean;
   fetched_at_utc: string;
   source_label: string;
+}
+
+export interface TranslateNewsResult {
+  texts: string[];
+  cached: boolean;
+  provider: string;
 }
 
 export type ServerAvailability = "online" | "maintenance" | "unknown";

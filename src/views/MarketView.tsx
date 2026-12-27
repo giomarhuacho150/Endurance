@@ -214,31 +214,27 @@ function compactCatalogTileName(raw: string, language: Language): string {
 
 function enchantBadgeTone(enchant: number): string {
   switch (enchant) {
-    case 1:
-      return "border-emerald-400/40 bg-emerald-400/14 text-emerald-300";
-    case 2:
-      return "border-sky-400/40 bg-sky-400/14 text-sky-300";
-    case 3:
-      return "border-purple-400/45 bg-purple-400/16 text-purple-300";
     case 4:
-      return "border-amber-400/50 bg-amber-400/16 text-amber-200";
+      return "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475]";
+    case 1:
+    case 2:
+    case 3:
+      return "border-white/[0.16] bg-white/[0.07] text-zinc-100";
     default:
-      return "border-white/[0.14] bg-white/[0.06] text-zinc-100";
+      return "border-white/[0.12] bg-white/[0.04] text-zinc-200";
   }
 }
 
 function qualityBadgeTone(quality: number): string {
   switch (quality) {
     case 5:
-      return "border-amber-400/30 bg-amber-400/12 text-amber-200";
+      return "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475]";
     case 4:
-      return "border-sky-400/30 bg-sky-400/12 text-sky-300";
     case 3:
-      return "border-violet-400/30 bg-violet-400/12 text-violet-300";
     case 2:
-      return "border-emerald-400/30 bg-emerald-400/10 text-emerald-300";
+      return "border-white/[0.14] bg-white/[0.06] text-zinc-200";
     default:
-      return "border-white/[0.1] bg-white/[0.05] text-zinc-300";
+      return "border-white/[0.09] bg-white/[0.04] text-zinc-400";
   }
 }
 
@@ -1852,7 +1848,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     </div>
 
                     <div className="min-w-0 space-y-2">
-                      <h3 className="truncate text-xl font-bold leading-tight tracking-tight text-zinc-50 sm:text-2xl">
+                      <h3 className="font-display truncate text-xl font-bold leading-tight tracking-tight text-zinc-50 sm:text-2xl">
                         {activeDisplayName}
                       </h3>
 
@@ -1990,12 +1986,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     <div className="text-[12px] font-medium text-zinc-400">
                       {t.cheapestSell}
                     </div>
-                    <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
+                    <div className="font-display tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-zinc-100">
                       {activeItem && activeItem.cheapest_sell_price > 0
                         ? formatSilver(activeItem.cheapest_sell_price, language)
                         : "—"}
                     </div>
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-300">
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
                       <span className="truncate">
                         {activeItem?.cheapest_sell_city ?? "—"}
                       </span>
@@ -2015,12 +2011,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     <div className="text-[12px] font-medium text-zinc-400">
                       {t.bestBuyOrder}
                     </div>
-                    <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
+                    <div className="font-display tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-zinc-100">
                       {activeItem && activeItem.highest_buy_price > 0
                         ? formatSilver(activeItem.highest_buy_price, language)
                         : "—"}
                     </div>
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-300">
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
                       <span className="truncate">
                         {activeItem?.highest_buy_city ?? "—"}
                       </span>
@@ -2040,7 +2036,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     <div className="text-[12px] font-medium text-zinc-400">
                       {t.blackMarket}
                     </div>
-                    <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
+                    <div className="font-display tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-[#D4B475]">
                       {activeItem && activeItem.black_market_buy_price > 0
                         ? formatSilver(
                             activeItem.black_market_buy_price,
@@ -2048,7 +2044,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           )
                         : "—"}
                     </div>
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-300">
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[12px] text-zinc-400">
                       <span>{isEs ? "Compra máx." : "Buy max"}</span>
                       {activeItem &&
                         activeItem.black_market_buy_price > 0 &&
@@ -2068,9 +2064,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       {isEs ? "Margen" : "Margin"}
                     </div>
                     <div
-                      className={`tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight ${
+                      className={`font-display tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight ${
                         activeItem && activeItem.arbitrage_profit_silver > 0
-                          ? "text-[#34D399]"
+                          ? "text-[#52B788]"
                           : "text-zinc-500"
                       }`}
                     >
@@ -2080,7 +2076,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     </div>
                     <div className="tabular-nums mt-1.5 text-[12px] text-zinc-400">
                       {marginPct ? (
-                        <span className="font-semibold text-[#6EE7B7]">
+                        <span className="font-semibold text-[#52B788]">
                           +{marginPct}%
                         </span>
                       ) : (
@@ -2102,7 +2098,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       </h3>
                       {loading && (
                         <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200">
-                          <RefreshCw className="h-3 w-3 animate-spin text-sky-400" />
+                          <RefreshCw className="h-3 w-3 animate-spin text-zinc-400" />
                           <span>
                             {isEs ? "Actualizando..." : "Updating..."}
                           </span>
@@ -2131,7 +2127,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
                     {!activeItem ? (
                       <div className="flex items-center justify-center py-10 text-[13px] text-zinc-300">
-                        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-sky-400" />
+                        <RefreshCw className="mr-2 h-4 w-4 animate-spin text-zinc-400" />
                         {isEs ? "Consultando precios..." : "Fetching prices..."}
                       </div>
                     ) : (
@@ -2183,7 +2179,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                     !hasPrice
                                       ? "opacity-40 hover:opacity-70"
                                       : isBestSell
-                                        ? "bg-emerald-400/[0.05] hover:bg-emerald-400/[0.09]"
+                                        ? "bg-white/[0.045] hover:bg-white/[0.07]"
                                         : "hover:bg-white/[0.03]"
                                   }`}
                                 >
@@ -2192,12 +2188,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                       <span
                                         className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                                           isBestSell
-                                            ? "bg-emerald-400"
+                                            ? "bg-zinc-100"
                                             : isBM && q.buy_price_max > 0
-                                              ? "bg-sky-400"
+                                              ? "bg-[#D4B475]"
                                               : hasPrice
-                                                ? "bg-zinc-500"
-                                                : "bg-zinc-700"
+                                                ? "bg-zinc-600"
+                                                : "bg-zinc-800"
                                         }`}
                                       />
                                       <span
@@ -2214,9 +2210,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                   <td
                                     className={`tabular-nums py-2.5 pr-3 text-right ${
                                       isBestSell
-                                        ? "font-bold text-[#34D399]"
+                                        ? "font-bold text-white"
                                         : hasPrice
-                                          ? "font-medium text-zinc-100"
+                                          ? "font-medium text-zinc-200"
                                           : "text-zinc-600"
                                     }`}
                                   >
@@ -2243,9 +2239,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                   <td
                                     className={`tabular-nums py-2.5 pr-3 text-right ${
                                       isBM && q.buy_price_max > 0
-                                        ? "font-bold text-amber-300"
+                                        ? "font-bold text-[#D4B475]"
                                         : hasPrice
-                                          ? "font-medium text-zinc-100"
+                                          ? "font-medium text-zinc-200"
                                           : "text-zinc-600"
                                     }`}
                                   >

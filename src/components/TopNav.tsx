@@ -160,7 +160,7 @@ export function TopNav({
           className="group mr-2 flex items-center gap-2.5 pr-2.5 text-left transition-opacity hover:opacity-90"
         >
           <PandoraShieldMark size={30} />
-          <span className="hidden text-[15.5px] font-semibold tracking-tight text-zinc-100 sm:inline">
+          <span className="font-display hidden text-[16px] font-semibold tracking-tight text-zinc-100 sm:inline">
             Pandora
           </span>
         </button>

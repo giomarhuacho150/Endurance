@@ -1,6 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ExternalLink, Newspaper, RefreshCw, X } from "lucide-react";
+import {
+  ExternalLink,
+  Languages,
+  Newspaper,
+  RefreshCw,
+  X,
+} from "lucide-react";
 import { PageHeader } from "../components/ui";
 import { formatHumanTimestamp } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -81,6 +87,26 @@ const BROWSER_FALLBACK_NEWS: readonly AlbionNewsItem[] = [
   },
 ];
 
+function localizeCategoryLabel(raw: string, language: Language): string {
+  const clean = raw.trim();
+  if (!clean) return language === "es" ? "Noticia" : "News";
+  if (language !== "es") return clean;
+  switch (clean.toLowerCase()) {
+    case "patch notes":
+      return "Notas de parche";
+    case "dev talk":
+      return "Charla dev";
+    case "season":
+      return "Temporada";
+    case "event":
+      return "Evento";
+    case "news":
+      return "Noticia";
+    default:
+      return clean;
+  }
+}
+
 function validImageUrl(raw: string | null | undefined): string | null {
   if (!raw) return null;
   const trimmed = raw.trim();
@@ -122,9 +148,22 @@ function NewsArticleReaderModal({
   const [webCooldown, setWebCooldown] = useState(false);
   const webLockRef = useRef(false);
 
+  // In-app Spanish translation state (backed by cached Rust cmd_translate_news_text)
+  const [translatedData, setTranslatedData] = useState<{
+    title: string;
+    blocks: NewsBodyBlock[];
+  } | null>(null);
+  const [showTranslated, setShowTranslated] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translateError, setTranslateError] = useState<string | null>(null);
+
   useEffect(() => {
     setCoverFailed(false);
-  }, [coverUrl]);
+    setTranslatedData(null);
+    setShowTranslated(false);
+    setTranslating(false);
+    setTranslateError(null);
+  }, [item.id, coverUrl]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,6 +172,76 @@ function NewsArticleReaderModal({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
+
+  const originalBlocks = useMemo<NewsBodyBlock[]>(
+    () =>
+      item.body_blocks && item.body_blocks.length > 0
+        ? item.body_blocks
+        : item.summary
+          ? [{ kind: "paragraph", text: item.summary }]
+          : [],
+    [item.body_blocks, item.summary],
+  );
+
+  async function handleToggleTranslate() {
+    if (translating) return;
+    setTranslateError(null);
+
+    if (showTranslated) {
+      setShowTranslated(false);
+      return;
+    }
+
+    if (translatedData) {
+      setShowTranslated(true);
+      return;
+    }
+
+    // Flatten title + textual body blocks in exact order, keeping Image blocks untouched.
+    const segments: string[] = [item.title];
+    for (const block of originalBlocks) {
+      if (block.kind === "heading" || block.kind === "paragraph") {
+        segments.push(block.text);
+      } else if (block.kind === "list") {
+        for (const li of block.items) {
+          segments.push(li);
+        }
+      }
+    }
+
+    setTranslating(true);
+    try {
+      const res = await api.translateNewsText(item.id, segments, "es");
+      const out = res.texts;
+      let cursor = 0;
+      const nextTitle = out[cursor++] || item.title;
+      const nextBlocks: NewsBodyBlock[] = originalBlocks.map((block) => {
+        if (block.kind === "heading") {
+          const text = out[cursor++] || block.text;
+          return { kind: "heading", text };
+        }
+        if (block.kind === "paragraph") {
+          const text = out[cursor++] || block.text;
+          return { kind: "paragraph", text };
+        }
+        if (block.kind === "list") {
+          const items = block.items.map((li) => out[cursor++] || li);
+          return { kind: "list", items };
+        }
+        return block;
+      });
+      setTranslatedData({ title: nextTitle, blocks: nextBlocks });
+      setShowTranslated(true);
+    } catch {
+      setTranslateError(
+        isEs
+          ? "No se pudo traducir ahora. Mostrando el texto original."
+          : "Could not translate right now. Showing original text.",
+      );
+    } finally {
+      setTranslating(false);
+    }
+  }
 
   async function handleOpenExternalGuarded() {
     if (webLockRef.current || webCooldown) return;
@@ -151,18 +260,16 @@ function NewsArticleReaderModal({
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
     : null;
+  const displayedTitle =
+    showTranslated && translatedData ? translatedData.title : item.title;
   const blocks: NewsBodyBlock[] =
-    item.body_blocks && item.body_blocks.length > 0
-      ? item.body_blocks
-      : item.summary
-        ? [{ kind: "paragraph", text: item.summary }]
-        : [];
+    showTranslated && translatedData ? translatedData.blocks : originalBlocks;
 
   return createPortal(
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={item.title}
+      aria-label={displayedTitle}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -173,7 +280,7 @@ function NewsArticleReaderModal({
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-400">
             <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
-              {item.category || (isEs ? "Noticia" : "News")}
+              {localizeCategoryLabel(item.category, language)}
             </span>
             {dateInfo && dateInfo.label !== "—" && (
               <span title={dateInfo.exactUtc} className="tabular-nums">
@@ -185,6 +292,34 @@ function NewsArticleReaderModal({
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
+            {isEs && (
+              <button
+                type="button"
+                disabled={translating}
+                onClick={() => void handleToggleTranslate()}
+                className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
+                  showTranslated
+                    ? "border-white/25 bg-zinc-100 text-zinc-950"
+                    : "border-white/[0.08] bg-white/[0.05] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
+                }`}
+              >
+                {translating ? (
+                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+                ) : (
+                  <Languages
+                    className={`h-3.5 w-3.5 ${showTranslated ? "text-zinc-900" : "text-zinc-400"}`}
+                  />
+                )}
+                <span>
+                  {translating
+                    ? "Traduciendo..."
+                    : showTranslated
+                      ? "Ver original"
+                      : "Traducir al español"}
+                </span>
+              </button>
+            )}
+
             <button
               type="button"
               disabled={webCooldown}
@@ -216,11 +351,17 @@ function NewsArticleReaderModal({
 
         {/* Scrollable Editorial Reader Body */}
         <article className="flex-1 overflow-y-auto bg-[#111113]">
+          {translateError && (
+            <div className="border-b border-white/[0.07] bg-[#161619] px-6 py-2 text-[12px] text-zinc-400 sm:px-8">
+              {translateError}
+            </div>
+          )}
+
           {coverUrl && !coverFailed && (
             <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.08] bg-[#09090B]">
               <img
                 src={coverUrl}
-                alt={item.title}
+                alt={displayedTitle}
                 decoding="async"
                 onError={() => setCoverFailed(true)}
                 className="h-full w-full object-cover object-center"
@@ -229,8 +370,8 @@ function NewsArticleReaderModal({
           )}
 
           <div className="space-y-4 px-6 py-6 sm:px-8 sm:py-7">
-            <h2 className="text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[26px]">
-              {item.title}
+            <h2 className="font-display text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[26px]">
+              {displayedTitle}
             </h2>
 
             {blocks.length === 0 ? (
@@ -346,7 +487,7 @@ function FeaturedNewsHero({
         <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-zinc-300">
             <span className="rounded border border-white/[0.16] bg-[#09090B]/75 px-2 py-0.5 font-medium text-zinc-100 backdrop-blur-sm">
-              {item.category || (isEs ? "Destacado" : "Featured")}
+              {localizeCategoryLabel(item.category, language)}
             </span>
             {dateInfo && dateInfo.label !== "—" && (
               <span
@@ -360,7 +501,7 @@ function FeaturedNewsHero({
             <span className="text-zinc-400">{item.source}</span>
           </div>
 
-          <h2 className="mt-2.5 max-w-3xl text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[28px]">
+          <h2 className="font-display mt-2.5 max-w-3xl text-[22px] font-bold leading-snug tracking-tight text-white sm:text-[28px]">
             {item.title}
           </h2>
 
@@ -427,7 +568,7 @@ function NewsGridCard({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
             <span className="truncate font-medium text-zinc-400">
-              {item.category}
+              {localizeCategoryLabel(item.category, language)}
             </span>
             <span
               title={dateInfo?.exactUtc}

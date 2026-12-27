@@ -126,6 +126,34 @@ pub struct BattleDetail {
     pub cached: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleNotableKill {
+    pub event_id: i64,
+    pub timestamp: String,
+    pub killer_name: String,
+    pub killer_guild: Option<String>,
+    pub killer_alliance: Option<String>,
+    pub killer_weapon: Option<String>,
+    pub killer_weapon_quality: u8,
+    pub killer_ip: i64,
+    pub victim_name: String,
+    pub victim_guild: Option<String>,
+    pub victim_alliance: Option<String>,
+    pub victim_weapon: Option<String>,
+    pub victim_weapon_quality: u8,
+    pub victim_ip: i64,
+    pub kill_fame: i64,
+    pub participants: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleNotableKillsResponse {
+    pub battle_id: i64,
+    pub server: AlbionServer,
+    pub kills: Vec<BattleNotableKill>,
+    pub cached: bool,
+}
+
 #[derive(Debug, Clone)]
 struct CachedBattleList {
     fetched_at: Instant,
@@ -136,6 +164,12 @@ struct CachedBattleList {
 struct CachedBattleDetail {
     fetched_at: Instant,
     detail: BattleDetail,
+}
+
+#[derive(Debug, Clone)]
+struct CachedBattleEvents {
+    fetched_at: Instant,
+    kills: Vec<BattleNotableKill>,
 }
 
 #[derive(Debug, Default)]
@@ -151,6 +185,7 @@ pub struct BattlesClient {
     http: Client,
     list_cache: Mutex<HashMap<ListCacheKey, CachedBattleList>>,
     detail_cache: Mutex<HashMap<DetailCacheKey, CachedBattleDetail>>,
+    events_cache: Mutex<HashMap<DetailCacheKey, CachedBattleEvents>>,
     rate_limit: Mutex<RateLimitState>,
 }
 
@@ -174,6 +209,7 @@ impl BattlesClient {
             http,
             list_cache: Mutex::new(HashMap::new()),
             detail_cache: Mutex::new(HashMap::new()),
+            events_cache: Mutex::new(HashMap::new()),
             rate_limit: Mutex::new(RateLimitState::default()),
         }
     }
@@ -274,6 +310,40 @@ impl BattlesClient {
             CachedBattleDetail {
                 fetched_at: Instant::now(),
                 detail,
+            },
+        );
+    }
+
+    fn read_events_cache(
+        &self,
+        key: &DetailCacheKey,
+        allow_stale: bool,
+    ) -> Option<Vec<BattleNotableKill>> {
+        let guard = self
+            .events_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        let entry = guard.get(key)?;
+        if allow_stale || entry.fetched_at.elapsed() < DETAIL_CACHE_TTL {
+            Some(entry.kills.clone())
+        } else {
+            None
+        }
+    }
+
+    fn write_events_cache(&self, key: DetailCacheKey, kills: Vec<BattleNotableKill>) {
+        let mut guard = self
+            .events_cache
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        if guard.len() > 64 {
+            guard.retain(|_, v| v.fetched_at.elapsed() < DETAIL_CACHE_TTL * 2);
+        }
+        guard.insert(
+            key,
+            CachedBattleEvents {
+                fetched_at: Instant::now(),
+                kills,
             },
         );
     }
@@ -495,6 +565,103 @@ impl BattlesClient {
 
         self.write_detail_cache(cache_key, detail.clone());
         Ok(detail)
+    }
+
+    /// Fetches and caches up to 20 notable kills (`/api/gameinfo/events/battle/{id}`, limit 20,
+    /// sorted by kill fame descending) for the inspected battle.
+    pub async fn fetch_battle_notable_kills(
+        &self,
+        server: AlbionServer,
+        battle_id: i64,
+    ) -> Result<BattleNotableKillsResponse, String> {
+        if battle_id <= 0 {
+            return Err("ID de batalla inválido.".to_string());
+        }
+        let cache_key: DetailCacheKey = (server, battle_id);
+        if let Some(cached_kills) = self.read_events_cache(&cache_key, false) {
+            return Ok(BattleNotableKillsResponse {
+                battle_id,
+                server,
+                kills: cached_kills,
+                cached: true,
+            });
+        }
+
+        if self.polite_wait().await.is_err() {
+            if let Some(stale) = self.read_events_cache(&cache_key, true) {
+                return Ok(BattleNotableKillsResponse {
+                    battle_id,
+                    server,
+                    kills: stale,
+                    cached: true,
+                });
+            }
+            return Err("Muchas consultas seguidas. Espera unos segundos.".to_string());
+        }
+
+        let url = format!(
+            "{}/events/battle/{}?limit=20&offset=0",
+            server.killboard_base_url(),
+            battle_id
+        );
+        let resp = match self.http.get(&url).send().await {
+            Ok(r) => r,
+            Err(_) => {
+                if let Some(stale) = self.read_events_cache(&cache_key, true) {
+                    return Ok(BattleNotableKillsResponse {
+                        battle_id,
+                        server,
+                        kills: stale,
+                        cached: true,
+                    });
+                }
+                return Err("No se pudo cargar las bajas destacadas.".to_string());
+            }
+        };
+
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            self.record_rate_limit();
+            if let Some(stale) = self.read_events_cache(&cache_key, true) {
+                return Ok(BattleNotableKillsResponse {
+                    battle_id,
+                    server,
+                    kills: stale,
+                    cached: true,
+                });
+            }
+            return Err("Muchas consultas seguidas. Espera unos segundos.".to_string());
+        }
+
+        if !resp.status().is_success() {
+            if let Some(stale) = self.read_events_cache(&cache_key, true) {
+                return Ok(BattleNotableKillsResponse {
+                    battle_id,
+                    server,
+                    kills: stale,
+                    cached: true,
+                });
+            }
+            return Err(format!(
+                "No se pudieron cargar las bajas (HTTP {}).",
+                resp.status().as_u16()
+            ));
+        }
+
+        let body = resp
+            .text()
+            .await
+            .map_err(|_| "No se pudieron leer las bajas de la batalla.".to_string())?;
+
+        let kills = parse_battle_notable_kills_json(&body)
+            .map_err(|_| "No se pudieron interpretar las bajas de la batalla.".to_string())?;
+
+        self.write_events_cache(cache_key, kills.clone());
+        Ok(BattleNotableKillsResponse {
+            battle_id,
+            server,
+            kills,
+            cached: false,
+        })
     }
 }
 
@@ -1001,6 +1168,99 @@ pub fn parse_battle_detail_json(
     })
 }
 
+fn extract_actor_weapon(actor: &serde_json::Map<String, Value>) -> (Option<String>, u8) {
+    let Some(eq) = actor.get("Equipment").and_then(Value::as_object) else {
+        return (None, 1);
+    };
+    let Some(main_hand) = eq.get("MainHand").and_then(Value::as_object) else {
+        return (None, 1);
+    };
+    let weapon = val_opt_str(main_hand, &["Type", "type"]);
+    let quality = (val_i64(main_hand, &["Quality", "quality"]).clamp(1, 5)) as u8;
+    (weapon, quality)
+}
+
+/// Parses Albion Gameinfo `/events/battle/{id}` JSON array into top notable kills
+/// sorted descending by `TotalVictimKillFame` (capped at 20).
+pub fn parse_battle_notable_kills_json(
+    raw_json: &str,
+) -> Result<Vec<BattleNotableKill>, serde_json::Error> {
+    let root: Value = serde_json::from_str(raw_json)?;
+    let Some(arr) = root.as_array() else {
+        return Ok(Vec::new());
+    };
+
+    let mut out: Vec<BattleNotableKill> = Vec::with_capacity(arr.len());
+    let mut seen = std::collections::HashSet::new();
+
+    for entry in arr {
+        let Some(obj) = entry.as_object() else {
+            continue;
+        };
+        let event_id = val_i64(obj, &["EventId", "eventId"]);
+        if event_id <= 0 || !seen.insert(event_id) {
+            continue;
+        }
+        let Some(killer) = obj.get("Killer").and_then(Value::as_object) else {
+            continue;
+        };
+        let Some(victim) = obj.get("Victim").and_then(Value::as_object) else {
+            continue;
+        };
+        let killer_name = val_str(killer, &["Name", "name"]);
+        let victim_name = val_str(victim, &["Name", "name"]);
+        if killer_name.is_empty() || victim_name.is_empty() {
+            continue;
+        }
+
+        let (killer_weapon, killer_weapon_quality) = extract_actor_weapon(killer);
+        let (victim_weapon, victim_weapon_quality) = extract_actor_weapon(victim);
+        let killer_ip = val_i64(killer, &["AverageItemPower", "averageItemPower"]).max(0);
+        let victim_ip = val_i64(victim, &["AverageItemPower", "averageItemPower"]).max(0);
+        let kill_fame = val_i64(obj, &["TotalVictimKillFame", "totalVictimKillFame"]).max(0);
+        let participants_arr_len = obj
+            .get("Participants")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len) as u32;
+        let participants = val_u32(obj, &["numberOfParticipants"])
+            .max(participants_arr_len)
+            .max(1);
+
+        out.push(BattleNotableKill {
+            event_id,
+            timestamp: val_str(obj, &["TimeStamp", "timestamp"]),
+            killer_name,
+            killer_guild: val_opt_str(killer, &["GuildName", "guildName"]),
+            killer_alliance: val_opt_str(
+                killer,
+                &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
+            ),
+            killer_weapon,
+            killer_weapon_quality,
+            killer_ip,
+            victim_name,
+            victim_guild: val_opt_str(victim, &["GuildName", "guildName"]),
+            victim_alliance: val_opt_str(
+                victim,
+                &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
+            ),
+            victim_weapon,
+            victim_weapon_quality,
+            victim_ip,
+            kill_fame,
+            participants,
+        });
+    }
+
+    out.sort_by(|a, b| {
+        b.kill_fame
+            .cmp(&a.kill_fame)
+            .then_with(|| b.event_id.cmp(&a.event_id))
+    });
+    out.truncate(20);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1128,5 +1388,73 @@ mod tests {
         assert!(client
             .read_detail_cache(&(AlbionServer::Americas, detail.id), false)
             .is_none());
+    }
+
+    #[test]
+    fn parses_and_sorts_battle_notable_kills_with_weapons_and_ip() {
+        let events_json = r#"[
+          {
+            "EventId": 9001,
+            "TimeStamp": "2026-12-27T08:05:00Z",
+            "TotalVictimKillFame": 320000,
+            "numberOfParticipants": 12,
+            "Killer": {
+              "Name": "Vex",
+              "GuildName": "Iron Vanguard",
+              "AllianceTag": "COAL",
+              "AverageItemPower": 1488.6,
+              "Equipment": { "MainHand": { "Type": "T8_2H_AXE_AVALON@2", "Quality": 4 } }
+            },
+            "Victim": {
+              "Name": "Nyx",
+              "GuildName": "Shadow Pact",
+              "AllianceTag": "DARK",
+              "AverageItemPower": 1360.2,
+              "Equipment": { "MainHand": { "Type": "T8_2H_HOLYSTAFF_HELL@1", "Quality": 3 } }
+            }
+          },
+          {
+            "EventId": 9002,
+            "TimeStamp": "2026-12-27T08:07:00Z",
+            "TotalVictimKillFame": 1850000,
+            "numberOfParticipants": 18,
+            "Killer": {
+              "Name": "Kaelen",
+              "GuildName": "Iron Vanguard",
+              "AllianceTag": "COAL",
+              "AverageItemPower": 1540.0,
+              "Equipment": { "MainHand": { "Type": "T8_2H_CLEAVER_HELL@3", "Quality": 5 } }
+            },
+            "Victim": {
+              "Name": "Draven",
+              "GuildName": "Shadow Pact",
+              "AllianceTag": "DARK",
+              "AverageItemPower": 1510.4,
+              "Equipment": { "MainHand": { "Type": "T8_2H_MACE_MORGANA@3", "Quality": 4 } }
+            }
+          }
+        ]"#;
+
+        let kills = parse_battle_notable_kills_json(events_json).expect("should parse notable kills");
+        assert_eq!(kills.len(), 2);
+        // Sorted by kill_fame descending
+        assert_eq!(kills[0].event_id, 9002);
+        assert_eq!(kills[0].killer_name, "Kaelen");
+        assert_eq!(kills[0].victim_name, "Draven");
+        assert_eq!(kills[0].killer_weapon.as_deref(), Some("T8_2H_CLEAVER_HELL@3"));
+        assert_eq!(kills[0].killer_weapon_quality, 5);
+        assert_eq!(kills[0].victim_weapon.as_deref(), Some("T8_2H_MACE_MORGANA@3"));
+        assert_eq!(kills[0].killer_ip, 1540);
+        assert_eq!(kills[0].victim_ip, 1510);
+        assert_eq!(kills[0].kill_fame, 1_850_000);
+        assert_eq!(kills[1].event_id, 9001);
+
+        let client = BattlesClient::new();
+        client.write_events_cache((AlbionServer::Americas, 123456789), kills.clone());
+        let cached = client
+            .read_events_cache(&(AlbionServer::Americas, 123456789), false)
+            .expect("cached events");
+        assert_eq!(cached.len(), 2);
+        assert_eq!(cached[0].event_id, 9002);
     }
 }

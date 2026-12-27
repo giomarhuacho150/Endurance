@@ -70,9 +70,9 @@ interface LegendSnapshot {
 }
 
 const CHART_HEIGHT = 276;
-const PRIMARY_COLOR = "#38BDF8";
-const COMPARE_CITY_COLOR = "#A78BFA";
-const COMPARE_BM_COLOR = "#34D399";
+const PRIMARY_COLOR = "#E4E4E7";
+const COMPARE_CITY_COLOR = "#A1A1AA";
+const COMPARE_BM_COLOR = "#D4B475";
 
 const MONTHS_ES = [
   "Ene",
@@ -302,7 +302,7 @@ export function MarketPriceChart({
         background: { type: ColorType.Solid, color: "#111113" },
         textColor: "#A1A1AA",
         fontFamily:
-          '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+          '"Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
         fontSize: 11,
         attributionLogo: false,
       },
@@ -319,7 +319,7 @@ export function MarketPriceChart({
           labelBackgroundColor: "#232327",
         },
         horzLine: {
-          color: "rgba(56, 189, 248, 0.28)",
+          color: "rgba(255, 255, 255, 0.22)",
           width: 1,
           style: LineStyle.Dashed,
           labelBackgroundColor: "#232327",
@@ -388,15 +388,15 @@ export function MarketPriceChart({
 
     const primarySeries = chart.addSeries(AreaSeries, {
       lineColor: PRIMARY_COLOR,
-      topColor: "rgba(56, 189, 248, 0.22)",
-      bottomColor: "rgba(56, 189, 248, 0.0)",
+      topColor: "rgba(244, 244, 245, 0.14)",
+      bottomColor: "rgba(244, 244, 245, 0.0)",
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
       crosshairMarkerBorderColor: "#09090B",
       crosshairMarkerBackgroundColor: PRIMARY_COLOR,
       priceLineVisible: true,
-      priceLineColor: "rgba(56, 189, 248, 0.35)",
+      priceLineColor: "rgba(244, 244, 245, 0.28)",
       priceLineStyle: LineStyle.Dashed,
       lastValueVisible: true,
     });
@@ -529,8 +529,8 @@ export function MarketPriceChart({
         time: pt.time,
         value: pt.volume,
         color: isUp
-          ? "rgba(52, 211, 153, 0.24)"
-          : "rgba(56, 189, 248, 0.18)",
+          ? "rgba(244, 244, 245, 0.16)"
+          : "rgba(161, 161, 170, 0.11)",
       };
     });
     const cmpData: LineData<Time>[] = comparePoints.map((pt) => ({
@@ -602,8 +602,8 @@ export function MarketPriceChart({
             <span
               className={`tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-semibold ${
                 stats.deltaPct >= 0
-                  ? "border-emerald-400/30 bg-emerald-400/12 text-[#6EE7B7]"
-                  : "border-rose-400/30 bg-rose-400/12 text-[#FCA5A5]"
+                  ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
+                  : "border-[#D9535F]/30 bg-[#D9535F]/10 text-[#D9535F]"
               }`}
             >
               {stats.deltaPct >= 0 ? (
@@ -619,7 +619,7 @@ export function MarketPriceChart({
           )}
 
           {loading && hasChartData && (
-            <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-zinc-400" />
           )}
         </div>
 
@@ -696,7 +696,7 @@ export function MarketPriceChart({
                 style={{ backgroundColor: PRIMARY_COLOR }}
               />
               <span className="font-medium text-zinc-300">{primaryLabel}</span>
-              <span className="tabular-nums font-bold text-amber-300">
+              <span className="tabular-nums font-bold text-[#D4B475]">
                 {legendPrice !== null
                   ? formatSilver(legendPrice, language)
                   : "—"}
@@ -706,7 +706,7 @@ export function MarketPriceChart({
             {legendDelta !== null && (
               <span
                 className={`tabular-nums text-[11.5px] font-semibold ${
-                  legendDelta >= 0 ? "text-emerald-300" : "text-rose-300"
+                  legendDelta >= 0 ? "text-[#52B788]" : "text-[#D9535F]"
                 }`}
               >
                 {legendDelta >= 0 ? "+" : ""}
@@ -775,7 +775,7 @@ export function MarketPriceChart({
 
             {loading || !requested ? (
               <div className="relative z-10 flex items-center gap-2 text-[13px] text-zinc-300">
-                <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+                <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
                 <span>
                   {isEs ? "Cargando histórico..." : "Loading price history..."}
                 </span>
@@ -796,7 +796,7 @@ export function MarketPriceChart({
                   onClick={onLoadHistory}
                   className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px]"
                 >
-                  <RefreshCw className="h-3.5 w-3.5 text-sky-400" />
+                  <RefreshCw className="h-3.5 w-3.5 text-zinc-400" />
                   <span>{isEs ? "Reintentar" : "Retry"}</span>
                 </button>
               </div>

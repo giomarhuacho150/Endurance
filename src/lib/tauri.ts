@@ -12,6 +12,7 @@ import type {
   AuditSessionRecord,
   BattleDetail,
   BattleListResponse,
+  BattleNotableKillsResponse,
   BattleScope,
   BootstrapPayload,
   CacheStats,
@@ -50,6 +51,7 @@ import type {
   SplitComputationResponse,
   SplitDbRecord,
   SplitInput,
+  TranslateNewsResult,
   VerifiedLocalPlayer,
 } from "../types/pandora";
 import type { LiveSessionState } from "./session";
@@ -315,6 +317,19 @@ export const api = {
       limit,
     }),
 
+  translateNewsText: (
+    cacheKey: string,
+    texts: string[],
+    targetLang: Language = "es",
+  ) =>
+    invoke<TranslateNewsResult>("cmd_translate_news_text", {
+      payload: {
+        cache_key: cacheKey,
+        texts,
+        target_lang: targetLang,
+      },
+    }),
+
   fetchServerStatus: (forceRefresh = false) =>
     invoke<AllServersStatusResponse>("cmd_fetch_server_status", {
       forceRefresh,
@@ -335,6 +350,12 @@ export const api = {
 
   fetchBattleDetail: (server: AlbionServer, battleId: number) =>
     invoke<BattleDetail>("cmd_fetch_battle_detail", {
+      server,
+      battleId,
+    }),
+
+  fetchBattleNotableKills: (server: AlbionServer, battleId: number) =>
+    invoke<BattleNotableKillsResponse>("cmd_fetch_battle_notable_kills", {
       server,
       battleId,
     }),

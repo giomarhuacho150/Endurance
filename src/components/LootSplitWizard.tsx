@@ -336,7 +336,7 @@ export function SplitSummaryCard({
             <div className="text-[11px] font-medium text-zinc-400">
               {isEs ? "Cofre bruto" : "Gross chest"}
             </div>
-            <div className="tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
+            <div className="font-display tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
               {formatSilver(data.gross, language)}
             </div>
             <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
@@ -347,8 +347,8 @@ export function SplitSummaryCard({
               {isEs ? "Deducciones" : "Deductions"}
             </div>
             <div
-              className={`tabular-nums mt-1 truncate text-[16px] font-bold ${
-                totalDeductions > 0 ? "text-rose-300" : "text-zinc-400"
+              className={`font-display tabular-nums mt-1 truncate text-[16px] font-bold ${
+                totalDeductions > 0 ? "text-[#D9535F]" : "text-zinc-400"
               }`}
             >
               {totalDeductions > 0
@@ -370,7 +370,7 @@ export function SplitSummaryCard({
             <div className="text-[11px] font-medium text-zinc-400">
               {isEs ? "Neto repartible" : "Net distributable"}
             </div>
-            <div className="tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
+            <div className="font-display tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
               {formatSilver(data.distributable, language)}
             </div>
             <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
@@ -380,7 +380,7 @@ export function SplitSummaryCard({
             <div className="text-[11px] font-medium text-zinc-400">
               {isEs ? "Pago base / persona" : "Base payout / player"}
             </div>
-            <div className="tabular-nums mt-1 truncate text-[17px] font-bold text-[#F5C06B]">
+            <div className="font-display tabular-nums mt-1 truncate text-[17px] font-bold text-[#D4B475]">
               {formatSilver(data.perPerson, language)}
             </div>
             <div className="tabular-nums mt-0.5 text-[10.5px] text-zinc-500">
@@ -404,7 +404,7 @@ export function SplitSummaryCard({
                 <span className="text-zinc-400">
                   {isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees"}
                 </span>
-                <span className="tabular-nums font-medium text-rose-300">
+                <span className="tabular-nums font-medium text-[#D9535F]">
                   -{formatSilver(data.repair, language)} silver
                 </span>
               </div>
@@ -412,7 +412,7 @@ export function SplitSummaryCard({
             {data.callerSilver > 0 && (
               <div className="flex items-center justify-between gap-3 py-2">
                 <span className="text-zinc-400">Caller ({data.callerPct}%)</span>
-                <span className="tabular-nums font-medium text-[#F5C06B]">
+                <span className="tabular-nums font-medium text-[#D4B475]">
                   -{formatSilver(data.callerSilver, language)} silver
                 </span>
               </div>
@@ -424,7 +424,7 @@ export function SplitSummaryCard({
                   {formatSilver(data.perScoutSilver, language)}{" "}
                   {isEs ? "c/u" : "ea"})
                 </span>
-                <span className="tabular-nums font-medium text-[#F5C06B]">
+                <span className="tabular-nums font-medium text-[#D4B475]">
                   -{formatSilver(data.scoutsTotalSilver, language)} silver
                 </span>
               </div>
@@ -436,7 +436,7 @@ export function SplitSummaryCard({
                     ? "Multas enviadas al banco del gremio"
                     : "Penalties sent to guild bank"}
                 </span>
-                <span className="tabular-nums font-medium text-rose-300">
+                <span className="tabular-nums font-medium text-[#D9535F]">
                   {formatSilver(data.penaltiesToGuildBank ?? 0, language)} silver
                 </span>
               </div>
@@ -507,9 +507,9 @@ export function SplitSummaryCard({
                         <td
                           className={`px-2.5 py-2 text-[12px] ${
                             p.penaltySilver > 0
-                              ? "text-rose-400"
+                              ? "text-[#D9535F]"
                               : p.bonusSilver > 0
-                                ? "text-emerald-400"
+                                ? "text-[#52B788]"
                                 : "text-zinc-600"
                           }`}
                         >
@@ -535,10 +535,10 @@ export function SplitSummaryCard({
 
         {/* Missing Items Warning inside receipt when applicable */}
         {data.missingPlayers.length > 0 && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-rose-400/30 bg-rose-500/[0.08] px-3.5 py-2.5 text-[12px] text-rose-200">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <div className="flex items-start gap-2.5 rounded-lg border border-[#D9535F]/30 bg-[#D9535F]/[0.08] px-3.5 py-2.5 text-[12px] text-zinc-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9535F]" />
             <div className="min-w-0 leading-snug">
-              <span className="font-semibold text-rose-300">
+              <span className="font-semibold text-[#D9535F]">
                 {isEs ? "Faltan objetos por devolver:" : "Pending item returns:"}{" "}
               </span>
               <span>
@@ -637,7 +637,7 @@ export function ReceiptExportActions({
         className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px]"
       >
         {downloaded ? (
-          <Check className="h-3.5 w-3.5 text-emerald-400" />
+          <Check className="h-3.5 w-3.5 text-[#52B788]" />
         ) : (
           <Download className="h-3.5 w-3.5 text-zinc-400" />
         )}
@@ -653,7 +653,7 @@ export function ReceiptExportActions({
         className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px]"
       >
         {copiedImg ? (
-          <Check className="h-3.5 w-3.5 text-emerald-400" />
+          <Check className="h-3.5 w-3.5 text-[#52B788]" />
         ) : (
           <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
         )}
@@ -1105,7 +1105,7 @@ export function LootSplitWizard({
                   autoFocus
                   suffixLabel="silver"
                   suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold text-zinc-300"
-                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#F5C06B]"
+                  className="wl-input font-display tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#D4B475]"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
                 />
               </div>
@@ -1155,7 +1155,7 @@ export function LootSplitWizard({
                     />
 
                     {repairExceedsChest && (
-                      <p className="text-[12px] text-rose-300">
+                      <p className="text-[12px] text-[#D9535F]">
                         {isEs
                           ? "La reparación supera el cofre; el cofre neto quedará en 0."
                           : "Repair exceeds the chest value; net chest will be 0."}
@@ -1447,7 +1447,7 @@ export function LootSplitWizard({
                                         }
                                         className={`tabular-nums rounded px-1.5 py-0.5 font-semibold transition-colors ${
                                           active
-                                            ? "bg-rose-500/25 text-rose-200"
+                                            ? "bg-[#D9535F]/20 text-[#D9535F]"
                                             : "text-zinc-400 hover:text-zinc-100"
                                         }`}
                                       >
@@ -1468,7 +1468,7 @@ export function LootSplitWizard({
                                     }
                                     className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
                                       row.penaltyKind === "fixed"
-                                        ? "bg-rose-500/25 text-rose-200"
+                                        ? "bg-[#D9535F]/20 text-[#D9535F]"
                                         : "text-zinc-400 hover:text-zinc-100"
                                     }`}
                                   >
@@ -1506,7 +1506,7 @@ export function LootSplitWizard({
                                             ? "Multa fija en plata"
                                             : "Fixed fine in silver"
                                         }
-                                        className="wl-input tabular-nums w-full rounded-md px-2.5 py-1 text-right text-[12px] font-semibold text-rose-300"
+                                        className="wl-input tabular-nums w-full rounded-md px-2.5 py-1 text-right text-[12px] font-semibold text-[#D9535F]"
                                       />
                                     </div>
                                   )}
@@ -1661,7 +1661,7 @@ export function LootSplitWizard({
                 <span className="text-zinc-300">
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
-                <span className="tabular-nums font-semibold text-[#F5C06B]">
+                <span className="tabular-nums font-semibold text-[#D4B475]">
                   {formatSilver(summary.callerSilver, language)} silver
                 </span>
               </div>
@@ -1798,7 +1798,7 @@ export function LootSplitWizard({
                       onChange={setScoutFixedPerScout}
                       language={language}
                       suffixLabel="silver"
-                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#F5C06B]"
+                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#D4B475]"
                       ariaLabel={
                         isEs ? "Pago fijo por scout" : "Fixed pay per scout"
                       }
@@ -1836,7 +1836,7 @@ export function LootSplitWizard({
                         <span>
                           {isEs ? "Cada scout recibe" : "Each scout gets"}
                         </span>
-                        <span className="font-semibold text-[#F5C06B]">
+                        <span className="font-semibold text-[#D4B475]">
                           {formatSilver(summary.perScoutSilver, language)} silver
                         </span>
                       </div>

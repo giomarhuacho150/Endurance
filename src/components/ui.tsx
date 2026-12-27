@@ -31,7 +31,7 @@ export function PageHeader({
   return (
     <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
       <div className="min-w-0">
-        <h2 className="text-[20px] font-semibold leading-tight tracking-tight text-zinc-100">
+        <h2 className="font-display text-[21px] font-semibold leading-tight tracking-tight text-zinc-100">
           {title}
         </h2>
         {subtitle && (
@@ -74,9 +74,9 @@ export function SubTabBar<T extends string>({
           const Icon = tab.icon;
           const badgeCls =
             tab.badgeTone === "rose"
-              ? "bg-rose-500/15 text-rose-300 border-rose-400/25"
+              ? "bg-[#D9535F]/12 text-[#D9535F] border-[#D9535F]/28"
               : tab.badgeTone === "emerald"
-                ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/25"
+                ? "bg-[#52B788]/12 text-[#52B788] border-[#52B788]/28"
                 : "bg-white/[0.06] text-zinc-300 border-white/[0.09]";
           return (
             <button
@@ -184,11 +184,11 @@ export function MetricBand({
         {items.map((item, idx) => {
           const valueColor =
             item.tone === "gold"
-              ? "text-amber-300"
+              ? "text-[#D4B475]"
               : item.tone === "emerald"
-                ? "text-emerald-400"
+                ? "text-[#52B788]"
                 : item.tone === "rose"
-                  ? "text-rose-400"
+                  ? "text-[#D9535F]"
                   : "text-zinc-100";
 
           return (
@@ -201,7 +201,7 @@ export function MetricBand({
               </div>
               <div
                 title={item.title}
-                className={`tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
+                className={`font-display tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
               >
                 {item.value}
               </div>
@@ -232,11 +232,11 @@ export function KpiCard({
 }) {
   const valueColor =
     tone === "gold"
-      ? "text-amber-300"
+      ? "text-[#D4B475]"
       : tone === "emerald"
-        ? "text-emerald-400"
+        ? "text-[#52B788]"
         : tone === "rose"
-          ? "text-rose-400"
+          ? "text-[#D9535F]"
           : "text-zinc-100";
 
   return (
@@ -245,7 +245,7 @@ export function KpiCard({
         {label}
       </div>
       <div
-        className={`tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
+        className={`font-display tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
       >
         {value}
       </div>

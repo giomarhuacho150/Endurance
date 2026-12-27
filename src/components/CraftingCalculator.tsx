@@ -1178,8 +1178,8 @@ export function CraftingCalculator({
                   onClick={() => setCraftingCity(recipe.bonus_city!)}
                   className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
                     craftingCity === recipe.bonus_city
-                      ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
-                      : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-emerald-400/30 hover:text-emerald-300"
+                      ? "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475]"
+                      : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-[#D4B475]/30 hover:text-[#D4B475]"
                   }`}
                 >
                   <Star className="h-3 w-3" />
@@ -1202,16 +1202,16 @@ export function CraftingCalculator({
                     className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${
                       isSelected
                         ? isBonus
-                          ? "border-emerald-400/45 bg-emerald-500/15 text-emerald-200"
+                          ? "border-[#D4B475]/40 bg-[#161619] text-white"
                           : "border-white/25 bg-[#161619] text-white"
                         : isBonus
-                          ? "border-emerald-400/20 bg-emerald-500/[0.05] text-emerald-300/90 hover:border-emerald-400/35"
+                          ? "border-white/[0.11] bg-[#0D0D10] text-zinc-200 hover:border-[#D4B475]/35"
                           : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
                     }`}
                   >
                     <span className="truncate">{city}</span>
                     {isBonus && (
-                      <Star className="h-3 w-3 shrink-0 text-emerald-400" />
+                      <Star className="h-3 w-3 shrink-0 text-[#D4B475]" />
                     )}
                   </button>
                 );
@@ -1229,12 +1229,12 @@ export function CraftingCalculator({
                 onClick={() => setUseFocus((v) => !v)}
                 className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
                   useFocus
-                    ? "border-sky-400/40 bg-sky-500/15 text-sky-200"
+                    ? "border-white/25 bg-zinc-100 text-zinc-950"
                     : "border-white/[0.09] bg-[#0D0D10] text-zinc-300 hover:border-white/[0.18]"
                 }`}
               >
                 <Flame
-                  className={`h-3.5 w-3.5 ${useFocus ? "text-sky-400" : "text-zinc-500"}`}
+                  className={`h-3.5 w-3.5 ${useFocus ? "text-zinc-900" : "text-zinc-500"}`}
                 />
                 <span>{isEs ? "Usar Foco" : "Use Focus"}</span>
                 <span className="tabular-nums text-[11px] opacity-80">
@@ -1270,7 +1270,7 @@ export function CraftingCalculator({
                     <button
                       type="button"
                       onClick={() => setRrrOverrideStr("")}
-                      className="inline-flex items-center gap-1 text-[11px] text-sky-400 hover:text-sky-300"
+                      className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white"
                     >
                       <RotateCcw className="h-2.5 w-2.5" />
                       <span>Auto</span>
@@ -1395,7 +1395,7 @@ export function CraftingCalculator({
                   />
                 </div>
                 <div className="min-w-0">
-                  <h3 className="truncate text-[17px] font-bold tracking-tight text-zinc-50">
+                  <h3 className="font-display truncate text-[17.5px] font-bold tracking-tight text-zinc-50">
                     {displayTitle}
                   </h3>
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px]">
@@ -1413,7 +1413,7 @@ export function CraftingCalculator({
                       </span>
                     )}
                     {recipe && recipe.amount_crafted > 1 && (
-                      <span className="tabular-nums rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-300">
+                      <span className="tabular-nums rounded border border-white/[0.12] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
                         ×{recipe.amount_crafted} / craft
                       </span>
                     )}
@@ -1461,7 +1461,7 @@ export function CraftingCalculator({
 
           {recipeLoading ? (
             <Panel className="flex items-center justify-center gap-2.5 py-14 text-[13px] text-zinc-400">
-              <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
+              <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
               <span>
                 {isEs ? "Cargando receta oficial..." : "Loading official recipe..."}
               </span>
@@ -1469,7 +1469,7 @@ export function CraftingCalculator({
           ) : !recipe || !profitReport ? (
             <Panel className="space-y-3 p-6">
               <div className="flex items-start gap-3">
-                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-amber-300" />
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#D4B475]" />
                 <div className="space-y-1">
                   <div className="text-[14.5px] font-semibold text-zinc-100">
                     {isEs
@@ -1491,7 +1491,7 @@ export function CraftingCalculator({
                   className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
                 >
                   <Sparkles
-                    className={`h-3.5 w-3.5 text-sky-400 ${syncingRecipes ? "animate-spin" : ""}`}
+                    className={`h-3.5 w-3.5 text-zinc-400 ${syncingRecipes ? "animate-spin" : ""}`}
                   />
                   <span>
                     {isEs
@@ -1507,8 +1507,8 @@ export function CraftingCalculator({
               <Panel
                 className={`overflow-hidden transition-colors duration-200 ${
                   isProfitable
-                    ? "!border-emerald-400/20"
-                    : "!border-rose-400/25"
+                    ? "!border-[#52B788]/20"
+                    : "!border-[#D9535F]/25"
                 }`}
               >
                 {/* Verdict Header + Editable Sell Unit Price */}
@@ -1547,10 +1547,10 @@ export function CraftingCalculator({
                       }
                       className={`wl-input tabular-nums w-32 rounded-md px-2.5 py-1 text-right text-[12.5px] font-bold ${
                         sellPriceOverride !== null
-                          ? "border-sky-400/40 text-sky-200"
+                          ? "border-white/30 text-white"
                           : effectiveSellUnitPrice <= 0
-                            ? "border-amber-400/45 bg-amber-500/[0.08] text-amber-200"
-                            : "text-amber-300"
+                            ? "border-[#D4B475]/40 bg-[#D4B475]/[0.07] text-[#D4B475]"
+                            : "text-[#D4B475]"
                       }`}
                     />
                   </div>
@@ -1560,12 +1560,12 @@ export function CraftingCalculator({
                 <div
                   className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
                     isProfitable
-                      ? "bg-emerald-500/[0.06]"
-                      : "bg-rose-500/[0.07]"
+                      ? "bg-[#52B788]/[0.05]"
+                      : "bg-[#D9535F]/[0.06]"
                   }`}
                 >
                   <div className="px-5 py-5 sm:col-span-7">
-                    <div className="text-[12px] font-semibold tracking-tight text-zinc-300">
+                    <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
                       {isProfitable
                         ? isEs
                           ? "Ganancia neta"
@@ -1575,25 +1575,25 @@ export function CraftingCalculator({
                           : "Net loss"}
                     </div>
                     <div
-                      className={`tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
-                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      className={`font-display tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
+                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
                       }`}
                     >
                       {Math.round(animatedNetProfit) > 0 ? "+" : ""}
                       {formatSilver(Math.round(animatedNetProfit), language)}
-                      <span className="ml-2 text-[13px] font-medium text-zinc-400">
+                      <span className="ml-2 font-sans text-[13px] font-medium text-zinc-400">
                         silver
                       </span>
                     </div>
                   </div>
 
                   <div className="flex flex-col justify-center px-5 py-5 sm:col-span-5">
-                    <div className="text-[12px] font-semibold tracking-tight text-zinc-300">
+                    <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
                       ROI %
                     </div>
                     <div
-                      className={`tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
-                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      className={`font-display tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
+                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
                       }`}
                     >
                       {animatedRoiPct > 0.05 ? "+" : ""}
@@ -1606,16 +1606,16 @@ export function CraftingCalculator({
                 {!fetchingPrices && missingPriceMaterials.length > 0 && (
                   <div
                     role="alert"
-                    className="flex items-start gap-2.5 border-t border-amber-400/25 bg-amber-500/[0.09] px-5 py-2.5 text-[12.5px] text-amber-200"
+                    className="flex items-start gap-2.5 border-t border-[#D4B475]/25 bg-[#D4B475]/[0.07] px-5 py-2.5 text-[12.5px] text-zinc-200"
                   >
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B475]" />
                     <div className="min-w-0 leading-snug">
-                      <span className="font-semibold text-amber-200">
+                      <span className="font-semibold text-[#D4B475]">
                         {isEs
                           ? `Falta precio en ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "es"} — la ganancia real puede ser menor`
                           : `Missing price on ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "s"} — actual profit may be lower`}
                       </span>
-                      <span className="ml-1.5 text-amber-200/75">
+                      <span className="ml-1.5 text-zinc-400">
                         (
                         {missingPriceMaterials
                           .map((m) => (isEs ? m.name_es : m.name_en))
@@ -1632,7 +1632,7 @@ export function CraftingCalculator({
                     <div className="text-[11.5px] font-medium text-zinc-400">
                       {isEs ? "Coste total" : "Total cost"}
                     </div>
-                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
+                    <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
                       {formatSilver(Math.round(animatedTotalCost), language)}
                     </div>
                     <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
@@ -1653,7 +1653,7 @@ export function CraftingCalculator({
                         ? "Venta esperada (tras imp.)"
                         : "Expected sell (after tax)"}
                     </div>
-                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-amber-300">
+                    <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-[#D4B475]">
                       {formatSilver(Math.round(animatedNetRevenue), language)}
                     </div>
                     <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
@@ -1676,8 +1676,8 @@ export function CraftingCalculator({
                       {isEs ? "Por unidad" : "Per unit"}
                     </div>
                     <div
-                      className={`tabular-nums mt-1 text-[17px] font-bold leading-tight ${
-                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
+                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
                       }`}
                     >
                       {Math.round(animatedProfitPerUnit) > 0 ? "+" : ""}
@@ -1700,10 +1700,10 @@ export function CraftingCalculator({
                     {profitReport.silver_per_focus !== null ? (
                       <>
                         <div
-                          className={`tabular-nums mt-1 text-[17px] font-bold leading-tight ${
+                          className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
                             profitReport.silver_per_focus >= 0
-                              ? "text-sky-300"
-                              : "text-[#F87171]"
+                              ? "text-[#D4B475]"
+                              : "text-[#D9535F]"
                           }`}
                         >
                           {Math.round(animatedSilverPerFocus) > 0 ? "+" : ""}
@@ -1719,7 +1719,7 @@ export function CraftingCalculator({
                       </>
                     ) : (
                       <>
-                        <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-600">
+                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-600">
                           —
                         </div>
                         <div className="mt-0.5 text-[11px] text-zinc-500">
@@ -1742,11 +1742,11 @@ export function CraftingCalculator({
                   </div>
                   <span className="tabular-nums text-[12px] text-zinc-400">
                     RRR{" "}
-                    <strong className="font-semibold text-emerald-300">
+                    <strong className="font-semibold text-zinc-100">
                       {profitReport.effective_rrr_pct.toFixed(2)}%
                     </strong>
                     {profitReport.city_bonus_active && (
-                      <span className="ml-1.5 text-emerald-400">
+                      <span className="ml-1.5 text-[#D4B475]">
                         · {craftingCity} +{recipe.bonus_pct}%
                       </span>
                     )}
@@ -1790,7 +1790,7 @@ export function CraftingCalculator({
                             key={mat.item_id}
                             className={`transition-colors ${
                               isMissingPrice
-                                ? "bg-amber-500/[0.04] hover:bg-amber-500/[0.07]"
+                                ? "bg-[#D4B475]/[0.04] hover:bg-[#D4B475]/[0.07]"
                                 : "hover:bg-white/[0.025]"
                             }`}
                           >
@@ -1807,7 +1807,7 @@ export function CraftingCalculator({
                                   </div>
                                   <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
                                     {!mat.returnable ? (
-                                      <span className="rounded border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                                      <span className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
                                         {isEs ? "Sin retorno" : "No RRR"}
                                       </span>
                                     ) : (
@@ -1817,7 +1817,7 @@ export function CraftingCalculator({
                                       </span>
                                     )}
                                     {isMissingPrice && (
-                                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                      <span className="rounded border border-[#D4B475]/35 bg-[#D4B475]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#D4B475]">
                                         {isEs ? "Falta precio" : "Missing price"}
                                       </span>
                                     )}
@@ -1854,10 +1854,10 @@ export function CraftingCalculator({
                                 ariaLabel={`${isEs ? "Precio de" : "Price for"} ${matName}`}
                                 className={`wl-input tabular-nums w-28 rounded-md px-2 py-1 text-right text-[12.5px] font-semibold ${
                                   isMissingPrice
-                                    ? "!border-amber-400/55 !bg-amber-500/[0.1] text-amber-200 ring-1 ring-amber-400/20"
+                                    ? "!border-[#D4B475]/45 !bg-[#D4B475]/[0.08] text-[#D4B475]"
                                     : isOverridden
-                                      ? "border-sky-400/40 text-sky-200"
-                                      : "text-amber-300"
+                                      ? "border-white/30 text-white"
+                                      : "text-[#D4B475]"
                                 }`}
                               />
                             </td>

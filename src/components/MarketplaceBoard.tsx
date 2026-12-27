@@ -102,16 +102,115 @@ const CATEGORIES: readonly {
   { id: "loot_tabs", labelEs: "Tabs de Loot", labelEn: "Loot Tabs" },
 ];
 
+const PREVIEW_STOREFRONT_CARDS: readonly {
+  id: string;
+  kind: MarketplaceListingKind;
+  item_id: string;
+  item_name_es: string;
+  item_name_en: string;
+  enchantment: number;
+  quality: number;
+  quantity: number;
+  price_silver: number;
+}[] = [
+  {
+    id: "preview-1",
+    kind: "sell",
+    item_id: "T8_2H_CLEAVER_HELL@3",
+    item_name_es: "Espada tallada del anciano",
+    item_name_en: "Elder's Carving Sword",
+    enchantment: 3,
+    quality: 4,
+    quantity: 1,
+    price_silver: 14_500_000,
+  },
+  {
+    id: "preview-2",
+    kind: "sell",
+    item_id: "T8_MOUNT_MAMMOTH_TRANSPORT",
+    item_name_es: "Mamut de transporte",
+    item_name_en: "Transport Mammoth",
+    enchantment: 0,
+    quality: 3,
+    quantity: 1,
+    price_silver: 225_000_000,
+  },
+  {
+    id: "preview-3",
+    kind: "buy",
+    item_id: "T8_2H_AXE_AVALON@2",
+    item_name_es: "Romperreinos del anciano",
+    item_name_en: "Elder's Realmbreaker",
+    enchantment: 2,
+    quality: 3,
+    quantity: 2,
+    price_silver: 9_800_000,
+  },
+  {
+    id: "preview-4",
+    kind: "sell",
+    item_id: LOOT_TAB_ITEM_ID,
+    item_name_es: "Tab de Loot Avaloniana T8",
+    item_name_en: "T8 Avalonian Loot Tab",
+    enchantment: 0,
+    quality: 1,
+    quantity: 1,
+    price_silver: 42_000_000,
+  },
+  {
+    id: "preview-5",
+    kind: "sell",
+    item_id: "T8_2H_HOLYSTAFF_HELL@3",
+    item_name_es: "Bastón caído del anciano",
+    item_name_en: "Elder's Fallen Staff",
+    enchantment: 3,
+    quality: 4,
+    quantity: 1,
+    price_silver: 12_200_000,
+  },
+  {
+    id: "preview-6",
+    kind: "buy",
+    item_id: "T8_ARMOR_PLATE_AVALON@2",
+    item_name_es: "Armadura del valor",
+    item_name_en: "Armor of Valor",
+    enchantment: 2,
+    quality: 3,
+    quantity: 3,
+    price_silver: 8_400_000,
+  },
+  {
+    id: "preview-7",
+    kind: "sell",
+    item_id: "T8_CAPEITEM_FW_MARTLOCK@3",
+    item_name_es: "Capa de Martlock",
+    item_name_en: "Martlock Cape",
+    enchantment: 3,
+    quality: 4,
+    quantity: 1,
+    price_silver: 4_100_000,
+  },
+  {
+    id: "preview-8",
+    kind: "sell",
+    item_id: "T8_BAG@3",
+    item_name_es: "Bolsa del anciano",
+    item_name_en: "Elder's Bag",
+    enchantment: 3,
+    quality: 5,
+    quantity: 1,
+    price_silver: 5_900_000,
+  },
+];
+
 function enchantmentStageGradient(enchantment: number): string {
   switch (enchantment) {
-    case 1:
-      return "radial-gradient(circle at 50% 48%, rgba(52,211,153,0.16) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
-    case 2:
-      return "radial-gradient(circle at 50% 48%, rgba(56,189,248,0.17) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
-    case 3:
-      return "radial-gradient(circle at 50% 48%, rgba(167,139,250,0.18) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
     case 4:
-      return "radial-gradient(circle at 50% 48%, rgba(245,192,107,0.20) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+      return "radial-gradient(circle at 50% 48%, rgba(212,180,117,0.16) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+    case 1:
+    case 2:
+    case 3:
+      return "radial-gradient(circle at 50% 48%, rgba(255,255,255,0.08) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
     default:
       return "radial-gradient(circle at 50% 48%, rgba(255,255,255,0.045) 0%, rgba(17,17,19,0.2) 60%, #0E0E11 100%)";
   }
@@ -754,8 +853,84 @@ export function MarketplaceBoard({
     );
   }, [activeListing, forumRefPrice]);
 
+  const storefrontCards = useMemo(() => {
+    if (filteredListings.length > 0) return filteredListings;
+    return PREVIEW_STOREFRONT_CARDS.map((card) => ({
+      ...card,
+      server,
+      supports_quality: card.item_id !== LOOT_TAB_ITEM_ID,
+      city: "Caerleon",
+      seller_name: "Pandora",
+      description: "",
+      created_at_utc: "",
+      comments: [],
+      category: inferMarketplaceCategory(card.item_id),
+      tier: 8,
+      status: "open" as const,
+      accepted_comment_id: null,
+      accepted_buyer_name: null,
+      accepted_offer_silver: null,
+      seller_discord: "",
+      seller_social: "",
+    }));
+  }, [filteredListings, server]);
+
   return (
-    <div className="space-y-4 pb-8">
+    <div className="relative min-h-[calc(100vh-140px)] pb-8">
+      {/* Large Semitransparent Matte Overlay (En desarrollo · Próximamente en v1.1) */}
+      <div className="wl-animate-fade absolute inset-0 z-20 flex items-center justify-center rounded-xl bg-[#09090B]/62 p-4 backdrop-blur-[2px] sm:p-8">
+        <div className="wl-animate-gate w-full max-w-xl rounded-2xl border border-white/[0.12] bg-[#111113]/92 px-7 py-9 text-center shadow-[0_28px_80px_rgba(0,0,0,0.78)] backdrop-blur-md sm:px-10 sm:py-11">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#D4B475]/30 bg-[#D4B475]/10 px-3 py-1 text-[11.5px] font-semibold tracking-wide text-[#D4B475]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#D4B475]" />
+            <span>
+              {isEs ? "Próximamente en v1.1" : "Coming in v1.1"}
+            </span>
+          </div>
+
+          <h2 className="font-display mt-4 text-[30px] font-bold leading-tight tracking-tight text-white sm:text-[34px]">
+            {isEs ? "En desarrollo" : "In development"}
+          </h2>
+
+          <p className="mx-auto mt-3 max-w-md text-[14px] leading-relaxed text-zinc-400">
+            {isEs
+              ? "El escaparate visual y el foro de negociación en vivo entre jugadores abrirán en la versión 1.1. Podrás publicar equipo, monturas y tabs de loot, recibir ofertas y cerrar tratos directamente en tu servidor."
+              : "The visual storefront and live player negotiation forum will open in v1.1. You will be able to list gear, mounts, and loot tabs, receive offers, and close trades directly on your server."}
+          </p>
+
+          <div className="mt-7 grid grid-cols-1 gap-2 border-t border-white/[0.08] pt-6 text-left sm:grid-cols-3">
+            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
+              <div className="text-[12px] font-semibold text-zinc-100">
+                {isEs ? "Escaparate visual" : "Visual storefront"}
+              </div>
+              <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                {isEs ? "Filtros por tier, ciudad y encantamiento" : "Filters by tier, city, and enchant"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
+              <div className="text-[12px] font-semibold text-zinc-100">
+                {isEs ? "Foro de ofertas" : "Live offers forum"}
+              </div>
+              <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                {isEs ? "Negociación directa entre jugadores" : "Direct player-to-player offers"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-white/[0.07] bg-[#161619]/85 px-3.5 py-2.5">
+              <div className="text-[12px] font-semibold text-zinc-100">
+                {isEs ? "Tabs de loot" : "Loot tabs"}
+              </div>
+              <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                {isEs ? "Compra y venta por servidor" : "Buy and sell per server"}
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Rendered Steam-Style Storefront Underneath (blurred, dimmed, non-interactive) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none select-none space-y-4 opacity-45 blur-sm"
+      >
       <PageHeader
         title={t.navMarketplace}
         subtitle={
@@ -768,6 +943,7 @@ export function MarketplaceBoard({
             <div className="relative w-56">
               <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
               <input
+                tabIndex={-1}
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={
@@ -780,6 +956,7 @@ export function MarketplaceBoard({
               {query && (
                 <button
                   type="button"
+                  tabIndex={-1}
                   onClick={() => setQuery("")}
                   aria-label={isEs ? "Limpiar" : "Clear"}
                   className="absolute top-2 right-2 text-zinc-500 hover:text-zinc-200"
@@ -790,6 +967,7 @@ export function MarketplaceBoard({
             </div>
             <button
               type="button"
+              tabIndex={-1}
               onClick={openCreateModal}
               className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[13px]"
             >
@@ -973,17 +1151,17 @@ export function MarketplaceBoard({
             </button>
           )}
 
-          {/* Quiet Honest Local-Sync Footer Note */}
+          {/* Quiet Storefront Footer Note */}
           <div className="border-t border-white/[0.07] pt-3 text-[11px] leading-relaxed text-zinc-500">
             {isEs
-              ? "Vista local · Conecta Supabase para sincronizar anuncios entre jugadores"
-              : "Local view · Connect Supabase to sync player listings online"}
+              ? "Escaparate comunitario · Pandora v1.1"
+              : "Community storefront · Pandora v1.1"}
           </div>
         </aside>
 
         {/* RIGHT SHOWCASE GRID (3–4 radically clean vertical cards per row) */}
         <div className="min-w-0">
-          {filteredListings.length === 0 ? (
+          {storefrontCards.length === 0 ? (
             <Panel>
               <InlineEmptyState
                 message={
@@ -1025,7 +1203,7 @@ export function MarketplaceBoard({
             </Panel>
           ) : (
             <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4">
-              {filteredListings.map((listing) => {
+              {storefrontCards.map((listing) => {
                 const isSell = listing.kind === "sell";
                 const isClosed = listing.status === "closed";
                 const displayName = isEs
@@ -1037,6 +1215,7 @@ export function MarketplaceBoard({
                   <button
                     key={listing.id}
                     type="button"
+                    tabIndex={-1}
                     onClick={() => {
                       setReplyText("");
                       setReplyOfferSilver(0);
@@ -1062,7 +1241,7 @@ export function MarketplaceBoard({
                             ? "border-white/[0.1] bg-[#09090B]/80 text-zinc-400"
                             : isSell
                               ? "border-white/[0.12] bg-[#09090B]/75 text-zinc-200"
-                              : "border-sky-400/25 bg-sky-500/15 text-sky-200"
+                              : "border-white/[0.16] bg-white/[0.08] text-zinc-100"
                         }`}
                       >
                         {isClosed
@@ -1112,7 +1291,7 @@ export function MarketplaceBoard({
                         <span className="tabular-nums text-[12px] font-medium text-zinc-500">
                           ×{listing.quantity}
                         </span>
-                        <span className="tabular-nums truncate text-[16px] font-bold tracking-tight text-[#F5C06B]">
+                        <span className="font-display tabular-nums truncate text-[16px] font-bold tracking-tight text-[#D4B475]">
                           {formatSilver(listing.price_silver, language)}
                         </span>
                       </div>
@@ -1123,6 +1302,7 @@ export function MarketplaceBoard({
             </div>
           )}
         </div>
+      </div>
       </div>
 
       {/* ====================================================================
@@ -1150,7 +1330,7 @@ export function MarketplaceBoard({
                   <span
                     className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-semibold ${
                       activeListing.status === "closed"
-                        ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                        ? "border-[#52B788]/30 bg-[#52B788]/12 text-[#52B788]"
                         : "border-white/[0.12] bg-[#161619] text-zinc-200"
                     }`}
                   >
@@ -1179,7 +1359,7 @@ export function MarketplaceBoard({
                     className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
                   >
                     {copiedKey === `disc:${activeListing.id}` ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      <Check className="h-3.5 w-3.5 text-[#52B788]" />
                     ) : (
                       <Copy className="h-3.5 w-3.5 text-zinc-400" />
                     )}
@@ -1304,7 +1484,7 @@ export function MarketplaceBoard({
                     <div className="text-[11px] font-medium text-zinc-500">
                       {isEs ? "Precio pedido" : "Asking price"}
                     </div>
-                    <div className="tabular-nums text-[24px] font-bold leading-tight tracking-tight text-[#F5C06B]">
+                    <div className="font-display tabular-nums text-[24px] font-bold leading-tight tracking-tight text-[#D4B475]">
                       {formatSilver(activeListing.price_silver, language)}
                     </div>
                     {forumRefPrice && (
@@ -1317,8 +1497,8 @@ export function MarketplaceBoard({
                           <span
                             className={`ml-1.5 font-semibold ${
                               forumPriceDiffPct <= 0
-                                ? "text-emerald-400"
-                                : "text-rose-400"
+                                ? "text-[#52B788]"
+                                : "text-[#D9535F]"
                             }`}
                           >
                             {forumPriceDiffPct > 0 ? "+" : ""}
@@ -1338,10 +1518,10 @@ export function MarketplaceBoard({
 
                 {/* Accepted Offer Contact Banner (reveals 1-click /w & Discord to close trade) */}
                 {activeListing.accepted_buyer_name && (
-                  <div className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] p-4">
+                  <div className="space-y-3 rounded-xl border border-[#52B788]/25 bg-[#52B788]/[0.07] p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 text-[13.5px] font-semibold text-emerald-300">
-                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                      <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[#52B788]">
+                        <CheckCircle2 className="h-4 w-4 text-[#52B788]" />
                         <span>
                           {isEs
                             ? `Oferta aceptada · ${activeListing.accepted_buyer_name}`
@@ -1349,7 +1529,7 @@ export function MarketplaceBoard({
                         </span>
                       </div>
                       {activeListing.accepted_offer_silver !== null && (
-                        <span className="tabular-nums text-[15px] font-bold text-[#F5C06B]">
+                        <span className="font-display tabular-nums text-[15px] font-bold text-[#D4B475]">
                           {formatSilver(
                             activeListing.accepted_offer_silver,
                             language,
@@ -1438,7 +1618,7 @@ export function MarketplaceBoard({
                           <div
                             key={comment.id}
                             className={`space-y-2 px-4 py-3 ${
-                              isWinning ? "bg-emerald-500/[0.06]" : ""
+                              isWinning ? "bg-[#52B788]/[0.06]" : ""
                             }`}
                           >
                             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1448,7 +1628,7 @@ export function MarketplaceBoard({
                                 </span>
                                 {comment.offer_silver !== null &&
                                   comment.offer_silver > 0 && (
-                                    <span className="tabular-nums rounded border border-[#F5C06B]/30 bg-[#F5C06B]/10 px-2 py-0.5 text-[11.5px] font-bold text-[#F5C06B]">
+                                    <span className="tabular-nums rounded border border-[#D4B475]/30 bg-[#D4B475]/10 px-2 py-0.5 text-[11.5px] font-bold text-[#D4B475]">
                                       {isEs ? "Oferta:" : "Offer:"}{" "}
                                       {formatSilver(
                                         comment.offer_silver,
@@ -1458,7 +1638,7 @@ export function MarketplaceBoard({
                                     </span>
                                   )}
                                 {isWinning && (
-                                  <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                  <span className="inline-flex items-center gap-1 rounded border border-[#52B788]/30 bg-[#52B788]/12 px-2 py-0.5 text-[11px] font-semibold text-[#52B788]">
                                     <CheckCircle2 className="h-3 w-3" />
                                     <span>
                                       {isEs ? "Aceptada" : "Accepted"}
@@ -1550,7 +1730,7 @@ export function MarketplaceBoard({
                           }
                           suffixLabel="silver"
                           suffixClassName="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] font-medium text-zinc-500"
-                          className="wl-input tabular-nums w-full rounded-md py-2 pr-14 pl-3 text-[13px] font-semibold text-[#F5C06B]"
+                          className="wl-input tabular-nums w-full rounded-md py-2 pr-14 pl-3 text-[13px] font-semibold text-[#D4B475]"
                           ariaLabel={
                             isEs ? "Precio ofrecido" : "Proposed silver offer"
                           }
@@ -1603,7 +1783,7 @@ export function MarketplaceBoard({
                   <button
                     type="button"
                     onClick={() => void handleDeleteListing(activeListing.id)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/25 bg-rose-500/[0.08] px-3 py-1.5 text-[12px] font-medium text-rose-300 transition-colors hover:bg-rose-500/15"
+                    className="inline-flex items-center gap-1.5 rounded-md border border-[#D9535F]/28 bg-[#D9535F]/[0.08] px-3 py-1.5 text-[12px] font-medium text-[#D9535F] transition-colors hover:bg-[#D9535F]/15"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>{isEs ? "Eliminar" : "Delete"}</span>
@@ -1969,7 +2149,7 @@ export function MarketplaceBoard({
                         placeholder={isEs ? "1.500.000" : "1,500,000"}
                         suffixLabel="silver"
                         suffixClassName="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-medium text-zinc-500"
-                        className="wl-input tabular-nums w-full rounded-md py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#F5C06B]"
+                        className="wl-input tabular-nums w-full rounded-md py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#D4B475]"
                         ariaLabel={isEs ? "Precio (silver)" : "Price (silver)"}
                       />
                     </div>
@@ -2084,7 +2264,7 @@ export function MarketplaceBoard({
                             <span className="tabular-nums text-[12px] text-zinc-500">
                               ×{Math.max(1, draftQty)}
                             </span>
-                            <span className="tabular-nums text-[16px] font-bold text-[#F5C06B]">
+                            <span className="font-display tabular-nums text-[16px] font-bold text-[#D4B475]">
                               {draftPrice > 0
                                 ? formatSilver(draftPrice, language)
                                 : "—"}

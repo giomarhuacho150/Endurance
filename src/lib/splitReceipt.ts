@@ -546,7 +546,7 @@ function drawPandoraShield(
   ctx.stroke();
 
   ctx.fillStyle = "#F4F4F5";
-  ctx.font = "700 16px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "700 16px 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
   ctx.fillText("P", 16, 16.8);
@@ -690,7 +690,7 @@ export function renderReceiptToCanvas(
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
   ctx.fillStyle = "#A1A1AA";
-  ctx.font = "600 10.5px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "600 10.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
   ctx.fillText(
     isEs ? "LIQUIDACIÓN DE REPARTO" : "GUILD SETTLEMENT SHEET",
     innerX + 44,
@@ -698,7 +698,7 @@ export function renderReceiptToCanvas(
   );
 
   ctx.fillStyle = "#FFFFFF";
-  ctx.font = "700 20px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "700 20px 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif";
   ctx.fillText(
     truncateText(ctx, displayTitle, innerW - 180),
     innerX + 44,
@@ -710,12 +710,12 @@ export function renderReceiptToCanvas(
   if (srvLabel) metaParts.push(srvLabel);
   metaParts.push(data.utcStamp);
   ctx.fillStyle = "#A1A1AA";
-  ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "500 12px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
   ctx.fillText(metaParts.join("  ·  "), innerX + 44, y + 48);
 
   // Right Folio Pill
   ctx.font =
-    "600 12px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    "600 12px 'Space Grotesk', ui-monospace, SFMono-Regular, Menlo, monospace";
   const folioW = ctx.measureText(folio).width + 20;
   drawRoundedRect(ctx, innerX + innerW - folioW, y + 4, folioW, 26, 6);
   ctx.fillStyle = "#161619";
@@ -729,7 +729,7 @@ export function renderReceiptToCanvas(
 
   // Party count micro label under folio
   ctx.fillStyle = "#71717A";
-  ctx.font = "500 11.5px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "500 11.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "top";
   const partyDisplay =
@@ -784,7 +784,7 @@ export function renderReceiptToCanvas(
           : isEs
             ? "sin deducciones"
             : "none",
-      color: totalDeductions > 0 ? "#FCA5A5" : "#A1A1AA",
+      color: totalDeductions > 0 ? "#D9535F" : "#A1A1AA",
     },
     {
       label: isEs ? "Neto repartible" : "Net distributable",
@@ -804,7 +804,7 @@ export function renderReceiptToCanvas(
             ? "jugadores"
             : "players"
       }`,
-      color: "#F5C06B",
+      color: "#D4B475",
     },
   ];
 
@@ -821,16 +821,16 @@ export function renderReceiptToCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#A1A1AA";
-    ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "500 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(m.label, colX + 16, y + 14);
 
     ctx.fillStyle = m.color;
     ctx.font =
-      "700 19px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+      "700 19px 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif";
     ctx.fillText(truncateText(ctx, m.value, colW - 28), colX + 16, y + 34);
 
     ctx.fillStyle = "#71717A";
-    ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "500 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(truncateText(ctx, m.sub, colW - 28), colX + 16, y + 62);
   });
 
@@ -842,7 +842,7 @@ export function renderReceiptToCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#A1A1AA";
-    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "600 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(
       isEs ? "DETALLE DE DEDUCCIONES" : "DEDUCTIONS BREAKDOWN",
       innerX,
@@ -863,18 +863,18 @@ export function renderReceiptToCanvas(
       ctx.textAlign = "left";
       ctx.textBaseline = "middle";
       ctx.fillStyle = "#D4D4D8";
-      ctx.font = "500 12.5px Inter, system-ui, -apple-system, sans-serif";
+      ctx.font = "500 12.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
       ctx.fillText(line.label, innerX + 2, midY);
 
       ctx.textAlign = "right";
       ctx.fillStyle =
         line.tone === "rose"
-          ? "#FCA5A5"
+          ? "#D9535F"
           : line.tone === "amber"
-            ? "#F5C06B"
+            ? "#D4B475"
             : "#D4D4D8";
       ctx.font =
-        "600 12.5px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+        "600 12.5px 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif";
       ctx.fillText(line.value, innerX + innerW - 2, midY);
     });
 
@@ -887,7 +887,7 @@ export function renderReceiptToCanvas(
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#A1A1AA";
-    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "600 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(
       isEs ? "DESGLOSE INDIVIDUAL DE PAGOS" : "INDIVIDUAL PAYOUT BREAKDOWN",
       innerX,
@@ -896,7 +896,7 @@ export function renderReceiptToCanvas(
     if ((data.totalPenaltiesSilver ?? 0) > 0) {
       ctx.textAlign = "right";
       ctx.fillStyle = "#71717A";
-      ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+      ctx.font = "500 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
       ctx.fillText(
         data.fineDestination === "guild_bank"
           ? isEs
@@ -927,7 +927,7 @@ export function renderReceiptToCanvas(
     const thMidY = y + tableHeaderH / 2;
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#71717A";
-    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "600 11px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.textAlign = "left";
     ctx.fillText(isEs ? "Jugador" : "Player", colNameX, thMidY);
     ctx.fillText(isEs ? "Rol" : "Role", colRoleX, thMidY);
@@ -960,7 +960,7 @@ export function renderReceiptToCanvas(
       // Player name
       ctx.textAlign = "left";
       ctx.fillStyle = "#F4F4F5";
-      ctx.font = "600 12.5px Inter, system-ui, -apple-system, sans-serif";
+      ctx.font = "600 12.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
       ctx.fillText(
         truncateText(ctx, p.name, colRoleX - colNameX - 12),
         colNameX,
@@ -970,18 +970,18 @@ export function renderReceiptToCanvas(
       // Role
       ctx.fillStyle =
         p.role === "caller" || p.role === "scout" ? "#E4E4E7" : "#A1A1AA";
-      ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+      ctx.font = "500 12px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
       ctx.fillText(participantRoleLabel(p.role, language), colRoleX, midY);
 
       // Adjustment / Motive
       const adjText = formatParticipantAdjustment(p, language);
       ctx.fillStyle =
         p.penaltySilver > 0
-          ? "#F87171"
+          ? "#D9535F"
           : p.bonusSilver > 0
-            ? "#34D399"
+            ? "#52B788"
             : "#52525B";
-      ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+      ctx.font = "500 12px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
       ctx.fillText(
         truncateText(ctx, adjText, colPayRightX - colAdjX - 124),
         colAdjX,
@@ -992,7 +992,7 @@ export function renderReceiptToCanvas(
       ctx.textAlign = "right";
       ctx.fillStyle = p.finalPayout === 0 ? "#71717A" : "#F4F4F5";
       ctx.font =
-        "600 13px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+        "600 13px 'Space Grotesk', 'Plus Jakarta Sans', system-ui, sans-serif";
       ctx.fillText(
         `${formatSilver(p.finalPayout, language)}`,
         colPayRightX,
@@ -1007,15 +1007,15 @@ export function renderReceiptToCanvas(
   if (hasMissing) {
     y += 16;
     drawRoundedRect(ctx, innerX, y, innerW, missingH, 8);
-    ctx.fillStyle = "rgba(248,113,113,0.08)";
+    ctx.fillStyle = "rgba(217,83,95,0.08)";
     ctx.fill();
-    ctx.strokeStyle = "rgba(248,113,113,0.28)";
+    ctx.strokeStyle = "rgba(217,83,95,0.28)";
     ctx.stroke();
 
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
-    ctx.fillStyle = "#F87171";
-    ctx.font = "600 11.5px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = "#D9535F";
+    ctx.font = "600 11.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(
       isEs ? "Pendientes de devolver al cofre" : "Pending item returns",
       innerX + 14,
@@ -1025,8 +1025,8 @@ export function renderReceiptToCanvas(
     const listText = data.missingPlayers
       .map((m) => `${m.playerName} (${m.missingCount})`)
       .join("  ·  ");
-    ctx.fillStyle = "#FCA5A5";
-    ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillStyle = "#E4A3A9";
+    ctx.font = "500 12px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
     ctx.fillText(
       truncateText(ctx, listText, innerW - 28),
       innerX + 14,
@@ -1048,7 +1048,7 @@ export function renderReceiptToCanvas(
   ctx.textAlign = "left";
   ctx.textBaseline = "middle";
   ctx.fillStyle = "#71717A";
-  ctx.font = "500 11.5px Inter, system-ui, -apple-system, sans-serif";
+  ctx.font = "500 11.5px 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif";
   ctx.fillText(
     isEs
       ? "Pandora · Comprobante de transparencia"
@@ -1059,7 +1059,7 @@ export function renderReceiptToCanvas(
 
   ctx.textAlign = "right";
   ctx.font =
-    "500 11.5px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    "500 11.5px 'Space Grotesk', ui-monospace, SFMono-Regular, Menlo, monospace";
   ctx.fillText(`${folio}  ·  ${data.utcStamp}`, innerX + innerW, footerMidY);
 
   return canvas;

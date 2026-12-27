@@ -14,6 +14,7 @@ use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, RegearReviewRecord, StorageError};
 
 const GUILD_SEARCH_CACHE_TTL_SECS: u64 = 300;
+const MAX_GUILD_SEARCH_CACHE_ENTRIES: usize = 64;
 /// Increment whenever `PlayerProfileSnapshot` gains new Killboard fields (e.g. `victim_inventory`, `Food`, `Potion`)
 /// so stale SQLite snapshots automatically trigger a fresh background sync on first load.
 pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
@@ -626,7 +627,7 @@ impl Default for KillboardClient {
 impl KillboardClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(25))
             .pool_idle_timeout(Duration::from_secs(30))
@@ -720,6 +721,22 @@ impl KillboardClient {
                 .guild_search_cache
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.len() >= MAX_GUILD_SEARCH_CACHE_ENTRIES {
+                guard.retain(|_, (cached_at, _)| {
+                    cached_at.elapsed() < Duration::from_secs(GUILD_SEARCH_CACHE_TTL_SECS)
+                });
+                while guard.len() >= MAX_GUILD_SEARCH_CACHE_ENTRIES {
+                    if let Some(oldest) = guard
+                        .iter()
+                        .min_by_key(|(_, (cached_at, _))| *cached_at)
+                        .map(|(k, _)| k.clone())
+                    {
+                        guard.remove(&oldest);
+                    } else {
+                        break;
+                    }
+                }
+            }
             guard.insert(cache_key, (Instant::now(), hits.clone()));
         }
         Ok(hits)

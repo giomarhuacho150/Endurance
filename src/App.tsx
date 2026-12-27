@@ -106,6 +106,7 @@ export default function App() {
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
   const [showcaseRevision, setShowcaseRevision] = useState(0);
+  const [captureGuideNonce, setCaptureGuideNonce] = useState(0);
 
   // Meaningful player alerts bell feed
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
@@ -263,7 +264,11 @@ export default function App() {
         });
       }
     }).then((fn) => {
-      unlistenStatus = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenStatus = fn;
+      }
     });
 
     let unlistenSession = () => {};
@@ -308,7 +313,11 @@ export default function App() {
         });
       }
     }).then((fn) => {
-      unlistenSession = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenSession = fn;
+      }
     });
 
     return () => {
@@ -700,26 +709,43 @@ export default function App() {
     return handleSyncPlayer(server, nick, null, { silentErrorToast: true });
   }
 
-  function handleMarkNotificationRead(id: string) {
+  const handleMarkNotificationRead = useCallback((id: string) => {
     setNotifications((prev) => {
       const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
       saveNotifications(next);
       return next;
     });
-  }
+  }, []);
 
-  function handleMarkAllNotificationsRead() {
+  const handleMarkAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => {
       const next = prev.map((n) => ({ ...n, read: true }));
       saveNotifications(next);
       return next;
     });
-  }
+  }, []);
 
-  function handleClearNotifications() {
+  const handleClearNotifications = useCallback(() => {
     setNotifications([]);
     saveNotifications([]);
-  }
+  }, []);
+
+  const handleOpenServerSelector = useCallback(
+    () => setServerModalOpen(true),
+    [],
+  );
+  const handleOpenAvatarPicker = useCallback(
+    () => setAvatarPickerOpen(true),
+    [],
+  );
+  const handleSwitchAccount = useCallback(() => {
+    setGateInitialStep("server");
+    setShowProfileGate(true);
+  }, []);
+  const handleOpenCaptureSettings = useCallback(() => {
+    setCaptureGuideNonce((n) => n + 1);
+    setActiveTab("settings");
+  }, []);
 
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
   const showAmbientWallpaper =
@@ -782,12 +808,9 @@ export default function App() {
             onMarkNotificationRead={handleMarkNotificationRead}
             onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
             onClearNotifications={handleClearNotifications}
-            onOpenServerSelector={() => setServerModalOpen(true)}
-            onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
-            onSwitchAccount={() => {
-              setGateInitialStep("server");
-              setShowProfileGate(true);
-            }}
+            onOpenServerSelector={handleOpenServerSelector}
+            onOpenAvatarPicker={handleOpenAvatarPicker}
+            onSwitchAccount={handleSwitchAccount}
           />
 
           <main className="wl-app-canvas relative z-10 flex flex-1 flex-col overflow-y-auto bg-transparent">
@@ -800,7 +823,7 @@ export default function App() {
                   playerSnapshot={playerSnapshot}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
-                  onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
+                  onOpenAvatarPicker={handleOpenAvatarPicker}
                   onNotify={notify}
                 />
               )}
@@ -810,7 +833,7 @@ export default function App() {
                   server={activeServer}
                   activeProfile={activeProfile}
                   playerSnapshot={playerSnapshot}
-                  onOpenSettings={() => setActiveTab("settings")}
+                  onOpenSettings={handleOpenCaptureSettings}
                   onAuditReady={handlePartyAuditReady}
                   onNotify={notify}
                 />
@@ -845,9 +868,10 @@ export default function App() {
                 <SettingsView
                   config={config}
                   playerSnapshot={playerSnapshot}
+                  openCaptureGuideNonce={captureGuideNonce}
                   onChangeLanguage={handleChangeLanguage}
                   onSaveConfig={handleSaveConfig}
-                  onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
+                  onOpenAvatarPicker={handleOpenAvatarPicker}
                   onNotify={notify}
                 />
               )}

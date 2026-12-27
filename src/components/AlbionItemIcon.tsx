@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { memo, useEffect, useState, type ComponentType } from "react";
 import { Package } from "lucide-react";
 
 interface AlbionItemIconProps {
@@ -21,7 +21,7 @@ export function buildAlbionItemIconUrl(
   return `https://render.albiononline.com/v1/item/${cleanId}.png?quality=${q}&size=${px}`;
 }
 
-export function AlbionItemIcon({
+export const AlbionItemIcon = memo(function AlbionItemIcon({
   itemId,
   quality = 1,
   size = 40,
@@ -70,4 +70,4 @@ export function AlbionItemIcon({
       className={`shrink-0 rounded-md border border-white/[0.08] bg-[#161619] object-contain ${className}`}
     />
   );
-}
+});

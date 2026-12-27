@@ -70,6 +70,7 @@ pub struct AppState {
     pub news: AlbionNewsClient,
     pub capture: Arc<CaptureManager>,
     pub lan_qr: LanQrManager,
+    pub supporters_http: reqwest::Client,
 }
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
@@ -498,7 +499,7 @@ fn cmd_save_audit_session(
         id: session_id.clone(),
         guild_profile_id: Some(active_profile.id),
         title: if payload.title.trim().is_empty() {
-            format!("Auditoría {}", &now[..10])
+            format!("Auditoría {}", now.get(..10).unwrap_or(&now))
         } else {
             payload.title.trim().to_string()
         },
@@ -1221,6 +1222,24 @@ fn cmd_configure_live_capture(
 }
 
 #[tauri::command]
+async fn cmd_authorize_live_capture(
+    state: State<'_, AppState>,
+) -> Result<ListenerStatusPayload, String> {
+    if let Ok(raw_cfg) = state.db.get_app_config() {
+        if let Ok(mut cfg) = raw_cfg.sanitized() {
+            if !cfg.live_capture_enabled {
+                cfg.live_capture_enabled = true;
+                let _ = state.db.save_app_config(&cfg);
+            }
+        }
+    }
+    let capture = Arc::clone(&state.capture);
+    tokio::task::spawn_blocking(move || capture.authorize_live_capture())
+        .await
+        .map_err(|e| format!("Error iniciando autorización ({e})"))?
+}
+
+#[tauri::command]
 fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
     state.capture.reset_session()
 }
@@ -1386,16 +1405,9 @@ async fn cmd_fetch_battle_notable_kills(
 }
 
 #[tauri::command]
-async fn cmd_fetch_supporters() -> Result<serde_json::Value, String> {
-    let timeout = std::time::Duration::from_secs(4);
-    let client = reqwest::Client::builder()
-        .user_agent("Pandora-Albion-Companion/1.0")
-        .connect_timeout(timeout)
-        .timeout(timeout)
-        .build()
-        .map_err(|e| format!("client error: {e}"))?;
-
-    let resp = client
+async fn cmd_fetch_supporters(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let resp = state
+        .supporters_http
         .get(SUPPORTERS_REMOTE_URL)
         .send()
         .await
@@ -1429,7 +1441,7 @@ fn cmd_open_external_url(url: String) -> Result<(), String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    match tauri::Builder::default()
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -1475,8 +1487,14 @@ pub fn run() {
                 initial_debug_log: initial_cfg.capture_debug_log,
             }));
             let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
+            let supporters_http = reqwest::Client::builder()
+                .user_agent("Pandora-Albion-Companion/1.0")
+                .connect_timeout(std::time::Duration::from_secs(4))
+                .timeout(std::time::Duration::from_secs(4))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new());
             if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_icon(tauri::include_image!("icons/128x128.png"));
+                let _ = window.set_icon(tauri::include_image!("icons/128x128@2x.png"));
             }
             app.manage(AppState {
                 db,
@@ -1488,6 +1506,7 @@ pub fn run() {
                 news: AlbionNewsClient::new(),
                 capture,
                 lan_qr,
+                supporters_http,
             });
             Ok(())
         })
@@ -1545,6 +1564,7 @@ pub fn run() {
             cmd_list_network_adapters,
             cmd_get_capture_diagnostic,
             cmd_configure_live_capture,
+            cmd_authorize_live_capture,
             cmd_reset_live_session,
             cmd_get_farming_summary,
             cmd_list_verified_local_players,
@@ -1564,5 +1584,10 @@ pub fn run() {
             cmd_open_external_url,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Pandora application");
+    {
+        Ok(()) => {}
+        Err(err) => {
+            eprintln!("Error al iniciar Pandora: {err}");
+        }
+    }
 }

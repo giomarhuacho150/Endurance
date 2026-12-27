@@ -799,6 +799,9 @@ export interface PermissionDiagnostic {
   summary_es: string;
   summary_en: string;
   command_hint: string | null;
+  is_appimage?: boolean;
+  can_elevate_now?: boolean;
+  action_url?: string | null;
 }
 
 export type ListenerConnectionState =

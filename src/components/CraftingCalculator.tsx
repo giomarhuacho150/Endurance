@@ -134,7 +134,7 @@ interface CraftingPrefs {
   hoPowerLevel: number;
   hoZoneQuality: number;
   hoBiome: string;
-  dailyBonusPct: 0 | 10 | 20;
+  dailyBonusPct: number;
   stationFeePer100: number;
   sellCity: string;
   premiumTax: boolean;
@@ -167,8 +167,9 @@ function loadCraftingPrefs(): CraftingPrefs {
     const validBiomes: readonly string[] = HO_BIOMES.map((b) => b.city);
     const validSell: readonly string[] = SELL_CITIES;
     const daily =
-      parsed.dailyBonusPct === 10 || parsed.dailyBonusPct === 20
-        ? parsed.dailyBonusPct
+      typeof parsed.dailyBonusPct === "number" &&
+      Number.isFinite(parsed.dailyBonusPct)
+        ? Math.min(50, Math.max(0, Math.round(parsed.dailyBonusPct)))
         : 0;
     return {
       craftingCity:
@@ -403,10 +404,9 @@ function computeLocalCraftingProfit(params: {
   const cityTrimmed = params.craftingCity.trim();
   const isHideout =
     cityTrimmed.toLowerCase() === HIDEOUT_LOCATION_ID.toLowerCase();
-  const dailyBonus =
-    params.dailyBonusPct === 10 || params.dailyBonusPct === 20
-      ? params.dailyBonusPct
-      : 0;
+  const dailyBonus = Number.isFinite(params.dailyBonusPct)
+    ? Math.min(50, Math.max(0, Math.round(params.dailyBonusPct)))
+    : 0;
 
   let cityBonusActive = false;
   let bonusWithoutFocus = 0;
@@ -743,8 +743,15 @@ export function CraftingCalculator({
     initialPrefs.hoZoneQuality,
   );
   const [hoBiome, setHoBiome] = useState<string>(initialPrefs.hoBiome);
-  const [dailyBonusPct, setDailyBonusPct] = useState<0 | 10 | 20>(
+  const [dailyBonusPct, setDailyBonusPct] = useState<number>(
     initialPrefs.dailyBonusPct,
+  );
+  const [customDailyBonusStr, setCustomDailyBonusStr] = useState<string>(() =>
+    initialPrefs.dailyBonusPct === 0 ||
+    initialPrefs.dailyBonusPct === 10 ||
+    initialPrefs.dailyBonusPct === 20
+      ? ""
+      : String(initialPrefs.dailyBonusPct),
   );
   const [useFocus, setUseFocus] = useState<boolean>(false);
   const [focusOverrideStr, setFocusOverrideStr] = useState<string | null>(null);
@@ -1972,26 +1979,93 @@ export function CraftingCalculator({
               </div>
             )}
 
-            {/* Daily Production Bonus (0%, +10%, +20%) */}
-            <div className="flex items-center justify-between gap-3">
+            {/* Daily Production Bonus (0%, +10%, +20% presets + optional custom 0–50% input) */}
+            <div className="flex flex-wrap items-center justify-between gap-2.5">
               <span className="text-[12px] font-medium text-zinc-400">
                 {isEs ? "Bono diario" : "Daily bonus"}
               </span>
-              <div className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
-                {DAILY_BONUS_OPTIONS.map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => setDailyBonusPct(pct)}
-                    className={`tabular-nums rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
-                      dailyBonusPct === pct
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:text-zinc-100"
+              <div className="flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-1 overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                  {DAILY_BONUS_OPTIONS.map((pct) => {
+                    const active =
+                      customDailyBonusStr === "" && dailyBonusPct === pct;
+                    return (
+                      <button
+                        key={pct}
+                        type="button"
+                        onClick={() => {
+                          setDailyBonusPct(pct);
+                          setCustomDailyBonusStr("");
+                        }}
+                        className={`tabular-nums rounded-md border-0 px-2.5 py-1 text-[11.5px] font-semibold outline-none transition-colors ${
+                          active
+                            ? "bg-zinc-100 text-zinc-950"
+                            : "bg-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                        }`}
+                      >
+                        {pct === 0 ? "0%" : `+${pct}%`}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="relative w-[68px]">
+                  <input
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={50}
+                    step={1}
+                    value={customDailyBonusStr}
+                    placeholder="0–50"
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      if (raw.trim() === "") {
+                        setCustomDailyBonusStr("");
+                        setDailyBonusPct(0);
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (!Number.isFinite(parsed)) return;
+                      const clamped = Math.min(
+                        50,
+                        Math.max(0, Math.round(parsed)),
+                      );
+                      setCustomDailyBonusStr(String(clamped));
+                      setDailyBonusPct(clamped);
+                    }}
+                    onBlur={() => {
+                      if (customDailyBonusStr.trim() === "") return;
+                      const parsed = Math.min(
+                        50,
+                        Math.max(0, Math.round(Number(customDailyBonusStr) || 0)),
+                      );
+                      setDailyBonusPct(parsed);
+                      if (parsed === 0 || parsed === 10 || parsed === 20) {
+                        setCustomDailyBonusStr("");
+                      } else {
+                        setCustomDailyBonusStr(String(parsed));
+                      }
+                    }}
+                    aria-label={
+                      isEs
+                        ? "Bono diario personalizado (%)"
+                        : "Custom daily bonus (%)"
+                    }
+                    title={
+                      isEs
+                        ? "Bono personalizado de evento (0–50%)"
+                        : "Custom event bonus (0–50%)"
+                    }
+                    className={`wl-input no-spinners tabular-nums w-full rounded-lg py-1.5 pr-5 pl-2 text-right text-[11.5px] font-semibold ${
+                      customDailyBonusStr !== ""
+                        ? "!border-white/30 text-white"
+                        : ""
                     }`}
-                  >
-                    {pct === 0 ? "0%" : `+${pct}%`}
-                  </button>
-                ))}
+                  />
+                  <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11px] text-zinc-500">
+                    %
+                  </span>
+                </div>
               </div>
             </div>
           </div>

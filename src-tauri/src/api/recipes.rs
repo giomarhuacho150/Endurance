@@ -211,7 +211,7 @@ impl RecipeCatalog {
     pub fn open(app_data_dir: &Path) -> Self {
         let cache_path = app_data_dir.join(RECIPES_CACHE_FILENAME);
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
             .gzip(true)
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(35))
@@ -240,7 +240,7 @@ impl RecipeCatalog {
 
     pub fn new_in_memory() -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0")
+            .user_agent("Pandora/1.0.0")
             .gzip(true)
             .timeout(Duration::from_secs(30))
             .build()
@@ -436,8 +436,8 @@ impl RecipeCatalog {
 pub fn crafting_bonus_for_item(base_item_id: &str) -> Option<(&'static str, u32, &'static str)> {
     let clean = strip_enchantment_from_item_id(base_item_id);
     let tier = parse_tier_from_item_id(&clean);
-    let rest = if tier > 0 && clean.len() >= 3 {
-        &clean[3..]
+    let rest = if tier > 0 {
+        clean.get(3..).unwrap_or(clean.as_str())
     } else {
         clean.as_str()
     };
@@ -619,7 +619,8 @@ pub fn hideout_zone_quality_specialist_bonus_pct(zone_quality: u8) -> f64 {
 }
 
 /// Computes the official Albion Online local production bonus (%) for Cities or Black Zone Hideouts,
-/// plus Daily Production Bonus (`0%`, `+10%`, `+20%`) and optional Focus (`+59%`).
+/// plus Daily / Event Production Bonus (`0–50%`, e.g. `0%`, `+10%`, `+15%`, `+20%`, `+30%`)
+/// and optional Focus (`+59%`).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_location_production_bonus_pct(
     crafting_city: &str,
@@ -632,11 +633,7 @@ pub fn compute_location_production_bonus_pct(
     use_focus: bool,
 ) -> (f64, bool) {
     let city_trimmed = crafting_city.trim();
-    let daily = match daily_bonus_pct {
-        10 => 10.0,
-        20 => 20.0,
-        _ => 0.0,
-    };
+    let daily = f64::from(daily_bonus_pct.min(50));
     let focus_bonus = if use_focus { 59.0 } else { 0.0 };
 
     if city_trimmed.eq_ignore_ascii_case(HIDEOUT_LOCATION_ID) {
@@ -1212,7 +1209,7 @@ fn lookup_verified_embedded_recipe(base_id: &str, ench: u8) -> Option<CompactRec
     if !(4..=8).contains(&tier) {
         return None;
     }
-    let rest = &clean[3..];
+    let rest = clean.get(3..)?;
 
     // Never invent recipes for raw resources, runes, artifacts, mounts, journals, or royal armor (wait for ao-bin-dumps)
     if is_royal_gear(rest) {
@@ -2058,6 +2055,37 @@ mod tests {
         );
         assert!(!ho_mismatch_active);
         assert!((ho_mismatch - 26.0).abs() < 0.001);
+
+        // Custom Albion event daily bonus (+15%, +30%, clamped at max 50%) -> RRR = Bonus / (100 + Bonus)
+        let (custom_15, _) = compute_location_production_bonus_pct(
+            "Lymhurst",
+            Some("Lymhurst"),
+            15,
+            15,
+            1,
+            1,
+            None,
+            false,
+        );
+        // 18 base + 15 specialty + 15 custom daily = 48% -> RRR = 48 / 148 = 32.4324%
+        assert!((custom_15 - 48.0).abs() < 0.001);
+        assert!((rrr_pct_from_production_bonus(custom_15) - (48.0 / 148.0 * 100.0)).abs() < 0.001);
+
+        let (custom_clamped, _) = compute_location_production_bonus_pct(
+            "Lymhurst",
+            Some("Lymhurst"),
+            15,
+            75,
+            1,
+            1,
+            None,
+            false,
+        );
+        // 18 base + 15 specialty + 50 max clamped = 83% -> RRR = 83 / 183 = 45.3552%
+        assert!((custom_clamped - 83.0).abs() < 0.001);
+        assert!(
+            (rrr_pct_from_production_bonus(custom_clamped) - (83.0 / 183.0 * 100.0)).abs() < 0.001
+        );
 
         // 2) Royal armor upgrade recipe (base equipment item + Royal Sigil -> ALL non-returnable!)
         assert!(is_non_returnable_material_id("T5_HEAD_CLOTH_SET1"));

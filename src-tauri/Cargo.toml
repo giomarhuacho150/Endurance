@@ -1,6 +1,6 @@
 [package]
 name = "pandora"
-version = "0.1.0"
+version = "1.0.0"
 description = "Cross-platform open-source Albion Online companion (Offline-First SQLite)"
 authors = ["Pandora Contributors"]
 license = "GPL-3.0"

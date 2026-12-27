@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -46,6 +46,7 @@ import type {
 interface SettingsViewProps {
   config: AppConfig;
   playerSnapshot?: PlayerProfileSnapshot | null;
+  openCaptureGuideNonce?: number;
   onChangeLanguage: (lang: Language) => void;
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onOpenAvatarPicker: () => void;
@@ -71,6 +72,7 @@ type SettingsAnchor =
 export function SettingsView({
   config,
   playerSnapshot = null,
+  openCaptureGuideNonce = 0,
   onChangeLanguage,
   onSaveConfig,
   onOpenAvatarPicker,
@@ -102,11 +104,29 @@ export function SettingsView({
   const [diagnostic, setDiagnostic] = useState<PermissionDiagnostic | null>(
     null,
   );
-  const [showSetupGuide, setShowSetupGuide] = useState(false);
+  const [showSetupGuide, setShowSetupGuide] = useState(
+    openCaptureGuideNonce > 0,
+  );
   const [advancedOpen, setAdvancedOpen] = useState(false);
   const [captureBusy, setCaptureBusy] = useState(false);
+  const [authorizingCapture, setAuthorizingCapture] = useState(false);
+  const [captureFeedback, setCaptureFeedback] = useState<string | null>(null);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [copiedLogPath, setCopiedLogPath] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (openCaptureGuideNonce > 0) {
+      setShowSetupGuide(true);
+      setActiveAnchor("detection");
+    }
+  }, [openCaptureGuideNonce]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   // Read-only Donations / Supporters Wall state
   const [supportersData, setSupportersData] = useState<SupportersData>(
@@ -170,8 +190,15 @@ export function SettingsView({
       if (next.diagnostic) {
         setDiagnostic(next.diagnostic);
       }
+      if (next.state === "waiting" || next.state === "connected") {
+        setCaptureFeedback(null);
+      }
     }).then((fn) => {
-      unlisten = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
     });
 
     return () => {
@@ -228,13 +255,46 @@ export function SettingsView({
     }
   }
 
+  async function handleAuthorizeCapture() {
+    setAuthorizingCapture(true);
+    setCaptureFeedback(null);
+    try {
+      const updated = await api.authorizeLiveCapture();
+      setListenerStatus(updated);
+      if (updated.diagnostic) setDiagnostic(updated.diagnostic);
+      await loadCaptureInfo();
+      if (updated.state === "waiting" || updated.state === "connected") {
+        setShowSetupGuide(false);
+        onNotify(
+          isEs
+            ? "Detección en vivo activada."
+            : "Live detection enabled.",
+        );
+      } else if (updated.error_message) {
+        setCaptureFeedback(updated.error_message);
+      }
+    } catch (err) {
+      const raw = String(err).replace(/^Error:\s*/i, "").trim();
+      setCaptureFeedback(
+        raw ||
+          (isEs
+            ? "No se pudo completar la autorización. Puedes intentarlo de nuevo o usar el comando manual."
+            : "Could not complete authorization. You can try again or use the manual command."),
+      );
+      await loadCaptureInfo();
+    } finally {
+      setAuthorizingCapture(false);
+    }
+  }
+
   async function handleCopyCommand() {
     const cmd = diagnostic?.command_hint;
     if (!cmd) return;
     if (await copyToClipboard(cmd)) {
       setCopiedCmd(true);
       onNotify(t.copied);
-      setTimeout(() => setCopiedCmd(false), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedCmd(false), 1800);
     }
   }
 
@@ -244,7 +304,8 @@ export function SettingsView({
     if (await copyToClipboard(path)) {
       setCopiedLogPath(true);
       onNotify(t.copied);
-      setTimeout(() => setCopiedLogPath(false), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedLogPath(false), 1800);
     }
   }
 
@@ -256,7 +317,8 @@ export function SettingsView({
           ? `Discord copiado: ${personalDiscord}`
           : `Discord copied: ${personalDiscord}`,
       );
-      setTimeout(() => setCopiedDiscord(false), 1800);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedDiscord(false), 1800);
     }
   }
 
@@ -470,7 +532,12 @@ export function SettingsView({
 
               {/* Inline calm setup guide when user clicks Activar detección */}
               {needsSetup && showSetupGuide && (
-                <div className="space-y-3 py-5 text-[13.5px] text-zinc-300">
+                <div className="space-y-3.5 py-5 text-[13.5px] text-zinc-300">
+                  {diagnostic && (
+                    <div className="text-[14px] font-semibold text-zinc-100">
+                      {isEs ? diagnostic.title_es : diagnostic.title_en}
+                    </div>
+                  )}
                   <p className="leading-relaxed text-zinc-400">
                     {diagnostic
                       ? isEs
@@ -480,25 +547,107 @@ export function SettingsView({
                         ? "Concede el permiso de lectura de red de tu sistema operativo y reinicia Pandora."
                         : "Grant network read permission on your OS and restart Pandora."}
                   </p>
-                  {diagnostic?.command_hint && (
-                    <div className="flex items-center gap-2.5">
-                      <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
-                        {diagnostic.command_hint}
-                      </code>
+
+                  {/* Actionable OS-specific primary action */}
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    {diagnostic?.os === "linux" && diagnostic.can_elevate_now && (
                       <button
                         type="button"
-                        onClick={() => void handleCopyCommand()}
-                        className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2.5 text-[13px]"
+                        disabled={authorizingCapture || captureBusy}
+                        onClick={() => void handleAuthorizeCapture()}
+                        className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                       >
-                        {copiedCmd ? (
-                          <Check className="h-4 w-4 text-[#52B788]" />
-                        ) : (
-                          <Copy className="h-4 w-4 text-zinc-400" />
+                        {authorizingCapture && (
+                          <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                         )}
-                        <span>{isEs ? "Copiar" : "Copy"}</span>
+                        <span>
+                          {authorizingCapture
+                            ? isEs
+                              ? "Esperando autorización del sistema..."
+                              : "Waiting for system authorization..."
+                            : diagnostic.is_appimage
+                              ? isEs
+                                ? "Autorizar esta sesión"
+                                : "Authorize this session"
+                              : isEs
+                                ? "Conceder permiso ahora"
+                                : "Grant permission now"}
+                        </span>
                       </button>
+                    )}
+
+                    {diagnostic?.action_url && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void api.openExternalUrl(diagnostic.action_url!)
+                        }
+                        className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                      >
+                        <span>
+                          {isEs
+                            ? "Descargar Npcap (npcap.com)"
+                            : "Download Npcap (npcap.com)"}
+                        </span>
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    {diagnostic?.os === "windows" && (
+                      <button
+                        type="button"
+                        disabled={authorizingCapture || captureBusy}
+                        onClick={() => void handleAuthorizeCapture()}
+                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 text-zinc-400 ${authorizingCapture ? "animate-spin" : ""}`}
+                        />
+                        <span>
+                          {isEs ? "Comprobar de nuevo" : "Check again"}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+
+                  {captureFeedback && (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-[#D4B475]/25 bg-[#D4B475]/[0.06] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-200"
+                    >
+                      {captureFeedback}
                     </div>
                   )}
+
+                  {diagnostic?.command_hint &&
+                    !diagnostic.command_hint.startsWith("https://") && (
+                      <div className="space-y-1.5">
+                        {diagnostic.is_appimage && (
+                          <div className="text-[12px] font-medium text-zinc-500">
+                            {isEs
+                              ? "Opción permanente (extraer una vez y aplicar permiso):"
+                              : "Permanent option (extract once and grant capability):"}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2.5">
+                          <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
+                            {diagnostic.command_hint}
+                          </code>
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyCommand()}
+                            className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2.5 text-[13px]"
+                          >
+                            {copiedCmd ? (
+                              <Check className="h-4 w-4 text-[#52B788]" />
+                            ) : (
+                              <Copy className="h-4 w-4 text-zinc-400" />
+                            )}
+                            <span>{isEs ? "Copiar" : "Copy"}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
                 </div>
               )}
 

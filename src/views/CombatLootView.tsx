@@ -307,9 +307,21 @@ export function CombatLootView({
     useState<ListenerStatusPayload | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
+  const sessionRef = useRef<LiveSessionState>(session);
+  sessionRef.current = session;
+
   useEffect(() => {
-    saveLiveSession(session);
+    const timer = setTimeout(() => {
+      saveLiveSession(session);
+    }, 1000);
+    return () => clearTimeout(timer);
   }, [session]);
+
+  useEffect(() => {
+    return () => {
+      saveLiveSession(sessionRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -335,12 +347,20 @@ export function CombatLootView({
     void subscribeLiveSessionUpdates((next) => {
       if (active) setSession(next);
     }).then((fn) => {
-      unlistenSession = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenSession = fn;
+      }
     });
     void subscribeListenerStatus((next) => {
       if (active) setListenerStatus(next);
     }).then((fn) => {
-      unlistenStatus = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenStatus = fn;
+      }
     });
 
     return () => {
@@ -351,10 +371,38 @@ export function CombatLootView({
   }, []);
 
   useEffect(() => {
-    if (session.status !== "active" || !session.startedAt) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [session.status, session.startedAt]);
+    if (subTab !== "solo" || session.status !== "active" || !session.startedAt) {
+      return;
+    }
+    setNowMs(Date.now());
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startTick = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    };
+    const stopTick = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+        startTick();
+      } else {
+        stopTick();
+      }
+    };
+    if (document.visibilityState === "visible") {
+      startTick();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopTick();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [subTab, session.status, session.startedAt]);
 
   async function handleResetSoloSession() {
     try {
@@ -488,7 +536,11 @@ export function CombatLootView({
     void subscribeCombatLootUpdates((next) => {
       if (active) setLiveCombatLoot(next);
     }).then((fn) => {
-      unlistenLive = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenLive = fn;
+      }
     });
 
     return () => {
@@ -1216,20 +1268,15 @@ export function CombatLootView({
                 : "border-white/[0.08] bg-[#111113] text-zinc-400"
             }`}
           >
-            <span className="relative flex h-2 w-2">
-              {isSessionActive && (
-                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
-              )}
-              <span
-                className={`relative inline-flex h-2 w-2 rounded-full ${
-                  isSessionActive
-                    ? "bg-[#52B788]"
-                    : isListenerDisabled
-                      ? "bg-zinc-600"
-                      : "bg-zinc-400"
-                }`}
-              />
-            </span>
+            <span
+              className={`inline-flex h-2 w-2 rounded-full ${
+                isSessionActive
+                  ? "bg-[#52B788] ring-2 ring-[#52B788]/25"
+                  : isListenerDisabled
+                    ? "bg-zinc-600"
+                    : "bg-zinc-400"
+              }`}
+            />
             <span>
               {isSessionActive
                 ? t.homeInMatch
@@ -2072,10 +2119,7 @@ export function CombatLootView({
           <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-16 text-center">
             {isLiveDetectionOn ? (
               <div className="flex items-center gap-2.5 text-[14px] font-medium text-zinc-300">
-                <span className="relative flex h-2 w-2">
-                  <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
-                  <span className="relative inline-flex h-2 w-2 rounded-full bg-[#52B788]" />
-                </span>
+                <span className="inline-flex h-2 w-2 rounded-full bg-[#52B788] ring-2 ring-[#52B788]/25" />
                 <span>
                   {isEs
                     ? "Esperando botín del grupo..."

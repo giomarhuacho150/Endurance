@@ -7,7 +7,7 @@ use crate::capture::photon::{ParameterMap, Protocol16Value};
 pub const PHOTON_EVENTS_FILENAME: &str = "photon_events.json";
 pub const DEFAULT_PHOTON_EVENTS_JSON: &str = include_str!("default_photon_events.json");
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct JoinResponseMapping {
     #[serde(default)]
     pub op_codes: Vec<i32>,
@@ -25,7 +25,7 @@ pub struct JoinResponseMapping {
     pub equipment_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChangeClusterMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -41,7 +41,7 @@ pub struct ChangeClusterMapping {
     pub dungeon_keywords: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewCharacterMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -55,7 +55,7 @@ pub struct NewCharacterMapping {
     pub equipment_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HealthUpdateMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -69,7 +69,7 @@ pub struct HealthUpdateMapping {
     pub new_health_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewSimpleItemMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -81,7 +81,7 @@ pub struct NewSimpleItemMapping {
     pub quantity_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewEquipmentItemMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -95,7 +95,7 @@ pub struct NewEquipmentItemMapping {
     pub quality_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct InventoryPutItemMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -111,7 +111,7 @@ pub struct InventoryPutItemMapping {
     pub container_id_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HarvestFinishedMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -127,7 +127,7 @@ pub struct HarvestFinishedMapping {
     pub premium_quantity_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct OtherGrabbedLootMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -145,7 +145,7 @@ pub struct OtherGrabbedLootMapping {
     pub quality_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewLootMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -155,7 +155,7 @@ pub struct NewLootMapping {
     pub source_name_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AttachItemContainerMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -165,7 +165,7 @@ pub struct AttachItemContainerMapping {
     pub item_object_ids_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NewLootChestMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -177,7 +177,7 @@ pub struct NewLootChestMapping {
     pub rarity_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateLootChestMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -193,7 +193,7 @@ pub struct UpdateLootChestMapping {
     pub rarity_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ChestOpenedMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -205,7 +205,7 @@ pub struct ChestOpenedMapping {
     pub rarity_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PartyJoinedMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -217,7 +217,7 @@ pub struct PartyJoinedMapping {
     pub leader_name_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PartyMemberDeltaMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -227,7 +227,7 @@ pub struct PartyMemberDeltaMapping {
     pub player_name_keys: Vec<u8>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SimpleEventMapping {
     #[serde(default)]
     pub event_codes: Vec<i32>,
@@ -267,8 +267,29 @@ fn default_schema_version() -> u32 {
 
 impl Default for PhotonEventsConfig {
     fn default() -> Self {
-        serde_json::from_str(DEFAULT_PHOTON_EVENTS_JSON)
-            .expect("embedded default_photon_events.json must be valid JSON")
+        serde_json::from_str(DEFAULT_PHOTON_EVENTS_JSON).unwrap_or_else(|_| Self {
+            schema_version: default_schema_version(),
+            ignored_debug_event_codes: Vec::new(),
+            join_response: JoinResponseMapping::default(),
+            change_cluster: ChangeClusterMapping::default(),
+            new_character: NewCharacterMapping::default(),
+            health_update: HealthUpdateMapping::default(),
+            new_simple_item: NewSimpleItemMapping::default(),
+            new_equipment_item: NewEquipmentItemMapping::default(),
+            inventory_put_item: InventoryPutItemMapping::default(),
+            harvest_finished: HarvestFinishedMapping::default(),
+            other_grabbed_loot: OtherGrabbedLootMapping::default(),
+            new_loot: NewLootMapping::default(),
+            attach_item_container: AttachItemContainerMapping::default(),
+            new_loot_chest: NewLootChestMapping::default(),
+            update_loot_chest: UpdateLootChestMapping::default(),
+            chest_opened: ChestOpenedMapping::default(),
+            party_joined: PartyJoinedMapping::default(),
+            party_disbanded: SimpleEventMapping::default(),
+            party_player_joined: PartyMemberDeltaMapping::default(),
+            party_player_left: PartyMemberDeltaMapping::default(),
+            dungeon_completed: SimpleEventMapping::default(),
+        })
     }
 }
 

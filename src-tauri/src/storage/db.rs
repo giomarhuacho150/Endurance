@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use chrono::{Duration as ChronoDuration, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -311,12 +312,15 @@ pub struct Database {
     conn: Mutex<Connection>,
 }
 
+const SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
+
 impl Database {
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
         let mut conn = Connection::open(path)?;
+        conn.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))?;
         run_migrations(&mut conn)?;
         let db = Self {
             conn: Mutex::new(conn),
@@ -327,6 +331,7 @@ impl Database {
 
     pub fn open_in_memory() -> Result<Self, StorageError> {
         let mut conn = Connection::open_in_memory()?;
+        conn.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))?;
         run_migrations(&mut conn)?;
         let db = Self {
             conn: Mutex::new(conn),
@@ -1881,6 +1886,31 @@ mod tests {
 
         let stats = db.get_cache_stats().expect("cache stats");
         assert_eq!(stats.split_records_count, 2);
+    }
+
+    #[test]
+    fn sqlite_enables_wal_and_busy_timeout_on_disk() {
+        let tmp = std::env::temp_dir().join(format!(
+            "pandora_wal_test_{}.sqlite",
+            Uuid::new_v4()
+        ));
+        let db = Database::open(&tmp).expect("open disk sqlite");
+        let (journal_mode, busy_timeout): (String, i64) = {
+            let conn = db.conn.lock().expect("lock db");
+            let jm: String = conn
+                .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+                .expect("journal_mode");
+            let bt: i64 = conn
+                .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+                .expect("busy_timeout");
+            (jm, bt)
+        };
+        assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+        assert!(busy_timeout >= 5000);
+        drop(db);
+        let _ = std::fs::remove_file(&tmp);
+        let _ = std::fs::remove_file(format!("{}-wal", tmp.display()));
+        let _ = std::fs::remove_file(format!("{}-shm", tmp.display()));
     }
 
     #[test]

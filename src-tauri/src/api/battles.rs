@@ -14,7 +14,9 @@ const DETAIL_CACHE_TTL: Duration = Duration::from_secs(600);
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_millis(1200);
 const MIN_REQUEST_SPACING: Duration = Duration::from_millis(350);
 const ZVZ_MIN_PLAYERS: usize = 20;
-const BATTLES_USER_AGENT: &str = "Pandora-Albion-Companion/1.0";
+const MAX_LIST_CACHE_ENTRIES: usize = 32;
+const MAX_DETAIL_CACHE_ENTRIES: usize = 64;
+const MAX_EVENTS_CACHE_ENTRIES: usize = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -198,7 +200,7 @@ impl Default for BattlesClient {
 impl BattlesClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent(BATTLES_USER_AGENT)
+            .user_agent("Pandora-Albion-Companion/1.0")
             .gzip(true)
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))
@@ -273,8 +275,19 @@ impl BattlesClient {
             .list_cache
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if guard.len() > 24 {
+        if guard.len() >= MAX_LIST_CACHE_ENTRIES {
             guard.retain(|_, v| v.fetched_at.elapsed() < LIST_CACHE_TTL * 3);
+            while guard.len() >= MAX_LIST_CACHE_ENTRIES {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.fetched_at)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
         }
         guard.insert(
             key,
@@ -305,8 +318,19 @@ impl BattlesClient {
             .detail_cache
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if guard.len() > 64 {
+        if guard.len() >= MAX_DETAIL_CACHE_ENTRIES {
             guard.retain(|_, v| v.fetched_at.elapsed() < DETAIL_CACHE_TTL * 2);
+            while guard.len() >= MAX_DETAIL_CACHE_ENTRIES {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.fetched_at)
+                    .map(|(k, _)| *k)
+                {
+                    guard.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
         }
         guard.insert(
             key,
@@ -339,8 +363,19 @@ impl BattlesClient {
             .events_cache
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        if guard.len() > 64 {
+        if guard.len() >= MAX_EVENTS_CACHE_ENTRIES {
             guard.retain(|_, v| v.fetched_at.elapsed() < DETAIL_CACHE_TTL * 2);
+            while guard.len() >= MAX_EVENTS_CACHE_ENTRIES {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, v)| v.fetched_at)
+                    .map(|(k, _)| *k)
+                {
+                    guard.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
         }
         guard.insert(
             key,

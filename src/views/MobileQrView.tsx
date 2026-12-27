@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -72,6 +72,15 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     null,
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const copyUrlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyFwTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyUrlTimerRef.current) clearTimeout(copyUrlTimerRef.current);
+      if (copyFwTimerRef.current) clearTimeout(copyFwTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -118,17 +127,29 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
         setKeepAwake(next.keep_screen_awake);
       }
     }).then((fn) => {
-      unlistenQr = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenQr = fn;
+      }
     });
     void subscribeLiveSessionUpdates((next) => {
       if (active) setSession(next);
     }).then((fn) => {
-      unlistenSession = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenSession = fn;
+      }
     });
     void subscribeCombatLootUpdates((next) => {
       if (active) setCombatLoot(next);
     }).then((fn) => {
-      unlistenCombat = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenCombat = fn;
+      }
     });
 
     return () => {
@@ -140,10 +161,38 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   }, []);
 
   useEffect(() => {
-    if (session.status !== "active" || !session.startedAt) return;
-    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    return () => clearInterval(timer);
-  }, [session.status, session.startedAt]);
+    if (viewMode === "party" || session.status !== "active" || !session.startedAt) {
+      return;
+    }
+    setNowMs(Date.now());
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startTick = () => {
+      if (timer !== null) return;
+      timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    };
+    const stopTick = () => {
+      if (timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        setNowMs(Date.now());
+        startTick();
+      } else {
+        stopTick();
+      }
+    };
+    if (document.visibilityState === "visible") {
+      startTick();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      stopTick();
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [viewMode, session.status, session.startedAt]);
 
   async function syncMobilePrefs(nextMode: MobileViewMode, nextAwake: boolean) {
     setViewMode(nextMode);
@@ -188,7 +237,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     if (!ok) return;
     setCopiedUrl(true);
     onNotify(isEs ? "Enlace copiado." : "Link copied.");
-    setTimeout(() => setCopiedUrl(false), 1800);
+    if (copyUrlTimerRef.current) clearTimeout(copyUrlTimerRef.current);
+    copyUrlTimerRef.current = setTimeout(() => setCopiedUrl(false), 1800);
   }
 
   const activePort = status.port ?? DEFAULT_LAN_PORT;
@@ -199,7 +249,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     if (!ok) return;
     setCopiedFirewall(true);
     onNotify(isEs ? "Comando copiado." : "Command copied.");
-    setTimeout(() => setCopiedFirewall(false), 1800);
+    if (copyFwTimerRef.current) clearTimeout(copyFwTimerRef.current);
+    copyFwTimerRef.current = setTimeout(() => setCopiedFirewall(false), 1800);
   }
 
   const qrImageSrc = status.qr_svg

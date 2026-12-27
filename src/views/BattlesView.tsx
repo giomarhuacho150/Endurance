@@ -215,10 +215,17 @@ export function BattlesView({
   const detailSeqRef = useRef(0);
   const killsSeqRef = useRef(0);
   const povLockRef = useRef(false);
+  const povTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detailRef = useRef<BattleDetail | null>(null);
   detailRef.current = detail;
   const battlesRef = useRef<BattleSummaryItem[]>([]);
   battlesRef.current = battles;
+
+  useEffect(() => {
+    return () => {
+      if (povTimerRef.current) clearTimeout(povTimerRef.current);
+    };
+  }, []);
 
   // Consume external jump hints (e.g. clicking a guild battle on HomeView)
   useEffect(() => {
@@ -466,7 +473,8 @@ export function BattlesView({
     try {
       await api.openExternalUrl(buildZvzYoutubeSearchUrl(target));
     } finally {
-      setTimeout(() => {
+      if (povTimerRef.current) clearTimeout(povTimerRef.current);
+      povTimerRef.current = setTimeout(() => {
         povLockRef.current = false;
         setPovCooldown(false);
       }, 2500);

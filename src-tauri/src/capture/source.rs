@@ -52,6 +52,12 @@ pub struct PermissionDiagnostic {
     pub summary_es: String,
     pub summary_en: String,
     pub command_hint: Option<String>,
+    #[serde(default)]
+    pub is_appimage: bool,
+    #[serde(default)]
+    pub can_elevate_now: bool,
+    #[serde(default)]
+    pub action_url: Option<String>,
 }
 
 #[derive(Debug, Error)]
@@ -120,8 +126,115 @@ pub struct PcapPacketSource {
     capture: Capture<Active>,
 }
 
+#[cfg(target_os = "windows")]
+mod windows_wpcap {
+    use std::ffi::OsStr;
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::Mutex;
+
+    use super::CaptureSourceError;
+
+    static WPCAP_LOADED: Mutex<bool> = Mutex::new(false);
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut std::ffi::c_void;
+        fn SetDllDirectoryW(lp_path_name: *const u16) -> i32;
+    }
+
+    fn to_wide_null(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// Safely probes `wpcap.dll` via `LoadLibraryW` (also checking `%SystemRoot%\System32\Npcap`)
+    /// BEFORE any delay-loaded `pcap` function is called, preventing fatal startup or SEH crashes
+    /// on Windows PCs without Npcap installed.
+    pub fn ensure_available() -> Result<(), CaptureSourceError> {
+        {
+            let loaded = WPCAP_LOADED
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if *loaded {
+                return Ok(());
+            }
+        }
+
+        let dll_wide = to_wide_null(OsStr::new("wpcap.dll"));
+        // SAFETY: `dll_wide` is a valid NUL-terminated UTF-16 string.
+        let mut handle = unsafe { LoadLibraryW(dll_wide.as_ptr()) };
+
+        if handle.is_null() {
+            let sys_root = std::env::var_os("SystemRoot")
+                .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
+            let npcap_dir = std::path::PathBuf::from(sys_root)
+                .join("System32")
+                .join("Npcap");
+            if npcap_dir.is_dir() {
+                let dir_wide = to_wide_null(npcap_dir.as_os_str());
+                // SAFETY: `dir_wide` and `dll_wide` are valid NUL-terminated UTF-16 strings.
+                unsafe {
+                    let _ = SetDllDirectoryW(dir_wide.as_ptr());
+                    handle = LoadLibraryW(dll_wide.as_ptr());
+                }
+            }
+        }
+
+        if handle.is_null() {
+            return Err(CaptureSourceError::DriverMissing(
+                "wpcap.dll no encontrado (Npcap no está instalado)".to_string(),
+            ));
+        }
+
+        let mut loaded = WPCAP_LOADED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *loaded = true;
+        Ok(())
+    }
+}
+
+/// Ensures OS-level packet capture runtime dependencies are loadable before invoking `pcap`.
+pub fn ensure_pcap_runtime_available() -> Result<(), CaptureSourceError> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_wpcap::ensure_available()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(())
+    }
+}
+
+/// Returns `true` when Pandora is running inside a read-only Linux `.AppImage` mount.
+pub fn is_running_in_appimage() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
+/// Returns `true` when Linux Polkit (`pkexec`) is available to show a native authorization dialog.
+pub fn is_pkexec_available() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new("/usr/bin/pkexec").exists()
+            || std::env::var_os("PATH").is_some_and(|paths| {
+                std::env::split_paths(&paths).any(|dir| dir.join("pkexec").is_file())
+            })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        false
+    }
+}
+
 impl PcapPacketSource {
     pub fn open(preferred_adapter_id: Option<&str>) -> Result<Self, CaptureSourceError> {
+        ensure_pcap_runtime_available()?;
         let devices = Device::list().map_err(classify_pcap_error)?;
         if devices.is_empty() {
             return Err(CaptureSourceError::NoAdapters);
@@ -221,39 +334,108 @@ impl PacketSource for PcapPacketSource {
 /// Lists available network adapters (Ethernet, Wi-Fi, VPN/ExitLag, or `any` on Linux)
 /// without ever panicking if OS drivers or permissions are missing.
 pub fn list_network_adapters() -> Result<Vec<NetworkAdapterInfo>, CaptureSourceError> {
+    ensure_pcap_runtime_available()?;
     let devices = Device::list().map_err(classify_pcap_error)?;
     Ok(build_adapter_infos(&devices))
 }
 
 /// Builds clean OS-specific permission setup guidance (displayed inside an expandable Settings helper).
 pub fn build_permission_diagnostic(needs_permission: bool) -> PermissionDiagnostic {
-    if cfg!(target_os = "linux") {
-        let exe_path = std::env::current_exe()
-            .ok()
-            .map(|p| p.display().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "/path/to/pandora".to_string());
+    let exe_path = std::env::current_exe()
+        .ok()
+        .map(|p| p.display().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "/path/to/pandora".to_string());
+    let appimage_path = std::env::var("APPIMAGE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let has_pkexec = is_pkexec_available();
+
+    build_permission_diagnostic_for_env(
+        std::env::consts::OS,
+        needs_permission,
+        &exe_path,
+        appimage_path.as_deref(),
+        has_pkexec,
+    )
+}
+
+pub fn build_permission_diagnostic_for_env(
+    os: &str,
+    needs_permission: bool,
+    exe_path: &str,
+    appimage_path: Option<&str>,
+    has_pkexec: bool,
+) -> PermissionDiagnostic {
+    if os == "linux" {
+        if let Some(appimage) = appimage_path.map(str::trim).filter(|s| !s.is_empty()) {
+            let cmd = format!(
+                "\"{appimage}\" --appimage-extract && sudo setcap cap_net_raw,cap_net_admin=eip squashfs-root/usr/bin/pandora"
+            );
+            let (summary_es, summary_en) = if has_pkexec {
+                (
+                    "Los archivos .AppImage son de solo lectura y no admiten setcap directo. Pulsa «Autorizar esta sesión» para conceder acceso solo al lector de red con tu contraseña del sistema, o extrae el AppImage una sola vez con el comando de abajo para hacerlo permanente.",
+                    ".AppImage files mount read-only so setcap cannot modify them directly. Click «Authorize this session» to grant access only to the packet reader via your system password prompt, or extract the AppImage once with the command below for permanent setup.",
+                )
+            } else {
+                (
+                    "Los archivos .AppImage son de solo lectura y no admiten setcap directo. Extrae el AppImage una sola vez y aplica el permiso al ejecutable extraído con el comando de abajo.",
+                    ".AppImage files mount read-only so setcap cannot modify them directly. Extract the AppImage once and grant capability to the extracted binary using the command below.",
+                )
+            };
+            return PermissionDiagnostic {
+                os: "linux".to_string(),
+                needs_permission,
+                title_es: "Permiso de lectura de red en AppImage".to_string(),
+                title_en: "AppImage network read permission".to_string(),
+                summary_es: summary_es.to_string(),
+                summary_en: summary_en.to_string(),
+                command_hint: Some(cmd),
+                is_appimage: true,
+                can_elevate_now: has_pkexec,
+                action_url: None,
+            };
+        }
+
         let cmd = format!("sudo setcap cap_net_raw,cap_net_admin=eip \"{exe_path}\"");
+        let (summary_es, summary_en) = if has_pkexec {
+            (
+                "Pulsa «Conceder permiso ahora» para guardar acceso de lectura de red de forma permanente con tu contraseña del sistema, o ejecuta este comando en tu terminal.",
+                "Click «Grant permission now» to save permanent network read access via your system password prompt, or run this command once in your terminal.",
+            )
+        } else {
+            (
+                "Ejecuta este comando una sola vez y reinicia Pandora para detectar la partida automáticamente sin abrir como administrador.",
+                "Run this command once and restart Pandora so it can detect your game automatically without running as root.",
+            )
+        };
         PermissionDiagnostic {
             os: "linux".to_string(),
             needs_permission,
             title_es: "Permiso de lectura de red en Linux".to_string(),
             title_en: "Linux network read permission".to_string(),
-            summary_es: "Ejecuta este comando una sola vez y reinicia Pandora para detectar la partida automáticamente sin abrir como administrador.".to_string(),
-            summary_en: "Run this command once and restart Pandora so it can detect your game automatically without running as root.".to_string(),
+            summary_es: summary_es.to_string(),
+            summary_en: summary_en.to_string(),
             command_hint: Some(cmd),
+            is_appimage: false,
+            can_elevate_now: has_pkexec,
+            action_url: None,
         }
-    } else if cfg!(target_os = "windows") {
+    } else if os == "windows" {
         PermissionDiagnostic {
             os: "windows".to_string(),
             needs_permission,
             title_es: "Instalar Npcap en Windows".to_string(),
             title_en: "Install Npcap on Windows".to_string(),
-            summary_es: "Instala Npcap (npcap.com) marcando la opción de compatibilidad con WinPcap y reinicia Pandora.".to_string(),
-            summary_en: "Install Npcap (npcap.com) with WinPcap API-compatible mode enabled, then restart Pandora.".to_string(),
+            summary_es: "Para activar la detección en vivo en Windows necesitas Npcap (controlador gratuito de solo lectura). Descárgalo desde npcap.com, marca «Install Npcap in WinPcap API-compatible Mode» y reinicia Pandora.".to_string(),
+            summary_en: "Live detection on Windows requires Npcap (free read-only capture driver). Download it from npcap.com, enable «Install Npcap in WinPcap API-compatible Mode», and restart Pandora.".to_string(),
             command_hint: Some("https://npcap.com/#download".to_string()),
+            is_appimage: false,
+            can_elevate_now: false,
+            action_url: Some("https://npcap.com/#download".to_string()),
         }
-    } else if cfg!(target_os = "macos") {
+    } else if os == "macos" {
         PermissionDiagnostic {
             os: "macos".to_string(),
             needs_permission,
@@ -262,16 +444,22 @@ pub fn build_permission_diagnostic(needs_permission: bool) -> PermissionDiagnost
             summary_es: "Instala ChmodBPF (incluido con Wireshark) o concede acceso de lectura a los dispositivos BPF y reinicia Pandora.".to_string(),
             summary_en: "Install ChmodBPF (included with Wireshark) or grant read permission to BPF devices, then restart Pandora.".to_string(),
             command_hint: Some("sudo chgrp admin /dev/bpf* && sudo chmod g+r /dev/bpf*".to_string()),
+            is_appimage: false,
+            can_elevate_now: false,
+            action_url: None,
         }
     } else {
         PermissionDiagnostic {
-            os: std::env::consts::OS.to_string(),
+            os: os.to_string(),
             needs_permission,
             title_es: "Permiso de red necesario".to_string(),
             title_en: "Network permission required".to_string(),
             summary_es: "Concede permiso de lectura de red a Pandora y reinicia la aplicación.".to_string(),
             summary_en: "Grant passive network read permission to Pandora and restart the app.".to_string(),
             command_hint: None,
+            is_appimage: false,
+            can_elevate_now: false,
+            action_url: None,
         }
     }
 }

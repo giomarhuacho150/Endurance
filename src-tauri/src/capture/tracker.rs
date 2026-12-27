@@ -15,6 +15,11 @@ use crate::storage::db::{Database, FarmingStatsDelta};
 
 const MAX_HIGHLIGHTED_LOOT: usize = 12;
 const MAX_RECENT_PICKUPS: usize = 12;
+const MAX_ENTITY_NAMES: usize = 4_096;
+const MAX_ENTITY_WEAPONS: usize = 4_096;
+const MAX_ZONE_CONTAINERS: usize = 1_024;
+const MAX_RECENT_BAG_SOURCES: usize = 256;
+const MAX_PARTY_MEMBER_LOOT_ITEMS: usize = 500;
 const DEDUPE_WINDOW_MS: i64 = 1_200;
 const CHEST_LOOT_CONTEXT_MS: i64 = 15_000;
 const BAG_LOOT_CONTEXT_MS: i64 = 12_000;
@@ -872,6 +877,23 @@ impl SessionTracker {
             self.spawned_items.clear();
             self.last_opened_chest = None;
             self.last_opened_bag_ms = None;
+            if self.entity_names.len() > 512 {
+                let local_id = self.local_object_id;
+                let party_keys = &self.party_members;
+                self.entity_names.retain(|id, name| {
+                    local_id == Some(*id) || party_keys.contains_key(&name.to_ascii_lowercase())
+                });
+            }
+            if self.entity_weapons.len() > 512 {
+                let local_key = self
+                    .local_player_name
+                    .as_deref()
+                    .map(str::to_ascii_lowercase);
+                let party_keys = &self.party_members;
+                self.entity_weapons.retain(|key, _| {
+                    local_key.as_deref() == Some(key.as_str()) || party_keys.contains_key(key)
+                });
+            }
         }
     }
 
@@ -886,10 +908,21 @@ impl SessionTracker {
             return;
         };
         if let Some(obj_id) = first_i64(params, &cfg.object_id_keys) {
+            if self.entity_names.len() >= MAX_ENTITY_NAMES && !self.entity_names.contains_key(&obj_id) {
+                let local_id = self.local_object_id;
+                let party_keys = &self.party_members;
+                self.entity_names.retain(|id, nm| {
+                    local_id == Some(*id) || party_keys.contains_key(&nm.to_ascii_lowercase())
+                });
+            }
             self.entity_names.insert(obj_id, name.clone());
         }
         if let Some(weapon) = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog) {
             let key = name.to_ascii_lowercase();
+            if self.entity_weapons.len() >= MAX_ENTITY_WEAPONS && !self.entity_weapons.contains_key(&key) {
+                let party_keys = &self.party_members;
+                self.entity_weapons.retain(|k, _| party_keys.contains_key(k));
+            }
             self.entity_weapons.insert(key.clone(), weapon.clone());
             if let Some(member) = self.party_members.get_mut(&key) {
                 if member.weapon_id.as_deref() != Some(weapon.as_str()) {
@@ -1192,6 +1225,10 @@ impl SessionTracker {
                 self.loot_bags.bags_opened = self.loot_bags.bags_opened.saturating_add(1);
                 flags.session_changed = true;
             }
+            if self.recent_bag_sources.len() >= MAX_RECENT_BAG_SOURCES {
+                self.recent_bag_sources
+                    .retain(|_, ts| now_ms.saturating_sub(*ts) <= BAG_LOOT_CONTEXT_MS);
+            }
             self.recent_bag_sources.insert(bag_key, now_ms);
             (LootSource::Bag, None)
         } else if self
@@ -1225,6 +1262,9 @@ impl SessionTracker {
         let source_name = first_str(params, &cfg.source_name_keys)
             .unwrap_or("Mob")
             .to_string();
+        if self.known_bags.len() >= MAX_ZONE_CONTAINERS {
+            self.known_bags.clear();
+        }
         self.known_bags.entry(container_id).or_insert(KnownLootBag {
             source_name,
             opened: false,
@@ -1280,6 +1320,9 @@ impl SessionTracker {
         let template = first_str(params, &cfg.template_name_keys);
         let rarity_num = first_i32(params, &cfg.rarity_keys);
         let rarity = classify_chest_rarity(template, rarity_num).unwrap_or(ChestRarity::Green);
+        if self.known_chests.len() >= MAX_ZONE_CONTAINERS {
+            self.known_chests.clear();
+        }
         self.known_chests.entry(obj_id).or_insert(KnownChest {
             rarity,
             opened: false,
@@ -1607,6 +1650,9 @@ impl SessionTracker {
             }
             existing.timestamp_utc = ts_utc;
         } else {
+            if member.looted_items.len() >= MAX_PARTY_MEMBER_LOOT_ITEMS {
+                member.looted_items.remove(0);
+            }
             member.looted_items.push(LiveLootedItem {
                 item_id: clean_item_id,
                 name_es,

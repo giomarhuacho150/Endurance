@@ -1,3 +1,4 @@
+pub mod helper;
 pub mod opcodes;
 pub mod photon;
 pub mod source;
@@ -40,6 +41,7 @@ const DEBUG_LOG_FILENAME: &str = "pandora_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
+const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 200;
 
 struct WorkerHandle {
     stop_flag: Arc<AtomicBool>,
@@ -310,6 +312,130 @@ impl CaptureManager {
         Ok(path.display().to_string())
     }
 
+    /// Explicitly invoked ONLY when the user clicks to authorize / activate live detection.
+    /// - On Linux native binaries: runs `pkexec setcap` once and immediately activates live capture
+    ///   without requiring an app restart.
+    /// - On Linux read-only `.AppImage` mounts: launches the minimal headless `--capture-helper`
+    ///   via `pkexec` while keeping the entire GUI unprivileged.
+    /// - On Windows: checks `wpcap.dll` availability safely without crashing and returns actionable
+    ///   Npcap guidance if not installed.
+    pub fn authorize_live_capture(&self) -> Result<ListenerStatusPayload, String> {
+        let preferred_adapter = {
+            let mut ctrl = self
+                .control
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ctrl.enabled = true;
+            ctrl.preferred_adapter.clone()
+        };
+
+        #[cfg(target_os = "linux")]
+        {
+            use crate::capture::helper::{grant_linux_native_setcap, HelperPacketSource};
+            use crate::capture::source::{is_pkexec_available, is_running_in_appimage};
+
+            // If direct capture already works (e.g., user already ran setcap), use it directly.
+            if let Ok(direct_src) = PcapPacketSource::open(preferred_adapter.as_deref()) {
+                self.spawn_worker_with_source(Box::new(direct_src));
+                return Ok(self.current_status());
+            }
+
+            if !is_pkexec_available() {
+                let diag = build_permission_diagnostic(true);
+                {
+                    let mut st = self
+                        .status
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    st.enabled = true;
+                    st.state = ListenerConnectionState::PermissionRequired;
+                    st.diagnostic = Some(diag);
+                    st.error_message = Some(
+                        "No se encontró pkexec en el sistema; usa el comando manual en tu terminal."
+                            .to_string(),
+                    );
+                }
+                self.emit_all();
+                return Err(
+                    "No se encontró pkexec en el sistema. Usa el comando manual en tu terminal."
+                        .to_string(),
+                );
+            }
+
+            self.stop_worker();
+
+            let helper_result = if is_running_in_appimage() {
+                HelperPacketSource::spawn_pkexec_appimage(preferred_adapter.as_deref())
+            } else {
+                grant_linux_native_setcap()
+                    .map_err(CaptureSourceError::PermissionDenied)
+                    .and_then(|()| HelperPacketSource::spawn_local(preferred_adapter.as_deref()))
+            };
+
+            match helper_result {
+                Ok(helper_src) => {
+                    self.spawn_worker_with_source(Box::new(helper_src));
+                    Ok(self.current_status())
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    {
+                        let mut st = self
+                            .status
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        st.enabled = true;
+                        st.state = ListenerConnectionState::PermissionRequired;
+                        st.diagnostic = Some(build_permission_diagnostic(true));
+                        st.error_message = Some(msg.clone());
+                    }
+                    self.emit_all();
+                    Err(msg)
+                }
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        {
+            if let Err(err) = crate::capture::source::ensure_pcap_runtime_available() {
+                let msg = err.to_string();
+                {
+                    let mut st = self
+                        .status
+                        .write()
+                        .unwrap_or_else(|poisoned| poisoned.into_inner());
+                    st.enabled = true;
+                    st.state = ListenerConnectionState::PermissionRequired;
+                    st.diagnostic = Some(build_permission_diagnostic(true));
+                    st.error_message = Some(msg.clone());
+                }
+                self.emit_all();
+                return Err(msg);
+            }
+            match PcapPacketSource::open(preferred_adapter.as_deref()) {
+                Ok(src) => {
+                    self.spawn_worker_with_source(Box::new(src));
+                    Ok(self.current_status())
+                }
+                Err(err) => {
+                    let msg = err.to_string();
+                    {
+                        let mut st = self
+                            .status
+                            .write()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner());
+                        st.enabled = true;
+                        st.state = ListenerConnectionState::PermissionRequired;
+                        st.diagnostic = Some(build_permission_diagnostic(true));
+                        st.error_message = Some(msg.clone());
+                    }
+                    self.emit_all();
+                    Err(msg)
+                }
+            }
+        }
+    }
+
     pub fn stop_worker(&self) {
         let old = {
             let mut ctrl = self
@@ -321,6 +447,64 @@ impl CaptureManager {
         if let Some(worker) = old {
             worker.stop_flag.store(true, Ordering::Relaxed);
             let _ = worker.join.join();
+        }
+    }
+
+    fn spawn_worker_with_source(&self, source: Box<dyn PacketSource>) {
+        self.stop_worker();
+
+        {
+            let mut st = self
+                .status
+                .write()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            st.enabled = true;
+            st.state = ListenerConnectionState::Waiting;
+            st.adapter_id = Some(source.adapter_id().to_string());
+            st.adapter_label = Some(source.adapter_label().to_string());
+            st.diagnostic = Some(build_permission_diagnostic(false));
+            st.error_message = None;
+            st.opcodes_config_path = Some(self.opcodes_config_path.display().to_string());
+        }
+        self.emit_all();
+
+        let stop_flag = Arc::new(AtomicBool::new(false));
+        let thread_stop = Arc::clone(&stop_flag);
+        let app_handle = self.app_handle.clone();
+        let db = Arc::clone(&self.db);
+        let catalog = Arc::clone(&self.catalog);
+        let tracker = Arc::clone(&self.tracker);
+        let status = Arc::clone(&self.status);
+        let snapshot_tx = self.snapshot_tx.clone();
+        let debug_log_path = self.debug_log_path.clone();
+        let opcodes_config_path = self.opcodes_config_path.clone();
+
+        let join = std::thread::Builder::new()
+            .name("pandora-udp-listener".to_string())
+            .spawn(move || {
+                run_capture_loop_with_source(
+                    source,
+                    thread_stop,
+                    app_handle,
+                    db,
+                    catalog,
+                    tracker,
+                    status,
+                    snapshot_tx,
+                    debug_log_path,
+                    opcodes_config_path,
+                );
+            });
+
+        if let Ok(handle) = join {
+            let mut ctrl = self
+                .control
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            ctrl.worker = Some(WorkerHandle {
+                stop_flag,
+                join: handle,
+            });
         }
     }
 
@@ -416,7 +600,7 @@ fn run_capture_loop(
     debug_log_path: PathBuf,
     opcodes_config_path: PathBuf,
 ) {
-    let mut source = match PcapPacketSource::open(preferred_adapter.as_deref()) {
+    let source = match PcapPacketSource::open(preferred_adapter.as_deref()) {
         Ok(src) => src,
         Err(err) => {
             let (state, needs_perm) = match &err {
@@ -441,6 +625,33 @@ fn run_capture_loop(
         }
     };
 
+    run_capture_loop_with_source(
+        Box::new(source),
+        stop_flag,
+        app_handle,
+        db,
+        catalog,
+        tracker,
+        status,
+        snapshot_tx,
+        debug_log_path,
+        opcodes_config_path,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_capture_loop_with_source(
+    mut source: Box<dyn PacketSource>,
+    stop_flag: Arc<AtomicBool>,
+    app_handle: AppHandle,
+    db: Arc<Database>,
+    catalog: Arc<ItemCatalog>,
+    tracker: Arc<Mutex<SessionTracker>>,
+    status: Arc<RwLock<ListenerStatusPayload>>,
+    snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
+    debug_log_path: PathBuf,
+    opcodes_config_path: PathBuf,
+) {
     {
         let mut st = status
             .write()
@@ -457,7 +668,10 @@ fn run_capture_loop(
     let mut decoder = PhotonDecoder::new();
     let mut last_packet_at_ms: Option<i64> = None;
     let mut last_status_emit_ms: i64 = 0;
+    let mut last_telemetry_emit_ms: i64 = 0;
     let mut last_farming_flush_ms: i64 = 0;
+    let mut pending_session_emit = false;
+    let mut pending_combat_emit = false;
 
     while !stop_flag.load(Ordering::Relaxed) {
         match source.next_datagram() {
@@ -522,6 +736,9 @@ fn run_capture_loop(
                     last_farming_flush_ms = now_ms;
                 }
 
+                pending_session_emit |= session_changed;
+                pending_combat_emit |= combat_changed;
+
                 let status_changed = {
                     let mut st = status
                         .write()
@@ -541,13 +758,25 @@ fn run_capture_loop(
                         || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
                 };
 
-                if session_changed || combat_changed || status_changed {
+                // Throttle high-frequency combat/loot UI emissions to 5 Hz (200ms) so ZvZ bursts
+                // never stall the WebView while keeping immediate transition responsiveness.
+                let telemetry_due = (pending_session_emit || pending_combat_emit)
+                    && (status_changed
+                        || now_ms.saturating_sub(last_telemetry_emit_ms)
+                            >= UI_TELEMETRY_EMIT_INTERVAL_MS);
+
+                if telemetry_due || status_changed {
                     let snap = build_snapshot_now(&tracker, &status, now_ms);
-                    if session_changed {
+                    if pending_session_emit && telemetry_due {
                         let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+                        pending_session_emit = false;
                     }
-                    if combat_changed {
+                    if pending_combat_emit && telemetry_due {
                         let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
+                        pending_combat_emit = false;
+                    }
+                    if telemetry_due {
+                        last_telemetry_emit_ms = now_ms;
                     }
                     if status_changed {
                         last_status_emit_ms = now_ms;
@@ -557,8 +786,23 @@ fn run_capture_loop(
                 }
             }
             Ok(None) => {
-                // Periodic idle check: transition back to Waiting if Albion stopped sending packets.
+                // Flush any coalesced UI telemetry delta promptly once packet burst quiets down.
                 let now_ms = Utc::now().timestamp_millis();
+                if pending_session_emit || pending_combat_emit {
+                    let snap = build_snapshot_now(&tracker, &status, now_ms);
+                    if pending_session_emit {
+                        let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+                        pending_session_emit = false;
+                    }
+                    if pending_combat_emit {
+                        let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
+                        pending_combat_emit = false;
+                    }
+                    last_telemetry_emit_ms = now_ms;
+                    let _ = snapshot_tx.send(snap);
+                }
+
+                // Periodic idle check: transition back to Waiting if Albion stopped sending packets.
                 if let Some(last_ts) = last_packet_at_ms {
                     if now_ms.saturating_sub(last_ts) > IDLE_DISCONNECT_TIMEOUT_MS {
                         let was_connected = {

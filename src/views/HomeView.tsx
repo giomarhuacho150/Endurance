@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import {
   AlertCircle,
   AtSign,
@@ -303,6 +303,7 @@ export function HomeView({
   const [resolvedWeaponNames, setResolvedWeaponNames] = useState<
     Record<string, { es: string; en: string }>
   >({});
+  const attemptedWeaponIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setNickInput(displayName);
@@ -329,7 +330,11 @@ export function HomeView({
     void subscribeListenerStatus((st) => {
       if (active) setIsLiveRunning(st.state === "connected");
     }).then((fn) => {
-      unlistenStatus = fn;
+      if (!active) {
+        fn();
+      } else {
+        unlistenStatus = fn;
+      }
     });
 
     return () => {
@@ -349,9 +354,14 @@ export function HomeView({
     if (topWeapons.length === 0) return;
     let active = true;
     const unresolved = topWeapons.filter(
-      (w) => !resolvedWeaponNames[w.baseItemId],
+      (w) =>
+        !resolvedWeaponNames[w.baseItemId] &&
+        !attemptedWeaponIdsRef.current.has(w.baseItemId),
     );
     if (unresolved.length === 0) return;
+    for (const w of unresolved) {
+      attemptedWeaponIdsRef.current.add(w.baseItemId);
+    }
 
     Promise.all(
       unresolved.map(async (w) => {
@@ -948,10 +958,7 @@ export function HomeView({
 
                   {isLiveRunning && (
                     <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#52B788] drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
-                      <span className="relative flex h-2 w-2">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
-                        <span className="relative inline-flex h-2 w-2 rounded-full bg-[#52B788]" />
-                      </span>
+                      <span className="inline-flex h-2 w-2 rounded-full bg-[#52B788] ring-2 ring-[#52B788]/25" />
                       <span>{isEs ? "En vivo" : "Live"}</span>
                     </span>
                   )}

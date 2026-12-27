@@ -281,6 +281,9 @@ export const api = {
     debug_log_enabled: boolean;
   }) => invoke<ListenerStatusPayload>("cmd_configure_live_capture", { payload }),
 
+  authorizeLiveCapture: () =>
+    invoke<ListenerStatusPayload>("cmd_authorize_live_capture"),
+
   resetLiveSession: () =>
     invoke<{
       session: Partial<LiveSessionState>;

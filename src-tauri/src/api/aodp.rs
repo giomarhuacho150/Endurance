@@ -19,12 +19,14 @@ use crate::storage::db::{Database, PriceCacheEntry, StorageError};
 const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 5;
 const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 10;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
+const MAX_HISTORY_CACHE_ENTRIES: usize = 128;
+const MAX_DEDUPE_RECENT_ENTRIES: usize = 512;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
 const MAX_CATALOG_SLICE_ITEMS: usize = 32;
 const MAX_CATALOG_SLICE_IDS_CHARS: usize = 1600;
 const LIVE_FETCH_DEDUPE_WINDOW: Duration = Duration::from_secs(5);
 const LIVE_ERROR_DEDUPE_WINDOW: Duration = Duration::from_secs(2);
-const AODP_USER_AGENT: &str = "Pandora-Albion-Companion/0.1";
+const AODP_USER_AGENT: &str = "Pandora-Albion-Companion/1.0";
 pub const EMPTY_MARKET_MESSAGE: &str = "Sin cotizaciones recientes en este servidor";
 
 pub const MARKET_CITIES: &[&str] = &[
@@ -199,15 +201,16 @@ fn history_bucket_key(timestamp: &str, time_scale: u8) -> String {
     let trimmed = timestamp.trim();
     match normalize_history_time_scale(time_scale) {
         24 => {
-            if trimmed.len() >= 10 {
-                trimmed[..10].to_string()
+            if trimmed.chars().count() >= 10 {
+                trimmed.chars().take(10).collect()
             } else {
                 trimmed.to_string()
             }
         }
         _ => {
-            if trimmed.len() >= 13 {
-                format!("{}:00:00", &trimmed[..13])
+            if trimmed.chars().count() >= 13 {
+                let prefix: String = trimmed.chars().take(13).collect();
+                format!("{prefix}:00:00")
             } else {
                 trimmed.to_string()
             }
@@ -786,6 +789,9 @@ fn record_recent_dedupe<K: Eq + Hash>(
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     let now = Instant::now();
     guard.recent.retain(|_, expiry| *expiry > now);
+    if guard.recent.len() >= MAX_DEDUPE_RECENT_ENTRIES {
+        guard.recent.clear();
+    }
     let expires_at = now + window;
     for key in keys {
         guard.recent.insert(key, expires_at);
@@ -1508,6 +1514,18 @@ impl AodpClient {
                                     .history_cache
                                     .lock()
                                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                                if guard.len() >= MAX_HISTORY_CACHE_ENTRIES {
+                                    guard.retain(|_, v| now - v.fetched_at <= HISTORY_CACHE_TTL_SECS);
+                                    if guard.len() >= MAX_HISTORY_CACHE_ENTRIES {
+                                        if let Some(oldest_key) = guard
+                                            .iter()
+                                            .min_by_key(|(_, v)| v.fetched_at)
+                                            .map(|(k, _)| k.clone())
+                                        {
+                                            guard.remove(&oldest_key);
+                                        }
+                                    }
+                                }
                                 guard.insert(
                                     cache_key,
                                     CachedHistoryEntry {
@@ -2886,6 +2904,20 @@ mod tests {
             .await
             .expect("capped cache_only query should succeed");
         assert_eq!(capped.quotes.len(), MAX_CATALOG_SLICE_ITEMS);
+    }
+
+    #[test]
+    fn history_bucket_key_handles_malformed_non_ascii_timestamps_without_panicking() {
+        assert_eq!(history_bucket_key("2026-12-27T15:30:00", 24), "2026-12-27");
+        assert_eq!(
+            history_bucket_key("2026-12-27T15:30:00", 6),
+            "2026-12-27T15:00:00"
+        );
+        // Non-ASCII multi-byte UTF-8 input where byte indices 10/13 are NOT char boundaries
+        let malformed = "áéíóúñáéíóúñáéíóú";
+        assert_eq!(history_bucket_key(malformed, 24).chars().count(), 10);
+        assert!(history_bucket_key(malformed, 6).ends_with(":00:00"));
+        assert_eq!(history_bucket_key("", 24), "");
     }
 
     #[tokio::test]

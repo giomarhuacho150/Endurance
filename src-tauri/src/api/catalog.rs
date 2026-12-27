@@ -238,7 +238,7 @@ impl ItemCatalog {
         let cache_path = app_data_dir.join(CATALOG_CACHE_FILENAME);
         let index_cache_path = app_data_dir.join(ITEM_INDEX_CACHE_FILENAME);
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -269,7 +269,7 @@ impl ItemCatalog {
 
     pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0")
+            .user_agent("Pandora/1.0.0")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -293,7 +293,7 @@ impl ItemCatalog {
         source: CatalogSource,
     ) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/0.1.0")
+            .user_agent("Pandora/1.0.0")
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -1042,8 +1042,8 @@ pub fn build_enchanted_item_id(base_id: &str, enchantment: u8) -> String {
 
 fn split_tier_and_rest_raw(item_id: &str) -> (u8, &str) {
     let tier = parse_tier_from_item_id(item_id);
-    let rest = if tier > 0 && item_id.len() >= 3 {
-        &item_id[3..]
+    let rest = if tier > 0 {
+        item_id.get(3..).unwrap_or(item_id)
     } else {
         item_id
     };
@@ -1066,8 +1066,8 @@ fn split_tier_and_rest(item_id: &str) -> (u8, String) {
     let upper = item_id.trim().to_ascii_uppercase();
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
     let tier = parse_tier_from_item_id(base);
-    let rest = if tier > 0 && base.len() >= 3 {
-        &base[3..]
+    let rest = if tier > 0 {
+        base.get(3..).unwrap_or(base)
     } else {
         base
     };
@@ -1082,8 +1082,8 @@ fn humanize_item_id(item_id: &str) -> String {
     };
     let clean_base = strip_resource_level_suffix(base).unwrap_or(base);
     let tier = parse_tier_from_item_id(clean_base);
-    let body = if tier > 0 && clean_base.len() >= 3 {
-        &clean_base[3..]
+    let body = if tier > 0 {
+        clean_base.get(3..).unwrap_or(clean_base)
     } else {
         clean_base
     };

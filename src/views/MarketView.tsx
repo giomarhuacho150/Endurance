@@ -116,6 +116,8 @@ const TIERS = [4, 5, 6, 7, 8] as const;
 const QUALITIES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_PINNED_ITEMS = 6;
 const HISTORY_CACHE_TTL_MS = 15 * 60 * 1000;
+const MAX_HISTORY_CACHE_ENTRIES = 60;
+const MAX_SLICE_PRICE_CACHE_ENTRIES = 400;
 const BROWSE_PAGE_SIZE = 32;
 
 const PRIMARY_BRANCHES: readonly {
@@ -754,6 +756,13 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             for (const q of res.quotes) {
               next[`${targetServer}:${q.item_id}`] = q;
             }
+            const keys = Object.keys(next);
+            if (keys.length > MAX_SLICE_PRICE_CACHE_ENTRIES) {
+              const excess = keys.length - MAX_SLICE_PRICE_CACHE_ENTRIES;
+              for (let i = 0; i < excess; i += 1) {
+                delete next[keys[i]];
+              }
+            }
             return next;
           });
         })
@@ -899,7 +908,14 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         if (seq !== historySeqRef.current) return;
         setHistoryData(hist);
         if (!hist.rate_limited) {
-          historyCacheRef.current.set(cacheKey, {
+          const cache = historyCacheRef.current;
+          if (cache.has(cacheKey)) {
+            cache.delete(cacheKey);
+          } else if (cache.size >= MAX_HISTORY_CACHE_ENTRIES) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey !== undefined) cache.delete(oldestKey);
+          }
+          cache.set(cacheKey, {
             fetchedAt: Date.now(),
             data: hist,
           });

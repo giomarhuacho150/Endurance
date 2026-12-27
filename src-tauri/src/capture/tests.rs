@@ -800,3 +800,56 @@ fn tracker_drains_live_farming_deltas_and_persists_into_sqlite() {
         Some("T8_2H_CLEAVER_HELL")
     );
 }
+
+#[test]
+fn permission_diagnostics_handle_linux_appimage_native_and_windows_wpcap_cleanly() {
+    use crate::capture::source::build_permission_diagnostic_for_env;
+
+    // 1. Linux read-only AppImage must NEVER suggest setcap on /tmp/.mount_...
+    let appimage_diag = build_permission_diagnostic_for_env(
+        "linux",
+        true,
+        "/tmp/.mount_Pandor123/usr/bin/pandora",
+        Some("/home/user/Downloads/Pandora_1.0.0_amd64.AppImage"),
+        true,
+    );
+    assert!(appimage_diag.is_appimage);
+    assert!(appimage_diag.can_elevate_now);
+    let hint = appimage_diag.command_hint.as_deref().unwrap_or("");
+    assert!(!hint.contains("/tmp/.mount_"));
+    assert!(hint.contains("--appimage-extract"));
+    assert!(hint.contains("cap_net_raw"));
+
+    // 2. Native Linux binary suggests setcap on the actual binary path
+    let native_diag = build_permission_diagnostic_for_env(
+        "linux",
+        true,
+        "/usr/bin/pandora",
+        None,
+        true,
+    );
+    assert!(!native_diag.is_appimage);
+    assert!(native_diag.can_elevate_now);
+    assert!(native_diag
+        .command_hint
+        .as_deref()
+        .unwrap_or("")
+        .contains("setcap cap_net_raw,cap_net_admin=eip \"/usr/bin/pandora\""));
+
+    // 3. Windows provides clean Npcap download guidance & URL
+    let win_diag = build_permission_diagnostic_for_env(
+        "windows",
+        true,
+        r"C:\Program Files\Pandora\Pandora.exe",
+        None,
+        false,
+    );
+    assert!(!win_diag.is_appimage);
+    assert!(!win_diag.can_elevate_now);
+    assert_eq!(
+        win_diag.action_url.as_deref(),
+        Some("https://npcap.com/#download")
+    );
+    assert!(win_diag.summary_es.contains("Npcap"));
+    assert!(win_diag.summary_en.contains("Npcap"));
+}

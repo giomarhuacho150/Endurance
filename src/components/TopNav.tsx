@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bell,
   CheckCheck,
@@ -79,7 +79,7 @@ export function PandoraShieldMark({ size = 34 }: { size?: number }) {
   );
 }
 
-export function TopNav({
+export const TopNav = memo(function TopNav({
   activeTab,
   onSelectTab,
   language,
@@ -132,15 +132,26 @@ export function TopNav({
     };
   }, [bellOpen, profileMenuOpen]);
 
-  const navItems: NavItem[] = [
-    { id: "home", label: t.navHome, icon: Home },
-    { id: "combatloot", label: t.navCombatLoot, icon: Swords },
-    { id: "battles", label: t.navBattles, icon: Shield },
-    { id: "market", label: t.navMarket, icon: TrendingUp },
-    { id: "marketplace", label: t.navMarketplace, icon: Store },
-    { id: "news", label: t.navNews, icon: Newspaper },
-    { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
-  ];
+  const navItems = useMemo<NavItem[]>(
+    () => [
+      { id: "home", label: t.navHome, icon: Home },
+      { id: "combatloot", label: t.navCombatLoot, icon: Swords },
+      { id: "battles", label: t.navBattles, icon: Shield },
+      { id: "market", label: t.navMarket, icon: TrendingUp },
+      { id: "marketplace", label: t.navMarketplace, icon: Store },
+      { id: "news", label: t.navNews, icon: Newspaper },
+      { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
+    ],
+    [
+      t.navHome,
+      t.navCombatLoot,
+      t.navBattles,
+      t.navMarket,
+      t.navMarketplace,
+      t.navNews,
+      t.navMobileQr,
+    ],
+  );
 
   const playerName = playerSnapshot?.name ?? config.player_name ?? null;
   const playerGuild = playerSnapshot?.guild_name ?? null;
@@ -148,7 +159,10 @@ export function TopNav({
   const avatarSrc = resolvePlayerAvatar(config, playerName);
   const avatarFrame = resolvePlayerAvatarFrame(config, playerName);
 
-  const unreadCount = notifications.filter((n) => !n.read).length;
+  const unreadCount = useMemo(
+    () => notifications.reduce((acc, n) => acc + (n.read ? 0 : 1), 0),
+    [notifications],
+  );
 
   return (
     <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between border-b border-white/[0.08] bg-[#09090B]/95 px-5 backdrop-blur-md xl:px-7">
@@ -441,4 +455,4 @@ export function TopNav({
       </div>
     </header>
   );
-}
+});

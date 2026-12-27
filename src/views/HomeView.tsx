@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
+  ArrowRight,
   AtSign,
   ChevronDown,
   ChevronUp,
@@ -11,6 +12,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Shield,
   ShieldCheck,
   Swords,
   Trophy,
@@ -50,6 +52,8 @@ import {
 import type {
   AlbionServer,
   AppConfig,
+  BattleScope,
+  BattleSummaryItem,
   DailyFarmingPoint,
   EquipmentSlot,
   FarmingRange,
@@ -76,6 +80,7 @@ interface HomeViewProps {
     options?: { silentErrorToast?: boolean },
   ) => Promise<SyncPlayerResult>;
   onOpenAvatarPicker: () => void;
+  onOpenBattles?: (opts?: { scope?: BattleScope; battleId?: number | null }) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -218,6 +223,7 @@ export function HomeView({
   syncingPlayer,
   onSyncPlayer,
   onOpenAvatarPicker,
+  onOpenBattles,
   onNotify,
 }: HomeViewProps) {
   const t = TEXT[language];
@@ -256,6 +262,35 @@ export function HomeView({
   const [resolvedWeaponNames, setResolvedWeaponNames] = useState<
     Record<string, { es: string; en: string }>
   >({});
+
+  // Recent guild battles compact card
+  const [guildBattles, setGuildBattles] = useState<BattleSummaryItem[]>([]);
+  const [guildBattlesLoading, setGuildBattlesLoading] = useState(false);
+
+  useEffect(() => {
+    const gid = playerSnapshot?.guild_id ?? null;
+    if (!gid) {
+      setGuildBattles([]);
+      setGuildBattlesLoading(false);
+      return;
+    }
+    let active = true;
+    setGuildBattlesLoading(true);
+    api
+      .fetchBattles(activeServer, "guild", gid, null)
+      .then((res) => {
+        if (active) setGuildBattles(res.battles.slice(0, 4));
+      })
+      .catch(() => {
+        if (active) setGuildBattles([]);
+      })
+      .finally(() => {
+        if (active) setGuildBattlesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeServer, playerSnapshot?.guild_id]);
 
   useEffect(() => {
     setNickInput(displayName);
@@ -1645,6 +1680,120 @@ export function HomeView({
                 )}
               </div>
             </div>
+          </section>
+
+          {/* Card 3: Últimas batallas del gremio */}
+          <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
+            <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
+              <div className="flex items-center gap-2">
+                <Shield className="h-3.5 w-3.5 text-zinc-400" />
+                <h2 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                  {isEs
+                    ? "Últimas batallas del gremio"
+                    : "Recent guild battles"}
+                </h2>
+              </div>
+
+              {onOpenBattles && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onOpenBattles({
+                      scope: playerSnapshot?.guild_id ? "guild" : "zvz",
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
+                >
+                  <span>{isEs ? "Ver todas" : "View all"}</span>
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+
+            {!playerSnapshot?.guild_id ? (
+              <InlineEmptyState
+                message={
+                  isEs
+                    ? "Sin gremio activo. Explora los ZvZ del servidor en Batallas."
+                    : "No active guild. Explore server ZvZ fights in Battles."
+                }
+                action={
+                  onOpenBattles ? (
+                    <button
+                      type="button"
+                      onClick={() => onOpenBattles({ scope: "zvz" })}
+                      className="wl-btn-secondary rounded-md px-2.5 py-1 text-[11.5px]"
+                    >
+                      {isEs ? "Ver ZvZ" : "Browse ZvZ"}
+                    </button>
+                  ) : undefined
+                }
+              />
+            ) : guildBattlesLoading && guildBattles.length === 0 ? (
+              <div className="space-y-2 p-3.5">
+                {Array.from({ length: 3 }, (_, i) => (
+                  <div
+                    key={`gbsk-${i}`}
+                    className="h-12 animate-pulse rounded-md bg-[#161619]"
+                  />
+                ))}
+              </div>
+            ) : guildBattles.length === 0 ? (
+              <InlineEmptyState
+                message={
+                  isEs
+                    ? "Sin batallas recientes registradas para tu gremio."
+                    : "No recent battles recorded for your guild."
+                }
+              />
+            ) : (
+              <div className="divide-y divide-white/[0.06]">
+                {guildBattles.map((battle) => {
+                  const timeInfo = formatHumanTimestamp(
+                    battle.start_time,
+                    language,
+                  );
+                  return (
+                    <button
+                      key={battle.id}
+                      type="button"
+                      onClick={() =>
+                        onOpenBattles?.({
+                          scope: "guild",
+                          battleId: battle.id,
+                        })
+                      }
+                      className="flex w-full flex-col gap-1 px-4 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-[13px] font-semibold text-zinc-100">
+                          {battle.matchup_label}
+                        </span>
+                        <span
+                          title={timeInfo.exactUtc}
+                          className="tabular-nums shrink-0 text-[11px] text-zinc-500"
+                        >
+                          {timeInfo.label}
+                        </span>
+                      </div>
+                      <div className="tabular-nums flex items-center gap-3 text-[11.5px] text-zinc-400">
+                        <span className="inline-flex items-center gap-1 text-zinc-300">
+                          <Users className="h-3 w-3 text-zinc-500" />
+                          {battle.total_players}
+                        </span>
+                        <span>
+                          {battle.total_kills} {isEs ? "bajas" : "kills"}
+                        </span>
+                        <span className="font-semibold text-[#F5C06B]">
+                          {formatCompactFame(battle.total_fame)}{" "}
+                          {isEs ? "fama" : "fame"}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </section>
         </div>
       </div>

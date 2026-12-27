@@ -17,6 +17,7 @@ use crate::api::aodp::{
     default_history_time_scale, AodpClient, MarketHistoryRequest, MarketHistoryResponse,
     MarketPriceRequest, MarketQueryResponse,
 };
+use crate::api::battles::{BattleDetail, BattleListResponse, BattlesClient};
 use crate::api::catalog::{
     CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
 };
@@ -59,6 +60,7 @@ use crate::storage::db::{
 pub struct AppState {
     pub db: Arc<Database>,
     pub aodp: AodpClient,
+    pub battles: BattlesClient,
     pub catalog: Arc<ItemCatalog>,
     pub recipes: Arc<RecipeCatalog>,
     pub killboard: KillboardClient,
@@ -1247,6 +1249,15 @@ fn cmd_stop_lan_qr(state: State<'_, AppState>) -> LanQrStatus {
 }
 
 #[tauri::command]
+fn cmd_update_lan_qr_prefs(
+    state: State<'_, AppState>,
+    view_mode: String,
+    keep_screen_awake: bool,
+) -> LanQrStatus {
+    state.lan_qr.update_prefs(&view_mode, keep_screen_awake)
+}
+
+#[tauri::command]
 async fn cmd_fetch_albion_news(
     state: State<'_, AppState>,
     language: Option<Language>,
@@ -1276,6 +1287,34 @@ async fn cmd_fetch_server_status(
         .news
         .fetch_server_status(force_refresh.unwrap_or(false))
         .await)
+}
+
+#[tauri::command]
+async fn cmd_fetch_battles(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    scope: Option<String>,
+    guild_id: Option<String>,
+    query: Option<String>,
+) -> Result<BattleListResponse, String> {
+    state
+        .battles
+        .fetch_battles(
+            server,
+            scope.as_deref().unwrap_or("recent"),
+            guild_id.as_deref(),
+            query.as_deref(),
+        )
+        .await
+}
+
+#[tauri::command]
+async fn cmd_fetch_battle_detail(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    battle_id: i64,
+) -> Result<BattleDetail, String> {
+    state.battles.fetch_battle_detail(server, battle_id).await
 }
 
 #[tauri::command]
@@ -1349,6 +1388,7 @@ pub fn run() {
             app.manage(AppState {
                 db,
                 aodp: AodpClient::new(),
+                battles: BattlesClient::new(),
                 catalog,
                 recipes,
                 killboard: KillboardClient::new(),
@@ -1418,8 +1458,11 @@ pub fn run() {
             cmd_get_lan_qr_status,
             cmd_start_lan_qr,
             cmd_stop_lan_qr,
+            cmd_update_lan_qr_prefs,
             cmd_fetch_albion_news,
             cmd_fetch_server_status,
+            cmd_fetch_battles,
+            cmd_fetch_battle_detail,
             cmd_open_external_url,
         ])
         .run(tauri::generate_context!())

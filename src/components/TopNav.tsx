@@ -9,6 +9,7 @@ import {
   Newspaper,
   QrCode,
   Settings,
+  Shield,
   Store,
   Swords,
   Trash2,
@@ -33,6 +34,7 @@ import type {
 export type ActiveTab =
   | "home"
   | "combatloot"
+  | "battles"
   | "market"
   | "marketplace"
   | "news"
@@ -133,6 +135,7 @@ export function TopNav({
   const navItems: NavItem[] = [
     { id: "home", label: t.navHome, icon: Home },
     { id: "combatloot", label: t.navCombatLoot, icon: Swords },
+    { id: "battles", label: t.navBattles, icon: Shield },
     { id: "market", label: t.navMarket, icon: TrendingUp },
     { id: "marketplace", label: t.navMarketplace, icon: Store },
     { id: "news", label: t.navNews, icon: Newspaper },

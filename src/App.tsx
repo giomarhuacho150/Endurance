@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AppFooter } from "./components/AppFooter";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
 import { MarketplaceBoard } from "./components/MarketplaceBoard";
 import { ServerSelectorModal } from "./components/ServerSelectorModal";
@@ -40,6 +39,7 @@ import type {
   AlbionServer,
   AppConfig,
   AvatarFrameId,
+  BattleScope,
   GuildProfile,
   Language,
   ListenerConnectionState,
@@ -48,6 +48,7 @@ import type {
   VerifiedLocalPlayer,
 } from "./types/pandora";
 import { CombatLootView } from "./views/CombatLootView";
+import { BattlesView } from "./views/BattlesView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
 import { MobileQrView } from "./views/MobileQrView";
@@ -104,6 +105,10 @@ export default function App() {
   // Global overlays
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
+  const [battlesHint, setBattlesHint] = useState<{
+    scope?: BattleScope;
+    battleId?: number | null;
+  } | null>(null);
 
   // Meaningful player alerts bell feed
   const [notifications, setNotifications] = useState<AppNotification[]>(() =>
@@ -744,17 +749,32 @@ export default function App() {
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
                   onOpenAvatarPicker={() => setAvatarPickerOpen(true)}
+                  onOpenBattles={(opts) => {
+                    setBattlesHint(opts ?? null);
+                    setActiveTab("battles");
+                  }}
                   onNotify={notify}
                 />
               )}
               {activeTab === "combatloot" && (
                 <CombatLootView
                   language={config.language}
+                  server={activeServer}
                   activeProfile={activeProfile}
                   playerSnapshot={playerSnapshot}
                   onOpenSettings={() => setActiveTab("settings")}
                   onAuditReady={handlePartyAuditReady}
                   onNotify={notify}
+                />
+              )}
+              {activeTab === "battles" && (
+                <BattlesView
+                  language={config.language}
+                  server={activeServer}
+                  playerSnapshot={playerSnapshot}
+                  initialScope={battlesHint?.scope}
+                  initialBattleId={battlesHint?.battleId ?? null}
+                  onConsumeInitialHint={() => setBattlesHint(null)}
                 />
               )}
               {activeTab === "market" && (
@@ -787,14 +807,6 @@ export default function App() {
                 />
               )}
             </div>
-
-            {activeTab === "home" && (
-              <AppFooter
-                language={config.language}
-                onChangeLanguage={handleChangeLanguage}
-                onOpenSettings={() => setActiveTab("settings")}
-              />
-            )}
           </main>
         </>
       )}

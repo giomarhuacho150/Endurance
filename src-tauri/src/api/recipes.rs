@@ -15,8 +15,8 @@ use crate::api::catalog::{
 
 pub const AO_RAW_ITEMS_URL: &str =
     "https://raw.githubusercontent.com/ao-data/ao-bin-dumps/master/items.json";
-const RECIPES_CACHE_FILENAME: &str = "recipes_cache_v1.json";
-const RECIPES_CACHE_VERSION: u32 = 1;
+const RECIPES_CACHE_FILENAME: &str = "recipes_cache_v2.json";
+const RECIPES_CACHE_VERSION: u32 = 2;
 const RECIPES_TTL_SECS: i64 = 7 * 24 * 60 * 60;
 
 pub const CRAFTING_CITIES: &[&str] = &[
@@ -721,6 +721,8 @@ fn is_non_returnable_material_id(item_id: &str) -> bool {
         || upper.contains("_CAPE@")
         || upper.contains("ROYAL_SIGIL")
         || upper.contains("FISHSAUCE")
+        || upper.contains("ALCHEMY_EXTRACT")
+        || upper.contains("EXTRACT_LEVEL")
         || upper.contains("_RUNE")
         || upper.contains("_SOUL")
         || upper.contains("_RELIC")
@@ -752,9 +754,24 @@ fn json_i64_attr(obj: &serde_json::Map<String, Value>, key: &str) -> i64 {
     }
 }
 
+fn resolve_craft_resource_item_id(raw_id: &str, ench_lvl: u8) -> String {
+    let trimmed = raw_id.trim().to_ascii_uppercase();
+    if ench_lvl > 0 {
+        if (trimmed.contains("FISHSAUCE") || trimmed.contains("ALCHEMY_EXTRACT"))
+            && !trimmed.contains("_LEVEL")
+        {
+            return format!("{trimmed}_LEVEL{}", ench_lvl.min(3));
+        }
+        build_enchanted_item_id(&trimmed, ench_lvl)
+    } else {
+        sanitize_market_item_id(&trimmed)
+    }
+}
+
 fn parse_crafting_requirements_node(
     node: &Value,
     default_item_value: u32,
+    default_amount_crafted: u32,
 ) -> Option<CompactRecipe> {
     // `craftingrequirements` can be a single object or an array of alternative recipes.
     // Pick the first recipe that has valid `craftresource` entries (preferring non-upgrade recipes).
@@ -784,11 +801,7 @@ fn parse_crafting_requirements_node(
                 continue;
             }
             let ench_lvl = json_u32_attr(r, "enchantmentlevel") as u8;
-            let resolved_id = if ench_lvl > 0 {
-                build_enchanted_item_id(raw_id, ench_lvl)
-            } else {
-                sanitize_market_item_id(raw_id)
-            };
+            let resolved_id = resolve_craft_resource_item_id(raw_id, ench_lvl);
             let max_ret_explicit = json_str_attr(r, "maxreturnamount").map(str::trim);
             let returnable = match max_ret_explicit {
                 Some("0") => false,
@@ -805,7 +818,12 @@ fn parse_crafting_requirements_node(
             continue;
         }
 
-        let amt = json_u32_attr(req, "amountcrafted").max(1);
+        let explicit_amt = json_u32_attr(req, "amountcrafted");
+        let amt = if explicit_amt > 0 {
+            explicit_amt
+        } else {
+            default_amount_crafted.max(1)
+        };
         let foc = json_u32_attr(req, "craftingfocus");
         let sil = json_i64_attr(req, "silver").max(0);
 
@@ -861,9 +879,14 @@ fn parse_ao_bin_recipes_json(
                 continue;
             }
             let base_item_value = json_u32_attr(item, "itemvalue");
+            let item_amount_crafted = json_u32_attr(item, "amountcrafted").max(1);
+            let mut effective_base_amt = item_amount_crafted;
 
             if let Some(cr_node) = item.get("craftingrequirements") {
-                if let Some(recipe) = parse_crafting_requirements_node(cr_node, base_item_value) {
+                if let Some(recipe) =
+                    parse_crafting_requirements_node(cr_node, base_item_value, item_amount_crafted)
+                {
+                    effective_base_amt = recipe.amt.max(item_amount_crafted);
                     recipes.entry(base_id.clone()).or_insert(recipe);
                 }
             }
@@ -889,10 +912,20 @@ fn parse_ao_bin_recipes_json(
                                 base_item_value.saturating_mul(1u32 << lvl)
                             }
                         };
+                        let ench_default_amt = {
+                            let explicit = json_u32_attr(ench_obj, "amountcrafted");
+                            if explicit > 0 {
+                                explicit
+                            } else {
+                                effective_base_amt
+                            }
+                        };
                         if let Some(cr_node) = ench_obj.get("craftingrequirements") {
-                            if let Some(recipe) =
-                                parse_crafting_requirements_node(cr_node, ench_val)
-                            {
+                            if let Some(recipe) = parse_crafting_requirements_node(
+                                cr_node,
+                                ench_val,
+                                ench_default_amt,
+                            ) {
                                 let full_id = build_enchanted_item_id(&base_id, lvl);
                                 recipes.entry(full_id).or_insert(recipe);
                             }
@@ -1113,30 +1146,180 @@ fn lookup_verified_embedded_recipe(base_id: &str, ench: u8) -> Option<CompactRec
         });
     }
 
-    // 4. Verified Beef Stew (T8_MEAL_STEW, crafts 10)
-    if clean == "T8_MEAL_STEW" && ench == 0 {
+    // 4. Verified Multi-Output Food (10× per craft) & Potions (5× per craft) including .1–.3
+    // enchanted secondary ingredients (Fish Sauces & Arcane Extracts, non-returnable).
+    if clean == "T8_MEAL_STEW" && ench <= 3 {
+        let mut mats = vec![
+            CompactMaterial {
+                id: "T8_MEAT".to_string(),
+                qty: 72,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T8_PUMPKIN".to_string(),
+                qty: 36,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T4_BREAD".to_string(),
+                qty: 36,
+                ret: true,
+            },
+        ];
+        if ench > 0 {
+            mats.push(mat_non_returnable(
+                format!("T1_FISHSAUCE_LEVEL{ench}"),
+                90,
+            ));
+        }
         return Some(CompactRecipe {
             amt: 10,
-            val: 256,
-            foc: 235,
+            val: 256u32.saturating_mul(1u32 << ench),
+            foc: (235.0 * 1.75_f64.powi(i32::from(ench))).round() as u32,
             sil: 0,
-            mats: vec![
-                CompactMaterial {
-                    id: "T8_MEAT".to_string(),
-                    qty: 72,
-                    ret: true,
-                },
-                CompactMaterial {
-                    id: "T8_PUMPKIN".to_string(),
-                    qty: 36,
-                    ret: true,
-                },
-                CompactMaterial {
-                    id: "T4_BREAD".to_string(),
-                    qty: 36,
-                    ret: true,
-                },
-            ],
+            mats,
+        });
+    }
+
+    if clean == "T7_MEAL_OMELETTE" && ench <= 3 {
+        let mut mats = vec![
+            CompactMaterial {
+                id: "T7_CORN".to_string(),
+                qty: 72,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T7_MEAT".to_string(),
+                qty: 36,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T6_EGG".to_string(),
+                qty: 18,
+                ret: true,
+            },
+        ];
+        if ench > 0 {
+            mats.push(mat_non_returnable(
+                format!("T1_FISHSAUCE_LEVEL{ench}"),
+                90,
+            ));
+        }
+        return Some(CompactRecipe {
+            amt: 10,
+            val: 192u32.saturating_mul(1u32 << ench),
+            foc: (180.0 * 1.75_f64.powi(i32::from(ench))).round() as u32,
+            sil: 0,
+            mats,
+        });
+    }
+
+    if clean == "T6_POTION_HEAL" && ench <= 3 {
+        let mut mats = vec![
+            CompactMaterial {
+                id: "T6_FOXGLOVE".to_string(),
+                qty: 72,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T5_EGG".to_string(),
+                qty: 18,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T6_ALCOHOL".to_string(),
+                qty: 18,
+                ret: true,
+            },
+        ];
+        if ench > 0 {
+            mats.push(mat_non_returnable(
+                format!("T1_ALCHEMY_EXTRACT_LEVEL{ench}"),
+                45,
+            ));
+        }
+        return Some(CompactRecipe {
+            amt: 5,
+            val: 128u32.saturating_mul(1u32 << ench),
+            foc: (190.0 * 1.75_f64.powi(i32::from(ench))).round() as u32,
+            sil: 0,
+            mats,
+        });
+    }
+
+    if clean == "T7_POTION_STONESKIN" && ench <= 3 {
+        let mut mats = vec![
+            CompactMaterial {
+                id: "T7_MULLEIN".to_string(),
+                qty: 72,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T6_FOXGLOVE".to_string(),
+                qty: 36,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T6_MILK".to_string(),
+                qty: 18,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T7_ALCOHOL".to_string(),
+                qty: 18,
+                ret: true,
+            },
+        ];
+        if ench > 0 {
+            mats.push(mat_non_returnable(
+                format!("T1_ALCHEMY_EXTRACT_LEVEL{ench}"),
+                90,
+            ));
+        }
+        return Some(CompactRecipe {
+            amt: 5,
+            val: 256u32.saturating_mul(1u32 << ench),
+            foc: (280.0 * 1.75_f64.powi(i32::from(ench))).round() as u32,
+            sil: 0,
+            mats,
+        });
+    }
+
+    if clean == "T8_POTION_REVIVE" && ench <= 3 {
+        let mut mats = vec![
+            CompactMaterial {
+                id: "T8_YARROW".to_string(),
+                qty: 72,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T7_MULLEIN".to_string(),
+                qty: 36,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T6_MILK".to_string(),
+                qty: 18,
+                ret: true,
+            },
+            CompactMaterial {
+                id: "T8_ALCOHOL".to_string(),
+                qty: 18,
+                ret: true,
+            },
+        ];
+        if ench > 0 {
+            mats.push(mat_non_returnable(
+                format!("T1_ALCHEMY_EXTRACT_LEVEL{ench}"),
+                90,
+            ));
+        }
+        return Some(CompactRecipe {
+            amt: 5,
+            val: 384u32.saturating_mul(1u32 << ench),
+            foc: (400.0 * 1.75_f64.powi(i32::from(ench))).round() as u32,
+            sil: 0,
+            mats,
         });
     }
 
@@ -1719,5 +1902,155 @@ mod tests {
         assert_eq!(stew.amt, 10);
         assert_eq!(stew.mats.len(), 3);
         assert_eq!(stew.mats[0].qty, 72);
+    }
+
+    #[test]
+    fn preserves_enchanted_food_potion_secondary_ingredients_and_multi_output_math() {
+        let sample = r#"{
+          "items": {
+            "consumableitem": [
+              {
+                "@uniquename": "T8_MEAL_STEW",
+                "@itemvalue": "256",
+                "@amountcrafted": "10",
+                "craftingrequirements": {
+                  "@craftingfocus": "235",
+                  "craftresource": [
+                    { "@uniquename": "T8_MEAT", "@count": "72" },
+                    { "@uniquename": "T8_PUMPKIN", "@count": "36" },
+                    { "@uniquename": "T4_BREAD", "@count": "36" }
+                  ]
+                },
+                "enchantments": {
+                  "enchantment": [
+                    {
+                      "@enchantmentlevel": "1",
+                      "craftingrequirements": {
+                        "@craftingfocus": "411",
+                        "craftresource": [
+                          { "@uniquename": "T8_MEAT", "@count": "72" },
+                          { "@uniquename": "T8_PUMPKIN", "@count": "36" },
+                          { "@uniquename": "T4_BREAD", "@count": "36" },
+                          { "@uniquename": "T1_FISHSAUCE_LEVEL1", "@count": "90", "@maxreturnamount": "0" }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              },
+              {
+                "@uniquename": "T6_POTION_HEAL",
+                "@itemvalue": "128",
+                "craftingrequirements": {
+                  "@amountcrafted": "5",
+                  "@craftingfocus": "190",
+                  "craftresource": [
+                    { "@uniquename": "T6_FOXGLOVE", "@count": "72" },
+                    { "@uniquename": "T5_EGG", "@count": "18" },
+                    { "@uniquename": "T6_ALCOHOL", "@count": "18" }
+                  ]
+                },
+                "enchantments": {
+                  "enchantment": [
+                    {
+                      "@enchantmentlevel": "2",
+                      "craftingrequirements": {
+                        "@craftingfocus": "580",
+                        "craftresource": [
+                          { "@uniquename": "T6_FOXGLOVE", "@count": "72" },
+                          { "@uniquename": "T5_EGG", "@count": "18" },
+                          { "@uniquename": "T6_ALCOHOL", "@count": "18" },
+                          { "@uniquename": "T1_ALCHEMY_EXTRACT_LEVEL2", "@count": "45", "@maxreturnamount": "0" }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        }"#;
+
+        let parsed = parse_ao_bin_recipes_json(sample).expect("parse multi-output food & potion");
+        let stew1 = parsed.get("T8_MEAL_STEW@1").expect("T8.1 beef stew");
+        assert_eq!(stew1.amt, 10);
+        assert!(stew1
+            .mats
+            .iter()
+            .any(|m| m.id == "T1_FISHSAUCE_LEVEL1" && m.qty == 90 && !m.ret));
+
+        let pot2 = parsed.get("T6_POTION_HEAL@2").expect("T6.2 healing potion");
+        assert_eq!(pot2.amt, 5);
+        assert!(pot2
+            .mats
+            .iter()
+            .any(|m| m.id == "T1_ALCHEMY_EXTRACT_LEVEL2" && m.qty == 45 && !m.ret));
+
+        // Verify embedded resolution + batched AODP ID collection preserve exact _LEVEL1..3 IDs
+        let catalog = ItemCatalog::default();
+        let recipes = RecipeCatalog::new_in_memory();
+        let resolved_stew = recipes
+            .get_recipe(&catalog, "T8_MEAL_STEW", Some(1))
+            .expect("embedded T8.1 stew");
+        assert_eq!(resolved_stew.amount_crafted, 10);
+        let stew_batch = collect_recipe_price_batch_ids(&resolved_stew);
+        assert!(stew_batch.contains(&"T1_FISHSAUCE_LEVEL1".to_string()));
+        assert_eq!(sanitize_market_item_id("T1_FISHSAUCE_LEVEL1"), "T1_FISHSAUCE_LEVEL1");
+        assert_eq!(sanitize_market_item_id("T1_FISHSAUCE_LEVEL3"), "T1_FISHSAUCE_LEVEL3");
+        assert_eq!(
+            sanitize_market_item_id("T1_ALCHEMY_EXTRACT_LEVEL2"),
+            "T1_ALCHEMY_EXTRACT_LEVEL2"
+        );
+
+        let resolved_potion = recipes
+            .get_recipe(&catalog, "T6_POTION_HEAL", Some(2))
+            .expect("embedded T6.2 healing potion");
+        assert_eq!(resolved_potion.amount_crafted, 5);
+        let pot_batch = collect_recipe_price_batch_ids(&resolved_potion);
+        assert!(pot_batch.contains(&"T1_ALCHEMY_EXTRACT_LEVEL2".to_string()));
+
+        // Multi-output profit math: 4 crafts of 10× stew = 40 output units, fish sauce non-returnable
+        let report = calculate_crafting_profit(&CraftingProfitInput {
+            crafts: 4,
+            amount_crafted: resolved_stew.amount_crafted,
+            item_value: resolved_stew.item_value,
+            base_focus_cost: resolved_stew.base_focus_cost,
+            focus_per_craft_override: None,
+            recipe_silver_cost: 0,
+            crafting_city: "Caerleon".to_string(),
+            bonus_city: resolved_stew.bonus_city.clone(),
+            bonus_pct: resolved_stew.bonus_pct,
+            use_focus: false,
+            rrr_override_pct: Some(25.0),
+            station_fee_per_100: 400.0,
+            sell_unit_price_silver: 15_000,
+            premium_tax: true,
+            include_setup_fee: true,
+            materials: vec![
+                CraftingMaterialInput {
+                    item_id: "T8_MEAT".to_string(),
+                    quantity: 72,
+                    returnable: true,
+                    unit_price_silver: 400,
+                },
+                CraftingMaterialInput {
+                    item_id: "T1_FISHSAUCE_LEVEL1".to_string(),
+                    quantity: 90,
+                    returnable: false,
+                    unit_price_silver: 700,
+                },
+            ],
+        });
+
+        assert_eq!(report.crafts, 4);
+        assert_eq!(report.total_output_units, 40);
+        // Gross revenue = 40 units * 15,000 = 600,000
+        assert_eq!(report.gross_revenue_silver, 600_000);
+        // Fish sauce is non-returnable: effective_qty must be exactly 360 (4 * 90), NOT reduced by 25% RRR
+        assert!((report.materials[1].effective_qty - 360.0).abs() < 0.001);
+        assert_eq!(report.materials[1].subtotal_silver, 252_000);
+        // Meat is returnable: 4 * 72 = 288 -> 288 * 0.75 = 216
+        assert!((report.materials[0].effective_qty - 216.0).abs() < 0.001);
+        assert_eq!(report.materials[0].subtotal_silver, 86_400);
     }
 }

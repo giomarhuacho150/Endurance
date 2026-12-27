@@ -3,11 +3,21 @@ import {
   Check,
   ChevronDown,
   Copy,
+  ExternalLink,
+  Heart,
+  Monitor,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Trash2,
 } from "lucide-react";
+import {
+  GITHUB_REPO_URL,
+  PandoraInfoDialog,
+  type PandoraInfoDialogKind,
+} from "../components/AppFooter";
 import { PlayerAvatar } from "../components/PlayerAvatar";
+import { PandoraShieldMark } from "../components/TopNav";
 import { PageHeader } from "../components/ui";
 import {
   resolvePlayerAvatar,
@@ -43,7 +53,7 @@ const CACHE_DURATIONS = [
   { secs: 3600, labelEs: "60 minutos", labelEn: "60 minutes" },
 ] as const;
 
-type SettingsAnchor = "detection" | "profile" | "market" | "advanced";
+type SettingsAnchor = "detection" | "profile" | "market" | "advanced" | "about";
 
 export function SettingsView({
   config,
@@ -62,6 +72,9 @@ export function SettingsView({
   const currentFrame = resolvePlayerAvatarFrame(config, currentPlayerName);
 
   const [activeAnchor, setActiveAnchor] = useState<SettingsAnchor>("detection");
+  const [infoDialog, setInfoDialog] = useState<PandoraInfoDialogKind | null>(
+    null,
+  );
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
     null,
@@ -285,15 +298,16 @@ export function SettingsView({
     { id: "profile", label: isEs ? "Perfil e idioma" : "Profile & language" },
     { id: "market", label: isEs ? "Datos de mercado" : "Market data" },
     { id: "advanced", label: isEs ? "Avanzado" : "Advanced" },
+    { id: "about", label: isEs ? "Acerca de Pandora" : "About Pandora" },
   ];
 
   return (
-    <div className="mx-auto max-w-[980px] space-y-6 pb-12">
+    <div className="w-full space-y-6 pb-12">
       <PageHeader title={t.settingsTitle} />
 
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-12">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-[232px_minmax(0,1fr)] lg:gap-10">
         {/* Left Flat Section Anchor Navigation (PC Client Pattern) */}
-        <aside className="md:col-span-3">
+        <aside className="min-w-0">
           <nav
             aria-label={t.settingsTitle}
             className="flex gap-1 overflow-x-auto md:sticky md:top-5 md:flex-col"
@@ -318,8 +332,8 @@ export function SettingsView({
           </nav>
         </aside>
 
-        {/* Right Flat Hairline-Separated Settings Rows (Zero Stacked SaaS Boxes) */}
-        <div className="divide-y divide-white/[0.08] border-t border-white/[0.08] md:col-span-9 md:border-t-0">
+        {/* Right Spacious Flat Hairline-Separated Settings Rows */}
+        <div className="min-w-0 divide-y divide-white/[0.08] border-t border-white/[0.08] md:border-t-0">
           {/* 1. DETECCIÓN EN VIVO */}
           <section id="settings-detection" className="pb-7 md:pt-0">
             <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
@@ -587,7 +601,7 @@ export function SettingsView({
           </section>
 
           {/* 4. OPCIONES AVANZADAS (Collapsed clean disclosure row) */}
-          <section id="settings-advanced" className="pt-5">
+          <section id="settings-advanced" className="py-5">
             <button
               type="button"
               aria-expanded={advancedOpen}
@@ -747,8 +761,142 @@ export function SettingsView({
               </div>
             )}
           </section>
+
+          {/* 5. ACERCA DE PANDORA */}
+          <section id="settings-about" className="pt-7">
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Acerca de Pandora" : "About Pandora"}
+            </h3>
+            <p className="mt-1 text-[13px] text-zinc-400">
+              {isEs
+                ? "Información de versión, documentación de sistema y cumplimiento con Albion Online."
+                : "Version information, setup guides, and Albion Online compliance details."}
+            </p>
+
+            {/* Compact Signature Block with footer-art.gif */}
+            <div className="mt-4 flex flex-col justify-between gap-5 rounded-xl border border-white/[0.08] bg-[#111113] p-5 sm:flex-row sm:items-center">
+              <div className="flex min-w-0 items-start gap-3.5">
+                <PandoraShieldMark size={38} />
+                <div className="min-w-0 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[16px] font-semibold tracking-tight text-zinc-100">
+                      Pandora
+                    </span>
+                    <span className="code-mono rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                      v1.0
+                    </span>
+                    <span className="code-mono rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[11px] font-medium text-zinc-500">
+                      GPL-3.0
+                    </span>
+                  </div>
+                  <p className="text-[12.5px] leading-relaxed text-zinc-400">
+                    {isEs
+                      ? "Compañero open-source de escritorio para Albion Online · No afiliado a Sandbox Interactive GmbH."
+                      : "Open-source desktop companion for Albion Online · Not affiliated with Sandbox Interactive GmbH."}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-[12.5px]">
+                    <button
+                      type="button"
+                      onClick={() => void api.openExternalUrl(GITHUB_REPO_URL)}
+                      className="inline-flex items-center gap-1.5 font-medium text-zinc-300 transition-colors hover:text-white"
+                    >
+                      <span>
+                        {isEs ? "Repositorio GitHub" : "GitHub Repository"}
+                      </span>
+                      <ExternalLink className="h-3 w-3 text-zinc-500" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void api.openExternalUrl(`${GITHUB_REPO_URL}#support`)
+                      }
+                      className="inline-flex items-center gap-1.5 font-medium text-zinc-400 transition-colors hover:text-zinc-100"
+                    >
+                      <Heart className="h-3 w-3 text-zinc-500" />
+                      <span>
+                        {isEs
+                          ? "Apoyar el proyecto (opcional)"
+                          : "Support the project (optional)"}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="relative h-[96px] w-[140px] shrink-0 overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B]">
+                <img
+                  src="/assets/footer-art.gif"
+                  alt={isEs ? "Hasta la próxima aventura" : "See you in Albion"}
+                  draggable={false}
+                  className="h-full w-full object-cover object-center opacity-88 contrast-[1.03] saturate-[0.92]"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0"
+                  style={{
+                    background:
+                      "radial-gradient(ellipse 84% 80% at 50% 48%, transparent 50%, rgba(9,9,11,0.74) 100%)",
+                  }}
+                />
+              </div>
+            </div>
+
+            {/* Clean Inline Triggers for Windows Guide & Privacy/ToS Modals */}
+            <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+              <div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {isEs ? "Guía de Windows" : "Windows Guide"}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Pasos para Npcap y reglas de Firewall en red local."
+                      : "Npcap setup and local network Firewall steps."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfoDialog("windows")}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  <Monitor className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{isEs ? "Abrir guía" : "Open guide"}</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 py-3.5">
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    {isEs
+                      ? "Privacidad y Cumplimiento ToS"
+                      : "Privacy & ToS Compliance"}
+                  </div>
+                  <div className="mt-0.5 text-[12.5px] text-zinc-500">
+                    {isEs
+                      ? "Almacenamiento local offline-first y uso de solo lectura seguro."
+                      : "Offline-first local storage and safe read-only design."}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfoDialog("privacy")}
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-zinc-400" />
+                  <span>{isEs ? "Ver detalles" : "View details"}</span>
+                </button>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
+
+      <PandoraInfoDialog
+        kind={infoDialog}
+        language={language}
+        onClose={() => setInfoDialog(null)}
+      />
     </div>
   );
 }

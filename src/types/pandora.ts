@@ -803,6 +803,8 @@ export interface CombatLootLiveUpdate {
   updated_at_ms: number;
 }
 
+export type MobileViewMode = "solo" | "party" | "loot";
+
 export interface LanQrStatus {
   running: boolean;
   url: string | null;
@@ -810,8 +812,16 @@ export interface LanQrStatus {
   port: number | null;
   qr_svg: string | null;
   connected_clients: number;
+  view_mode?: MobileViewMode;
+  keep_screen_awake?: boolean;
   error: string | null;
 }
+
+export type NewsBodyBlock =
+  | { kind: "heading"; text: string }
+  | { kind: "paragraph"; text: string }
+  | { kind: "list"; items: string[] }
+  | { kind: "image"; url: string };
 
 export interface AlbionNewsItem {
   id: string;
@@ -822,6 +832,87 @@ export interface AlbionNewsItem {
   image_url: string | null;
   category: string;
   source: string;
+  body_blocks?: NewsBodyBlock[];
+}
+
+export type BattleScope = "guild" | "zvz" | "recent";
+
+export interface BattleSideSummary {
+  label: string;
+  alliance_name: string | null;
+  primary_guild_name: string;
+  guilds_count: number;
+  players: number;
+  kills: number;
+  deaths: number;
+  kill_fame: number;
+}
+
+export interface BattleSummaryItem {
+  id: number;
+  start_time: string;
+  end_time: string;
+  duration_secs: number;
+  total_fame: number;
+  total_kills: number;
+  total_players: number;
+  matchup_label: string;
+  side_a: BattleSideSummary | null;
+  side_b: BattleSideSummary | null;
+  other_sides_count: number;
+  guild_names: string[];
+  alliance_names: string[];
+  contains_player_guild: boolean;
+}
+
+export interface BattleListResponse {
+  server: AlbionServer;
+  scope: BattleScope | string;
+  battles: BattleSummaryItem[];
+  cached: boolean;
+  warning: string | null;
+}
+
+export interface BattleGuildStat {
+  guild_id: string;
+  guild_name: string;
+  alliance_id: string | null;
+  alliance_name: string | null;
+  players: number;
+  kills: number;
+  deaths: number;
+  kd_ratio: number;
+  kill_fame: number;
+}
+
+export interface BattlePlayerMvp {
+  id: string;
+  name: string;
+  guild_id: string | null;
+  guild_name: string | null;
+  alliance_name: string | null;
+  kills: number;
+  deaths: number;
+  kill_fame: number;
+}
+
+export interface BattleDetail {
+  id: number;
+  server: AlbionServer;
+  start_time: string;
+  end_time: string;
+  duration_secs: number;
+  total_fame: number;
+  total_kills: number;
+  total_players: number;
+  matchup_label: string;
+  side_a: BattleSideSummary | null;
+  side_b: BattleSideSummary | null;
+  other_sides_count: number;
+  guilds: BattleGuildStat[];
+  top_killers: BattlePlayerMvp[];
+  top_fame: BattlePlayerMvp[];
+  cached: boolean;
 }
 
 export interface AlbionNewsResponse {

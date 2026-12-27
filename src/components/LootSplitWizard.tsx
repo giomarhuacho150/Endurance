@@ -4,6 +4,9 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
   Coins,
   Copy,
   Download,
@@ -12,6 +15,8 @@ import {
   Minus,
   Percent,
   Plus,
+  Trash2,
+  UserPlus,
   Users,
   Wrench,
   X,
@@ -22,18 +27,29 @@ import {
   ACTIVITY_PARTY_CAP,
   activityLabel,
   formatSilver,
+  serverLabel,
   TEXT,
 } from "../lib/i18n";
 import {
+  computeExecutiveSplit,
   copyReceiptImage,
   downloadReceiptPng,
+  formatParticipantAdjustment,
   formatReceiptDiscordText,
+  generateFolioId,
+  participantRoleLabel,
+  type FineDestinationMode,
+  type PenaltyKind,
   type ReceiptMissingPlayer,
+  type SplitParticipantInputRow,
+  type SplitParticipantPayout,
+  type SplitParticipantRole,
   type SplitReceiptData,
 } from "../lib/splitReceipt";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
+  AlbionServer,
   Language,
   PingSplitRecord,
   SavePingSplitPayload,
@@ -42,7 +58,62 @@ import type {
 export type MissingPlayerAlert = ReceiptMissingPlayer;
 export type SplitCardData = SplitReceiptData;
 
+interface ExtendedSplitMetadataV2 {
+  version: 2;
+  folioId?: string;
+  server?: AlbionServer;
+  missingPlayers: MissingPlayerAlert[];
+  fineDestination?: FineDestinationMode;
+  totalPenaltiesSilver?: number;
+  penaltiesToGuildBank?: number;
+  penaltiesRedistributed?: number;
+  participants?: SplitParticipantPayout[];
+}
+
+function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
+  try {
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      parsed.version === 2
+    ) {
+      const missingPlayers = Array.isArray(parsed.missingPlayers)
+        ? parsed.missingPlayers.filter(
+            (item: unknown): item is MissingPlayerAlert =>
+              Boolean(item) &&
+              typeof (item as MissingPlayerAlert).playerName === "string" &&
+              typeof (item as MissingPlayerAlert).missingCount === "number",
+          )
+        : [];
+      const participants = Array.isArray(parsed.participants)
+        ? (parsed.participants as SplitParticipantPayout[])
+        : [];
+      return {
+        version: 2,
+        folioId: typeof parsed.folioId === "string" ? parsed.folioId : undefined,
+        server: parsed.server as AlbionServer | undefined,
+        missingPlayers,
+        fineDestination:
+          parsed.fineDestination === "guild_bank"
+            ? "guild_bank"
+            : "redistribute",
+        totalPenaltiesSilver: Number(parsed.totalPenaltiesSilver) || 0,
+        penaltiesToGuildBank: Number(parsed.penaltiesToGuildBank) || 0,
+        penaltiesRedistributed: Number(parsed.penaltiesRedistributed) || 0,
+        participants,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseMissingPlayersJson(raw: string): MissingPlayerAlert[] {
+  const v2 = parseExtendedSplitMeta(raw);
+  if (v2) return v2.missingPlayers;
   try {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -58,7 +129,10 @@ export function parseMissingPlayersJson(raw: string): MissingPlayerAlert[] {
 }
 
 export function pingRecordToCardData(record: PingSplitRecord): SplitCardData {
+  const v2 = parseExtendedSplitMeta(record.missing_players_json);
   return {
+    folioId: v2?.folioId || generateFolioId(record.id),
+    server: v2?.server,
     title: record.title,
     activity: record.activity_type,
     utcStamp: record.utc_stamp,
@@ -74,14 +148,20 @@ export function pingRecordToCardData(record: PingSplitRecord): SplitCardData {
     perScoutSilver: record.per_scout_silver,
     distributable: record.distributable_silver,
     perPerson: record.per_person_silver,
-    missingPlayers: parseMissingPlayersJson(record.missing_players_json),
+    missingPlayers: v2
+      ? v2.missingPlayers
+      : parseMissingPlayersJson(record.missing_players_json),
+    fineDestination: v2?.fineDestination,
+    totalPenaltiesSilver: v2?.totalPenaltiesSilver,
+    penaltiesToGuildBank: v2?.penaltiesToGuildBank,
+    penaltiesRedistributed: v2?.penaltiesRedistributed,
+    participants: v2?.participants,
   };
 }
 
 /**
  * Controlled numeric input with a local string draft while focused so users can freely
- * clear the field and type any digit (e.g. 4-9) or decimal without snapping back to min.
- * Strictly parses and clamps on blur.
+ * clear the field and type any digit or decimal without snapping back to min.
  */
 function NumericDraftInput({
   value,
@@ -179,6 +259,9 @@ function NumericDraftInput({
   );
 }
 
+/**
+ * Executive Guild Settlement Sheet (Liquidación de Reparto) on-screen card.
+ */
 export function SplitSummaryCard({
   data,
   language,
@@ -189,165 +272,296 @@ export function SplitSummaryCard({
   const isEs = language === "es";
   const displayTitle =
     data.title.trim() || activityLabel(data.activity, language);
+  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const srvLabel = data.server ? serverLabel(data.server, language) : null;
   const partyDisplay =
     data.partyCap !== null ? `${data.players}/${data.partyCap}` : `${data.players}`;
+  const participants = data.participants ?? [];
+  const totalDeductions =
+    data.repair +
+    data.callerSilver +
+    data.scoutsTotalSilver +
+    (data.penaltiesToGuildBank ?? 0);
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113] p-5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]">
-      {/* Receipt Header */}
-      <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3.5">
-        <div className="min-w-0">
-          <div className="text-[10.5px] font-semibold tracking-wider text-zinc-400 uppercase">
-            {isEs ? "Comprobante de reparto" : "Loot split receipt"}
+    <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113] shadow-[0_18px_48px_rgba(0,0,0,0.62)]">
+      {/* Executive Header */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+        <div className="flex min-w-0 items-start gap-3">
+          <PandoraShieldMark size={32} />
+          <div className="min-w-0">
+            <div className="text-[10.5px] font-semibold tracking-wider text-zinc-500 uppercase">
+              {isEs ? "Liquidación de Reparto" : "Guild Settlement Sheet"}
+            </div>
+            <h4 className="mt-0.5 truncate text-[17px] font-bold tracking-tight text-white">
+              {displayTitle}
+            </h4>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12px] text-zinc-400">
+              <span className="font-medium text-zinc-300">
+                {activityLabel(data.activity, language)}
+              </span>
+              {srvLabel && (
+                <>
+                  <span className="text-zinc-600">·</span>
+                  <span>{srvLabel}</span>
+                </>
+              )}
+              <span className="text-zinc-600">·</span>
+              <span className="tabular-nums">{data.utcStamp}</span>
+            </div>
           </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-2">
-            <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
-              {activityLabel(data.activity, language)}
-            </span>
-            <span className="tabular-nums text-[12px] font-medium text-zinc-400">
-              {data.utcStamp}
-            </span>
-          </div>
-          <h4 className="mt-1.5 truncate text-[17px] font-bold tracking-tight text-white">
-            {displayTitle}
-          </h4>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <PandoraShieldMark size={26} />
-          <span className="text-[12px] font-semibold tracking-tight text-zinc-300">
-            Pandora
-          </span>
-        </div>
-      </div>
 
-      {/* Prominent Payout per Person Block */}
-      <div className="my-4 rounded-lg border border-white/[0.08] bg-[#161619] px-4 py-4 text-center">
-        <div className="text-[12px] font-medium text-zinc-400">
-          {isEs ? "Pago por persona" : "Payout per person"}
-        </div>
-        <div className="tabular-nums mt-1 text-[36px] font-bold leading-none tracking-tight text-amber-300 sm:text-[40px]">
-          {formatSilver(data.perPerson, language)}
-        </div>
-        <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#0D0D10] px-3 py-1 text-[12px] font-medium text-zinc-200">
-          <Users className="h-3.5 w-3.5 text-zinc-400" />
-          <span className="tabular-nums">
+        <div className="flex shrink-0 flex-col items-end gap-1">
+          <span className="code-mono rounded-md border border-white/[0.12] bg-[#161619] px-2.5 py-1 text-[12px] font-semibold text-zinc-200">
+            {folio}
+          </span>
+          <span className="tabular-nums text-[11.5px] text-zinc-500">
             {partyDisplay}{" "}
             {data.players === 1
               ? isEs
                 ? "persona"
-                : "person"
+                : "player"
               : isEs
                 ? "personas"
-                : "people"}
+                : "players"}
           </span>
         </div>
       </div>
 
-      {/* Ledger Breakdown Rows */}
-      <div className="divide-y divide-white/[0.07] border-t border-white/[0.08] text-[13px]">
-        <div className="flex items-center justify-between gap-3 py-2.5">
-          <span className="text-zinc-400">
-            {isEs ? "Valor bruto del cofre" : "Gross chest value"}
-          </span>
-          <span className="tabular-nums font-semibold text-zinc-100">
-            {formatSilver(data.gross, language)}{" "}
-            <span className="text-[11.5px] font-normal text-zinc-500">
-              silver
-            </span>
-          </span>
+      <div className="space-y-4 p-5">
+        {/* Structured 4-Metric Strip with Crisp Hairline Dividers */}
+        <div className="grid grid-cols-2 divide-y divide-white/[0.08] overflow-hidden rounded-lg border border-white/[0.08] bg-[#161619] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+          <div className="px-3.5 py-3">
+            <div className="text-[11px] font-medium text-zinc-400">
+              {isEs ? "Cofre bruto" : "Gross chest"}
+            </div>
+            <div className="tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
+              {formatSilver(data.gross, language)}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
+          </div>
+
+          <div className="px-3.5 py-3">
+            <div className="text-[11px] font-medium text-zinc-400">
+              {isEs ? "Deducciones" : "Deductions"}
+            </div>
+            <div
+              className={`tabular-nums mt-1 truncate text-[16px] font-bold ${
+                totalDeductions > 0 ? "text-rose-300" : "text-zinc-400"
+              }`}
+            >
+              {totalDeductions > 0
+                ? `-${formatSilver(totalDeductions, language)}`
+                : "0"}
+            </div>
+            <div className="mt-0.5 truncate text-[10.5px] text-zinc-500">
+              {totalDeductions > 0
+                ? isEs
+                  ? "gastos / roles / multas"
+                  : "fees / roles / fines"
+                : isEs
+                  ? "sin deducciones"
+                  : "none"}
+            </div>
+          </div>
+
+          <div className="px-3.5 py-3">
+            <div className="text-[11px] font-medium text-zinc-400">
+              {isEs ? "Neto repartible" : "Net distributable"}
+            </div>
+            <div className="tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
+              {formatSilver(data.distributable, language)}
+            </div>
+            <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
+          </div>
+
+          <div className="px-3.5 py-3">
+            <div className="text-[11px] font-medium text-zinc-400">
+              {isEs ? "Pago base / persona" : "Base payout / player"}
+            </div>
+            <div className="tabular-nums mt-1 truncate text-[17px] font-bold text-[#F5C06B]">
+              {formatSilver(data.perPerson, language)}
+            </div>
+            <div className="tabular-nums mt-0.5 text-[10.5px] text-zinc-500">
+              {data.players}{" "}
+              {data.players === 1
+                ? isEs
+                  ? "jugador"
+                  : "player"
+                : isEs
+                  ? "jugadores"
+                  : "players"}
+            </div>
+          </div>
         </div>
 
-        {data.repair > 0 && (
-          <>
-            <div className="flex items-center justify-between gap-3 py-2.5">
-              <span className="text-zinc-400">
-                {isEs ? "Reparaciones / deducciones" : "Repairs / deductions"}
-              </span>
-              <span className="tabular-nums font-semibold text-rose-300">
-                -{formatSilver(data.repair, language)}{" "}
-                <span className="text-[11.5px] font-normal text-rose-300/70">
-                  silver
+        {/* Deductions Ledger Lines (when any deductions exist) */}
+        {totalDeductions > 0 && (
+          <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.07] bg-[#0D0D10] px-3.5 text-[12.5px]">
+            {data.repair > 0 && (
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-zinc-400">
+                  {isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees"}
                 </span>
+                <span className="tabular-nums font-medium text-rose-300">
+                  -{formatSilver(data.repair, language)} silver
+                </span>
+              </div>
+            )}
+            {data.callerSilver > 0 && (
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-zinc-400">Caller ({data.callerPct}%)</span>
+                <span className="tabular-nums font-medium text-[#F5C06B]">
+                  -{formatSilver(data.callerSilver, language)} silver
+                </span>
+              </div>
+            )}
+            {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-zinc-400">
+                  Scouts ({data.activeScouts} ·{" "}
+                  {formatSilver(data.perScoutSilver, language)}{" "}
+                  {isEs ? "c/u" : "ea"})
+                </span>
+                <span className="tabular-nums font-medium text-[#F5C06B]">
+                  -{formatSilver(data.scoutsTotalSilver, language)} silver
+                </span>
+              </div>
+            )}
+            {(data.penaltiesToGuildBank ?? 0) > 0 && (
+              <div className="flex items-center justify-between gap-3 py-2">
+                <span className="text-zinc-400">
+                  {isEs
+                    ? "Multas enviadas al banco del gremio"
+                    : "Penalties sent to guild bank"}
+                </span>
+                <span className="tabular-nums font-medium text-rose-300">
+                  {formatSilver(data.penaltiesToGuildBank ?? 0, language)} silver
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Individual Payouts Breakdown Table (when participants exist) */}
+        {participants.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11.5px] font-semibold tracking-wider text-zinc-400 uppercase">
+                {isEs
+                  ? "Desglose individual de pagos"
+                  : "Individual payout breakdown"}
+              </span>
+              {(data.totalPenaltiesSilver ?? 0) > 0 && (
+                <span className="text-[11.5px] text-zinc-500">
+                  {data.fineDestination === "guild_bank"
+                    ? isEs
+                      ? "Multas al banco del gremio"
+                      : "Fines to guild bank"
+                    : isEs
+                      ? "Multas redistribuidas entre el resto"
+                      : "Fines redistributed to party"}
+                </span>
+              )}
+            </div>
+
+            <div className="max-h-[270px] overflow-y-auto rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+              <table className="w-full text-left text-[12.5px]">
+                <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#141417] text-[11px] font-semibold text-zinc-400">
+                  <tr>
+                    <th className="px-3.5 py-2">
+                      {isEs ? "Jugador" : "Player"}
+                    </th>
+                    <th className="px-2.5 py-2">{isEs ? "Rol" : "Role"}</th>
+                    <th className="px-2.5 py-2">
+                      {isEs ? "Ajuste / Motivo" : "Adjustment / Reason"}
+                    </th>
+                    <th className="px-3.5 py-2 text-right">
+                      {isEs ? "Pago final" : "Final payout"}
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {participants.map((p, idx) => {
+                    const adjText = formatParticipantAdjustment(p, language);
+                    return (
+                      <tr
+                        key={`${p.name}-${idx}`}
+                        className="hover:bg-white/[0.02]"
+                      >
+                        <td className="px-3.5 py-2 font-medium text-zinc-100">
+                          {p.name}
+                        </td>
+                        <td className="px-2.5 py-2 text-zinc-400">
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-medium ${
+                              p.role === "caller" || p.role === "scout"
+                                ? "border-white/[0.14] bg-[#161619] text-zinc-200"
+                                : "border-white/[0.06] bg-transparent text-zinc-400"
+                            }`}
+                          >
+                            {participantRoleLabel(p.role, language)}
+                          </span>
+                        </td>
+                        <td
+                          className={`px-2.5 py-2 text-[12px] ${
+                            p.penaltySilver > 0
+                              ? "text-rose-400"
+                              : p.bonusSilver > 0
+                                ? "text-emerald-400"
+                                : "text-zinc-600"
+                          }`}
+                        >
+                          {adjText}
+                        </td>
+                        <td
+                          className={`tabular-nums px-3.5 py-2 text-right font-semibold ${
+                            p.finalPayout === 0
+                              ? "text-zinc-500"
+                              : "text-zinc-100"
+                          }`}
+                        >
+                          {formatSilver(p.finalPayout, language)}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {/* Missing Items Warning inside receipt when applicable */}
+        {data.missingPlayers.length > 0 && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-rose-400/30 bg-rose-500/[0.08] px-3.5 py-2.5 text-[12px] text-rose-200">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+            <div className="min-w-0 leading-snug">
+              <span className="font-semibold text-rose-300">
+                {isEs ? "Faltan objetos por devolver:" : "Pending item returns:"}{" "}
+              </span>
+              <span>
+                {data.missingPlayers
+                  .map((m) => `${m.playerName} (${m.missingCount})`)
+                  .join(" · ")}
               </span>
             </div>
-            <div className="flex items-center justify-between gap-3 py-2.5">
-              <span className="text-zinc-400">
-                {isEs ? "Cofre neto" : "Net chest"}
-              </span>
-              <span className="tabular-nums font-semibold text-zinc-100">
-                {formatSilver(data.netAfterRepair, language)}{" "}
-                <span className="text-[11.5px] font-normal text-zinc-500">
-                  silver
-                </span>
-              </span>
-            </div>
-          </>
-        )}
-
-        {data.callerSilver > 0 && (
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <span className="text-zinc-400">Caller ({data.callerPct}%)</span>
-            <span className="tabular-nums font-semibold text-amber-300">
-              -{formatSilver(data.callerSilver, language)}{" "}
-              <span className="text-[11.5px] font-normal text-zinc-500">
-                silver
-              </span>
-            </span>
           </div>
         )}
-
-        {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
-          <div className="flex items-center justify-between gap-3 py-2.5">
-            <span className="text-zinc-400">
-              Scouts ({data.activeScouts}){" "}
-              <span className="tabular-nums text-[12px] text-zinc-500">
-                · {formatSilver(data.perScoutSilver, language)}{" "}
-                {isEs ? "c/u" : "ea"}
-              </span>
-            </span>
-            <span className="tabular-nums font-semibold text-amber-300">
-              -{formatSilver(data.scoutsTotalSilver, language)}{" "}
-              <span className="text-[11.5px] font-normal text-zinc-500">
-                silver
-              </span>
-            </span>
-          </div>
-        )}
-
-        <div className="flex items-center justify-between gap-3 pt-2.5">
-          <div>
-            <span className="font-semibold text-zinc-100">
-              {isEs ? "Plata neta a repartir" : "Net distributable silver"}
-            </span>
-            <span className="tabular-nums ml-2 text-[11.5px] text-zinc-500">
-              ({data.players} × {formatSilver(data.perPerson, language)})
-            </span>
-          </div>
-          <span className="tabular-nums font-bold text-[#34D399]">
-            {formatSilver(data.distributable, language)}{" "}
-            <span className="text-[11.5px] font-normal text-emerald-300/70">
-              silver
-            </span>
-          </span>
-        </div>
       </div>
 
-      {/* Missing Items Warning inside receipt when applicable */}
-      {data.missingPlayers.length > 0 && (
-        <div className="relative mt-3.5 flex items-start gap-2.5 rounded-lg border border-[#F87171]/35 bg-[#F87171]/10 px-3.5 py-2.5 text-[12px] text-[#FCA5A5]">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F87171]" />
-          <div className="min-w-0 leading-snug">
-            <span className="font-semibold text-[#F87171]">
-              {isEs ? "Faltan objetos por devolver:" : "Pending item returns:"}{" "}
-            </span>
-            <span>
-              {data.missingPlayers
-                .map((m) => `${m.playerName} (${m.missingCount})`)
-                .join(" · ")}
-            </span>
-          </div>
-        </div>
-      )}
+      {/* Footer Seal */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-2.5 text-[11.5px] text-zinc-500">
+        <span>
+          {isEs
+            ? "Pandora · Comprobante de transparencia"
+            : "Pandora · Transparency receipt"}
+        </span>
+        <span className="code-mono">
+          {folio} · {data.utcStamp}
+        </span>
+      </div>
     </div>
   );
 }
@@ -468,10 +682,12 @@ export function ReceiptExportActions({
 interface LootSplitWizardProps {
   open: boolean;
   language: Language;
+  server?: AlbionServer;
   contentTitle: string;
   activity: ActivityProfile;
   initialChestSilver: number;
   initialParticipants: number;
+  initialParticipantNames?: string[];
   defaultScoutFixedPay: number;
   missingPlayers: MissingPlayerAlert[];
   onClose: () => void;
@@ -498,13 +714,38 @@ function createSplitId(): string {
   return `ping-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function buildInitialRoster(names: string[] | undefined): SplitParticipantInputRow[] {
+  if (!names || names.length === 0) return [];
+  const seen = new Set<string>();
+  const out: SplitParticipantInputRow[] = [];
+  for (const raw of names) {
+    const clean = raw.trim();
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: `p-${out.length + 1}-${key}`,
+      name: clean,
+      role: "member",
+      penaltyKind: "none",
+      penaltyValue: 0,
+      penaltyReason: "",
+    });
+  }
+  return out;
+}
+
+const PENALTY_PCT_PRESETS = [25, 50, 100] as const;
+
 export function LootSplitWizard({
   open,
   language,
+  server,
   contentTitle,
   activity,
   initialChestSilver,
   initialParticipants,
+  initialParticipantNames,
   defaultScoutFixedPay,
   missingPlayers,
   onClose,
@@ -516,6 +757,7 @@ export function LootSplitWizard({
   const partyCap = ACTIVITY_PARTY_CAP[activity];
 
   const [recordId] = useState<string>(() => createSplitId());
+  const [folioId] = useState<string>(() => generateFolioId(recordId));
   const [step, setStep] = useState<WizardStep>(1);
   const [chestSilver, setChestSilver] = useState<number>(
     Math.max(0, Math.trunc(initialChestSilver)),
@@ -523,8 +765,23 @@ export function LootSplitWizard({
   const [bankRepair, setBankRepair] = useState<number>(0);
   const [showRepairInput, setShowRepairInput] = useState(false);
 
+  const [roster, setRoster] = useState<SplitParticipantInputRow[]>(() =>
+    buildInitialRoster(initialParticipantNames),
+  );
+  const [rosterExpanded, setRosterExpanded] = useState<boolean>(() =>
+    Boolean(initialParticipantNames && initialParticipantNames.length > 0),
+  );
+  const [newPlayerDraft, setNewPlayerDraft] = useState("");
+  const [bulkPasteOpen, setBulkPasteOpen] = useState(false);
+  const [bulkPasteText, setBulkPasteText] = useState("");
+  const [fineDestination, setFineDestination] =
+    useState<FineDestinationMode>("redistribute");
+
   const [peopleCount, setPeopleCount] = useState<number>(
-    Math.max(1, initialParticipants || partyCap || 10),
+    Math.max(
+      1,
+      initialParticipantNames?.length || initialParticipants || partyCap || 10,
+    ),
   );
 
   const [callerPct, setCallerPct] = useState<number>(0);
@@ -544,74 +801,115 @@ export function LootSplitWizard({
   const savedSignatureRef = useRef<string | null>(null);
   const inFlightSaveRef = useRef<Promise<void> | null>(null);
 
-  const summary = useMemo(() => {
-    const gross = Math.max(0, Math.trunc(chestSilver || 0));
-    const repair = Math.min(gross, Math.max(0, Math.trunc(bankRepair || 0)));
-    const netAfterRepair = Math.max(0, gross - repair);
-
-    const safeCallerPct = Math.min(50, Math.max(0, Number(callerPct) || 0));
-    const callerBps = Math.round(safeCallerPct * 100);
-    const callerSilver = Math.floor((netAfterRepair * callerBps) / 10_000);
-    const afterCaller = Math.max(0, netAfterRepair - callerSilver);
-
-    const activeScouts = hasScouts
-      ? Math.min(20, Math.max(1, Math.trunc(scoutCount || 1)))
-      : 0;
-    let scoutsTotalSilver = 0;
-    let perScoutSilver = 0;
-
-    if (activeScouts > 0) {
-      if (scoutPayKind === "fixed") {
-        const rawTotal =
-          Math.max(0, Math.trunc(scoutFixedPerScout || 0)) * activeScouts;
-        scoutsTotalSilver = Math.min(afterCaller, rawTotal);
-        perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
-      } else {
-        const safeScoutPct = Math.min(
-          50,
-          Math.max(0, Number(scoutTotalPct) || 0),
-        );
-        const scoutBps = Math.round(safeScoutPct * 100);
-        scoutsTotalSilver = Math.min(
-          afterCaller,
-          Math.floor((afterCaller * scoutBps) / 10_000),
-        );
-        perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
-      }
-    }
-
-    const distributable = Math.max(0, afterCaller - scoutsTotalSilver);
-    const players = Math.min(200, Math.max(1, Math.trunc(peopleCount || 1)));
-    const perPerson = Math.floor(distributable / players);
-
-    return {
-      gross,
-      repair,
-      netAfterRepair,
-      callerPct: safeCallerPct,
-      callerSilver,
-      activeScouts,
-      scoutsTotalSilver,
-      perScoutSilver,
-      distributable,
-      players,
-      perPerson,
-    };
-  }, [
-    chestSilver,
-    bankRepair,
-    callerPct,
-    hasScouts,
-    scoutCount,
-    scoutPayKind,
-    scoutFixedPerScout,
-    scoutTotalPct,
-    peopleCount,
-  ]);
+  const summary = useMemo(
+    () =>
+      computeExecutiveSplit({
+        chestSilver,
+        bankRepair,
+        peopleCount,
+        callerPct,
+        hasScouts,
+        scoutCount,
+        scoutPayKind,
+        scoutFixedPerScout,
+        scoutTotalPct,
+        roster,
+        fineDestination,
+      }),
+    [
+      chestSilver,
+      bankRepair,
+      peopleCount,
+      callerPct,
+      hasScouts,
+      scoutCount,
+      scoutPayKind,
+      scoutFixedPerScout,
+      scoutTotalPct,
+      roster,
+      fineDestination,
+    ],
+  );
 
   if (!open) return null;
 
+  function addSinglePlayer() {
+    const clean = newPlayerDraft.trim();
+    if (!clean) return;
+    setRoster((prev) => {
+      if (prev.some((p) => p.name.toLowerCase() === clean.toLowerCase())) {
+        return prev;
+      }
+      const next = [
+        ...prev,
+        {
+          id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: clean,
+          role: "member" as SplitParticipantRole,
+          penaltyKind: "none" as PenaltyKind,
+          penaltyValue: 0,
+          penaltyReason: "",
+        },
+      ];
+      setPeopleCount(next.length);
+      return next;
+    });
+    setNewPlayerDraft("");
+  }
+
+  function applyBulkPaste() {
+    const tokens = bulkPasteText
+      .split(/[\r\n,;]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (tokens.length === 0) {
+      setBulkPasteOpen(false);
+      return;
+    }
+    setRoster((prev) => {
+      const seen = new Set(prev.map((p) => p.name.toLowerCase()));
+      const additions: SplitParticipantInputRow[] = [];
+      for (const tok of tokens) {
+        const key = tok.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        additions.push({
+          id: `p-${Date.now()}-${additions.length}-${key}`,
+          name: tok,
+          role: "member",
+          penaltyKind: "none",
+          penaltyValue: 0,
+          penaltyReason: "",
+        });
+      }
+      const next = [...prev, ...additions];
+      if (next.length > 0) setPeopleCount(next.length);
+      return next;
+    });
+    setBulkPasteText("");
+    setBulkPasteOpen(false);
+  }
+
+  function updateParticipant(
+    id: string,
+    patch: Partial<SplitParticipantInputRow>,
+  ) {
+    setRoster((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, ...patch } : row)),
+    );
+  }
+
+  function removeParticipant(id: string) {
+    setRoster((prev) => {
+      const next = prev.filter((row) => row.id !== id);
+      if (next.length > 0) setPeopleCount(next.length);
+      return next;
+    });
+  }
+
   const cardData: SplitCardData = {
+    folioId,
+    server,
     title: contentTitle.trim() || activityLabel(activity, language),
     activity,
     utcStamp,
@@ -628,9 +926,26 @@ export function LootSplitWizard({
     distributable: summary.distributable,
     perPerson: summary.perPerson,
     missingPlayers,
+    fineDestination: summary.fineDestination,
+    totalPenaltiesSilver: summary.totalPenaltiesSilver,
+    penaltiesToGuildBank: summary.penaltiesToGuildBank,
+    penaltiesRedistributed: summary.penaltiesRedistributed,
+    participants: summary.participants,
   };
 
   function buildSavePayload(discordMarkdown: string): SavePingSplitPayload {
+    const metadataEnvelope: ExtendedSplitMetadataV2 = {
+      version: 2,
+      folioId,
+      server,
+      missingPlayers,
+      fineDestination: summary.fineDestination,
+      totalPenaltiesSilver: summary.totalPenaltiesSilver,
+      penaltiesToGuildBank: summary.penaltiesToGuildBank,
+      penaltiesRedistributed: summary.penaltiesRedistributed,
+      participants: summary.participants,
+    };
+
     return {
       id: recordId,
       title: contentTitle.trim() || activityLabel(activity, language),
@@ -648,7 +963,7 @@ export function LootSplitWizard({
       per_scout_silver: summary.perScoutSilver,
       distributable_silver: summary.distributable,
       per_person_silver: summary.perPerson,
-      missing_players_json: JSON.stringify(missingPlayers),
+      missing_players_json: JSON.stringify(metadataEnvelope),
       discord_markdown: discordMarkdown,
     };
   }
@@ -714,6 +1029,10 @@ export function LootSplitWizard({
 
   const stepProgress = step === 5 ? 4 : step;
   const repairExceedsChest = chestSilver > 0 && bankRepair > chestSilver;
+  const hasAnyPenalties = roster.some(
+    (p) => p.penaltyKind !== "none" && p.penaltyValue > 0,
+  );
+  const wideModal = step === 5 || (step === 2 && rosterExpanded);
 
   return (
     <div
@@ -722,12 +1041,12 @@ export function LootSplitWizard({
       className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
     >
       <div
-        className={`wl-modal-surface wl-animate-card relative w-full overflow-hidden rounded-xl ${
-          step === 5 ? "max-w-[600px]" : "max-w-[540px]"
+        className={`wl-modal-surface wl-animate-card relative flex max-h-[92vh] w-full flex-col overflow-hidden rounded-xl transition-[max-width] duration-150 ${
+          wideModal ? "max-w-[780px]" : "max-w-[540px]"
         }`}
       >
         {/* Top Bar */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Coins className="h-4 w-4 text-zinc-400" />
             <span className="text-[14px] font-semibold text-zinc-100">
@@ -755,7 +1074,7 @@ export function LootSplitWizard({
 
         {/* Step Progress Bar */}
         {step < 5 && (
-          <div className="grid grid-cols-4 gap-1 px-5 pt-3">
+          <div className="grid shrink-0 grid-cols-4 gap-1 px-5 pt-3">
             {[1, 2, 3, 4].map((idx) => (
               <div
                 key={idx}
@@ -767,8 +1086,8 @@ export function LootSplitWizard({
           </div>
         )}
 
-        {/* Step Body */}
-        <div className="p-5 sm:p-6">
+        {/* Step Body (scrollable when roster or receipt is tall) */}
+        <div className="flex-1 overflow-y-auto p-5 sm:p-6">
           {/* STEP 1: Chest Silver + Optional Bank Repair */}
           {step === 1 && (
             <div className="space-y-4">
@@ -786,7 +1105,7 @@ export function LootSplitWizard({
                   autoFocus
                   suffixLabel="silver"
                   suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold text-zinc-300"
-                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-amber-300"
+                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#F5C06B]"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
                 />
               </div>
@@ -860,83 +1179,397 @@ export function LootSplitWizard({
             </div>
           )}
 
-          {/* STEP 2: How many people? */}
+          {/* STEP 2: Headcount + Optional Participant Roster, Roles & Penalties */}
           {step === 2 && (
             <div className="space-y-4">
-              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
-                {isEs
-                  ? "¿Cuántas personas son?"
-                  : "How many people are splitting?"}
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
+                  {isEs
+                    ? "¿Cuántas personas son?"
+                    : "How many people are splitting?"}
+                </h3>
+                {roster.length > 0 && (
+                  <span className="tabular-nums rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 text-[11.5px] font-medium text-zinc-300">
+                    {roster.length}{" "}
+                    {isEs ? "en lista nominal" : "named in roster"}
+                  </span>
+                )}
+              </div>
 
-              <div className="flex items-center justify-center gap-4 py-2">
+              {/* Fast Headcount Stepper (disabled/synced when roster has named players) */}
+              <div className="flex items-center justify-center gap-4 py-1">
                 <button
                   type="button"
+                  disabled={roster.length > 0}
                   onClick={() => setPeopleCount((n) => Math.max(1, n - 1))}
-                  className="wl-btn-secondary flex h-11 w-11 items-center justify-center rounded-lg"
+                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg"
                 >
-                  <Minus className="h-5 w-5" />
+                  <Minus className="h-4 w-4" />
                 </button>
-                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D10] px-5 py-2">
-                  <Users className="h-5 w-5 text-zinc-400" />
-                  <NumericDraftInput
-                    value={peopleCount}
-                    onChange={setPeopleCount}
-                    min={1}
-                    max={200}
-                    ariaLabel={
-                      isEs ? "Número de personas" : "Number of participants"
-                    }
-                    className="tabular-nums w-16 bg-transparent text-center text-[26px] font-bold text-zinc-50 outline-none"
-                  />
+                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D10] px-5 py-1.5">
+                  <Users className="h-4 w-4 text-zinc-400" />
+                  {roster.length > 0 ? (
+                    <span className="tabular-nums w-14 text-center text-[24px] font-bold text-zinc-50">
+                      {summary.players}
+                    </span>
+                  ) : (
+                    <NumericDraftInput
+                      value={peopleCount}
+                      onChange={setPeopleCount}
+                      min={1}
+                      max={200}
+                      ariaLabel={
+                        isEs ? "Número de personas" : "Number of participants"
+                      }
+                      className="tabular-nums w-14 bg-transparent text-center text-[24px] font-bold text-zinc-50 outline-none"
+                    />
+                  )}
                   {partyCap !== null && (
-                    <span className="tabular-nums text-[15px] font-semibold text-zinc-400">
+                    <span className="tabular-nums text-[14px] font-semibold text-zinc-400">
                       / {partyCap}
                     </span>
                   )}
                 </div>
                 <button
                   type="button"
+                  disabled={roster.length > 0}
                   onClick={() => setPeopleCount((n) => Math.min(200, n + 1))}
-                  className="wl-btn-secondary flex h-11 w-11 items-center justify-center rounded-lg"
+                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg"
                 >
-                  <Plus className="h-5 w-5" />
+                  <Plus className="h-4 w-4" />
                 </button>
               </div>
 
-              {partyCap !== null && (
-                <div className="text-center text-[12px] text-zinc-300">
-                  {peopleCount > partyCap ? (
-                    <span className="text-rose-300">
-                      {isEs
-                        ? `Supera la capacidad estándar de ${activityLabel(activity, language)} (${partyCap}).`
-                        : `Exceeds standard ${activityLabel(activity, language)} cap (${partyCap}).`}
-                    </span>
-                  ) : (
-                    <span>
-                      {isEs
-                        ? `Capacidad estándar de ${activityLabel(activity, language)}: ${partyCap}`
-                        : `Standard ${activityLabel(activity, language)} cap: ${partyCap}`}
-                    </span>
-                  )}
+              {roster.length === 0 && (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {[4, 5, 7, 10, 15, 20].map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => setPeopleCount(preset)}
+                      className={`tabular-nums rounded-lg border px-3.5 py-1 text-[12.5px] font-semibold transition-all ${
+                        peopleCount === preset
+                          ? "border-white/30 bg-zinc-50 text-[#08080A]"
+                          : "border-white/[0.1] bg-[#161619] text-zinc-200 hover:text-zinc-50"
+                      }`}
+                    >
+                      {preset}
+                    </button>
+                  ))}
                 </div>
               )}
 
-              <div className="flex flex-wrap justify-center gap-2">
-                {[4, 5, 7, 10, 15, 20].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setPeopleCount(preset)}
-                    className={`tabular-nums rounded-lg border px-3.5 py-1.5 text-[13px] font-semibold transition-all ${
-                      peopleCount === preset
-                        ? "border-white/30 bg-zinc-50 text-[#08080A]"
-                        : "border-white/[0.1] bg-[#16161C] text-zinc-200 hover:text-zinc-50"
-                    }`}
-                  >
-                    {preset}
-                  </button>
-                ))}
+              {/* Optional Participantes y ajustes Section */}
+              <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+                <button
+                  type="button"
+                  onClick={() => setRosterExpanded((prev) => !prev)}
+                  aria-expanded={rosterExpanded}
+                  className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.03]"
+                >
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-semibold text-zinc-100">
+                      {isEs
+                        ? "Participantes y ajustes (opcional)"
+                        : "Participants & adjustments (optional)"}
+                    </div>
+                    <div className="mt-0.5 text-[11.5px] text-zinc-500">
+                      {roster.length > 0
+                        ? isEs
+                          ? `${roster.length} jugadores · asigna roles o multas individuales`
+                          : `${roster.length} players · assign roles or individual penalties`
+                        : isEs
+                          ? "Añade nombres para generar desglose individual, roles y multas."
+                          : "Add names for individual payout breakdown, roles, and penalties."}
+                    </div>
+                  </div>
+                  {rosterExpanded ? (
+                    <ChevronUp className="h-4 w-4 shrink-0 text-zinc-400" />
+                  ) : (
+                    <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" />
+                  )}
+                </button>
+
+                {rosterExpanded && (
+                  <div className="space-y-3 border-t border-white/[0.07] p-4">
+                    {/* Add Player Row + Quick Bulk Paste + Clear */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex min-w-[200px] flex-1 items-center gap-1.5">
+                        <input
+                          value={newPlayerDraft}
+                          onChange={(e) => setNewPlayerDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              addSinglePlayer();
+                            }
+                          }}
+                          placeholder={
+                            isEs ? "Nombre del jugador..." : "Player name..."
+                          }
+                          className="wl-input flex-1 rounded-md px-3 py-1.5 text-[12.5px]"
+                        />
+                        <button
+                          type="button"
+                          onClick={addSinglePlayer}
+                          disabled={!newPlayerDraft.trim()}
+                          className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                        >
+                          <UserPlus className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>
+                            {isEs ? "Añadir jugador" : "Add player"}
+                          </span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setBulkPasteOpen((prev) => !prev)}
+                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-[12px]"
+                      >
+                        <ClipboardList className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>{isEs ? "Pegar lista" : "Paste list"}</span>
+                      </button>
+
+                      {roster.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setRoster([])}
+                          className="rounded-md px-2 py-1.5 text-[12px] text-zinc-500 transition-colors hover:text-zinc-200"
+                        >
+                          {isEs ? "Solo cantidad" : "Headcount only"}
+                        </button>
+                      )}
+                    </div>
+
+                    {bulkPasteOpen && (
+                      <div className="space-y-2 rounded-md border border-white/[0.08] bg-[#111113] p-3">
+                        <textarea
+                          value={bulkPasteText}
+                          onChange={(e) => setBulkPasteText(e.target.value)}
+                          rows={3}
+                          placeholder={
+                            isEs
+                              ? "Un jugador por línea (o separados por coma)..."
+                              : "One player per line (or comma-separated)..."
+                          }
+                          className="wl-input w-full resize-none rounded-md p-2.5 text-[12.5px]"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBulkPasteOpen(false);
+                              setBulkPasteText("");
+                            }}
+                            className="wl-btn-secondary rounded-md px-2.5 py-1 text-[12px]"
+                          >
+                            {isEs ? "Cancelar" : "Cancel"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={applyBulkPaste}
+                            className="wl-btn-primary rounded-md px-3 py-1 text-[12px]"
+                          >
+                            {isEs ? "Añadir jugadores" : "Add players"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Participant Rows */}
+                    {roster.length > 0 && (
+                      <div className="max-h-[250px] space-y-2 overflow-y-auto pr-1">
+                        {roster.map((row) => {
+                          const hasPenalty =
+                            row.penaltyKind !== "none" && row.penaltyValue > 0;
+                          return (
+                            <div
+                              key={row.id}
+                              className="space-y-2 rounded-lg border border-white/[0.07] bg-[#111113] px-3 py-2.5"
+                            >
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="min-w-[120px] flex-1 truncate text-[13px] font-semibold text-zinc-100">
+                                  {row.name}
+                                </span>
+
+                                {/* Role Selector */}
+                                <select
+                                  value={row.role}
+                                  onChange={(e) =>
+                                    updateParticipant(row.id, {
+                                      role: e.target
+                                        .value as SplitParticipantRole,
+                                    })
+                                  }
+                                  aria-label={isEs ? "Rol" : "Role"}
+                                  className="wl-input rounded-md px-2 py-1 text-[12px]"
+                                >
+                                  <option value="member">
+                                    {isEs ? "Miembro" : "Member"}
+                                  </option>
+                                  <option value="caller">Caller</option>
+                                  <option value="scout">Scout</option>
+                                </select>
+
+                                {/* Penalty Quick Selector */}
+                                <div className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5 text-[11px]">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateParticipant(row.id, {
+                                        penaltyKind: "none",
+                                        penaltyValue: 0,
+                                        penaltyReason: "",
+                                      })
+                                    }
+                                    className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                                      row.penaltyKind === "none"
+                                        ? "bg-zinc-200 text-zinc-950"
+                                        : "text-zinc-500 hover:text-zinc-200"
+                                    }`}
+                                  >
+                                    0
+                                  </button>
+                                  {PENALTY_PCT_PRESETS.map((pct) => {
+                                    const active =
+                                      row.penaltyKind === "percent" &&
+                                      row.penaltyValue === pct;
+                                    return (
+                                      <button
+                                        key={pct}
+                                        type="button"
+                                        onClick={() =>
+                                          updateParticipant(row.id, {
+                                            penaltyKind: "percent",
+                                            penaltyValue: pct,
+                                          })
+                                        }
+                                        className={`tabular-nums rounded px-1.5 py-0.5 font-semibold transition-colors ${
+                                          active
+                                            ? "bg-rose-500/25 text-rose-200"
+                                            : "text-zinc-400 hover:text-zinc-100"
+                                        }`}
+                                      >
+                                        -{pct}%
+                                      </button>
+                                    );
+                                  })}
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      updateParticipant(row.id, {
+                                        penaltyKind: "fixed",
+                                        penaltyValue:
+                                          row.penaltyKind === "fixed"
+                                            ? row.penaltyValue
+                                            : 100_000,
+                                      })
+                                    }
+                                    className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                                      row.penaltyKind === "fixed"
+                                        ? "bg-rose-500/25 text-rose-200"
+                                        : "text-zinc-400 hover:text-zinc-100"
+                                    }`}
+                                  >
+                                    {isEs ? "Fijo" : "Fixed"}
+                                  </button>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={() => removeParticipant(row.id)}
+                                  aria-label={
+                                    isEs ? "Quitar jugador" : "Remove player"
+                                  }
+                                  className="rounded p-1 text-zinc-500 transition-colors hover:bg-white/[0.06] hover:text-zinc-200"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+
+                              {/* Optional Fixed Silver Amount + Motive Input */}
+                              {(row.penaltyKind === "fixed" || hasPenalty) && (
+                                <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-2">
+                                  {row.penaltyKind === "fixed" && (
+                                    <div className="w-36 shrink-0">
+                                      <SilverInput
+                                        value={row.penaltyValue}
+                                        onChange={(val) =>
+                                          updateParticipant(row.id, {
+                                            penaltyValue: val,
+                                          })
+                                        }
+                                        language={language}
+                                        ariaLabel={
+                                          isEs
+                                            ? "Multa fija en plata"
+                                            : "Fixed fine in silver"
+                                        }
+                                        className="wl-input tabular-nums w-full rounded-md px-2.5 py-1 text-right text-[12px] font-semibold text-rose-300"
+                                      />
+                                    </div>
+                                  )}
+                                  <input
+                                    value={row.penaltyReason}
+                                    onChange={(e) =>
+                                      updateParticipant(row.id, {
+                                        penaltyReason: e.target.value,
+                                      })
+                                    }
+                                    placeholder={
+                                      isEs
+                                        ? "Motivo (ej. Troleo, Muerte evitable, Llegó tarde)"
+                                        : "Reason (e.g. Trolling, Avoidable death, Late)"
+                                    }
+                                    className="wl-input min-w-[180px] flex-1 rounded-md px-2.5 py-1 text-[12px]"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {/* Penalty Silver Destination Toggle */}
+                    {hasAnyPenalties && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] pt-3">
+                        <span className="text-[12px] font-medium text-zinc-300">
+                          {isEs ? "Plata de multas:" : "Penalized silver:"}
+                        </span>
+                        <div className="inline-flex rounded-md border border-white/[0.08] bg-[#09090B] p-0.5 text-[11.5px]">
+                          <button
+                            type="button"
+                            onClick={() => setFineDestination("redistribute")}
+                            className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                              fineDestination === "redistribute"
+                                ? "bg-zinc-100 text-zinc-950"
+                                : "text-zinc-400 hover:text-zinc-100"
+                            }`}
+                          >
+                            {isEs
+                              ? "Redistribuir entre el resto"
+                              : "Redistribute to party"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setFineDestination("guild_bank")}
+                            className={`rounded px-2.5 py-1 font-semibold transition-colors ${
+                              fineDestination === "guild_bank"
+                                ? "bg-zinc-100 text-zinc-950"
+                                : "text-zinc-400 hover:text-zinc-100"
+                            }`}
+                          >
+                            {isEs
+                              ? "Enviar al banco del gremio"
+                              : "Send to guild bank"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center justify-between pt-2">
@@ -1028,7 +1661,7 @@ export function LootSplitWizard({
                 <span className="text-zinc-300">
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
-                <span className="tabular-nums font-semibold text-amber-300">
+                <span className="tabular-nums font-semibold text-[#F5C06B]">
                   {formatSilver(summary.callerSilver, language)} silver
                 </span>
               </div>
@@ -1073,12 +1706,12 @@ export function LootSplitWizard({
                   }}
                   className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     !hasScouts
-                      ? "border-white/[0.18] bg-[#17171D] text-zinc-50 hover:bg-white/[0.1]"
-                      : "border-white/[0.1] bg-[#111116] text-zinc-300 hover:text-zinc-50"
+                      ? "border-white/[0.18] bg-[#161619] text-zinc-50 hover:bg-white/[0.1]"
+                      : "border-white/[0.1] bg-[#111113] text-zinc-300 hover:text-zinc-50"
                   }`}
                 >
                   <div className="text-[15px] font-bold">No</div>
-                  <div className="mt-0.5 text-[12px] text-zinc-300">
+                  <div className="mt-0.5 text-[12px] text-zinc-400">
                     {isEs ? "Ir al comprobante" : "Go to receipt"}
                   </div>
                 </button>
@@ -1103,7 +1736,7 @@ export function LootSplitWizard({
               </div>
 
               {hasScouts && (
-                <div className="wl-animate-fade space-y-3.5 rounded-lg border border-white/[0.1] bg-[#111116]/88 p-4">
+                <div className="wl-animate-fade space-y-3.5 rounded-lg border border-white/[0.1] bg-[#0D0D10] p-4">
                   <div className="flex items-center justify-between gap-3">
                     <span className="text-[13px] font-medium text-zinc-100">
                       {isEs ? "¿Cuántos scouts?" : "How many scouts?"}
@@ -1117,7 +1750,7 @@ export function LootSplitWizard({
                           className={`tabular-nums h-8 w-9 rounded-md text-[13px] font-semibold transition-colors ${
                             scoutCount === n
                               ? "bg-zinc-50 text-[#08080A]"
-                              : "border border-white/[0.1] bg-[#17171D] text-zinc-200 hover:text-zinc-50"
+                              : "border border-white/[0.1] bg-[#161619] text-zinc-200 hover:text-zinc-50"
                           }`}
                         >
                           {n}
@@ -1134,7 +1767,7 @@ export function LootSplitWizard({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#08080C] p-1">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#09090B] p-1">
                     <button
                       type="button"
                       onClick={() => setScoutPayKind("fixed")}
@@ -1165,7 +1798,7 @@ export function LootSplitWizard({
                       onChange={setScoutFixedPerScout}
                       language={language}
                       suffixLabel="silver"
-                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-amber-300"
+                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#F5C06B]"
                       ariaLabel={
                         isEs ? "Pago fijo por scout" : "Fixed pay per scout"
                       }
@@ -1203,7 +1836,7 @@ export function LootSplitWizard({
                         <span>
                           {isEs ? "Cada scout recibe" : "Each scout gets"}
                         </span>
-                        <span className="font-semibold text-amber-300">
+                        <span className="font-semibold text-[#F5C06B]">
                           {formatSilver(summary.perScoutSilver, language)} silver
                         </span>
                       </div>
@@ -1241,7 +1874,7 @@ export function LootSplitWizard({
             </div>
           )}
 
-          {/* STEP 5: Official Transparency Receipt (Comprobante de reparto) */}
+          {/* STEP 5: Executive Guild Settlement Sheet */}
           {step === 5 && (
             <div className="space-y-4">
               <SplitSummaryCard data={cardData} language={language} />
@@ -1258,11 +1891,11 @@ export function LootSplitWizard({
                 <div className="flex items-center justify-between gap-2">
                   <button
                     type="button"
-                    onClick={() => setStep(1)}
+                    onClick={() => setStep(2)}
                     className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px]"
                   >
                     <ArrowLeft className="h-3.5 w-3.5" />
-                    <span>{isEs ? "Editar" : "Edit"}</span>
+                    <span>{isEs ? "Editar reparto" : "Edit split"}</span>
                   </button>
 
                   <button

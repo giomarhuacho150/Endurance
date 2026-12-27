@@ -951,14 +951,16 @@ pub fn parse_enchantment_from_item_id(item_id: &str) -> u8 {
         }
     }
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
-    for (suffix, lvl) in [
-        ("_LEVEL1", 1),
-        ("_LEVEL2", 2),
-        ("_LEVEL3", 3),
-        ("_LEVEL4", 4),
-    ] {
-        if base.ends_with(suffix) {
-            return lvl;
+    if strip_resource_level_suffix(base).is_some() {
+        for (suffix, lvl) in [
+            ("_LEVEL1", 1),
+            ("_LEVEL2", 2),
+            ("_LEVEL3", 3),
+            ("_LEVEL4", 4),
+        ] {
+            if base.ends_with(suffix) {
+                return lvl;
+            }
         }
     }
     0
@@ -997,10 +999,23 @@ pub fn build_enchanted_item_id(base_id: &str, enchantment: u8) -> String {
     }
 }
 
+fn split_tier_and_rest_raw(item_id: &str) -> (u8, &str) {
+    let tier = parse_tier_from_item_id(item_id);
+    let rest = if tier > 0 && item_id.len() >= 3 {
+        &item_id[3..]
+    } else {
+        item_id
+    };
+    (tier, rest)
+}
+
 fn strip_resource_level_suffix(base: &str) -> Option<&str> {
     for lvl in ["_LEVEL1", "_LEVEL2", "_LEVEL3", "_LEVEL4"] {
         if let Some(root) = base.strip_suffix(lvl) {
-            return Some(root);
+            let (_, rest) = split_tier_and_rest_raw(root);
+            if ENCHANTABLE_RESOURCE_STEMS.contains(&rest) {
+                return Some(root);
+            }
         }
     }
     None
@@ -1099,6 +1114,7 @@ const NON_QUALITY_PREFIXES: &[&str] = &[
     "JOURNAL_",
     "FARM_",
     "FISH_",
+    "FISHSAUCE",
     "FISHINGBAIT_",
     "ESSENCE",
     "TREASURE_",
@@ -1108,6 +1124,7 @@ const NON_QUALITY_PREFIXES: &[&str] = &[
     "FACTION_",
     "QUESTITEM_",
     "ALCHEMY_",
+    "ALCOHOL",
     "HERB_",
     "LOOTCHEST_",
     "RANDOM_DUNGEON_",
@@ -1157,6 +1174,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         "JOURNAL_",
         "FARM_",
         "FISH_",
+        "FISHSAUCE",
         "FISHINGBAIT_",
         "ESSENCE",
         "TREASURE_",
@@ -1166,6 +1184,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         "FACTION_",
         "QUESTITEM_",
         "ALCHEMY_",
+        "ALCOHOL",
         "HERB_",
         "LOOTCHEST_",
         "RANDOM_DUNGEON_",
@@ -1872,9 +1891,32 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T1_FACTION_SWAMP_TOKEN_1", "Vineheart", "Corazón de vid", "Resource", 1),
         ("T1_FACTION_CAERLEON_TOKEN_1", "Shadowheart", "Corazón de sombra", "Resource", 1),
         ("T4_SKILLBOOK_STANDARD", "Tome of Insight", "Tomo de conocimiento", "Consumable", 4),
+        ("T6_POTION_HEAL", "Major Healing Potion", "Poción curativa mayor", "Consumable", 6),
+        ("T7_POTION_STONESKIN", "Major Resistance Potion", "Poción de resistencia mayor", "Consumable", 7),
         ("T8_POTION_REVIVE", "Major Gigantify Potion", "Poción de agigantamiento mayor", "Consumable", 8),
         ("T8_MEAL_STEW", "Beef Stew", "Estofado de ternera", "Consumable", 8),
         ("T7_MEAL_OMELETTE", "Pork Omelette", "Tortilla de cerdo", "Consumable", 7),
+        // Enchanted food & potion secondary ingredients (Fish Sauces & Arcane Extracts) + staples
+        ("T1_FISHSAUCE_LEVEL1", "Basic Fish Sauce", "Salsa de pescado básica", "Resource", 1),
+        ("T1_FISHSAUCE_LEVEL2", "Fancy Fish Sauce", "Salsa de pescado elegante", "Resource", 1),
+        ("T1_FISHSAUCE_LEVEL3", "Special Fish Sauce", "Salsa de pescado especial", "Resource", 1),
+        ("T1_ALCHEMY_EXTRACT_LEVEL1", "Basic Arcane Extract", "Extracto arcano básico", "Resource", 1),
+        ("T1_ALCHEMY_EXTRACT_LEVEL2", "Refined Arcane Extract", "Extracto arcano refinado", "Resource", 1),
+        ("T1_ALCHEMY_EXTRACT_LEVEL3", "Pure Arcane Extract", "Extracto arcano puro", "Resource", 1),
+        ("T8_MEAT", "Raw Beef", "Ternera cruda", "Resource", 8),
+        ("T8_PUMPKIN", "Pumpkin", "Calabaza", "Resource", 8),
+        ("T4_BREAD", "Bread", "Pan", "Resource", 4),
+        ("T7_CORN", "Bundle of Corn", "Manojo de maíz", "Resource", 7),
+        ("T7_MEAT", "Raw Pork", "Cerdo crudo", "Resource", 7),
+        ("T5_EGG", "Goose Eggs", "Huevos de ganso", "Resource", 5),
+        ("T6_EGG", "Goose Eggs", "Huevos de ganso", "Resource", 6),
+        ("T6_MILK", "Sheep's Milk", "Leche de oveja", "Resource", 6),
+        ("T6_FOXGLOVE", "Elusive Foxglove", "Dedalera esquiva", "Resource", 6),
+        ("T7_MULLEIN", "Firetouched Mullein", "Gordolobo tocado por fuego", "Resource", 7),
+        ("T8_YARROW", "Ghoul Yarrow", "Milenrama necrófaga", "Resource", 8),
+        ("T6_ALCOHOL", "Potato Schnapps", "Aguardiente de patata", "Resource", 6),
+        ("T7_ALCOHOL", "Corn Hooch", "Licor de maíz", "Resource", 7),
+        ("T8_ALCOHOL", "Pumpkin Moonshine", "Destilado de calabaza", "Resource", 8),
         ("T4_RUNE", "Adept's Rune", "Runa del adepto", "Resource", 4),
         ("T5_RUNE", "Expert's Rune", "Runa del experto", "Resource", 5),
         ("T6_RUNE", "Master's Rune", "Runa del maestro", "Resource", 6),

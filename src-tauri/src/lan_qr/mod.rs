@@ -43,7 +43,30 @@ async fn bind_lan_listener(ip: [u8; 4], preferred_port: u16) -> Result<TcpListen
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LanMobilePrefs {
+    pub view_mode: String,
+    pub keep_screen_awake: bool,
+}
+
+impl Default for LanMobilePrefs {
+    fn default() -> Self {
+        Self {
+            view_mode: "solo".to_string(),
+            keep_screen_awake: true,
+        }
+    }
+}
+
+pub fn normalize_mobile_view_mode(raw: &str) -> String {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "party" | "combat" | "grupo" => "party".to_string(),
+        "loot" | "botin" => "loot".to_string(),
+        _ => "solo".to_string(),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LanQrStatus {
     pub running: bool,
     pub url: Option<String>,
@@ -51,7 +74,33 @@ pub struct LanQrStatus {
     pub port: Option<u16>,
     pub qr_svg: Option<String>,
     pub connected_clients: usize,
+    pub view_mode: String,
+    pub keep_screen_awake: bool,
     pub error: Option<String>,
+}
+
+impl Default for LanQrStatus {
+    fn default() -> Self {
+        let prefs = LanMobilePrefs::default();
+        Self {
+            running: false,
+            url: None,
+            lan_ip: None,
+            port: None,
+            qr_svg: None,
+            connected_clients: 0,
+            view_mode: prefs.view_mode,
+            keep_screen_awake: prefs.keep_screen_awake,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct LanMobileSnapshotPacket {
+    #[serde(flatten)]
+    snapshot: LiveTelemetrySnapshot,
+    mobile_prefs: LanMobilePrefs,
 }
 
 #[derive(Debug, Deserialize)]
@@ -70,12 +119,20 @@ pub struct LanServerState {
     pub get_snapshot: SnapshotProvider,
     pub snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
     pub connected_clients: Arc<AtomicUsize>,
+    pub mobile_prefs: Arc<Mutex<LanMobilePrefs>>,
     pub on_clients_changed: Option<Arc<dyn Fn(usize) + Send + Sync>>,
 }
 
 impl LanServerState {
     pub fn verify_token(&self, candidate: &str) -> bool {
         !self.token.is_empty() && constant_time_eq(self.token.as_bytes(), candidate.as_bytes())
+    }
+
+    fn current_prefs(&self) -> LanMobilePrefs {
+        self.mobile_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
     }
 }
 
@@ -124,8 +181,11 @@ async fn handle_snapshot(
     if !state.verify_token(&query.t) {
         return unauthorized_response();
     }
-    let snap = (state.get_snapshot)();
-    let mut resp = Json(snap).into_response();
+    let packet = LanMobileSnapshotPacket {
+        snapshot: (state.get_snapshot)(),
+        mobile_prefs: state.current_prefs(),
+    };
+    let mut resp = Json(packet).into_response();
     apply_security_headers(&mut resp);
     resp
 }
@@ -164,6 +224,7 @@ impl Drop for ClientGuard {
 struct GuardedSseStream {
     initial: Option<Result<Event, Infallible>>,
     updates: BroadcastStream<LiveTelemetrySnapshot>,
+    mobile_prefs: Arc<Mutex<LanMobilePrefs>>,
     _guard: ClientGuard,
 }
 
@@ -177,7 +238,16 @@ impl Stream for GuardedSseStream {
         loop {
             match Pin::new(&mut self.updates).poll_next(cx) {
                 Poll::Ready(Some(Ok(snapshot))) => {
-                    if let Ok(json) = serde_json::to_string(&snapshot) {
+                    let prefs = self
+                        .mobile_prefs
+                        .lock()
+                        .unwrap_or_else(|p| p.into_inner())
+                        .clone();
+                    let packet = LanMobileSnapshotPacket {
+                        snapshot,
+                        mobile_prefs: prefs,
+                    };
+                    if let Ok(json) = serde_json::to_string(&packet) {
                         return Poll::Ready(Some(Ok(Event::default().data(json))));
                     }
                 }
@@ -203,10 +273,15 @@ async fn handle_sse(
         Arc::clone(&state.connected_clients),
         state.on_clients_changed.clone(),
     );
-    let initial_json = serde_json::to_string(&(state.get_snapshot)()).unwrap_or_default();
+    let initial_packet = LanMobileSnapshotPacket {
+        snapshot: (state.get_snapshot)(),
+        mobile_prefs: state.current_prefs(),
+    };
+    let initial_json = serde_json::to_string(&initial_packet).unwrap_or_default();
     let stream = GuardedSseStream {
         initial: Some(Ok(Event::default().data(initial_json))),
         updates: BroadcastStream::new(state.snapshot_tx.subscribe()),
+        mobile_prefs: Arc::clone(&state.mobile_prefs),
         _guard: guard,
     };
 
@@ -224,12 +299,14 @@ struct RunningServer {
     port: u16,
     qr_svg: String,
     connected_clients: Arc<AtomicUsize>,
+    snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
 }
 
 /// Manages the lifecycle of Pandora's strictly local, read-only LAN QR second-screen server.
 pub struct LanQrManager {
     app_handle: AppHandle,
     capture: Arc<CaptureManager>,
+    mobile_prefs: Arc<Mutex<LanMobilePrefs>>,
     inner: Mutex<Option<RunningServer>>,
 }
 
@@ -238,11 +315,17 @@ impl LanQrManager {
         Self {
             app_handle,
             capture,
+            mobile_prefs: Arc::new(Mutex::new(LanMobilePrefs::default())),
             inner: Mutex::new(None),
         }
     }
 
     pub fn status(&self) -> LanQrStatus {
+        let prefs = self
+            .mobile_prefs
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         let guard = self
             .inner
             .lock()
@@ -255,10 +338,41 @@ impl LanQrManager {
                 port: Some(srv.port),
                 qr_svg: Some(srv.qr_svg.clone()),
                 connected_clients: srv.connected_clients.load(Ordering::SeqCst),
+                view_mode: prefs.view_mode,
+                keep_screen_awake: prefs.keep_screen_awake,
                 error: None,
             },
-            None => LanQrStatus::default(),
+            None => LanQrStatus {
+                view_mode: prefs.view_mode,
+                keep_screen_awake: prefs.keep_screen_awake,
+                ..LanQrStatus::default()
+            },
         }
+    }
+
+    /// Updates mobile companion view mode and Wake Lock preference, pushing live to connected phones.
+    pub fn update_prefs(&self, view_mode: &str, keep_screen_awake: bool) -> LanQrStatus {
+        let normalized_mode = normalize_mobile_view_mode(view_mode);
+        {
+            let mut prefs = self
+                .mobile_prefs
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            prefs.view_mode = normalized_mode;
+            prefs.keep_screen_awake = keep_screen_awake;
+        }
+        {
+            let guard = self
+                .inner
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some(srv) = guard.as_ref() {
+                let _ = srv.snapshot_tx.send(self.capture.current_snapshot());
+            }
+        }
+        let st = self.status();
+        let _ = self.app_handle.emit(EVENT_LAN_QR_STATUS, &st);
+        st
     }
 
     /// Starts the local LAN server with a fresh random ephemeral token.
@@ -307,7 +421,12 @@ impl LanQrManager {
         let url_for_cb = url.clone();
         let ip_for_cb = lan_ip.clone();
         let qr_for_cb = qr_svg.clone();
+        let prefs_for_cb = Arc::clone(&self.mobile_prefs);
         let on_clients_changed: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |count| {
+            let cur_prefs = prefs_for_cb
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone();
             let payload = LanQrStatus {
                 running: true,
                 url: Some(url_for_cb.clone()),
@@ -315,6 +434,8 @@ impl LanQrManager {
                 port: Some(port),
                 qr_svg: Some(qr_for_cb.clone()),
                 connected_clients: count,
+                view_mode: cur_prefs.view_mode,
+                keep_screen_awake: cur_prefs.keep_screen_awake,
                 error: None,
             };
             let _ = app_handle_for_cb.emit(EVENT_LAN_QR_STATUS, &payload);
@@ -325,8 +446,9 @@ impl LanQrManager {
             token,
             language,
             get_snapshot: Arc::new(move || capture_for_snap.current_snapshot()),
-            snapshot_tx: forward_tx,
+            snapshot_tx: forward_tx.clone(),
             connected_clients: Arc::clone(&connected_clients),
+            mobile_prefs: Arc::clone(&self.mobile_prefs),
             on_clients_changed: Some(on_clients_changed),
         });
 
@@ -354,6 +476,7 @@ impl LanQrManager {
                 port,
                 qr_svg,
                 connected_clients,
+                snapshot_tx: forward_tx,
             });
         }
 
@@ -376,7 +499,7 @@ impl LanQrManager {
                 let _ = tx.send(());
             }
         }
-        let st = LanQrStatus::default();
+        let st = self.status();
         let _ = self.app_handle.emit(EVENT_LAN_QR_STATUS, &st);
         st
     }
@@ -524,6 +647,7 @@ mod tests {
             get_snapshot: Arc::new(move || snap_clone.clone()),
             snapshot_tx: tx.clone(),
             connected_clients: Arc::clone(&clients),
+            mobile_prefs: Arc::new(Mutex::new(LanMobilePrefs::default())),
             on_clients_changed: None,
         });
 

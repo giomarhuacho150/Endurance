@@ -1,5 +1,30 @@
-import { activityLabel, formatSilver } from "./i18n";
-import type { ActivityProfile, Language } from "../types/pandora";
+import { activityLabel, formatSilver, serverLabel } from "./i18n";
+import type { ActivityProfile, AlbionServer, Language } from "../types/pandora";
+
+export type SplitParticipantRole = "member" | "caller" | "scout";
+export type PenaltyKind = "none" | "percent" | "fixed";
+export type FineDestinationMode = "redistribute" | "guild_bank";
+
+export interface SplitParticipantInputRow {
+  id: string;
+  name: string;
+  role: SplitParticipantRole;
+  penaltyKind: PenaltyKind;
+  penaltyValue: number;
+  penaltyReason: string;
+}
+
+export interface SplitParticipantPayout {
+  name: string;
+  role: SplitParticipantRole;
+  basePayout: number;
+  penaltySilver: number;
+  penaltyKind: PenaltyKind;
+  penaltyValue: number;
+  penaltyReason: string;
+  bonusSilver: number;
+  finalPayout: number;
+}
 
 export interface ReceiptMissingPlayer {
   playerName: string;
@@ -8,6 +33,8 @@ export interface ReceiptMissingPlayer {
 }
 
 export interface SplitReceiptData {
+  folioId?: string;
+  server?: AlbionServer;
   title: string;
   activity: ActivityProfile;
   utcStamp: string;
@@ -24,6 +51,273 @@ export interface SplitReceiptData {
   distributable: number;
   perPerson: number;
   missingPlayers: ReceiptMissingPlayer[];
+  fineDestination?: FineDestinationMode;
+  totalPenaltiesSilver?: number;
+  penaltiesToGuildBank?: number;
+  penaltiesRedistributed?: number;
+  participants?: SplitParticipantPayout[];
+}
+
+export function generateFolioId(seed?: string): string {
+  if (seed) {
+    let hash = 2166136261;
+    for (let i = 0; i < seed.length; i += 1) {
+      hash ^= seed.charCodeAt(i);
+      hash = Math.imul(hash, 16777619) >>> 0;
+    }
+    const num = String((hash % 9000) + 1000);
+    return `#PND-${num}`;
+  }
+  const now = new Date();
+  const hh = String(now.getUTCHours()).padStart(2, "0");
+  const mm = String(now.getUTCMinutes()).padStart(2, "0");
+  return `#PND-${hh}${mm}`;
+}
+
+export function participantRoleLabel(
+  role: SplitParticipantRole,
+  language: Language,
+): string {
+  switch (role) {
+    case "caller":
+      return "Caller";
+    case "scout":
+      return "Scout";
+    default:
+      return language === "es" ? "Miembro" : "Member";
+  }
+}
+
+export interface ExecutiveSplitComputation {
+  gross: number;
+  repair: number;
+  netAfterRepair: number;
+  callerPct: number;
+  callerSilver: number;
+  activeScouts: number;
+  scoutsTotalSilver: number;
+  perScoutSilver: number;
+  distributable: number;
+  players: number;
+  perPerson: number;
+  totalDeductions: number;
+  fineDestination: FineDestinationMode;
+  totalPenaltiesSilver: number;
+  penaltiesToGuildBank: number;
+  penaltiesRedistributed: number;
+  participants: SplitParticipantPayout[];
+}
+
+/**
+ * Computes exact headcount or named-roster payouts with roles (Miembro / Caller / Scout),
+ * percentage or fixed silver penalties, and penalty destination (redistribute vs guild bank).
+ */
+export function computeExecutiveSplit(params: {
+  chestSilver: number;
+  bankRepair: number;
+  peopleCount: number;
+  callerPct: number;
+  hasScouts: boolean;
+  scoutCount: number;
+  scoutPayKind: "fixed" | "percent";
+  scoutFixedPerScout: number;
+  scoutTotalPct: number;
+  roster: SplitParticipantInputRow[];
+  fineDestination: FineDestinationMode;
+}): ExecutiveSplitComputation {
+  const gross = Math.max(0, Math.trunc(params.chestSilver || 0));
+  const repair = Math.min(gross, Math.max(0, Math.trunc(params.bankRepair || 0)));
+  const netAfterRepair = Math.max(0, gross - repair);
+
+  const safeCallerPct = Math.min(50, Math.max(0, Number(params.callerPct) || 0));
+  const callerBps = Math.round(safeCallerPct * 100);
+  const callerSilver = Math.floor((netAfterRepair * callerBps) / 10_000);
+  const afterCaller = Math.max(0, netAfterRepair - callerSilver);
+
+  const cleanRoster = params.roster
+    .map((row) => ({ ...row, name: row.name.trim() }))
+    .filter((row) => row.name.length > 0);
+
+  const namedScouts = cleanRoster.filter((r) => r.role === "scout");
+  const namedCallers = cleanRoster.filter((r) => r.role === "caller");
+
+  const activeScouts = params.hasScouts
+    ? Math.min(20, Math.max(1, Math.trunc(params.scoutCount || namedScouts.length || 1)))
+    : 0;
+
+  let scoutsTotalSilver = 0;
+  let perScoutSilver = 0;
+  if (activeScouts > 0) {
+    if (params.scoutPayKind === "fixed") {
+      const rawTotal =
+        Math.max(0, Math.trunc(params.scoutFixedPerScout || 0)) * activeScouts;
+      scoutsTotalSilver = Math.min(afterCaller, rawTotal);
+      perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
+    } else {
+      const safeScoutPct = Math.min(50, Math.max(0, Number(params.scoutTotalPct) || 0));
+      const scoutBps = Math.round(safeScoutPct * 100);
+      scoutsTotalSilver = Math.min(
+        afterCaller,
+        Math.floor((afterCaller * scoutBps) / 10_000),
+      );
+      perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
+    }
+  }
+
+  const distributable = Math.max(0, afterCaller - scoutsTotalSilver);
+
+  // When a roster is provided, determine who splits the main member pool vs dedicated scout pay.
+  const scoutsUseDedicatedPay = activeScouts > 0 && scoutsTotalSilver > 0;
+  const nonScoutRosterCount = cleanRoster.filter((r) => r.role !== "scout").length;
+
+  const players =
+    cleanRoster.length > 0
+      ? scoutsUseDedicatedPay && nonScoutRosterCount > 0
+        ? nonScoutRosterCount
+        : cleanRoster.length
+      : Math.min(200, Math.max(1, Math.trunc(params.peopleCount || 1)));
+
+  const perPerson = players > 0 ? Math.floor(distributable / players) : 0;
+
+  if (cleanRoster.length === 0) {
+    return {
+      gross,
+      repair,
+      netAfterRepair,
+      callerPct: safeCallerPct,
+      callerSilver,
+      activeScouts,
+      scoutsTotalSilver,
+      perScoutSilver,
+      distributable,
+      players,
+      perPerson,
+      totalDeductions: repair + callerSilver + scoutsTotalSilver,
+      fineDestination: params.fineDestination,
+      totalPenaltiesSilver: 0,
+      penaltiesToGuildBank: 0,
+      penaltiesRedistributed: 0,
+      participants: [],
+    };
+  }
+
+  const callerBonusEach =
+    callerSilver > 0 && namedCallers.length > 0
+      ? Math.floor(callerSilver / namedCallers.length)
+      : 0;
+  const callerBonusRemainder =
+    callerSilver > 0 && namedCallers.length > 0
+      ? callerSilver - callerBonusEach * namedCallers.length
+      : 0;
+
+  let callerIdxSeen = 0;
+  const preliminary = cleanRoster.map((row) => {
+    let basePayout = perPerson;
+    if (row.role === "scout" && scoutsUseDedicatedPay) {
+      basePayout = perScoutSilver;
+    } else if (row.role === "caller" && callerBonusEach > 0) {
+      const extra = callerIdxSeen === 0 ? callerBonusRemainder : 0;
+      callerIdxSeen += 1;
+      basePayout = perPerson + callerBonusEach + extra;
+    }
+
+    let penaltySilver = 0;
+    if (row.penaltyKind === "percent") {
+      const pct = Math.min(100, Math.max(0, Number(row.penaltyValue) || 0));
+      penaltySilver = Math.min(
+        basePayout,
+        Math.floor((basePayout * Math.round(pct * 100)) / 10_000),
+      );
+    } else if (row.penaltyKind === "fixed") {
+      penaltySilver = Math.min(
+        basePayout,
+        Math.max(0, Math.trunc(row.penaltyValue || 0)),
+      );
+    }
+
+    return {
+      name: row.name,
+      role: row.role,
+      basePayout,
+      penaltySilver,
+      penaltyKind: penaltySilver > 0 ? row.penaltyKind : ("none" as PenaltyKind),
+      penaltyValue: penaltySilver > 0 ? row.penaltyValue : 0,
+      penaltyReason: row.penaltyReason.trim(),
+      bonusSilver: 0,
+      finalPayout: Math.max(0, basePayout - penaltySilver),
+    };
+  });
+
+  const totalPenaltiesSilver = preliminary.reduce(
+    (sum, p) => sum + p.penaltySilver,
+    0,
+  );
+
+  let penaltiesToGuildBank = 0;
+  let penaltiesRedistributed = 0;
+
+  if (totalPenaltiesSilver > 0) {
+    if (params.fineDestination === "redistribute") {
+      const eligibleIndices = preliminary
+        .map((p, idx) => (p.penaltySilver === 0 ? idx : -1))
+        .filter((idx) => idx >= 0);
+
+      if (eligibleIndices.length > 0) {
+        const bonusEach = Math.floor(totalPenaltiesSilver / eligibleIndices.length);
+        let remainder = totalPenaltiesSilver - bonusEach * eligibleIndices.length;
+        for (const idx of eligibleIndices) {
+          const extra = remainder > 0 ? 1 : 0;
+          if (remainder > 0) remainder -= 1;
+          preliminary[idx].bonusSilver = bonusEach + extra;
+          preliminary[idx].finalPayout += bonusEach + extra;
+        }
+        penaltiesRedistributed = totalPenaltiesSilver;
+      } else {
+        penaltiesToGuildBank = totalPenaltiesSilver;
+      }
+    } else {
+      penaltiesToGuildBank = totalPenaltiesSilver;
+    }
+  }
+
+  return {
+    gross,
+    repair,
+    netAfterRepair,
+    callerPct: safeCallerPct,
+    callerSilver,
+    activeScouts,
+    scoutsTotalSilver,
+    perScoutSilver,
+    distributable,
+    players,
+    perPerson,
+    totalDeductions:
+      repair + callerSilver + scoutsTotalSilver + penaltiesToGuildBank,
+    fineDestination: params.fineDestination,
+    totalPenaltiesSilver,
+    penaltiesToGuildBank,
+    penaltiesRedistributed,
+    participants: preliminary,
+  };
+}
+
+export function formatParticipantAdjustment(
+  p: SplitParticipantPayout,
+  language: Language,
+): string {
+  const isEs = language === "es";
+  if (p.penaltySilver > 0) {
+    const amountPart =
+      p.penaltyKind === "percent"
+        ? `-${p.penaltyValue}% (-${formatSilver(p.penaltySilver, language)})`
+        : `-${formatSilver(p.penaltySilver, language)}`;
+    return p.penaltyReason ? `${amountPart} · ${p.penaltyReason}` : amountPart;
+  }
+  if (p.bonusSilver > 0) {
+    return `+${formatSilver(p.bonusSilver, language)} ${isEs ? "(redist.)" : "(redist.)"}`;
+  }
+  return "—";
 }
 
 function padRight(label: string, width: number): string {
@@ -34,9 +328,14 @@ function padLeft(value: string, width: number): string {
   return value.length >= width ? value : " ".repeat(width - value.length) + value;
 }
 
+function clipStr(value: string, maxLen: number): string {
+  if (value.length <= maxLen) return value;
+  return `${value.slice(0, Math.max(1, maxLen - 1))}…`;
+}
+
 /**
- * Generates a clean, tabular plain-text + codeblock summary with ZERO emojis,
- * ready to paste directly into a guild `#transparencia` Discord channel.
+ * Generates an aligned, zero-emoji Discord transparency codeblock listing summary totals
+ * plus each participant's role, penalty/motive, and exact final payout when present.
  */
 export function formatReceiptDiscordText(
   data: SplitReceiptData,
@@ -45,12 +344,17 @@ export function formatReceiptDiscordText(
   const isEs = language === "es";
   const actLabel = activityLabel(data.activity, language);
   const displayTitle = data.title.trim() || actLabel;
-  const partyDisplay =
-    data.partyCap !== null
-      ? `${data.players}/${data.partyCap}`
-      : `${data.players}`;
-  const divider = "----------------------------------------------------";
-  const labelW = 20;
+  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const srvLabel = data.server ? serverLabel(data.server, language) : null;
+  const participants = data.participants ?? [];
+  const totalDeductions =
+    data.repair +
+    data.callerSilver +
+    data.scoutsTotalSilver +
+    (data.penaltiesToGuildBank ?? 0);
+
+  const divider = "----------------------------------------------------------------";
+  const labelW = 22;
   const valW = 16;
 
   const row = (label: string, amountText: string, extra = "") =>
@@ -59,34 +363,28 @@ export function formatReceiptDiscordText(
   const lines: string[] = [];
   lines.push(
     isEs
-      ? `**Pandora — Comprobante de reparto**`
-      : `**Pandora — Loot Split Receipt**`,
+      ? `**Pandora — Liquidación de Reparto (${folio})**`
+      : `**Pandora — Guild Settlement Sheet (${folio})**`,
   );
   lines.push("```text");
   lines.push(
     `${padRight(isEs ? "Actividad" : "Activity", labelW)}: ${displayTitle} (${actLabel})`,
   );
+  if (srvLabel) {
+    lines.push(`${padRight(isEs ? "Servidor" : "Server", labelW)}: ${srvLabel}`);
+  }
   lines.push(
-    `${padRight(isEs ? "Fecha UTC" : "UTC Date", labelW)}: ${data.utcStamp}`,
+    `${padRight(isEs ? "Fecha UTC" : "UTC Date", labelW)}: ${data.utcStamp}   Folio: ${folio}`,
   );
   lines.push(divider);
   lines.push(
-    row(
-      isEs ? "Valor bruto cofre" : "Gross chest value",
-      formatSilver(data.gross, language),
-    ),
+    row(isEs ? "Cofre bruto" : "Gross chest", formatSilver(data.gross, language)),
   );
   if (data.repair > 0) {
     lines.push(
       row(
-        isEs ? "Reparaciones" : "Repairs / fees",
+        isEs ? "Reparaciones / banco" : "Repairs / bank",
         `-${formatSilver(data.repair, language)}`,
-      ),
-    );
-    lines.push(
-      row(
-        isEs ? "Cofre neto" : "Net chest",
-        formatSilver(data.netAfterRepair, language),
       ),
     );
   }
@@ -108,30 +406,81 @@ export function formatReceiptDiscordText(
       ),
     );
   }
+  if ((data.penaltiesToGuildBank ?? 0) > 0) {
+    lines.push(
+      row(
+        isEs ? "Multas al banco" : "Fines to guild bank",
+        `${formatSilver(data.penaltiesToGuildBank ?? 0, language)}`,
+      ),
+    );
+  }
+  if (totalDeductions > 0) {
+    lines.push(
+      row(
+        isEs ? "Deducciones totales" : "Total deductions",
+        `-${formatSilver(totalDeductions, language)}`,
+      ),
+    );
+  }
   lines.push(
     row(
-      isEs ? "Neto a repartir" : "Net distributable",
+      isEs ? "Neto repartible" : "Net distributable",
       formatSilver(data.distributable, language),
     ),
   );
-  lines.push(divider);
-  lines.push(
-    `${padRight(isEs ? "Participantes" : "Participants", labelW)}: ${partyDisplay} ${
-      data.players === 1
-        ? isEs
-          ? "persona"
-          : "person"
-        : isEs
-          ? "personas"
-          : "people"
-    }`,
-  );
   lines.push(
     row(
-      isEs ? "PAGO POR PERSONA" : "PAYOUT PER PERSON",
+      isEs ? "Pago base / persona" : "Base payout / player",
       formatSilver(data.perPerson, language),
+      `(${data.players} ${
+        data.players === 1
+          ? isEs
+            ? "persona"
+            : "player"
+          : isEs
+            ? "personas"
+            : "players"
+      })`,
     ),
   );
+
+  if (participants.length > 0) {
+    lines.push(divider);
+    lines.push(
+      isEs
+        ? "DESGLOSE INDIVIDUAL DE PAGOS"
+        : "INDIVIDUAL PAYOUT BREAKDOWN",
+    );
+    const nameW = 18;
+    const roleW = 8;
+    const adjW = 24;
+    const payW = 14;
+    lines.push(
+      `${padRight(isEs ? "Jugador" : "Player", nameW)} ${padRight(isEs ? "Rol" : "Role", roleW)} ${padRight(isEs ? "Ajuste / Motivo" : "Adjustment / Reason", adjW)} ${padLeft(isEs ? "Pago final" : "Final pay", payW)}`,
+    );
+    lines.push(divider);
+    for (const p of participants) {
+      const roleStr = participantRoleLabel(p.role, language);
+      const adjStr = formatParticipantAdjustment(p, language);
+      lines.push(
+        `${padRight(clipStr(p.name, nameW), nameW)} ${padRight(clipStr(roleStr, roleW), roleW)} ${padRight(clipStr(adjStr, adjW), adjW)} ${padLeft(formatSilver(p.finalPayout, language), payW)}`,
+      );
+    }
+    if ((data.totalPenaltiesSilver ?? 0) > 0) {
+      lines.push(divider);
+      const destLabel =
+        data.fineDestination === "guild_bank"
+          ? isEs
+            ? "Destino de multas: Banco del gremio"
+            : "Fine destination: Guild bank"
+          : isEs
+            ? "Destino de multas: Redistribuido entre el resto"
+            : "Fine destination: Redistributed to party";
+      lines.push(
+        `${destLabel} (${formatSilver(data.totalPenaltiesSilver ?? 0, language)} silver)`,
+      );
+    }
+  }
 
   if (data.missingPlayers.length > 0) {
     lines.push(divider);
@@ -143,6 +492,12 @@ export function formatReceiptDiscordText(
     );
   }
 
+  lines.push(divider);
+  lines.push(
+    isEs
+      ? "Pandora · Comprobante de transparencia"
+      : "Pandora · Transparency receipt",
+  );
   lines.push("```");
   return lines.join("\n");
 }
@@ -176,7 +531,6 @@ function drawPandoraShield(
   const s = size / 32;
   ctx.scale(s, s);
 
-  // Outer matte shield
   ctx.beginPath();
   ctx.moveTo(16, 2);
   ctx.lineTo(28, 7);
@@ -191,7 +545,6 @@ function drawPandoraShield(
   ctx.strokeStyle = "rgba(255,255,255,0.22)";
   ctx.stroke();
 
-  // Inner P monogram
   ctx.fillStyle = "#F4F4F5";
   ctx.font = "700 16px Inter, system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
@@ -215,8 +568,8 @@ function truncateText(
 }
 
 /**
- * Renders a crisp, retina-sharp (2x DPI) matte-black Comprobante de reparto
- * directly to an HTML5 Canvas2D — zero DOM-screenshot dependencies or CORS taint.
+ * Renders an executive matte-black Liquidación de Reparto to a 2x Retina HTML5 Canvas2D,
+ * dynamically auto-sizing height to fit 10–50+ individual players cleanly.
  */
 export function renderReceiptToCanvas(
   data: SplitReceiptData,
@@ -225,84 +578,82 @@ export function renderReceiptToCanvas(
   const isEs = language === "es";
   const actLabel = activityLabel(data.activity, language);
   const displayTitle = data.title.trim() || actLabel;
-  const partyDisplay =
-    data.partyCap !== null
-      ? `${data.players}/${data.partyCap}`
-      : `${data.players}`;
-  const peopleWord =
-    data.players === 1
-      ? isEs
-        ? "persona"
-        : "person"
-      : isEs
-        ? "personas"
-        : "people";
+  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const srvLabel = data.server ? serverLabel(data.server, language) : null;
+  const participants = data.participants ?? [];
+  const totalDeductions =
+    data.repair +
+    data.callerSilver +
+    data.scoutsTotalSilver +
+    (data.penaltiesToGuildBank ?? 0);
 
-  interface LedgerRow {
+  interface DeductionLine {
     label: string;
-    sub?: string;
     value: string;
-    tone: "default" | "muted" | "amber" | "emerald" | "rose";
+    tone: "muted" | "amber" | "rose";
   }
-
-  const rows: LedgerRow[] = [
-    {
-      label: isEs ? "Valor bruto del cofre" : "Gross chest value",
-      value: `${formatSilver(data.gross, language)} silver`,
-      tone: "default",
-    },
-  ];
-
+  const deductionLines: DeductionLine[] = [];
   if (data.repair > 0) {
-    rows.push({
-      label: isEs ? "Reparaciones / deducciones" : "Repairs / deductions",
+    deductionLines.push({
+      label: isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees",
       value: `-${formatSilver(data.repair, language)} silver`,
       tone: "rose",
     });
-    rows.push({
-      label: isEs ? "Cofre neto" : "Net chest",
-      value: `${formatSilver(data.netAfterRepair, language)} silver`,
-      tone: "default",
-    });
   }
-
   if (data.callerSilver > 0) {
-    rows.push({
+    deductionLines.push({
       label: `Caller (${data.callerPct}%)`,
       value: `-${formatSilver(data.callerSilver, language)} silver`,
       tone: "amber",
     });
   }
-
   if (data.activeScouts > 0 && data.scoutsTotalSilver > 0) {
-    rows.push({
-      label: `Scouts (${data.activeScouts})`,
-      sub: `${formatSilver(data.perScoutSilver, language)} ${isEs ? "c/u" : "ea"}`,
+    deductionLines.push({
+      label: `Scouts (${data.activeScouts} · ${formatSilver(data.perScoutSilver, language)} ${isEs ? "c/u" : "ea"})`,
       value: `-${formatSilver(data.scoutsTotalSilver, language)} silver`,
       tone: "amber",
     });
   }
+  if ((data.penaltiesToGuildBank ?? 0) > 0) {
+    deductionLines.push({
+      label: isEs ? "Multas retenidas al banco del gremio" : "Penalties to guild bank",
+      value: `${formatSilver(data.penaltiesToGuildBank ?? 0, language)} silver`,
+      tone: "rose",
+    });
+  }
 
-  rows.push({
-    label: isEs ? "Plata neta a repartir" : "Net distributable silver",
-    sub: `${data.players} x ${formatSilver(data.perPerson, language)}`,
-    value: `${formatSilver(data.distributable, language)} silver`,
-    tone: "emerald",
-  });
-
-  const hasMissing = data.missingPlayers.length > 0;
-  const logicalWidth = 680;
+  const logicalWidth = participants.length > 0 ? 820 : 720;
   const outerPad = 24;
   const cardPad = 28;
-  const headerH = 92;
-  const heroH = 128;
-  const rowH = 44;
-  const rowsSectionH = rows.length * rowH + 18;
-  const missingH = hasMissing ? 62 : 0;
-  const footerH = 48;
+  const headerH = 84;
+  const metricStripH = 88;
+  const dedRowH = 34;
+  const dedSectionH =
+    deductionLines.length > 0 ? 28 + deductionLines.length * dedRowH + 14 : 0;
+
+  const tableHeaderH = 34;
+  const tableRowH = 36;
+  const hasRoster = participants.length > 0;
+  const rosterSectionH = hasRoster
+    ? 34 + tableHeaderH + participants.length * tableRowH + 16
+    : 0;
+
+  const hasMissing = data.missingPlayers.length > 0;
+  const missingH = hasMissing ? 58 : 0;
+  const footerH = 44;
 
   const cardHeight =
-    cardPad + headerH + 18 + heroH + 22 + rowsSectionH + (hasMissing ? missingH + 16 : 0) + footerH;
+    cardPad +
+    headerH +
+    18 +
+    metricStripH +
+    (dedSectionH > 0 ? 18 + dedSectionH : 0) +
+    (rosterSectionH > 0 ? 18 + rosterSectionH : 0) +
+    (hasMissing ? 16 + missingH : 0) +
+    18 +
+    footerH +
+    8;
+
   const logicalHeight = cardHeight + outerPad * 2;
   const dpr = 2;
 
@@ -318,74 +669,85 @@ export function renderReceiptToCanvas(
   ctx.fillStyle = "#09090B";
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
 
-  // Receipt surface (#111113)
+  // Main settlement sheet (#111113)
   const cardX = outerPad;
   const cardY = outerPad;
   const cardW = logicalWidth - outerPad * 2;
-  drawRoundedRect(ctx, cardX, cardY, cardW, cardHeight, 14);
+  drawRoundedRect(ctx, cardX, cardY, cardW, cardHeight, 12);
   ctx.fillStyle = "#111113";
   ctx.fill();
   ctx.lineWidth = 1;
-  ctx.strokeStyle = "rgba(255,255,255,0.10)";
-  ctx.stroke();
-
-  // Subtle top highlight hairline
-  ctx.beginPath();
-  ctx.moveTo(cardX + 14, cardY + 0.5);
-  ctx.lineTo(cardX + cardW - 14, cardY + 0.5);
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
+  ctx.strokeStyle = "rgba(255,255,255,0.09)";
   ctx.stroke();
 
   const innerX = cardX + cardPad;
   const innerW = cardW - cardPad * 2;
   let y = cardY + cardPad;
 
-  // Header left: Brand eyebrow + Activity pill + UTC stamp + Title
-  ctx.fillStyle = "#A1A1AA";
-  ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+  // HEADER: Left Pandora mark + Title + Activity/Server/UTC | Right Folio ID
+  drawPandoraShield(ctx, innerX, y + 2, 32);
+
   ctx.textAlign = "left";
   ctx.textBaseline = "top";
+  ctx.fillStyle = "#A1A1AA";
+  ctx.font = "600 10.5px Inter, system-ui, -apple-system, sans-serif";
   ctx.fillText(
-    isEs ? "COMPROBANTE DE REPARTO" : "LOOT SPLIT RECEIPT",
-    innerX,
-    y,
+    isEs ? "LIQUIDACIÓN DE REPARTO" : "GUILD SETTLEMENT SHEET",
+    innerX + 44,
+    y + 1,
   );
 
-  // Header right: Pandora mark + wordmark
-  drawPandoraShield(ctx, innerX + innerW - 92, y - 2, 26);
-  ctx.fillStyle = "#F4F4F5";
-  ctx.font = "700 14px Inter, system-ui, -apple-system, sans-serif";
-  ctx.textAlign = "right";
-  ctx.fillText("Pandora", innerX + innerW, y + 4);
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "700 20px Inter, system-ui, -apple-system, sans-serif";
+  ctx.fillText(
+    truncateText(ctx, displayTitle, innerW - 180),
+    innerX + 44,
+    y + 18,
+  );
 
-  // Activity pill + UTC stamp
-  const badgeY = y + 22;
-  ctx.font = "600 11.5px Inter, system-ui, -apple-system, sans-serif";
-  const badgeTextW = ctx.measureText(actLabel).width;
-  const badgeW = badgeTextW + 16;
-  drawRoundedRect(ctx, innerX, badgeY, badgeW, 22, 5);
+  // Meta subline: Activity · Server · UTC
+  const metaParts = [actLabel];
+  if (srvLabel) metaParts.push(srvLabel);
+  metaParts.push(data.utcStamp);
+  ctx.fillStyle = "#A1A1AA";
+  ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+  ctx.fillText(metaParts.join("  ·  "), innerX + 44, y + 48);
+
+  // Right Folio Pill
+  ctx.font =
+    "600 12px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+  const folioW = ctx.measureText(folio).width + 20;
+  drawRoundedRect(ctx, innerX + innerW - folioW, y + 4, folioW, 26, 6);
   ctx.fillStyle = "#161619";
   ctx.fill();
   ctx.strokeStyle = "rgba(255,255,255,0.12)";
-  ctx.lineWidth = 1;
   ctx.stroke();
-
   ctx.fillStyle = "#E4E4E7";
-  ctx.textAlign = "left";
+  ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(actLabel, innerX + 8, badgeY + 11.5);
+  ctx.fillText(folio, innerX + innerW - folioW / 2, y + 17.5);
 
-  ctx.fillStyle = "#A1A1AA";
-  ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(data.utcStamp, innerX + badgeW + 10, badgeY + 11.5);
-
-  // Title
-  ctx.fillStyle = "#FFFFFF";
-  ctx.font = "700 22px Inter, system-ui, -apple-system, sans-serif";
+  // Party count micro label under folio
+  ctx.fillStyle = "#71717A";
+  ctx.font = "500 11.5px Inter, system-ui, -apple-system, sans-serif";
+  ctx.textAlign = "right";
   ctx.textBaseline = "top";
-  ctx.fillText(truncateText(ctx, displayTitle, innerW - 10), innerX, y + 54);
+  const partyDisplay =
+    data.partyCap !== null ? `${data.players}/${data.partyCap}` : `${data.players}`;
+  ctx.fillText(
+    `${partyDisplay} ${
+      data.players === 1
+        ? isEs
+          ? "persona"
+          : "player"
+        : isEs
+          ? "personas"
+          : "players"
+    }`,
+    innerX + innerW,
+    y + 38,
+  );
 
-  // Divider under header
   y += headerH;
   ctx.beginPath();
   ctx.moveTo(innerX, y);
@@ -393,124 +755,289 @@ export function renderReceiptToCanvas(
   ctx.strokeStyle = "rgba(255,255,255,0.08)";
   ctx.stroke();
 
-  // Hero Payout Box (#161619)
+  // 4-METRIC STRIP WITH CRISP HAIRLINE DIVIDERS
   y += 18;
-  drawRoundedRect(ctx, innerX, y, innerW, heroH, 10);
+  drawRoundedRect(ctx, innerX, y, innerW, metricStripH, 8);
   ctx.fillStyle = "#161619";
   ctx.fill();
-  ctx.strokeStyle = "rgba(255,255,255,0.09)";
+  ctx.strokeStyle = "rgba(255,255,255,0.08)";
   ctx.stroke();
 
-  ctx.textAlign = "center";
-  ctx.textBaseline = "top";
-  ctx.fillStyle = "#A1A1AA";
-  ctx.font = "500 12.5px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(
-    isEs ? "Pago por persona" : "Payout per person",
-    innerX + innerW / 2,
-    y + 18,
-  );
+  const metrics = [
+    {
+      label: isEs ? "Cofre bruto" : "Gross chest",
+      value: formatSilver(data.gross, language),
+      sub: "silver",
+      color: "#F4F4F5",
+    },
+    {
+      label: isEs ? "Deducciones" : "Deductions",
+      value:
+        totalDeductions > 0
+          ? `-${formatSilver(totalDeductions, language)}`
+          : "0",
+      sub:
+        totalDeductions > 0
+          ? isEs
+            ? "gastos / roles / multas"
+            : "fees / roles / fines"
+          : isEs
+            ? "sin deducciones"
+            : "none",
+      color: totalDeductions > 0 ? "#FCA5A5" : "#A1A1AA",
+    },
+    {
+      label: isEs ? "Neto repartible" : "Net distributable",
+      value: formatSilver(data.distributable, language),
+      sub: "silver",
+      color: "#E4E4E7",
+    },
+    {
+      label: isEs ? "Pago base / persona" : "Base payout / player",
+      value: formatSilver(data.perPerson, language),
+      sub: `${data.players} ${
+        data.players === 1
+          ? isEs
+            ? "jugador"
+            : "player"
+          : isEs
+            ? "jugadores"
+            : "players"
+      }`,
+      color: "#F5C06B",
+    },
+  ];
 
-  ctx.fillStyle = "#FCD34D";
-  ctx.font = "700 42px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(
-    `${formatSilver(data.perPerson, language)}`,
-    innerX + innerW / 2,
-    y + 39,
-  );
-
-  ctx.fillStyle = "#D4D4D8";
-  ctx.font = "500 13px Inter, system-ui, -apple-system, sans-serif";
-  ctx.fillText(
-    `${partyDisplay} ${peopleWord}  ·  silver`,
-    innerX + innerW / 2,
-    y + 92,
-  );
-
-  // Ledger breakdown rows
-  y += heroH + 22;
-  rows.forEach((entry, idx) => {
-    const rowTop = y + idx * rowH;
-
+  const colW = innerW / 4;
+  metrics.forEach((m, idx) => {
+    const colX = innerX + idx * colW;
     if (idx > 0) {
       ctx.beginPath();
-      ctx.moveTo(innerX, rowTop);
-      ctx.lineTo(innerX + innerW, rowTop);
-      ctx.strokeStyle = "rgba(255,255,255,0.07)";
+      ctx.moveTo(colX, y + 12);
+      ctx.lineTo(colX, y + metricStripH - 12);
+      ctx.strokeStyle = "rgba(255,255,255,0.08)";
       ctx.stroke();
     }
-
-    const midY = rowTop + rowH / 2;
-
-    // Label (left)
     ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillStyle = entry.tone === "emerald" ? "#F4F4F5" : "#D4D4D8";
-    ctx.font =
-      entry.tone === "emerald"
-        ? "600 14px Inter, system-ui, -apple-system, sans-serif"
-        : "500 13.5px Inter, system-ui, -apple-system, sans-serif";
-    ctx.fillText(entry.label, innerX + 2, midY);
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(m.label, colX + 16, y + 14);
 
-    if (entry.sub) {
-      const labelW = ctx.measureText(entry.label).width;
-      ctx.fillStyle = "#71717A";
-      ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
-      ctx.fillText(`  ·  ${entry.sub}`, innerX + 2 + labelW, midY);
-    }
-
-    // Value (right, crisp monospace tabular alignment)
-    ctx.textAlign = "right";
+    ctx.fillStyle = m.color;
     ctx.font =
-      entry.tone === "emerald"
-        ? "700 15px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace"
-        : "600 14px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
-    ctx.fillStyle =
-      entry.tone === "emerald"
-        ? "#34D399"
-        : entry.tone === "amber"
-          ? "#FCD34D"
-          : entry.tone === "rose"
-            ? "#FCA5A5"
-            : "#F4F4F5";
-    ctx.fillText(entry.value, innerX + innerW - 2, midY);
+      "700 19px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+    ctx.fillText(truncateText(ctx, m.value, colW - 28), colX + 16, y + 34);
+
+    ctx.fillStyle = "#71717A";
+    ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(truncateText(ctx, m.sub, colW - 28), colX + 16, y + 62);
   });
 
-  y += rowsSectionH;
+  y += metricStripH;
 
-  // Missing returns banner (when applicable)
-  if (hasMissing) {
-    drawRoundedRect(ctx, innerX, y, innerW, missingH, 8);
-    ctx.fillStyle = "rgba(248,113,113,0.10)";
+  // DEDUCTIONS BREAKDOWN (only when deductions exist)
+  if (deductionLines.length > 0) {
+    y += 18;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(
+      isEs ? "DETALLE DE DEDUCCIONES" : "DEDUCTIONS BREAKDOWN",
+      innerX,
+      y,
+    );
+    y += 22;
+
+    deductionLines.forEach((line, idx) => {
+      const rowTop = y + idx * dedRowH;
+      if (idx > 0) {
+        ctx.beginPath();
+        ctx.moveTo(innerX, rowTop);
+        ctx.lineTo(innerX + innerW, rowTop);
+        ctx.strokeStyle = "rgba(255,255,255,0.06)";
+        ctx.stroke();
+      }
+      const midY = rowTop + dedRowH / 2;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillStyle = "#D4D4D8";
+      ctx.font = "500 12.5px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(line.label, innerX + 2, midY);
+
+      ctx.textAlign = "right";
+      ctx.fillStyle =
+        line.tone === "rose"
+          ? "#FCA5A5"
+          : line.tone === "amber"
+            ? "#F5C06B"
+            : "#D4D4D8";
+      ctx.font =
+        "600 12.5px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(line.value, innerX + innerW - 2, midY);
+    });
+
+    y += deductionLines.length * dedRowH + 14;
+  }
+
+  // INDIVIDUAL PAYOUT BREAKDOWN TABLE (when named participants exist)
+  if (hasRoster) {
+    y += 18;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "#A1A1AA";
+    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.fillText(
+      isEs ? "DESGLOSE INDIVIDUAL DE PAGOS" : "INDIVIDUAL PAYOUT BREAKDOWN",
+      innerX,
+      y,
+    );
+    if ((data.totalPenaltiesSilver ?? 0) > 0) {
+      ctx.textAlign = "right";
+      ctx.fillStyle = "#71717A";
+      ctx.font = "500 11px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(
+        data.fineDestination === "guild_bank"
+          ? isEs
+            ? "Multas → Banco del gremio"
+            : "Fines → Guild bank"
+          : isEs
+            ? "Multas → Redistribuidas"
+            : "Fines → Redistributed",
+        innerX + innerW,
+        y,
+      );
+    }
+
+    y += 22;
+    const tableHeight = tableHeaderH + participants.length * tableRowH;
+    drawRoundedRect(ctx, innerX, y, innerW, tableHeight, 8);
+    ctx.fillStyle = "#0D0D10";
     ctx.fill();
-    ctx.strokeStyle = "rgba(248,113,113,0.32)";
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.stroke();
+
+    const colNameX = innerX + 14;
+    const colRoleX = innerX + Math.round(innerW * 0.30);
+    const colAdjX = innerX + Math.round(innerW * 0.44);
+    const colPayRightX = innerX + innerW - 14;
+
+    // Table header row
+    const thMidY = y + tableHeaderH / 2;
+    ctx.textBaseline = "middle";
+    ctx.fillStyle = "#71717A";
+    ctx.font = "600 11px Inter, system-ui, -apple-system, sans-serif";
+    ctx.textAlign = "left";
+    ctx.fillText(isEs ? "Jugador" : "Player", colNameX, thMidY);
+    ctx.fillText(isEs ? "Rol" : "Role", colRoleX, thMidY);
+    ctx.fillText(isEs ? "Ajuste / Motivo" : "Adjustment / Reason", colAdjX, thMidY);
+    ctx.textAlign = "right";
+    ctx.fillText(isEs ? "Pago final" : "Final payout", colPayRightX, thMidY);
+
+    ctx.beginPath();
+    ctx.moveTo(innerX, y + tableHeaderH);
+    ctx.lineTo(innerX + innerW, y + tableHeaderH);
+    ctx.strokeStyle = "rgba(255,255,255,0.08)";
+    ctx.stroke();
+
+    participants.forEach((p, idx) => {
+      const rowTop = y + tableHeaderH + idx * tableRowH;
+      if (idx > 0) {
+        ctx.beginPath();
+        ctx.moveTo(innerX, rowTop);
+        ctx.lineTo(innerX + innerW, rowTop);
+        ctx.strokeStyle = "rgba(255,255,255,0.05)";
+        ctx.stroke();
+      }
+      if (idx % 2 === 1) {
+        ctx.fillStyle = "rgba(255,255,255,0.015)";
+        ctx.fillRect(innerX + 1, rowTop + 1, innerW - 2, tableRowH - 1);
+      }
+
+      const midY = rowTop + tableRowH / 2;
+
+      // Player name
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#F4F4F5";
+      ctx.font = "600 12.5px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(
+        truncateText(ctx, p.name, colRoleX - colNameX - 12),
+        colNameX,
+        midY,
+      );
+
+      // Role
+      ctx.fillStyle =
+        p.role === "caller" || p.role === "scout" ? "#E4E4E7" : "#A1A1AA";
+      ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(participantRoleLabel(p.role, language), colRoleX, midY);
+
+      // Adjustment / Motive
+      const adjText = formatParticipantAdjustment(p, language);
+      ctx.fillStyle =
+        p.penaltySilver > 0
+          ? "#F87171"
+          : p.bonusSilver > 0
+            ? "#34D399"
+            : "#52525B";
+      ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
+      ctx.fillText(
+        truncateText(ctx, adjText, colPayRightX - colAdjX - 124),
+        colAdjX,
+        midY,
+      );
+
+      // Final payout
+      ctx.textAlign = "right";
+      ctx.fillStyle = p.finalPayout === 0 ? "#71717A" : "#F4F4F5";
+      ctx.font =
+        "600 13px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+      ctx.fillText(
+        `${formatSilver(p.finalPayout, language)}`,
+        colPayRightX,
+        midY,
+      );
+    });
+
+    y += tableHeight + 12;
+  }
+
+  // Missing returns banner
+  if (hasMissing) {
+    y += 16;
+    drawRoundedRect(ctx, innerX, y, innerW, missingH, 8);
+    ctx.fillStyle = "rgba(248,113,113,0.08)";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(248,113,113,0.28)";
     ctx.stroke();
 
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillStyle = "#F87171";
-    ctx.font = "600 12px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "600 11.5px Inter, system-ui, -apple-system, sans-serif";
     ctx.fillText(
       isEs ? "Pendientes de devolver al cofre" : "Pending item returns",
       innerX + 14,
-      y + 12,
+      y + 11,
     );
 
     const listText = data.missingPlayers
       .map((m) => `${m.playerName} (${m.missingCount})`)
       .join("  ·  ");
     ctx.fillStyle = "#FCA5A5";
-    ctx.font = "500 12.5px Inter, system-ui, -apple-system, sans-serif";
+    ctx.font = "500 12px Inter, system-ui, -apple-system, sans-serif";
     ctx.fillText(
       truncateText(ctx, listText, innerW - 28),
       innerX + 14,
-      y + 33,
+      y + 31,
     );
 
-    y += missingH + 16;
+    y += missingH;
   }
 
-  // Footer
+  // Footer seal
+  y += 18;
   ctx.beginPath();
   ctx.moveTo(innerX, y);
   ctx.lineTo(innerX + innerW, y);
@@ -524,14 +1051,16 @@ export function renderReceiptToCanvas(
   ctx.font = "500 11.5px Inter, system-ui, -apple-system, sans-serif";
   ctx.fillText(
     isEs
-      ? "Generado con Pandora · Transparencia de gremio"
-      : "Generated with Pandora · Guild transparency",
+      ? "Pandora · Comprobante de transparencia"
+      : "Pandora · Transparency receipt",
     innerX,
     footerMidY,
   );
 
   ctx.textAlign = "right";
-  ctx.fillText(data.utcStamp, innerX + innerW, footerMidY);
+  ctx.font =
+    "500 11.5px 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.fillText(`${folio}  ·  ${data.utcStamp}`, innerX + innerW, footerMidY);
 
   return canvas;
 }
@@ -562,7 +1091,7 @@ export async function downloadReceiptPng(
 
   const slug = slugifyFilename(data.title || data.activity) || "reparto";
   const datePart = data.utcStamp.slice(0, 10).replace(/[^0-9-]/g, "") || "utc";
-  const filename = `pandora-comprobante-${slug}-${datePart}.png`;
+  const filename = `pandora-liquidacion-${slug}-${datePart}.png`;
 
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");

@@ -38,6 +38,7 @@ const NON_QUALITY_PREFIXES = [
   "JOURNAL_",
   "FARM_",
   "FISH_",
+  "FISHSAUCE",
   "FISHINGBAIT_",
   "ESSENCE",
   "TREASURE_",
@@ -47,6 +48,7 @@ const NON_QUALITY_PREFIXES = [
   "FACTION_",
   "QUESTITEM_",
   "ALCHEMY_",
+  "ALCOHOL",
   "HERB_",
   "LOOTCHEST_",
   "RANDOM_DUNGEON_",
@@ -95,6 +97,7 @@ const NON_ENCHANT_PREFIXES = [
   "JOURNAL_",
   "FARM_",
   "FISH_",
+  "FISHSAUCE",
   "FISHINGBAIT_",
   "ESSENCE",
   "TREASURE_",
@@ -104,6 +107,7 @@ const NON_ENCHANT_PREFIXES = [
   "FACTION_",
   "QUESTITEM_",
   "ALCHEMY_",
+  "ALCOHOL",
   "HERB_",
   "LOOTCHEST_",
   "RANDOM_DUNGEON_",
@@ -149,15 +153,21 @@ export function parseEnchantmentFromItemId(itemId: string): number {
   const upper = itemId.trim().toUpperCase();
   const atMatch = upper.match(/@([1-4])$/);
   if (atMatch) return Number(atMatch[1]);
-  const lvlMatch = upper.match(/_LEVEL([1-4])$/);
-  if (lvlMatch) return Number(lvlMatch[1]);
+  const lvlMatch = upper.match(/^T[1-8]_([A-Z]+)_LEVEL([1-4])$/);
+  if (lvlMatch && ENCHANTABLE_RESOURCE_STEMS.has(lvlMatch[1])) {
+    return Number(lvlMatch[2]);
+  }
   return 0;
 }
 
 export function stripEnchantmentFromItemId(itemId: string): string {
   const upper = itemId.trim().toUpperCase();
   const noAt = upper.split("@")[0];
-  return noAt.replace(/_LEVEL[1-4]$/, "");
+  const lvlMatch = noAt.match(/^(T[1-8]_([A-Z]+))_LEVEL[1-4]$/);
+  if (lvlMatch && ENCHANTABLE_RESOURCE_STEMS.has(lvlMatch[2])) {
+    return lvlMatch[1];
+  }
+  return noAt;
 }
 
 export function replaceItemTier(itemId: string, newTier: number): string | null {

@@ -136,6 +136,11 @@ const QUICK_CRAFTABLE_ITEMS: readonly {
     nameEs: "Estofado de ternera",
     nameEn: "Beef Stew",
   },
+  {
+    baseId: "T6_POTION_HEAL",
+    nameEs: "Poción curativa mayor",
+    nameEn: "Major Healing Potion",
+  },
 ];
 
 function computeLocalCraftingProfit(params: {
@@ -1407,6 +1412,11 @@ export function CraftingCalculator({
                         {recipe.category}
                       </span>
                     )}
+                    {recipe && recipe.amount_crafted > 1 && (
+                      <span className="tabular-nums rounded border border-emerald-400/25 bg-emerald-500/10 px-1.5 py-0.5 font-semibold text-emerald-300">
+                        ×{recipe.amount_crafted} / craft
+                      </span>
+                    )}
                     <span className="text-zinc-500">·</span>
                     <span className="text-zinc-400">
                       {serverLabel(server, language)}
@@ -1508,14 +1518,17 @@ export function CraftingCalculator({
                       {isEs ? "Rentabilidad neta" : "Net profitability"}
                     </h4>
                     <span className="tabular-nums rounded border border-white/[0.08] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                      {profitReport.total_output_units}{" "}
-                      {isEs
-                        ? profitReport.total_output_units === 1
-                          ? "ud."
-                          : "uds."
-                        : profitReport.total_output_units === 1
-                          ? "unit"
-                          : "units"}
+                      {recipe.amount_crafted > 1
+                        ? `${profitReport.crafts} × ${recipe.amount_crafted} = ${profitReport.total_output_units} ${isEs ? "uds." : "units"}`
+                        : `${profitReport.total_output_units} ${
+                            isEs
+                              ? profitReport.total_output_units === 1
+                                ? "ud."
+                                : "uds."
+                              : profitReport.total_output_units === 1
+                                ? "unit"
+                                : "units"
+                          }`}
                     </span>
                   </div>
 

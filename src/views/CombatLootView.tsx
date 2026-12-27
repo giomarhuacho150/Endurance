@@ -64,6 +64,7 @@ import {
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
+  AlbionServer,
   AuditItemRecord,
   AuditReport,
   CallerLootBatch,
@@ -83,6 +84,7 @@ import type {
 
 interface CombatLootViewProps {
   language: Language;
+  server?: AlbionServer;
   activeProfile: GuildProfile | null;
   playerSnapshot: PlayerProfileSnapshot | null;
   onOpenSettings?: () => void;
@@ -284,6 +286,7 @@ function buildDefaultSessionTitle(
 
 export function CombatLootView({
   language,
+  server,
   activeProfile,
   playerSnapshot,
   onOpenSettings,
@@ -2603,9 +2606,9 @@ export function CombatLootView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="wl-modal-surface wl-animate-card relative w-full max-w-[600px] overflow-hidden rounded-xl"
+            className="wl-modal-surface wl-animate-card relative flex max-h-[92vh] w-full max-w-[780px] flex-col overflow-hidden rounded-xl"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+            <div className="flex shrink-0 items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Coins className="h-4 w-4 text-zinc-400" />
                 <span className="text-[14px] font-semibold text-zinc-100">
@@ -2622,7 +2625,7 @@ export function CombatLootView({
               </button>
             </div>
 
-            <div className="space-y-4 p-5">
+            <div className="flex-1 space-y-4 overflow-y-auto p-5">
               <SplitSummaryCard
                 data={pingRecordToCardData(viewingPing)}
                 language={language}
@@ -2652,6 +2655,7 @@ export function CombatLootView({
         key={wizardKey}
         open={wizardOpen}
         language={language}
+        server={server ?? playerSnapshot?.server ?? activeProfile?.server}
         contentTitle={contentTitle}
         activity={activity}
         initialChestSilver={activeChestSilver}
@@ -2660,6 +2664,7 @@ export function CombatLootView({
             ? playerRows.length
             : defaultPartySizeForActivity(activity)
         }
+        initialParticipantNames={playerRows.map((row) => row.playerName)}
         defaultScoutFixedPay={
           activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000
         }

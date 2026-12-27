@@ -409,6 +409,7 @@ export const TEXT = {
   es: {
     navHome: "Inicio",
     navCombatLoot: "CombatLoot",
+    navBattles: "Batallas",
     navPvpHistory: "Historial PvP",
     navCombats: "Combates",
     navMarket: "Mercado",
@@ -589,6 +590,7 @@ export const TEXT = {
   en: {
     navHome: "Home",
     navCombatLoot: "CombatLoot",
+    navBattles: "Battles",
     navPvpHistory: "PvP History",
     navCombats: "Combats",
     navMarket: "Market",

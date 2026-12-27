@@ -33,6 +33,15 @@ const ASIA_STATUS_URLS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewsBodyBlock {
+    Heading { text: String },
+    Paragraph { text: String },
+    List { items: Vec<String> },
+    Image { url: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AlbionNewsItem {
     pub id: String,
     pub title: String,
@@ -42,6 +51,8 @@ pub struct AlbionNewsItem {
     pub image_url: Option<String>,
     pub category: String,
     pub source: String,
+    #[serde(default)]
+    pub body_blocks: Vec<NewsBodyBlock>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -311,9 +322,9 @@ impl AlbionNewsClient {
                 if let Ok(body) = resp.text().await {
                     let mut parsed = parse_albion_web_news_html(&body, language, fetch_cap);
                     if !parsed.is_empty() {
-                        // Enrich any cards missing cover thumbnails by reading og:image / twitter:image
-                        // from the official article pages concurrently.
-                        self.enrich_missing_og_images(&mut parsed).await;
+                        // Enrich missing cover thumbnails & full article bodies concurrently
+                        // from the official article pages.
+                        self.enrich_albion_articles(&mut parsed).await;
                         if parsed.iter().any(|item| item.image_url.is_some()) {
                             return Some((parsed, "albiononline.com".to_string()));
                         }
@@ -329,7 +340,7 @@ impl AlbionNewsClient {
                 if let Ok(body) = resp.text().await {
                     let mut parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
                     if !parsed.is_empty() {
-                        self.enrich_missing_og_images(&mut parsed).await;
+                        self.enrich_albion_articles(&mut parsed).await;
                         if parsed.iter().any(|item| item.image_url.is_some()) {
                             return Some((parsed, "albiononline.com".to_string()));
                         }
@@ -372,40 +383,75 @@ impl AlbionNewsClient {
         None
     }
 
-    async fn enrich_missing_og_images(&self, items: &mut [AlbionNewsItem]) {
-        let missing_indices: Vec<(usize, String)> = items
+    async fn enrich_albion_articles(&self, items: &mut [AlbionNewsItem]) {
+        let targets: Vec<(usize, String, Option<String>, bool, bool)> = items
             .iter()
             .enumerate()
-            .filter(|(_, item)| item.image_url.is_none() && item.url.starts_with("https://"))
+            .filter(|(_, item)| {
+                item.url.starts_with("https://")
+                    && (item.image_url.is_none() || item.body_blocks.is_empty())
+            })
             .take(8)
-            .map(|(idx, item)| (idx, item.url.clone()))
+            .map(|(idx, item)| {
+                (
+                    idx,
+                    item.url.clone(),
+                    item.image_url.clone(),
+                    item.image_url.is_none(),
+                    item.body_blocks.is_empty(),
+                )
+            })
             .collect();
 
-        if missing_indices.is_empty() {
+        if targets.is_empty() {
             return;
         }
 
-        let mut handles = Vec::with_capacity(missing_indices.len());
-        for (idx, url) in missing_indices {
+        let mut handles = Vec::with_capacity(targets.len());
+        for (idx, url, existing_img, need_img, need_body) in targets {
             let client = self.status_http.clone();
             handles.push(tokio::spawn(async move {
                 let Ok(resp) = client.get(&url).send().await else {
-                    return (idx, None);
+                    return (idx, None, Vec::new());
                 };
                 if !resp.status().is_success() {
-                    return (idx, None);
+                    return (idx, None, Vec::new());
                 }
                 let Ok(html) = resp.text().await else {
-                    return (idx, None);
+                    return (idx, None, Vec::new());
                 };
-                (idx, extract_og_image_from_html(&html))
+                let found_img = if need_img {
+                    extract_og_image_from_html(&html)
+                } else {
+                    None
+                };
+                let effective_cover = found_img.as_deref().or(existing_img.as_deref());
+                let body_blocks = if need_body {
+                    extract_article_body_from_html(&html, effective_cover)
+                } else {
+                    Vec::new()
+                };
+                (idx, found_img, body_blocks)
             }));
         }
 
         for handle in handles {
-            if let Ok((idx, Some(img_url))) = handle.await {
+            if let Ok((idx, found_img, body_blocks)) = handle.await {
                 if let Some(slot) = items.get_mut(idx) {
-                    slot.image_url = Some(img_url);
+                    if slot.image_url.is_none() && found_img.is_some() {
+                        slot.image_url = found_img;
+                    }
+                    if slot.body_blocks.is_empty() && !body_blocks.is_empty() {
+                        if slot.summary.is_empty() {
+                            if let Some(NewsBodyBlock::Paragraph { text }) = body_blocks
+                                .iter()
+                                .find(|b| matches!(b, NewsBodyBlock::Paragraph { .. }))
+                            {
+                                slot.summary = build_clean_summary(text, 155);
+                            }
+                        }
+                        slot.body_blocks = body_blocks;
+                    }
                 }
             }
         }
@@ -529,6 +575,7 @@ pub fn parse_albion_web_news_html(
                 image_url,
                 category,
                 source: "albiononline.com".to_string(),
+                body_blocks: Vec::new(),
             };
             merge_albion_news_item(&mut out, &mut index_by_url, candidate);
         }
@@ -559,6 +606,9 @@ fn merge_albion_news_item(
         }
         if existing.summary.is_empty() && !candidate.summary.is_empty() {
             existing.summary = candidate.summary;
+        }
+        if existing.body_blocks.is_empty() && !candidate.body_blocks.is_empty() {
+            existing.body_blocks = candidate.body_blocks;
         }
     } else {
         let idx = out.len();
@@ -592,6 +642,7 @@ fn extract_albion_news_card(block: &str, language: Language) -> Option<AlbionNew
         image_url,
         category,
         source: "albiononline.com".to_string(),
+        body_blocks: Vec::new(),
     })
 }
 
@@ -1118,6 +1169,7 @@ pub fn parse_steam_news_json(raw: &str, limit: usize) -> Vec<AlbionNewsItem> {
         }
         let image_url = extract_image_from_text(&item.contents);
         let summary = build_clean_summary(&item.contents, 155);
+        let body_blocks = parse_article_body_blocks(&item.contents, image_url.as_deref());
         let published_at_utc = DateTime::from_timestamp(item.date, 0)
             .map(|dt| dt.to_rfc3339())
             .unwrap_or_default();
@@ -1137,6 +1189,7 @@ pub fn parse_steam_news_json(raw: &str, limit: usize) -> Vec<AlbionNewsItem> {
             image_url,
             category,
             source: "Albion Online".to_string(),
+            body_blocks,
         });
 
         if out.len() >= limit {
@@ -1189,6 +1242,7 @@ pub fn parse_rss_or_atom(xml: &str, source: &str, limit: usize) -> Vec<AlbionNew
             .or_else(|| extract_image_from_text(&desc_decoded));
 
         let summary = build_clean_summary(&desc_decoded, 155);
+        let body_blocks = parse_article_body_blocks(&desc_decoded, image_url.as_deref());
         let raw_category = extract_first_tag_inner(&block, "category")
             .map(|c| collapse_whitespace(&decode_xml_entities(&strip_cdata(&c))))
             .unwrap_or_default();
@@ -1209,6 +1263,7 @@ pub fn parse_rss_or_atom(xml: &str, source: &str, limit: usize) -> Vec<AlbionNew
             image_url,
             category,
             source: source.to_string(),
+            body_blocks,
         });
 
         if out.len() >= limit {
@@ -1242,6 +1297,13 @@ pub fn fallback_news_items(language: Language, limit: usize) -> Vec<AlbionNewsIt
             image_url: None,
             category: if is_es { "Oficial" } else { "Official" }.to_string(),
             source: "albiononline.com".to_string(),
+            body_blocks: vec![NewsBodyBlock::Paragraph {
+                text: if is_es {
+                    "Sin conexión temporal al feed en vivo. Puedes actualizar más tarde o abrir el portal oficial de noticias de Albion Online.".to_string()
+                } else {
+                    "Live news feed temporarily unavailable. You can refresh later or open the official Albion Online news portal.".to_string()
+                },
+            }],
         },
         AlbionNewsItem {
             id: "fallback-albion-changelog".to_string(),
@@ -1260,6 +1322,13 @@ pub fn fallback_news_items(language: Language, limit: usize) -> Vec<AlbionNewsIt
             image_url: None,
             category: if is_es { "Parches" } else { "Patches" }.to_string(),
             source: "albiononline.com".to_string(),
+            body_blocks: vec![NewsBodyBlock::Paragraph {
+                text: if is_es {
+                    "Consulta las notas de parche y ajustes de balance más recientes directamente en el portal oficial.".to_string()
+                } else {
+                    "Review the latest official patch notes and combat balance adjustments on albiononline.com.".to_string()
+                },
+            }],
         },
         AlbionNewsItem {
             id: "fallback-albion-seasons".to_string(),
@@ -1278,6 +1347,13 @@ pub fn fallback_news_items(language: Language, limit: usize) -> Vec<AlbionNewsIt
             image_url: None,
             category: if is_es { "Temporada" } else { "Season" }.to_string(),
             source: "albiononline.com".to_string(),
+            body_blocks: vec![NewsBodyBlock::Paragraph {
+                text: if is_es {
+                    "Revisa el calendario de invasiones, territorios y recompensas de temporada de Albion Online.".to_string()
+                } else {
+                    "Check the Albion Online Invasion Day schedule, territories, and seasonal guild rewards.".to_string()
+                },
+            }],
         },
         AlbionNewsItem {
             id: "fallback-albion-wiki".to_string(),
@@ -1296,6 +1372,13 @@ pub fn fallback_news_items(language: Language, limit: usize) -> Vec<AlbionNewsIt
             image_url: None,
             category: if is_es { "Comunidad" } else { "Community" }.to_string(),
             source: "wiki.albiononline.com".to_string(),
+            body_blocks: vec![NewsBodyBlock::Paragraph {
+                text: if is_es {
+                    "Explora guías comunitarias sobre builds, mazmorras avalonianas, economía y mecánicas.".to_string()
+                } else {
+                    "Explore community guides covering builds, Avalonian dungeons, economy, and game mechanics.".to_string()
+                },
+            }],
         },
     ];
     items.into_iter().take(limit).collect()
@@ -1588,6 +1671,297 @@ fn build_clean_summary(raw: &str, max_chars: usize) -> String {
     }
     let truncated: String = collapsed.chars().take(max_chars.saturating_sub(1)).collect();
     format!("{}…", truncated.trim_end())
+}
+
+fn strip_html_tag_containers(raw: &str, tags: &[&str]) -> String {
+    let mut current = raw.to_string();
+    for tag in tags {
+        let open_pat = format!("<{tag}");
+        let close_pat = format!("</{tag}>");
+        loop {
+            let lower = current.to_ascii_lowercase();
+            let Some(start) = lower.find(&open_pat) else {
+                break;
+            };
+            let after_name = start + open_pat.len();
+            let next_ch = current[after_name..].chars().next();
+            if !matches!(
+                next_ch,
+                Some('>') | Some(' ') | Some('\t') | Some('\n') | Some('\r')
+            ) {
+                break;
+            }
+            let Some(close_rel) = lower[after_name..].find(&close_pat) else {
+                break;
+            };
+            let end = after_name + close_rel + close_pat.len();
+            current.replace_range(start..end, "\n");
+        }
+    }
+    current
+}
+
+fn replace_tag_with_marker_case_insensitive(raw: &str, tag_open: &str, marker: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let needle = tag_open.to_ascii_lowercase();
+    let mut out = String::with_capacity(raw.len() + 32);
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find(&needle) {
+        let start = cursor + rel;
+        out.push_str(&raw[cursor..start]);
+        let Some(end_rel) = raw[start..].find('>') else {
+            out.push_str(&raw[start..]);
+            return out;
+        };
+        out.push_str(marker);
+        cursor = start + end_rel + 1;
+    }
+    out.push_str(&raw[cursor..]);
+    out
+}
+
+fn replace_bbcode_images_with_markers(raw: &str) -> String {
+    let mut current = raw.to_string();
+    loop {
+        let lower = current.to_ascii_lowercase();
+        let Some(start) = lower.find("[img") else {
+            break;
+        };
+        let Some(open_end_rel) = current[start..].find(']') else {
+            break;
+        };
+        let open_end = start + open_end_rel;
+        let open_tag = current[start..=open_end].to_string();
+        let mut extracted_url = extract_attr_value(&open_tag, "src")
+            .and_then(|s| normalize_candidate_image_url(&s));
+        let replace_end = if let Some(close_rel) = lower[open_end + 1..].find("[/img]") {
+            let inner = current[open_end + 1..open_end + 1 + close_rel].trim();
+            if extracted_url.is_none() {
+                extracted_url = normalize_candidate_image_url(inner);
+            }
+            open_end + 1 + close_rel + 6
+        } else {
+            open_end + 1
+        };
+
+        let replacement = match extracted_url {
+            Some(url) => format!("\n@@IMG:{url}@@\n"),
+            None => "\n".to_string(),
+        };
+        current.replace_range(start..replace_end, &replacement);
+    }
+    current
+}
+
+fn replace_html_images_with_markers(raw: &str) -> String {
+    let mut current = raw.to_string();
+    let mut search_from = 0usize;
+    loop {
+        let lower = current.to_ascii_lowercase();
+        let Some(rel) = lower[search_from..].find("<img") else {
+            break;
+        };
+        let start = search_from + rel;
+        let Some(end_rel) = current[start..].find('>') else {
+            break;
+        };
+        let end = start + end_rel + 1;
+        let tag = current[start..end].to_string();
+        let mut extracted_url = None;
+        for attr in ["data-src", "data-lazy-src", "data-original", "srcset", "src"] {
+            if let Some(val) = extract_attr_value(&tag, attr) {
+                if let Some(url) = normalize_candidate_image_url(&val) {
+                    extracted_url = Some(url);
+                    break;
+                }
+            }
+        }
+        let replacement = match extracted_url {
+            Some(url) => format!("\n@@IMG:{url}@@\n"),
+            None => "\n".to_string(),
+        };
+        current.replace_range(start..end, &replacement);
+        search_from = start + replacement.len();
+    }
+    current
+}
+
+fn clean_block_text(raw: &str) -> String {
+    let stripped = strip_html_and_bbcode(raw);
+    strip_raw_urls_from_text(&stripped)
+}
+
+/// Converts raw Steam BBCode or HTML article bodies into structured headings, paragraphs,
+/// list items, and normalized HTTPS inline images, cleanly stripping BBCode/HTML tags.
+pub fn parse_article_body_blocks(raw: &str, cover_image_url: Option<&str>) -> Vec<NewsBodyBlock> {
+    if raw.trim().is_empty() {
+        return Vec::new();
+    }
+
+    let mut text = expand_steam_clan_image_tokens(&decode_xml_entities(raw));
+    text = strip_html_tag_containers(&text, &["script", "style", "noscript", "nav", "footer"]);
+    text = replace_bbcode_images_with_markers(&text);
+    text = replace_html_images_with_markers(&text);
+    text = remove_bbcode_media_blocks(&text);
+
+    // Mark BBCode headings & list items
+    for h in ["h1", "h2", "h3", "h4"] {
+        let open_bb = format!("[{h}]");
+        let close_bb = format!("[/{h}]");
+        text = replace_ci_literal(&text, &open_bb, "\n@@H:");
+        text = replace_ci_literal(&text, &close_bb, "@@\n");
+        text = replace_tag_with_marker_case_insensitive(&text, &format!("<{h}"), "\n@@H:");
+        text = replace_ci_literal(&text, &format!("</{h}>"), "@@\n");
+    }
+
+    // Mark BBCode & HTML list items
+    text = replace_ci_literal(&text, "[*]", "\n@@LI:");
+    text = replace_ci_literal(&text, "[/*]", "\n");
+    text = replace_ci_literal(&text, "[list]", "\n@@ENDLIST@@\n");
+    text = replace_ci_literal(&text, "[/list]", "\n@@ENDLIST@@\n");
+    text = replace_ci_literal(&text, "[olist]", "\n@@ENDLIST@@\n");
+    text = replace_ci_literal(&text, "[/olist]", "\n@@ENDLIST@@\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<ul", "\n@@ENDLIST@@\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<ol", "\n@@ENDLIST@@\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<li", "\n@@LI:");
+    text = replace_ci_literal(&text, "</li>", "\n");
+    text = replace_ci_literal(&text, "</ul>", "\n@@ENDLIST@@\n");
+    text = replace_ci_literal(&text, "</ol>", "\n@@ENDLIST@@\n");
+
+    // Paragraph & line breaks
+    text = replace_tag_with_marker_case_insensitive(&text, "<p", "\n\n");
+    text = replace_ci_literal(&text, "</p>", "\n\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<div", "\n");
+    text = replace_ci_literal(&text, "</div>", "\n");
+    text = replace_tag_with_marker_case_insensitive(&text, "<br", "\n");
+    text = replace_ci_literal(&text, "[hr][/hr]", "\n\n");
+    text = text.replace("\r\n", "\n").replace('\r', "\n");
+
+    let mut blocks: Vec<NewsBodyBlock> = Vec::new();
+    let mut pending_list: Vec<String> = Vec::new();
+    let mut pending_para: Vec<String> = Vec::new();
+    let mut seen_images: Vec<String> = cover_image_url
+        .map(|u| vec![u.trim().to_string()])
+        .unwrap_or_default();
+
+    let flush_list = |pending: &mut Vec<String>, out: &mut Vec<NewsBodyBlock>| {
+        if !pending.is_empty() {
+            out.push(NewsBodyBlock::List {
+                items: std::mem::take(pending),
+            });
+        }
+    };
+    let flush_para = |pending: &mut Vec<String>, out: &mut Vec<NewsBodyBlock>| {
+        if !pending.is_empty() {
+            let joined = collapse_whitespace(&pending.join(" "));
+            pending.clear();
+            if !joined.is_empty() {
+                out.push(NewsBodyBlock::Paragraph { text: joined });
+            }
+        }
+    };
+
+    for raw_line in text.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.is_empty() {
+            flush_para(&mut pending_para, &mut blocks);
+            continue;
+        }
+
+        if trimmed == "@@ENDLIST@@" {
+            flush_para(&mut pending_para, &mut blocks);
+            flush_list(&mut pending_list, &mut blocks);
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("@@IMG:") {
+            flush_para(&mut pending_para, &mut blocks);
+            flush_list(&mut pending_list, &mut blocks);
+            let url = rest.trim_end_matches("@@").trim();
+            if let Some(clean_url) = normalize_candidate_image_url(url) {
+                if !seen_images.iter().any(|u| u == &clean_url) {
+                    seen_images.push(clean_url.clone());
+                    blocks.push(NewsBodyBlock::Image { url: clean_url });
+                }
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("@@H:") {
+            flush_para(&mut pending_para, &mut blocks);
+            flush_list(&mut pending_list, &mut blocks);
+            let cleaned = clean_block_text(rest.trim_end_matches("@@"));
+            if !cleaned.is_empty() {
+                blocks.push(NewsBodyBlock::Heading { text: cleaned });
+            }
+            continue;
+        }
+
+        if let Some(rest) = trimmed.strip_prefix("@@LI:") {
+            flush_para(&mut pending_para, &mut blocks);
+            let cleaned = clean_block_text(rest);
+            if !cleaned.is_empty() {
+                pending_list.push(cleaned);
+            }
+            continue;
+        }
+
+        // Plain text line -> flush any open list and accumulate paragraph
+        flush_list(&mut pending_list, &mut blocks);
+        let cleaned = clean_block_text(trimmed);
+        if !cleaned.is_empty() {
+            pending_para.push(cleaned);
+        }
+    }
+
+    flush_para(&mut pending_para, &mut blocks);
+    flush_list(&mut pending_list, &mut blocks);
+
+    blocks.truncate(80);
+    blocks
+}
+
+fn replace_ci_literal(raw: &str, needle: &str, replacement: &str) -> String {
+    let lower = raw.to_ascii_lowercase();
+    let lower_needle = needle.to_ascii_lowercase();
+    if lower_needle.is_empty() {
+        return raw.to_string();
+    }
+    let mut out = String::with_capacity(raw.len());
+    let mut cursor = 0usize;
+    while let Some(rel) = lower[cursor..].find(&lower_needle) {
+        let start = cursor + rel;
+        out.push_str(&raw[cursor..start]);
+        out.push_str(replacement);
+        cursor = start + lower_needle.len();
+    }
+    out.push_str(&raw[cursor..]);
+    out
+}
+
+/// Extracts the full structured article body from an official Albion Online HTML article page.
+pub fn extract_article_body_from_html(
+    html: &str,
+    cover_image_url: Option<&str>,
+) -> Vec<NewsBodyBlock> {
+    let stripped = strip_html_tag_containers(
+        html,
+        &["script", "style", "noscript", "header", "nav", "footer", "aside"],
+    );
+
+    // Prefer the longest <article> block, falling back to <main>, then <body>.
+    let candidate = extract_tag_blocks(&stripped, "article")
+        .into_iter()
+        .max_by_key(|b| b.len())
+        .or_else(|| {
+            extract_tag_blocks(&stripped, "main")
+                .into_iter()
+                .max_by_key(|b| b.len())
+        })
+        .or_else(|| extract_first_tag_inner(&stripped, "body"))
+        .unwrap_or(stripped);
+
+    parse_article_body_blocks(&candidate, cover_image_url)
 }
 
 fn normalize_feed_date(raw: &str) -> String {
@@ -1948,6 +2322,7 @@ mod tests {
                         image_url: Some("https://assets.albiononline.com/test.jpg".to_string()),
                         category: "News".to_string(),
                         source: "albiononline.com".to_string(),
+                        body_blocks: Vec::new(),
                     }],
                     source_label: "albiononline.com".to_string(),
                 },
@@ -2064,5 +2439,64 @@ mod tests {
         );
         assert!(!rss_items[0].summary.contains("//assets.albiononline.com"));
         assert!(rss_items[0].summary.contains("Watch live finals this weekend."));
+    }
+
+    #[test]
+    fn extracts_full_structured_article_body_from_steam_bbcode_and_albion_html() {
+        let steam_payload = r#"{
+          "appnews": {
+            "appid": 761890,
+            "newsitems": [
+              {
+                "gid": "55667788",
+                "title": "Season 31 Balance Patch",
+                "url": "https://steamcommunity.com/games/761890/announcements/detail/55667788",
+                "contents": "[img]//assets.albiononline.com/uploads/cover.jpg[/img]\n[h2]Combat Changes[/h2]\nWeapons have been tuned across ZvZ and small scale.\n[list][*]Carving Sword pierce adjusted.[*]Fallen Staff cooldown reduced.[/list]\n[img]{STEAM_CLAN_IMAGE}/33120412/inline_art.png[/img]\nVisit https://albiononline.com/changelog for full tables.",
+                "feedlabel": "Community Announcements",
+                "date": 1766500000
+              }
+            ]
+          }
+        }"#;
+
+        let items = parse_steam_news_json(steam_payload, 5);
+        assert_eq!(items.len(), 1);
+        let blocks = &items[0].body_blocks;
+        assert!(blocks.iter().any(|b| matches!(b, NewsBodyBlock::Heading { text } if text == "Combat Changes")));
+        assert!(blocks.iter().any(|b| matches!(b, NewsBodyBlock::Paragraph { text } if text.contains("Weapons have been tuned"))));
+        assert!(blocks.iter().any(|b| matches!(b, NewsBodyBlock::List { items } if items.len() == 2 && items[0].contains("Carving Sword"))));
+        // Cover image deduplicated, inline Steam CDN image preserved as HTTPS
+        assert!(!blocks.iter().any(|b| matches!(b, NewsBodyBlock::Image { url } if url.ends_with("cover.jpg"))));
+        assert!(blocks.iter().any(|b| matches!(b, NewsBodyBlock::Image { url } if url == "https://clan.fastly.steamstatic.com/images/33120412/inline_art.png")));
+
+        // Official Albion web HTML article extraction
+        let web_html = r#"
+        <html>
+          <head><meta property="og:image" content="https://assets.albiononline.com/uploads/hero.webp" /></head>
+          <body>
+            <nav><a href="/news">News</a></nav>
+            <script>console.log("ignore me");</script>
+            <article>
+              <h2>Resumen del parche</h2>
+              <p>Nuevos ajustes de territorios y recompensas.</p>
+              <ul>
+                <li>Cofres mejorados en caminos de Avalon.</li>
+                <li>Nuevo balance de armas cuerpo a cuerpo.</li>
+              </ul>
+              <img data-src="//assets.albiononline.com/uploads/detail_shot.jpg" />
+            </article>
+            <footer>Copyright SBI</footer>
+          </body>
+        </html>"#;
+
+        let html_blocks = extract_article_body_from_html(
+            web_html,
+            Some("https://assets.albiononline.com/uploads/hero.webp"),
+        );
+        assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::Heading { text } if text == "Resumen del parche")));
+        assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::Paragraph { text } if text.contains("Nuevos ajustes"))));
+        assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::List { items } if items.len() == 2)));
+        assert!(html_blocks.iter().any(|b| matches!(b, NewsBodyBlock::Image { url } if url == "https://assets.albiononline.com/uploads/detail_shot.jpg")));
+        assert!(!html_blocks.iter().any(|b| format!("{b:?}").contains("console.log")));
     }
 }

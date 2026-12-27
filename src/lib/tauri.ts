@@ -10,6 +10,9 @@ import type {
   AuditInput,
   AuditReport,
   AuditSessionRecord,
+  BattleDetail,
+  BattleListResponse,
+  BattleScope,
   BootstrapPayload,
   CacheStats,
   CatalogBrowseResponse,
@@ -36,6 +39,7 @@ import type {
   MarketplaceCommentRecord,
   MarketplaceListingRecord,
   MarketQueryResponse,
+  MobileViewMode,
   NetworkAdapterInfo,
   PermissionDiagnostic,
   PingSplitRecord,
@@ -294,6 +298,12 @@ export const api = {
 
   stopLanQr: () => invoke<LanQrStatus>("cmd_stop_lan_qr"),
 
+  updateLanQrPrefs: (viewMode: MobileViewMode, keepScreenAwake: boolean) =>
+    invoke<LanQrStatus>("cmd_update_lan_qr_prefs", {
+      viewMode,
+      keepScreenAwake,
+    }),
+
   fetchAlbionNews: (
     language?: Language,
     forceRefresh = false,
@@ -308,6 +318,25 @@ export const api = {
   fetchServerStatus: (forceRefresh = false) =>
     invoke<AllServersStatusResponse>("cmd_fetch_server_status", {
       forceRefresh,
+    }),
+
+  fetchBattles: (
+    server: AlbionServer,
+    scope: BattleScope,
+    guildId?: string | null,
+    query?: string | null,
+  ) =>
+    invoke<BattleListResponse>("cmd_fetch_battles", {
+      server,
+      scope,
+      guildId: guildId ?? null,
+      query: query ?? null,
+    }),
+
+  fetchBattleDetail: (server: AlbionServer, battleId: number) =>
+    invoke<BattleDetail>("cmd_fetch_battle_detail", {
+      server,
+      battleId,
     }),
 
   openExternalUrl: async (url: string): Promise<void> => {

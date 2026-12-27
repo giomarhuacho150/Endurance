@@ -10,17 +10,22 @@ import { createPortal } from "react-dom";
 import {
   AtSign,
   Check,
+  CheckCircle2,
   Copy,
   Lock,
   MapPin,
   MessageCircle,
+  MessageSquare,
+  Package,
   Plus,
   Search,
+  Send,
   Trash2,
   User,
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
+import { ChestIcon } from "./ChestIcon";
 import { SilverInput } from "./SilverInput";
 import { InlineEmptyState, PageHeader, Panel } from "./ui";
 import {
@@ -38,13 +43,22 @@ import {
   serverLabel,
   TEXT,
 } from "../lib/i18n";
+import {
+  formatListingForDiscord,
+  inferMarketplaceCategory,
+  LOOT_TAB_ITEM_ID,
+  marketplaceRepo,
+  type MarketplaceCategory,
+  type MarketplaceListing,
+  type MarketplaceListingKind,
+} from "../lib/marketplaceRepo";
 import { loadPlayerShowcase } from "../lib/profileShowcase";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AlbionServer,
   CatalogItem,
   Language,
-  MarketplaceListingRecord,
+  MarketplaceCommentRecord,
 } from "../types/pandora";
 
 interface MarketplaceBoardProps {
@@ -54,22 +68,11 @@ interface MarketplaceBoardProps {
   onNotify: (msg: string) => void;
 }
 
-type ListingKind = "sell" | "buy";
-
 interface DropdownRect {
   top: number;
   left: number;
   width: number;
 }
-
-interface ListingContactMeta {
-  discord: string;
-  social: string;
-}
-
-const LEGACY_STORAGE_KEY = "pandora_marketplace_listings_v1";
-const FALLBACK_STORAGE_KEY = "pandora_marketplace_listings_v2";
-const CONTACTS_STORAGE_KEY = "pandora_marketplace_contacts_v1";
 
 const CITIES = [
   "Caerleon",
@@ -85,75 +88,32 @@ const TIER_FILTERS = [null, 4, 5, 6, 7, 8] as const;
 const ENCHANTS = [0, 1, 2, 3, 4] as const;
 const QUALITIES = [1, 2, 3, 4, 5] as const;
 
-function loadFallbackListings(): MarketplaceListingRecord[] {
-  try {
-    const rawV2 = localStorage.getItem(FALLBACK_STORAGE_KEY);
-    if (rawV2) {
-      const parsed = JSON.parse(rawV2);
-      if (Array.isArray(parsed)) return parsed as MarketplaceListingRecord[];
-    }
-    const rawV1 = localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!rawV1) return [];
-    const parsedV1 = JSON.parse(rawV1);
-    if (!Array.isArray(parsedV1)) return [];
-    return parsedV1.map((old) => ({
-      id: String(old.id ?? `${Date.now()}`),
-      server: (old.server ?? "americas") as AlbionServer,
-      kind: old.kind === "buy" ? "buy" : "sell",
-      item_id: String(old.itemId ?? ""),
-      item_name_es: String(old.itemNameEs ?? ""),
-      item_name_en: String(old.itemNameEn ?? ""),
-      enchantment: Number(old.enchantment ?? 0),
-      quality: Number(old.quality ?? 1),
-      supports_quality: old.supportsQuality !== false,
-      quantity: Math.max(1, Number(old.quantity ?? 1)),
-      price_silver: Math.max(1, Number(old.priceSilver ?? 1)),
-      city: String(old.city ?? "Caerleon"),
-      seller_name: String(old.sellerName ?? "Jugador"),
-      description: String(old.note ?? ""),
-      created_at_utc: String(old.createdAtUtc ?? ""),
-      comments: [],
-    }));
-  } catch {
-    return [];
-  }
-}
+const CATEGORIES: readonly {
+  id: MarketplaceCategory;
+  labelEs: string;
+  labelEn: string;
+}[] = [
+  { id: "all", labelEs: "Todo", labelEn: "All" },
+  { id: "weapons", labelEs: "Armas", labelEn: "Weapons" },
+  { id: "armor", labelEs: "Armaduras", labelEn: "Armor" },
+  { id: "mounts", labelEs: "Monturas", labelEn: "Mounts" },
+  { id: "accessories", labelEs: "Accesorios", labelEn: "Accessories" },
+  { id: "resources", labelEs: "Recursos", labelEn: "Resources" },
+  { id: "loot_tabs", labelEs: "Tabs de Loot", labelEn: "Loot Tabs" },
+];
 
-function saveFallbackListings(listings: MarketplaceListingRecord[]): void {
-  try {
-    localStorage.setItem(FALLBACK_STORAGE_KEY, JSON.stringify(listings));
-  } catch {
-    /* ignore storage quota issues */
-  }
-}
-
-function loadContactsMap(): Record<string, ListingContactMeta> {
-  try {
-    const raw = localStorage.getItem(CONTACTS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== "object") return {};
-    const out: Record<string, ListingContactMeta> = {};
-    for (const [id, entry] of Object.entries(parsed)) {
-      if (entry && typeof entry === "object") {
-        const obj = entry as Partial<ListingContactMeta>;
-        out[id] = {
-          discord: typeof obj.discord === "string" ? obj.discord.trim() : "",
-          social: typeof obj.social === "string" ? obj.social.trim() : "",
-        };
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function saveContactsMap(map: Record<string, ListingContactMeta>): void {
-  try {
-    localStorage.setItem(CONTACTS_STORAGE_KEY, JSON.stringify(map));
-  } catch {
-    /* ignore storage quota issues */
+function enchantmentStageGradient(enchantment: number): string {
+  switch (enchantment) {
+    case 1:
+      return "radial-gradient(circle at 50% 48%, rgba(52,211,153,0.16) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+    case 2:
+      return "radial-gradient(circle at 50% 48%, rgba(56,189,248,0.17) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+    case 3:
+      return "radial-gradient(circle at 50% 48%, rgba(167,139,250,0.18) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+    case 4:
+      return "radial-gradient(circle at 50% 48%, rgba(245,192,107,0.20) 0%, rgba(17,17,19,0.2) 58%, #0E0E11 100%)";
+    default:
+      return "radial-gradient(circle at 50% 48%, rgba(255,255,255,0.045) 0%, rgba(17,17,19,0.2) 60%, #0E0E11 100%)";
   }
 }
 
@@ -166,18 +126,33 @@ export function MarketplaceBoard({
   const t = TEXT[language];
   const isEs = language === "es";
 
-  const [listings, setListings] = useState<MarketplaceListingRecord[]>([]);
-  const [contactsById, setContactsById] = useState<
-    Record<string, ListingContactMeta>
-  >(() => loadContactsMap());
-  const [kindFilter, setKindFilter] = useState<"all" | ListingKind>("all");
+  const [listings, setListings] = useState<MarketplaceListing[]>([]);
+  const [categoryFilter, setCategoryFilter] =
+    useState<MarketplaceCategory>("all");
+  const [kindFilter, setKindFilter] = useState<"all" | MarketplaceListingKind>(
+    "all",
+  );
   const [cityFilter, setCityFilter] = useState<string>("all");
+  const [tierFilter, setTierFilter] = useState<number | null>(null);
+  const [enchantFilter, setEnchantFilter] = useState<number | null>(null);
   const [query, setQuery] = useState("");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  // Create Listing Modal State (Wide 2-column Matte Black Modal + Live Preview)
+  // Active Forum Modal (Click-to-Open Negotiation Thread)
+  const [activeListingId, setActiveListingId] = useState<string | null>(null);
+  const [forumRefPrice, setForumRefPrice] = useState<{
+    price: number;
+    city: string;
+  } | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [replyOfferSilver, setReplyOfferSilver] = useState<number>(0);
+  const [postingReply, setPostingReply] = useState(false);
+
+  // Create Listing Modal State
   const [createOpen, setCreateOpen] = useState(false);
-  const [draftKind, setDraftKind] = useState<ListingKind>("sell");
+  const [draftKind, setDraftKind] = useState<MarketplaceListingKind>("sell");
+  const [draftIsLootTab, setDraftIsLootTab] = useState(false);
+  const [draftLootTabName, setDraftLootTabName] = useState("");
   const [draftTier, setDraftTier] = useState<number | null>(null);
   const [draftSearch, setDraftSearch] = useState("");
   const [draftMatches, setDraftMatches] = useState<CatalogItem[]>([]);
@@ -203,58 +178,87 @@ export function MarketplaceBoard({
   const draftInputWrapRef = useRef<HTMLDivElement>(null);
   const draftPortalRef = useRef<HTMLDivElement>(null);
 
-  // Load persisted listings from SQLite (migrating legacy localStorage once if needed)
+  const loadListings = useCallback(async () => {
+    const rows = await marketplaceRepo.listListings();
+    setListings(rows);
+  }, []);
+
   useEffect(() => {
+    void loadListings();
+  }, [loadListings]);
+
+  const activeListing = useMemo(
+    () => listings.find((l) => l.id === activeListingId) ?? null,
+    [listings, activeListingId],
+  );
+
+  // Escape closes modals
+  useEffect(() => {
+    if (!createOpen && !activeListingId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (createOpen) setCreateOpen(false);
+        else setActiveListingId(null);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [createOpen, activeListingId]);
+
+  // Fetch cached AODP market reference price when opening a listing forum
+  useEffect(() => {
+    if (!activeListing || activeListing.item_id === LOOT_TAB_ITEM_ID) {
+      setForumRefPrice(null);
+      return;
+    }
     let active = true;
     api
-      .listMarketplaceListings()
-      .then(async (dbRows) => {
+      .fetchMarketPrices({
+        server: activeListing.server,
+        item_ids: [activeListing.item_id],
+        locations: [
+          activeListing.city,
+          ...CITIES.filter((c) => c !== activeListing.city),
+        ],
+        quality: activeListing.supports_quality ? activeListing.quality : 1,
+        force_refresh: false,
+        cache_only: true,
+      })
+      .then((res) => {
         if (!active) return;
-        if (dbRows.length === 0) {
-          const legacy = loadFallbackListings();
-          if (legacy.length > 0) {
-            const migrated: MarketplaceListingRecord[] = [];
-            for (const item of legacy) {
-              try {
-                const saved = await api.createMarketplaceListing({
-                  id: item.id,
-                  server: item.server,
-                  kind: item.kind,
-                  item_id: item.item_id,
-                  item_name_es: item.item_name_es,
-                  item_name_en: item.item_name_en,
-                  enchantment: item.enchantment,
-                  quality: item.quality,
-                  supports_quality: item.supports_quality,
-                  quantity: item.quantity,
-                  price_silver: item.price_silver,
-                  city: item.city,
-                  seller_name: item.seller_name,
-                  description: item.description,
-                  created_at_utc: item.created_at_utc,
-                });
-                migrated.push(saved);
-              } catch {
-                /* skip invalid legacy row */
-              }
-            }
-            if (active && migrated.length > 0) {
-              setListings(migrated);
-              return;
-            }
-          }
+        const item = res.items[0];
+        if (!item) {
+          setForumRefPrice(null);
+          return;
         }
-        setListings(dbRows);
+        const cityQuote = item.quotes.find(
+          (q) => q.city === activeListing.city && q.sell_price_min > 0,
+        );
+        if (cityQuote) {
+          setForumRefPrice({
+            price: cityQuote.sell_price_min * Math.max(1, activeListing.quantity),
+            city: cityQuote.city,
+          });
+          return;
+        }
+        if (item.cheapest_sell_price > 0 && item.cheapest_sell_city) {
+          setForumRefPrice({
+            price:
+              item.cheapest_sell_price * Math.max(1, activeListing.quantity),
+            city: item.cheapest_sell_city,
+          });
+          return;
+        }
+        setForumRefPrice(null);
       })
       .catch(() => {
-        if (active) setListings(loadFallbackListings());
+        if (active) setForumRefPrice(null);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [activeListing]);
 
-  // Pre-fill Discord & Social from player's profile when opening modal
   function openCreateModal() {
     const profilePrefs = loadPlayerShowcase(playerName);
     setDraftDiscord((prev) => prev || profilePrefs.discord);
@@ -262,37 +266,28 @@ export function MarketplaceBoard({
     setCreateOpen(true);
   }
 
-  useEffect(() => {
-    if (!createOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setCreateOpen(false);
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [createOpen]);
-
   const draftSupportsEnchant = useMemo(() => {
-    if (!selectedCatalogItem) return true;
+    if (draftIsLootTab || !selectedCatalogItem) return false;
     return (
       selectedCatalogItem.supports_enchantment !== false &&
       itemSupportsEnchantment(selectedCatalogItem.item_id)
     );
-  }, [selectedCatalogItem]);
+  }, [draftIsLootTab, selectedCatalogItem]);
 
   const draftSupportsQuality = useMemo(() => {
-    if (!selectedCatalogItem) return true;
+    if (draftIsLootTab || !selectedCatalogItem) return false;
     return (
       selectedCatalogItem.supports_quality !== false &&
       itemSupportsQuality(selectedCatalogItem.item_id)
     );
-  }, [selectedCatalogItem]);
+  }, [draftIsLootTab, selectedCatalogItem]);
 
   const effectiveDraftEnchant = draftSupportsEnchant ? draftEnchant : 0;
   const effectiveDraftQuality = draftSupportsQuality ? draftQuality : 1;
 
-  // Fetch cached market reference price hint when item/enchant/quality/city changes
+  // Cached market reference price in Create Listing modal
   useEffect(() => {
-    if (!createOpen || !selectedCatalogItem) {
+    if (!createOpen || draftIsLootTab || !selectedCatalogItem) {
       setCachedRefPrice(null);
       return;
     }
@@ -344,6 +339,7 @@ export function MarketplaceBoard({
     };
   }, [
     createOpen,
+    draftIsLootTab,
     selectedCatalogItem,
     effectiveDraftEnchant,
     effectiveDraftQuality,
@@ -351,8 +347,9 @@ export function MarketplaceBoard({
     server,
   ]);
 
+  // Item autocomplete in Create Listing modal
   useEffect(() => {
-    if (!createOpen) return;
+    if (!createOpen || draftIsLootTab) return;
     let active = true;
     const timer = setTimeout(() => {
       if (!draftSearch.trim()) {
@@ -372,10 +369,11 @@ export function MarketplaceBoard({
       active = false;
       clearTimeout(timer);
     };
-  }, [draftSearch, draftTier, createOpen]);
+  }, [draftSearch, draftTier, createOpen, draftIsLootTab]);
 
   const showDraftPortal =
     createOpen &&
+    !draftIsLootTab &&
     !selectedCatalogItem &&
     draftDropdown &&
     draftMatches.length > 0;
@@ -420,11 +418,34 @@ export function MarketplaceBoard({
     [listings, server],
   );
 
+  const categoryCounts = useMemo(() => {
+    const counts: Record<MarketplaceCategory, number> = {
+      all: serverListings.length,
+      weapons: 0,
+      armor: 0,
+      mounts: 0,
+      accessories: 0,
+      resources: 0,
+      loot_tabs: 0,
+    };
+    for (const l of serverListings) {
+      counts[l.category] = (counts[l.category] ?? 0) + 1;
+    }
+    return counts;
+  }, [serverListings]);
+
   const filteredListings = useMemo(() => {
     const q = query.trim().toLowerCase();
     return serverListings.filter((l) => {
+      if (categoryFilter !== "all" && l.category !== categoryFilter) {
+        return false;
+      }
       if (kindFilter !== "all" && l.kind !== kindFilter) return false;
       if (cityFilter !== "all" && l.city !== cityFilter) return false;
+      if (tierFilter !== null && l.tier !== tierFilter) return false;
+      if (enchantFilter !== null && l.enchantment !== enchantFilter) {
+        return false;
+      }
       if (q) {
         const matchEs = l.item_name_es.toLowerCase().includes(q);
         const matchEn = l.item_name_en.toLowerCase().includes(q);
@@ -434,16 +455,15 @@ export function MarketplaceBoard({
       }
       return true;
     });
-  }, [serverListings, kindFilter, cityFilter, query]);
-
-  const sellCount = useMemo(
-    () => serverListings.filter((l) => l.kind === "sell").length,
-    [serverListings],
-  );
-  const buyCount = useMemo(
-    () => serverListings.filter((l) => l.kind === "buy").length,
-    [serverListings],
-  );
+  }, [
+    serverListings,
+    categoryFilter,
+    kindFilter,
+    cityFilter,
+    tierFilter,
+    enchantFilter,
+    query,
+  ]);
 
   function selectDraftItem(item: CatalogItem) {
     const cleanBase = stripEnchantmentFromItemId(item.item_id);
@@ -467,6 +487,8 @@ export function MarketplaceBoard({
 
   function resetDraft() {
     setDraftKind("sell");
+    setDraftIsLootTab(false);
+    setDraftLootTabName("");
     setDraftTier(null);
     setDraftSearch("");
     setDraftMatches([]);
@@ -482,87 +504,140 @@ export function MarketplaceBoard({
 
   async function handlePublish(e: React.FormEvent) {
     e.preventDefault();
-    if (!selectedCatalogItem || draftPrice <= 0) return;
+    if (draftPrice <= 0) return;
+    if (draftIsLootTab) {
+      if (!draftLootTabName.trim()) return;
+    } else if (!selectedCatalogItem) {
+      return;
+    }
 
-    const effectiveId = buildEnchantedItemId(
-      selectedCatalogItem.item_id,
-      effectiveDraftEnchant,
-    );
-    const createdAtUtc = new Date()
-      .toISOString()
-      .slice(0, 16)
-      .replace("T", " ");
-    const payload = {
+    const effectiveId = draftIsLootTab
+      ? LOOT_TAB_ITEM_ID
+      : buildEnchantedItemId(
+          selectedCatalogItem!.item_id,
+          effectiveDraftEnchant,
+        );
+
+    const saved = await marketplaceRepo.createListing({
       server,
       kind: draftKind,
+      category: draftIsLootTab
+        ? "loot_tabs"
+        : inferMarketplaceCategory(effectiveId),
       item_id: effectiveId,
-      item_name_es: selectedCatalogItem.name_es,
-      item_name_en: selectedCatalogItem.name_en,
-      enchantment: effectiveDraftEnchant,
-      quality: effectiveDraftQuality,
-      supports_quality: draftSupportsQuality,
+      item_name_es: draftIsLootTab
+        ? draftLootTabName.trim()
+        : selectedCatalogItem!.name_es,
+      item_name_en: draftIsLootTab
+        ? draftLootTabName.trim()
+        : selectedCatalogItem!.name_en,
+      enchantment: draftIsLootTab ? 0 : effectiveDraftEnchant,
+      quality: draftIsLootTab ? 1 : effectiveDraftQuality,
+      supports_quality: !draftIsLootTab && draftSupportsQuality,
       quantity: Math.max(1, Math.trunc(draftQty || 1)),
       price_silver: Math.max(1, Math.trunc(draftPrice)),
       city: draftCity,
       seller_name: playerName?.trim() || (isEs ? "Jugador" : "Player"),
+      seller_discord: draftDiscord.trim(),
+      seller_social: draftSocial.trim(),
       description: draftDescription.trim(),
-      created_at_utc: createdAtUtc,
-    };
-
-    let savedRecord: MarketplaceListingRecord;
-    try {
-      savedRecord = await api.createMarketplaceListing(payload);
-    } catch {
-      savedRecord = {
-        ...payload,
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-        comments: [],
-      };
-    }
-
-    setListings((prev) => {
-      const next = [savedRecord, ...prev];
-      saveFallbackListings(next);
-      return next;
     });
 
-    const discordClean = draftDiscord.trim();
-    const socialClean = draftSocial.trim();
-    if (discordClean || socialClean) {
-      setContactsById((prev) => {
-        const next = {
-          ...prev,
-          [savedRecord.id]: { discord: discordClean, social: socialClean },
-        };
-        saveContactsMap(next);
-        return next;
-      });
-    }
-
+    setListings((prev) => [saved, ...prev]);
     resetDraft();
     setCreateOpen(false);
     onNotify(isEs ? "Anuncio publicado." : "Listing published.");
   }
 
-  async function handleDeleteListing(id: string) {
-    setListings((prev) => {
-      const next = prev.filter((l) => l.id !== id);
-      saveFallbackListings(next);
-      return next;
-    });
-    setContactsById((prev) => {
-      if (!prev[id]) return prev;
-      const next = { ...prev };
-      delete next[id];
-      saveContactsMap(next);
-      return next;
-    });
+  async function handlePostReply(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeListing) return;
+    const msg = replyText.trim();
+    const offer = replyOfferSilver > 0 ? Math.trunc(replyOfferSilver) : null;
+    if (!msg && offer === null) return;
+
+    setPostingReply(true);
     try {
-      await api.deleteMarketplaceListing(id);
-    } catch {
-      /* ignore outside Tauri */
+      const comment = await marketplaceRepo.addComment({
+        listing_id: activeListing.id,
+        author_name: playerName?.trim() || (isEs ? "Jugador" : "Player"),
+        offer_silver: offer,
+        message:
+          msg ||
+          (isEs
+            ? `Ofrezco ${formatSilver(offer!, language)} silver.`
+            : `Offering ${formatSilver(offer!, language)} silver.`),
+      });
+      setListings((prev) =>
+        prev.map((l) =>
+          l.id === activeListing.id
+            ? { ...l, comments: [...l.comments, comment] }
+            : l,
+        ),
+      );
+      setReplyText("");
+      setReplyOfferSilver(0);
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setPostingReply(false);
     }
+  }
+
+  async function handleAcceptOffer(comment: MarketplaceCommentRecord) {
+    if (!activeListing) return;
+    const updated = await marketplaceRepo.acceptOffer(activeListing.id, comment);
+    if (updated) {
+      setListings((prev) =>
+        prev.map((l) => (l.id === updated.id ? updated : l)),
+      );
+    }
+    onNotify(
+      isEs
+        ? `Oferta de ${comment.author_name} aceptada. Trato cerrado.`
+        : `Accepted offer from ${comment.author_name}. Deal closed.`,
+    );
+  }
+
+  async function handleToggleStatus() {
+    if (!activeListing) return;
+    const nextStatus = activeListing.status === "open" ? "closed" : "open";
+    const updated = await marketplaceRepo.setListingStatus(
+      activeListing.id,
+      nextStatus,
+    );
+    if (updated) {
+      setListings((prev) =>
+        prev.map((l) => (l.id === updated.id ? updated : l)),
+      );
+    }
+    onNotify(
+      nextStatus === "closed"
+        ? isEs
+          ? "Anuncio cerrado."
+          : "Listing closed."
+        : isEs
+          ? "Anuncio reabierto."
+          : "Listing reopened.",
+    );
+  }
+
+  async function handleDeleteListing(id: string) {
+    await marketplaceRepo.deleteListing(id);
+    setListings((prev) => prev.filter((l) => l.id !== id));
+    if (activeListingId === id) setActiveListingId(null);
     onNotify(isEs ? "Anuncio eliminado." : "Listing removed.");
+  }
+
+  async function handleDeleteComment(listingId: string, commentId: string) {
+    await marketplaceRepo.deleteComment(listingId, commentId);
+    setListings((prev) =>
+      prev.map((l) =>
+        l.id === listingId
+          ? { ...l, comments: l.comments.filter((c) => c.id !== commentId) }
+          : l,
+      ),
+    );
   }
 
   async function copyWithFeedback(key: string, text: string, label: string) {
@@ -575,32 +650,23 @@ export function MarketplaceBoard({
     }, 1700);
   }
 
-  async function handleCopyWhisper(listing: MarketplaceListingRecord) {
+  async function handleCopyWhisper(
+    targetName: string,
+    listing: MarketplaceListing,
+    agreedSilver?: number | null,
+  ) {
     const itemLabel = isEs ? listing.item_name_es : listing.item_name_en;
     const ench = listing.enchantment > 0 ? ` .${listing.enchantment}` : "";
+    const finalPrice = agreedSilver || listing.price_silver;
     const msg = isEs
-      ? `/w ${listing.seller_name} Hola, me interesa tu anuncio de ${listing.quantity}x ${itemLabel}${ench} en ${listing.city} (${formatSilver(listing.price_silver, language)} silver).`
-      : `/w ${listing.seller_name} Hi, interested in your ${listing.quantity}x ${itemLabel}${ench} in ${listing.city} (${formatSilver(listing.price_silver, language)} silver).`;
+      ? `/w ${targetName} Hola, cerramos el trato de ${listing.quantity}x ${itemLabel}${ench} en ${listing.city} (${formatSilver(finalPrice, language)} silver).`
+      : `/w ${targetName} Hi, ready to close our trade for ${listing.quantity}x ${itemLabel}${ench} in ${listing.city} (${formatSilver(finalPrice, language)} silver).`;
 
     await copyWithFeedback(
-      `w:${listing.id}`,
+      `w:${listing.id}:${targetName}`,
       msg,
       isEs ? "Susurro copiado para el chat." : "In-game whisper copied.",
     );
-  }
-
-  function resolveListingContacts(
-    listing: MarketplaceListingRecord,
-  ): ListingContactMeta {
-    const explicit = contactsById[listing.id];
-    if (explicit && (explicit.discord || explicit.social)) {
-      return explicit;
-    }
-    const showcase = loadPlayerShowcase(listing.seller_name);
-    return {
-      discord: showcase.discord,
-      social: showcase.social,
-    };
   }
 
   const draftDropdownPortal =
@@ -648,327 +714,917 @@ export function MarketplaceBoard({
         )
       : null;
 
-  const previewItemId = selectedCatalogItem
-    ? buildEnchantedItemId(selectedCatalogItem.item_id, effectiveDraftEnchant)
-    : "";
-  const previewTitle = selectedCatalogItem
-    ? isEs
-      ? selectedCatalogItem.name_es
-      : selectedCatalogItem.name_en
-    : isEs
-      ? "Selecciona un objeto"
-      : "Select an item";
-  const sellerPreviewName =
-    playerName?.trim() || (isEs ? "Tu personaje" : "Your character");
+  const previewItemId = draftIsLootTab
+    ? LOOT_TAB_ITEM_ID
+    : selectedCatalogItem
+      ? buildEnchantedItemId(selectedCatalogItem.item_id, effectiveDraftEnchant)
+      : "";
+  const previewTitle = draftIsLootTab
+    ? draftLootTabName.trim() || (isEs ? "Tab de Loot" : "Loot Tab")
+    : selectedCatalogItem
+      ? isEs
+        ? selectedCatalogItem.name_es
+        : selectedCatalogItem.name_en
+      : isEs
+        ? "Selecciona un objeto"
+        : "Select an item";
+
+  const hasActiveFilters =
+    categoryFilter !== "all" ||
+    kindFilter !== "all" ||
+    cityFilter !== "all" ||
+    tierFilter !== null ||
+    enchantFilter !== null ||
+    query.trim().length > 0;
+
+  const canPublish =
+    draftPrice > 0 &&
+    (draftIsLootTab
+      ? draftLootTabName.trim().length > 0
+      : Boolean(selectedCatalogItem));
+
+  const forumPriceDiffPct = useMemo(() => {
+    if (!activeListing || !forumRefPrice || forumRefPrice.price <= 0) {
+      return null;
+    }
+    return (
+      ((activeListing.price_silver - forumRefPrice.price) /
+        forumRefPrice.price) *
+      100
+    );
+  }, [activeListing, forumRefPrice]);
 
   return (
     <div className="space-y-4 pb-8">
       <PageHeader
         title={t.navMarketplace}
+        subtitle={
+          isEs
+            ? `Escaparate de anuncios e intercambios · ${serverLabel(server, language)}`
+            : `Player showcase & trade negotiation board · ${serverLabel(server, language)}`
+        }
         actions={
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[13px]"
-          >
-            <Plus className="h-4 w-4" />
-            <span>{isEs ? "Nuevo anuncio" : "New listing"}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative w-56">
+              <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+              <input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={
+                  isEs
+                    ? "Buscar objeto o vendedor..."
+                    : "Search item or seller..."
+                }
+                className="wl-input w-full rounded-md py-1.5 pr-7 pl-8 text-[12.5px]"
+              />
+              {query && (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label={isEs ? "Limpiar" : "Clear"}
+                  className="absolute top-2 right-2 text-zinc-500 hover:text-zinc-200"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[13px]"
+            >
+              <Plus className="h-4 w-4" />
+              <span>{isEs ? "Nuevo anuncio" : "New listing"}</span>
+            </button>
+          </div>
         }
       />
 
-      {/* Calm Matte-Black Filter Bar */}
-      <Panel className="p-3.5 sm:px-4">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
-            {(
-              [
-                [
-                  "all",
-                  isEs
-                    ? `Todos (${serverListings.length})`
-                    : `All (${serverListings.length})`,
-                ],
-                [
-                  "sell",
-                  isEs ? `Vendo (${sellCount})` : `Selling (${sellCount})`,
-                ],
-                [
-                  "buy",
-                  isEs ? `Compro (${buyCount})` : `Buying (${buyCount})`,
-                ],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => setKindFilter(key)}
-                className={`tabular-nums rounded px-2.5 py-1 text-[12.5px] font-semibold transition-colors ${
-                  kindFilter === key
-                    ? "bg-zinc-100 text-zinc-950"
-                    : "text-zinc-400 hover:text-zinc-100"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+      {/* Minimalist Steam-Style Layout: 220px Left Slim Filter Rail | Right Clean Visual Grid */}
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[220px_minmax(0,1fr)]">
+        {/* LEFT SLIM FILTER RAIL (220px) */}
+        <aside className="space-y-5 rounded-xl border border-white/[0.08] bg-[#111113] p-4 lg:sticky lg:top-4">
+          {/* Categories */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              {isEs ? "Categorías" : "Categories"}
+            </div>
+            <div className="space-y-0.5">
+              {CATEGORIES.map((cat) => {
+                const active = categoryFilter === cat.id;
+                const count = categoryCounts[cat.id] ?? 0;
+                return (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat.id)}
+                    className={`flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[12.5px] transition-colors ${
+                      active
+                        ? "bg-[#161619] font-semibold text-white"
+                        : "font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-200"
+                    }`}
+                  >
+                    <span className="truncate">
+                      {isEs ? cat.labelEs : cat.labelEn}
+                    </span>
+                    <span
+                      className={`tabular-nums text-[11px] ${
+                        active ? "text-zinc-300" : "text-zinc-600"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <select
-            value={cityFilter}
-            onChange={(e) => setCityFilter(e.target.value)}
-            className="wl-input rounded-md px-3 py-1.5 text-[13px]"
-          >
-            <option value="all">
-              {isEs ? "Todas las ciudades" : "All cities"}
-            </option>
-            {CITIES.map((city) => (
-              <option key={city} value={city}>
-                {city}
+          <div className="border-t border-white/[0.07]" />
+
+          {/* Tipo: Todos / Vendo / Compro */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              {isEs ? "Tipo" : "Type"}
+            </div>
+            <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5 text-[11.5px]">
+              {(
+                [
+                  ["all", isEs ? "Todos" : "All"],
+                  ["sell", isEs ? "Vendo" : "Sell"],
+                  ["buy", isEs ? "Compro" : "Buy"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setKindFilter(key)}
+                  className={`rounded py-1 font-semibold transition-colors ${
+                    kindFilter === key
+                      ? "bg-zinc-100 text-zinc-950"
+                      : "text-zinc-400 hover:text-zinc-100"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Ciudad */}
+          <div className="space-y-1.5">
+            <label className="block text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+              {isEs ? "Ciudad" : "City"}
+            </label>
+            <select
+              value={cityFilter}
+              onChange={(e) => setCityFilter(e.target.value)}
+              className="wl-input w-full rounded-md px-2.5 py-1.5 text-[12.5px]"
+            >
+              <option value="all">
+                {isEs ? "Todas las ciudades" : "All cities"}
               </option>
-            ))}
-          </select>
-
-          <div className="relative min-w-[210px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={
-                isEs
-                  ? "Buscar objeto o jugador..."
-                  : "Search item or player..."
-              }
-              className="wl-input w-full rounded-md py-1.5 pr-3 pl-8 text-[13px]"
-            />
+              {CITIES.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
-      </Panel>
 
-      {/* Listings Grid */}
-      {filteredListings.length === 0 ? (
-        <Panel>
-          <InlineEmptyState
-            message={
-              serverListings.length === 0
-                ? isEs
-                  ? `Sin anuncios en ${serverLabel(server, language)} todavía.`
-                  : `No listings on ${serverLabel(server, language)} yet.`
-                : isEs
-                  ? "Ningún anuncio coincide con este filtro."
-                  : "No listings match this filter."
-            }
-            action={
-              serverListings.length > 0 ? (
+          {/* Tier & Enchantment */}
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                Tier
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {TIER_FILTERS.map((tierVal) => {
+                  const active = tierFilter === tierVal;
+                  return (
+                    <button
+                      key={String(tierVal)}
+                      type="button"
+                      onClick={() => setTierFilter(tierVal)}
+                      className={`tabular-nums rounded border py-1 text-[11.5px] font-semibold transition-colors ${
+                        active
+                          ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                          : "border-white/[0.08] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-100"
+                      }`}
+                    >
+                      {tierVal === null ? (isEs ? "Todo" : "All") : `T${tierVal}`}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
+                {isEs ? "Encantamiento" : "Enchantment"}
+              </div>
+              <div className="grid grid-cols-3 gap-1">
                 <button
                   type="button"
-                  onClick={() => {
-                    setKindFilter("all");
-                    setCityFilter("all");
-                    setQuery("");
-                  }}
-                  className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
+                  onClick={() => setEnchantFilter(null)}
+                  className={`rounded border py-1 text-[11.5px] font-semibold transition-colors ${
+                    enchantFilter === null
+                      ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                      : "border-white/[0.08] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-100"
+                  }`}
                 >
-                  {isEs ? "Ver todos" : "Show all"}
+                  {isEs ? "Todo" : "All"}
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={openCreateModal}
-                  className="wl-btn-primary rounded-md px-3 py-1 text-[12px]"
-                >
-                  {isEs ? "Publicar el primero" : "Post first listing"}
-                </button>
-              )
-            }
-          />
-        </Panel>
-      ) : (
-        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
-          {filteredListings.map((listing) => {
-            const isSell = listing.kind === "sell";
-            const displayName = isEs
-              ? listing.item_name_es
-              : listing.item_name_en;
-            const contacts = resolveListingContacts(listing);
-            const listingTime = formatHumanTimestamp(
-              listing.created_at_utc,
-              language,
-            );
+                {ENCHANTS.map((lvl) => {
+                  const active = enchantFilter === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setEnchantFilter(lvl)}
+                      className={`tabular-nums rounded border py-1 text-[11.5px] font-semibold transition-colors ${
+                        active
+                          ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                          : "border-white/[0.08] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-100"
+                      }`}
+                    >
+                      .{lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-            return (
-              <Panel
-                key={listing.id}
-                className="flex flex-col justify-between overflow-hidden transition-colors hover:border-white/[0.16]"
-              >
-                <div className="space-y-3 p-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3.5">
-                      <AlbionItemIcon
-                        itemId={listing.item_id}
-                        quality={listing.quality}
-                        size={48}
-                        alt={displayName}
-                      />
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-400">
-                          <span className="font-semibold text-zinc-200">
-                            {isSell
-                              ? isEs
-                                ? "Vendo"
-                                : "Selling"
-                              : isEs
-                                ? "Compro"
-                                : "Buying"}
-                          </span>
-                          <span className="text-zinc-600">·</span>
-                          <span className="inline-flex items-center gap-1">
-                            <MapPin className="h-3 w-3 text-zinc-500" />
-                            {listing.city}
-                          </span>
-                          <span className="text-zinc-600">·</span>
-                          <span
-                            title={listingTime.exactUtc}
-                            className="tabular-nums text-zinc-500"
-                          >
-                            {listingTime.label}
-                          </span>
-                        </div>
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategoryFilter("all");
+                setKindFilter("all");
+                setCityFilter("all");
+                setTierFilter(null);
+                setEnchantFilter(null);
+                setQuery("");
+              }}
+              className="wl-btn-secondary w-full rounded-md py-1.5 text-[12px]"
+            >
+              {isEs ? "Limpiar filtros" : "Reset filters"}
+            </button>
+          )}
 
-                        <h4 className="mt-1 truncate text-[15px] font-semibold text-zinc-100">
-                          {displayName}
-                          {listing.enchantment > 0
-                            ? ` .${listing.enchantment}`
-                            : ""}
-                        </h4>
+          {/* Quiet Honest Local-Sync Footer Note */}
+          <div className="border-t border-white/[0.07] pt-3 text-[11px] leading-relaxed text-zinc-500">
+            {isEs
+              ? "Vista local · Conecta Supabase para sincronizar anuncios entre jugadores"
+              : "Local view · Connect Supabase to sync player listings online"}
+          </div>
+        </aside>
 
-                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-400">
-                          <span className="tabular-nums font-medium text-zinc-200">
-                            ×{listing.quantity}
-                          </span>
-                          {listing.supports_quality && (
-                            <>
-                              <span className="text-zinc-600">·</span>
-                              <span>
-                                {qualityLabel(listing.quality, language)}
-                              </span>
-                            </>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="shrink-0 text-right">
-                      <div className="tabular-nums text-[19px] font-bold tracking-tight text-amber-300">
-                        {formatSilver(listing.price_silver, language)}
-                      </div>
-                      <div className="text-[11px] font-medium text-zinc-500">
-                        silver
-                      </div>
-                    </div>
-                  </div>
-
-                  {listing.description && (
-                    <p className="whitespace-pre-wrap border-t border-white/[0.06] pt-2.5 text-[13px] leading-relaxed text-zinc-300">
-                      {listing.description}
-                    </p>
-                  )}
-                </div>
-
-                {/* Direct Contact Bar: In-Game Whisper + Discord + Optional Social (1-click copy) */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-[#0D0D10] px-4 py-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {/* In-game private whisper */}
+        {/* RIGHT SHOWCASE GRID (3–4 radically clean vertical cards per row) */}
+        <div className="min-w-0">
+          {filteredListings.length === 0 ? (
+            <Panel>
+              <InlineEmptyState
+                message={
+                  serverListings.length === 0
+                    ? isEs
+                      ? `Sin anuncios en ${serverLabel(server, language)} todavía.`
+                      : `No listings on ${serverLabel(server, language)} yet.`
+                    : isEs
+                      ? "Ningún anuncio coincide con estos filtros."
+                      : "No listings match these filters."
+                }
+                action={
+                  serverListings.length > 0 ? (
                     <button
                       type="button"
-                      onClick={() => void handleCopyWhisper(listing)}
-                      title={
-                        isEs
-                          ? `Copiar privado /w ${listing.seller_name}`
-                          : `Copy whisper /w ${listing.seller_name}`
-                      }
-                      className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
+                      onClick={() => {
+                        setCategoryFilter("all");
+                        setKindFilter("all");
+                        setCityFilter("all");
+                        setTierFilter(null);
+                        setEnchantFilter(null);
+                        setQuery("");
+                      }}
+                      className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
                     >
-                      {copiedKey === `w:${listing.id}` ? (
-                        <Check className="h-3.5 w-3.5 text-emerald-400" />
-                      ) : (
-                        <User className="h-3.5 w-3.5 text-zinc-400" />
-                      )}
-                      <span className="font-medium text-zinc-100">
-                        {listing.seller_name}
-                      </span>
-                      <Copy className="h-3 w-3 text-zinc-500" />
+                      {isEs ? "Ver todos" : "Show all"}
                     </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={openCreateModal}
+                      className="wl-btn-primary rounded-md px-3 py-1 text-[12px]"
+                    >
+                      {isEs ? "Publicar el primero" : "Post first listing"}
+                    </button>
+                  )
+                }
+              />
+            </Panel>
+          ) : (
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 xl:grid-cols-4">
+              {filteredListings.map((listing) => {
+                const isSell = listing.kind === "sell";
+                const isClosed = listing.status === "closed";
+                const displayName = isEs
+                  ? listing.item_name_es
+                  : listing.item_name_en;
+                const isLootTab = listing.item_id === LOOT_TAB_ITEM_ID;
 
-                    {/* Discord handle */}
-                    {contacts.discord && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void copyWithFeedback(
-                            `d:${listing.id}`,
-                            contacts.discord,
-                            isEs ? "Discord copiado." : "Discord copied.",
-                          )
-                        }
-                        title={isEs ? "Copiar Discord" : "Copy Discord"}
-                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
+                return (
+                  <button
+                    key={listing.id}
+                    type="button"
+                    onClick={() => {
+                      setReplyText("");
+                      setReplyOfferSilver(0);
+                      setActiveListingId(listing.id);
+                    }}
+                    className={`wl-panel-interactive group flex flex-col overflow-hidden rounded-xl text-left ${
+                      isClosed ? "opacity-65" : ""
+                    }`}
+                  >
+                    {/* Visual Matte Stage with Enchantment-Matched Radial Tint */}
+                    <div
+                      className="relative flex h-[156px] w-full items-center justify-center border-b border-white/[0.06]"
+                      style={{
+                        background: enchantmentStageGradient(
+                          listing.enchantment,
+                        ),
+                      }}
+                    >
+                      {/* Quiet Top-Left Vendo / Compro Corner Tag */}
+                      <span
+                        className={`absolute top-2.5 left-2.5 rounded border px-1.5 py-0.5 text-[10.5px] font-semibold leading-none backdrop-blur-sm ${
+                          isClosed
+                            ? "border-white/[0.1] bg-[#09090B]/80 text-zinc-400"
+                            : isSell
+                              ? "border-white/[0.12] bg-[#09090B]/75 text-zinc-200"
+                              : "border-sky-400/25 bg-sky-500/15 text-sky-200"
+                        }`}
                       >
-                        {copiedKey === `d:${listing.id}` ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <MessageCircle className="h-3.5 w-3.5 text-zinc-400" />
-                        )}
-                        <span>{contacts.discord}</span>
-                      </button>
-                    )}
+                        {isClosed
+                          ? isEs
+                            ? "Cerrado"
+                            : "Closed"
+                          : isSell
+                            ? isEs
+                              ? "Vendo"
+                              : "Selling"
+                            : isEs
+                              ? "Compro"
+                              : "Buying"}
+                      </span>
 
-                    {/* Optional Social handle */}
-                    {contacts.social && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (/^https?:\/\//i.test(contacts.social)) {
-                            void api.openExternalUrl(contacts.social);
-                          } else {
-                            void copyWithFeedback(
-                              `s:${listing.id}`,
-                              contacts.social,
-                              t.copied,
-                            );
-                          }
-                        }}
-                        title={isEs ? "Contacto social" : "Social contact"}
-                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
-                      >
-                        {copiedKey === `s:${listing.id}` ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
+                      {/* Centered Large Item Icon (88px) */}
+                      <div className="transition-transform duration-200 group-hover:scale-[1.05]">
+                        {isLootTab ? (
+                          <ChestIcon rarity="gold" size={84} />
                         ) : (
-                          <AtSign className="h-3.5 w-3.5 text-zinc-400" />
+                          <AlbionItemIcon
+                            itemId={listing.item_id}
+                            quality={listing.quality}
+                            size={88}
+                            alt={displayName}
+                            className="!border-0 !bg-transparent drop-shadow-[0_10px_22px_rgba(0,0,0,0.65)]"
+                          />
                         )}
-                        <span>{contacts.social}</span>
-                      </button>
+                      </div>
+
+                      {/* Quiet Bottom-Right Quantity Badge */}
+                      <span className="tabular-nums absolute right-2.5 bottom-2.5 rounded border border-white/[0.1] bg-[#09090B]/80 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-zinc-200 backdrop-blur-sm">
+                        ×{listing.quantity}
+                      </span>
+                    </div>
+
+                    {/* Radically Clean Footer: 1-line Name + Quantity + Bold Silver Price ONLY */}
+                    <div className="space-y-1.5 p-3.5">
+                      <div className="truncate text-[13.5px] font-semibold tracking-tight text-zinc-100 transition-colors group-hover:text-white">
+                        {displayName}
+                        {listing.enchantment > 0
+                          ? ` .${listing.enchantment}`
+                          : ""}
+                      </div>
+
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="tabular-nums text-[12px] font-medium text-zinc-500">
+                          ×{listing.quantity}
+                        </span>
+                        <span className="tabular-nums truncate text-[16px] font-bold tracking-tight text-[#F5C06B]">
+                          {formatSilver(listing.price_silver, language)}
+                        </span>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ====================================================================
+          CLICK-TO-OPEN PRICE NEGOTIATION FORUM MODAL (max-w-3xl)
+         ==================================================================== */}
+      {activeListing &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={isEs ? "Foro del anuncio" : "Listing negotiation forum"}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setActiveListingId(null);
+            }}
+            className="wl-modal-backdrop wl-animate-fade fixed inset-0 z-50 flex items-center justify-center p-4"
+          >
+            <div className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl">
+              {/* Forum Header */}
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0D10] px-6 py-4">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <MessageSquare className="h-4 w-4 shrink-0 text-zinc-400" />
+                  <h2 className="truncate text-[15.5px] font-semibold tracking-tight text-zinc-100">
+                    {isEs ? "Foro del anuncio" : "Listing forum"}
+                  </h2>
+                  <span
+                    className={`shrink-0 rounded border px-2 py-0.5 text-[11px] font-semibold ${
+                      activeListing.status === "closed"
+                        ? "border-emerald-400/30 bg-emerald-500/15 text-emerald-300"
+                        : "border-white/[0.12] bg-[#161619] text-zinc-200"
+                    }`}
+                  >
+                    {activeListing.status === "closed"
+                      ? isEs
+                        ? "Trato cerrado"
+                        : "Deal closed"
+                      : isEs
+                        ? "Abierto"
+                        : "Open"}
+                  </span>
+                </div>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void copyWithFeedback(
+                        `disc:${activeListing.id}`,
+                        formatListingForDiscord(activeListing, language),
+                        isEs
+                          ? "Texto para Discord (#wts-wtb) copiado."
+                          : "Discord (#wts-wtb) text copied.",
+                      )
+                    }
+                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                  >
+                    {copiedKey === `disc:${activeListing.id}` ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5 text-zinc-400" />
                     )}
-                  </div>
+                    <span>
+                      {isEs ? "Copiar para Discord" : "Copy for Discord"}
+                    </span>
+                  </button>
 
                   <button
                     type="button"
-                    onClick={() => void handleDeleteListing(listing.id)}
-                    title={isEs ? "Eliminar anuncio" : "Remove listing"}
-                    aria-label={isEs ? "Eliminar anuncio" : "Remove listing"}
-                    className="rounded-md border border-white/[0.08] p-1.5 text-zinc-500 transition-colors hover:border-white/[0.18] hover:bg-white/[0.06] hover:text-zinc-200"
+                    onClick={() => setActiveListingId(null)}
+                    aria-label={isEs ? "Cerrar" : "Close"}
+                    className="rounded-md border border-white/[0.08] p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
-              </Panel>
-            );
-          })}
-        </div>
-      )}
+              </div>
+
+              {/* Scrollable Dossier + Negotiation Thread */}
+              <div className="flex-1 space-y-5 overflow-y-auto p-6">
+                {/* Top Item Dossier */}
+                <div className="flex flex-col justify-between gap-4 rounded-xl border border-white/[0.08] bg-[#0D0D10] p-4 sm:flex-row sm:items-center">
+                  <div className="flex min-w-0 items-center gap-4">
+                    <div
+                      className="flex h-[84px] w-[84px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08]"
+                      style={{
+                        background: enchantmentStageGradient(
+                          activeListing.enchantment,
+                        ),
+                      }}
+                    >
+                      {activeListing.item_id === LOOT_TAB_ITEM_ID ? (
+                        <ChestIcon rarity="gold" size={64} />
+                      ) : (
+                        <AlbionItemIcon
+                          itemId={activeListing.item_id}
+                          quality={activeListing.quality}
+                          size={72}
+                          alt={
+                            isEs
+                              ? activeListing.item_name_es
+                              : activeListing.item_name_en
+                          }
+                          className="!border-0 !bg-transparent"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-zinc-400">
+                        <span className="font-semibold text-zinc-200">
+                          {activeListing.kind === "sell"
+                            ? isEs
+                              ? "Vendo"
+                              : "Selling"
+                            : isEs
+                              ? "Compro"
+                              : "Buying"}
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <MapPin className="h-3 w-3 text-zinc-500" />
+                          {activeListing.city}
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                        <span className="inline-flex items-center gap-1">
+                          <User className="h-3 w-3 text-zinc-500" />
+                          {activeListing.seller_name}
+                        </span>
+                        <span className="text-zinc-600">·</span>
+                        <span
+                          title={
+                            formatHumanTimestamp(
+                              activeListing.created_at_utc,
+                              language,
+                            ).exactUtc
+                          }
+                          className="tabular-nums text-zinc-500"
+                        >
+                          {
+                            formatHumanTimestamp(
+                              activeListing.created_at_utc,
+                              language,
+                            ).label
+                          }
+                        </span>
+                      </div>
+
+                      <h3 className="truncate text-[18px] font-bold tracking-tight text-white">
+                        {isEs
+                          ? activeListing.item_name_es
+                          : activeListing.item_name_en}
+                        {activeListing.enchantment > 0
+                          ? ` .${activeListing.enchantment}`
+                          : ""}
+                      </h3>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                        {activeListing.tier > 0 && (
+                          <span className="tabular-nums rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
+                            T{activeListing.tier}
+                            {activeListing.enchantment > 0
+                              ? `.${activeListing.enchantment}`
+                              : ""}
+                          </span>
+                        )}
+                        {activeListing.supports_quality && (
+                          <span className="rounded border border-white/[0.08] bg-[#161619] px-1.5 py-0.5 text-zinc-300">
+                            {qualityLabel(activeListing.quality, language)}
+                          </span>
+                        )}
+                        <span className="tabular-nums rounded border border-white/[0.08] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
+                          ×{activeListing.quantity}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Asked Price + Cached AODP Reference Diff */}
+                  <div className="shrink-0 sm:text-right">
+                    <div className="text-[11px] font-medium text-zinc-500">
+                      {isEs ? "Precio pedido" : "Asking price"}
+                    </div>
+                    <div className="tabular-nums text-[24px] font-bold leading-tight tracking-tight text-[#F5C06B]">
+                      {formatSilver(activeListing.price_silver, language)}
+                    </div>
+                    {forumRefPrice && (
+                      <div className="tabular-nums mt-1 text-[11.5px] text-zinc-400">
+                        <span>
+                          {isEs ? "Ref." : "Ref."} {forumRefPrice.city}:{" "}
+                          {formatSilver(forumRefPrice.price, language)}
+                        </span>
+                        {forumPriceDiffPct !== null && (
+                          <span
+                            className={`ml-1.5 font-semibold ${
+                              forumPriceDiffPct <= 0
+                                ? "text-emerald-400"
+                                : "text-rose-400"
+                            }`}
+                          >
+                            {forumPriceDiffPct > 0 ? "+" : ""}
+                            {forumPriceDiffPct.toFixed(1)}%
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {activeListing.description && (
+                  <p className="rounded-lg border border-white/[0.07] bg-[#161619] px-4 py-3 text-[13px] leading-relaxed text-zinc-200">
+                    {activeListing.description}
+                  </p>
+                )}
+
+                {/* Accepted Offer Contact Banner (reveals 1-click /w & Discord to close trade) */}
+                {activeListing.accepted_buyer_name && (
+                  <div className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.07] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-[13.5px] font-semibold text-emerald-300">
+                        <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                        <span>
+                          {isEs
+                            ? `Oferta aceptada · ${activeListing.accepted_buyer_name}`
+                            : `Offer accepted · ${activeListing.accepted_buyer_name}`}
+                        </span>
+                      </div>
+                      {activeListing.accepted_offer_silver !== null && (
+                        <span className="tabular-nums text-[15px] font-bold text-[#F5C06B]">
+                          {formatSilver(
+                            activeListing.accepted_offer_silver,
+                            language,
+                          )}{" "}
+                          silver
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyWhisper(
+                            activeListing.accepted_buyer_name!,
+                            activeListing,
+                            activeListing.accepted_offer_silver,
+                          )
+                        }
+                        className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        <span>/w {activeListing.accepted_buyer_name}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyWhisper(
+                            activeListing.seller_name,
+                            activeListing,
+                            activeListing.accepted_offer_silver,
+                          )
+                        }
+                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                      >
+                        <User className="h-3.5 w-3.5 text-zinc-400" />
+                        <span>/w {activeListing.seller_name}</span>
+                      </button>
+
+                      {activeListing.seller_discord && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void copyWithFeedback(
+                              `fd:${activeListing.id}`,
+                              activeListing.seller_discord,
+                              isEs ? "Discord copiado." : "Discord copied.",
+                            )
+                          }
+                          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 text-zinc-400" />
+                          <span>Discord: {activeListing.seller_discord}</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Chronological Negotiation Thread */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h4 className="text-[12px] font-semibold tracking-wider text-zinc-400 uppercase">
+                      {isEs ? "Hilo de negociación" : "Negotiation thread"} (
+                      {activeListing.comments.length})
+                    </h4>
+                  </div>
+
+                  {activeListing.comments.length === 0 ? (
+                    <div className="rounded-lg border border-white/[0.07] bg-[#0D0D10] px-4 py-6 text-center text-[12.5px] text-zinc-500">
+                      {isEs
+                        ? "Todavía no hay ofertas ni comentarios. Publica la primera propuesta abajo."
+                        : "No offers or replies yet. Post the first offer below."}
+                    </div>
+                  ) : (
+                    <div className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+                      {activeListing.comments.map((comment) => {
+                        const isWinning =
+                          activeListing.accepted_comment_id === comment.id;
+                        const cTime = formatHumanTimestamp(
+                          comment.created_at_utc,
+                          language,
+                        );
+                        return (
+                          <div
+                            key={comment.id}
+                            className={`space-y-2 px-4 py-3 ${
+                              isWinning ? "bg-emerald-500/[0.06]" : ""
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[13px] font-semibold text-zinc-100">
+                                  {comment.author_name}
+                                </span>
+                                {comment.offer_silver !== null &&
+                                  comment.offer_silver > 0 && (
+                                    <span className="tabular-nums rounded border border-[#F5C06B]/30 bg-[#F5C06B]/10 px-2 py-0.5 text-[11.5px] font-bold text-[#F5C06B]">
+                                      {isEs ? "Oferta:" : "Offer:"}{" "}
+                                      {formatSilver(
+                                        comment.offer_silver,
+                                        language,
+                                      )}{" "}
+                                      silver
+                                    </span>
+                                  )}
+                                {isWinning && (
+                                  <span className="inline-flex items-center gap-1 rounded border border-emerald-400/30 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                                    <CheckCircle2 className="h-3 w-3" />
+                                    <span>
+                                      {isEs ? "Aceptada" : "Accepted"}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-2">
+                                <span
+                                  title={cTime.exactUtc}
+                                  className="tabular-nums text-[11px] text-zinc-500"
+                                >
+                                  {cTime.label}
+                                </span>
+
+                                {activeListing.status === "open" &&
+                                  comment.offer_silver !== null &&
+                                  comment.offer_silver > 0 && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        void handleAcceptOffer(comment)
+                                      }
+                                      className="wl-btn-primary rounded-md px-2.5 py-1 text-[11.5px]"
+                                    >
+                                      {isEs ? "Aceptar oferta" : "Accept offer"}
+                                    </button>
+                                  )}
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleDeleteComment(
+                                      activeListing.id,
+                                      comment.id,
+                                    )
+                                  }
+                                  aria-label={
+                                    isEs ? "Borrar comentario" : "Delete reply"
+                                  }
+                                  className="rounded p-1 text-zinc-600 transition-colors hover:bg-white/[0.06] hover:text-zinc-300"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </button>
+                              </div>
+                            </div>
+
+                            {comment.message && (
+                              <p className="text-[13px] leading-relaxed text-zinc-300">
+                                {comment.message}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Reply & Offer Composer */}
+                {activeListing.status === "open" && (
+                  <form
+                    onSubmit={(e) => void handlePostReply(e)}
+                    className="space-y-2.5 rounded-lg border border-white/[0.08] bg-[#161619] p-3.5"
+                  >
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-12">
+                      <div className="sm:col-span-7">
+                        <input
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          placeholder={
+                            isEs
+                              ? "Escribe un comentario o contraoferta..."
+                              : "Write a reply or counter-offer..."
+                          }
+                          className="wl-input w-full rounded-md px-3 py-2 text-[13px]"
+                        />
+                      </div>
+                      <div className="sm:col-span-5">
+                        <SilverInput
+                          value={replyOfferSilver}
+                          onChange={setReplyOfferSilver}
+                          language={language}
+                          placeholder={
+                            isEs
+                              ? "Precio ofrecido (opcional)"
+                              : "Proposed silver (optional)"
+                          }
+                          suffixLabel="silver"
+                          suffixClassName="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-[11px] font-medium text-zinc-500"
+                          className="wl-input tabular-nums w-full rounded-md py-2 pr-14 pl-3 text-[13px] font-semibold text-[#F5C06B]"
+                          ariaLabel={
+                            isEs ? "Precio ofrecido" : "Proposed silver offer"
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11.5px] text-zinc-500">
+                        {isEs ? "Publicando como" : "Posting as"}{" "}
+                        <strong className="text-zinc-300">
+                          {playerName?.trim() || (isEs ? "Jugador" : "Player")}
+                        </strong>
+                      </span>
+                      <button
+                        type="submit"
+                        disabled={
+                          postingReply ||
+                          (!replyText.trim() && replyOfferSilver <= 0)
+                        }
+                        className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
+                      >
+                        <Send className="h-3.5 w-3.5" />
+                        <span>
+                          {isEs ? "Publicar respuesta" : "Post reply"}
+                        </span>
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </div>
+
+              {/* Forum Footer with Owner Controls */}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0D0D10] px-6 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleStatus()}
+                    className="wl-btn-secondary rounded-md px-3 py-1.5 text-[12px]"
+                  >
+                    {activeListing.status === "open"
+                      ? isEs
+                        ? "Cerrar anuncio"
+                        : "Close listing"
+                      : isEs
+                        ? "Reabrir anuncio"
+                        : "Reopen listing"}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteListing(activeListing.id)}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-rose-400/25 bg-rose-500/[0.08] px-3 py-1.5 text-[12px] font-medium text-rose-300 transition-colors hover:bg-rose-500/15"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{isEs ? "Eliminar" : "Delete"}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveListingId(null)}
+                  className="wl-btn-secondary rounded-md px-4 py-1.5 text-[12.5px]"
+                >
+                  {isEs ? "Cerrar" : "Close"}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {/* ====================================================================
-          REDESIGNED WIDE 2-COLUMN MATTE-BLACK "NUEVO ANUNCIO" MODAL
+          WIDE 2-COLUMN MATTE-BLACK "NUEVO ANUNCIO" MODAL
          ==================================================================== */}
       {createOpen &&
         createPortal(
@@ -982,7 +1638,6 @@ export function MarketplaceBoard({
             className="wl-modal-backdrop wl-animate-fade fixed inset-0 z-50 flex items-center justify-center p-4"
           >
             <div className="wl-modal-surface wl-animate-gate flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl">
-              {/* Modal Header */}
               <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-6 py-4">
                 <div>
                   <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
@@ -991,8 +1646,8 @@ export function MarketplaceBoard({
                   <p className="mt-0.5 text-[12px] text-zinc-500">
                     {serverLabel(server, language)} ·{" "}
                     {isEs
-                      ? "Contacto directo en juego y Discord"
-                      : "Direct in-game whisper and Discord contact"}
+                      ? "Negociación directa en hilo y cierre en juego"
+                      : "Direct thread negotiation & in-game trade close"}
                   </p>
                 </div>
                 <button
@@ -1010,199 +1665,241 @@ export function MarketplaceBoard({
                 className="flex flex-1 flex-col overflow-hidden"
               >
                 <div className="grid flex-1 grid-cols-1 divide-y divide-white/[0.08] overflow-y-auto md:grid-cols-12 md:divide-x md:divide-y-0">
-                  {/* LEFT COLUMN (7 cols): Clean Structured Controls */}
+                  {/* LEFT COLUMN (7 cols) */}
                   <div className="space-y-4 p-5 md:col-span-7">
-                    {/* Neutral Vendo / Compro Segmented Toggle */}
-                    <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-1">
-                      <button
-                        type="button"
-                        onClick={() => setDraftKind("sell")}
-                        className={`rounded py-1.5 text-[13px] font-semibold transition-colors ${
-                          draftKind === "sell"
-                            ? "bg-zinc-100 text-zinc-950"
-                            : "text-zinc-400 hover:text-zinc-100"
-                        }`}
-                      >
-                        {isEs ? "Vendo" : "Selling"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDraftKind("buy")}
-                        className={`rounded py-1.5 text-[13px] font-semibold transition-colors ${
-                          draftKind === "buy"
-                            ? "bg-zinc-100 text-zinc-950"
-                            : "text-zinc-400 hover:text-zinc-100"
-                        }`}
-                      >
-                        {isEs ? "Compro" : "Buying"}
-                      </button>
+                    {/* Vendo / Compro + Objeto vs Tab de Loot */}
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setDraftKind("sell")}
+                          className={`rounded py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            draftKind === "sell"
+                              ? "bg-zinc-100 text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                          }`}
+                        >
+                          {isEs ? "Vendo" : "Selling"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDraftKind("buy")}
+                          className={`rounded py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            draftKind === "buy"
+                              ? "bg-zinc-100 text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                          }`}
+                        >
+                          {isEs ? "Compro" : "Buying"}
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-1">
+                        <button
+                          type="button"
+                          onClick={() => setDraftIsLootTab(false)}
+                          className={`rounded py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            !draftIsLootTab
+                              ? "bg-zinc-100 text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                          }`}
+                        >
+                          {isEs ? "Objeto" : "Item"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDraftIsLootTab(true)}
+                          className={`inline-flex items-center justify-center gap-1 rounded py-1.5 text-[12.5px] font-semibold transition-colors ${
+                            draftIsLootTab
+                              ? "bg-zinc-100 text-zinc-950"
+                              : "text-zinc-400 hover:text-zinc-100"
+                          }`}
+                        >
+                          <Package className="h-3.5 w-3.5" />
+                          <span>{isEs ? "Tab Loot" : "Loot Tab"}</span>
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Item Search + Inline Tier Filter Pills */}
-                    <div ref={searchRef} className="space-y-2">
-                      <div className="flex items-center justify-between gap-2">
+                    {draftIsLootTab ? (
+                      <div className="space-y-1.5">
                         <label className="text-[12px] font-medium text-zinc-300">
-                          {isEs ? "Objeto" : "Item"}
+                          {isEs ? "Título del Tab de Loot" : "Loot Tab title"}
                         </label>
-                        {!selectedCatalogItem && (
-                          <div className="flex items-center gap-1">
-                            {TIER_FILTERS.map((tierVal) => {
-                              const active = draftTier === tierVal;
+                        <input
+                          value={draftLootTabName}
+                          onChange={(e) => setDraftLootTabName(e.target.value)}
+                          placeholder={
+                            isEs
+                              ? "Ej: Tab Avalonian T8 · 42 objetos"
+                              : "e.g. T8 Avalonian Tab · 42 items"
+                          }
+                          className="wl-input w-full rounded-md px-3 py-2 text-[13px]"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        {/* Item Search + Tier Filter */}
+                        <div ref={searchRef} className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-[12px] font-medium text-zinc-300">
+                              {isEs ? "Objeto" : "Item"}
+                            </label>
+                            {!selectedCatalogItem && (
+                              <div className="flex items-center gap-1">
+                                {TIER_FILTERS.map((tierVal) => {
+                                  const active = draftTier === tierVal;
+                                  return (
+                                    <button
+                                      key={String(tierVal)}
+                                      type="button"
+                                      onClick={() => setDraftTier(tierVal)}
+                                      className={`tabular-nums rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                                        active
+                                          ? "bg-zinc-100 text-zinc-950"
+                                          : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+                                      }`}
+                                    >
+                                      {tierVal === null
+                                        ? isEs
+                                          ? "Todos"
+                                          : "All"
+                                        : `T${tierVal}`}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
+
+                          {selectedCatalogItem ? (
+                            <div className="flex items-center justify-between gap-3 rounded-md border border-white/[0.12] bg-[#161619] p-2.5">
+                              <div className="flex min-w-0 items-center gap-3">
+                                <AlbionItemIcon
+                                  itemId={previewItemId}
+                                  quality={effectiveDraftQuality}
+                                  size={36}
+                                  alt={previewTitle}
+                                />
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13.5px] font-semibold text-zinc-100">
+                                    {previewTitle}
+                                  </div>
+                                  {selectedCatalogItem.tier > 0 && (
+                                    <div className="text-[11px] text-zinc-500">
+                                      Tier {selectedCatalogItem.tier}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setSelectedCatalogItem(null);
+                                  setDraftSearch("");
+                                  setDraftEnchant(0);
+                                  setDraftQuality(1);
+                                  setCachedRefPrice(null);
+                                }}
+                                className="rounded p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <div ref={draftInputWrapRef} className="relative">
+                                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-500" />
+                                <input
+                                  value={draftSearch}
+                                  onFocus={() => {
+                                    setDraftDropdown(true);
+                                    updateDraftDropdownRect();
+                                  }}
+                                  onChange={(e) => {
+                                    setDraftSearch(e.target.value);
+                                    setDraftDropdown(true);
+                                  }}
+                                  placeholder={t.searchItemPlaceholder}
+                                  className="wl-input w-full rounded-md py-2 pr-3 pl-9 text-[13px]"
+                                />
+                              </div>
+                              {draftDropdownPortal}
+                            </>
+                          )}
+                        </div>
+
+                        {/* Enchantment */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-300">
+                              <span>
+                                {isEs ? "Encantamiento" : "Enchantment"}
+                              </span>
+                              {!draftSupportsEnchant && selectedCatalogItem && (
+                                <Lock className="h-3 w-3 text-zinc-500" />
+                              )}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {ENCHANTS.map((lvl) => {
+                              const active = effectiveDraftEnchant === lvl;
+                              const disabled =
+                                !draftSupportsEnchant && lvl !== 0;
                               return (
                                 <button
-                                  key={String(tierVal)}
+                                  key={lvl}
                                   type="button"
-                                  onClick={() => setDraftTier(tierVal)}
-                                  className={`tabular-nums rounded px-1.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                                  disabled={disabled}
+                                  onClick={() => setDraftEnchant(lvl)}
+                                  className={`tabular-nums rounded-md border py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
                                     active
-                                      ? "bg-zinc-100 text-zinc-950"
-                                      : "text-zinc-500 hover:bg-white/[0.06] hover:text-zinc-200"
+                                      ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                                      : "border-white/[0.08] bg-[#161619] text-zinc-300 hover:border-white/[0.18] hover:text-white"
                                   }`}
                                 >
-                                  {tierVal === null
-                                    ? isEs
-                                      ? "Todos"
-                                      : "All"
-                                    : `T${tierVal}`}
+                                  .{lvl}
                                 </button>
                               );
                             })}
                           </div>
-                        )}
-                      </div>
-
-                      {selectedCatalogItem ? (
-                        <div className="flex items-center justify-between gap-3 rounded-md border border-white/[0.12] bg-[#161619] p-2.5">
-                          <div className="flex min-w-0 items-center gap-3">
-                            <AlbionItemIcon
-                              itemId={previewItemId}
-                              quality={effectiveDraftQuality}
-                              size={36}
-                              alt={previewTitle}
-                            />
-                            <div className="min-w-0">
-                              <div className="truncate text-[13.5px] font-semibold text-zinc-100">
-                                {previewTitle}
-                              </div>
-                              {selectedCatalogItem.tier > 0 && (
-                                <div className="text-[11px] text-zinc-500">
-                                  Tier {selectedCatalogItem.tier}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedCatalogItem(null);
-                              setDraftSearch("");
-                              setDraftEnchant(0);
-                              setDraftQuality(1);
-                              setCachedRefPrice(null);
-                            }}
-                            className="rounded p-1 text-zinc-400 hover:bg-white/[0.08] hover:text-zinc-100"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
                         </div>
-                      ) : (
-                        <>
-                          <div ref={draftInputWrapRef} className="relative">
-                            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-500" />
-                            <input
-                              value={draftSearch}
-                              onFocus={() => {
-                                setDraftDropdown(true);
-                                updateDraftDropdownRect();
-                              }}
-                              onChange={(e) => {
-                                setDraftSearch(e.target.value);
-                                setDraftDropdown(true);
-                              }}
-                              placeholder={t.searchItemPlaceholder}
-                              className="wl-input w-full rounded-md py-2 pr-3 pl-9 text-[13px]"
-                            />
+
+                        {/* Quality */}
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between">
+                            <span className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-300">
+                              <span>{t.qualityLabel}</span>
+                              {!draftSupportsQuality && selectedCatalogItem && (
+                                <Lock className="h-3 w-3 text-zinc-500" />
+                              )}
+                            </span>
                           </div>
-                          {draftDropdownPortal}
-                        </>
-                      )}
-                    </div>
-
-                    {/* Inline Enchantment Pills */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-300">
-                          <span>{isEs ? "Encantamiento" : "Enchantment"}</span>
-                          {!draftSupportsEnchant && (
-                            <Lock className="h-3 w-3 text-zinc-500" />
-                          )}
-                        </span>
-                        {!draftSupportsEnchant && (
-                          <span className="text-[11px] text-zinc-500">
-                            {t.enchantLockedNote}
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {ENCHANTS.map((lvl) => {
-                          const active = effectiveDraftEnchant === lvl;
-                          const disabled = !draftSupportsEnchant && lvl !== 0;
-                          return (
-                            <button
-                              key={lvl}
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => setDraftEnchant(lvl)}
-                              className={`tabular-nums rounded-md border py-1.5 text-[12.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-                                active
-                                  ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                                  : "border-white/[0.08] bg-[#161619] text-zinc-300 hover:border-white/[0.18] hover:text-white"
-                              }`}
-                            >
-                              .{lvl}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-
-                    {/* Inline Quality Pills */}
-                    <div className="space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5 text-[12px] font-medium text-zinc-300">
-                          <span>{t.qualityLabel}</span>
-                          {!draftSupportsQuality && (
-                            <Lock className="h-3 w-3 text-zinc-500" />
-                          )}
-                        </span>
-                        {!draftSupportsQuality && (
-                          <span className="text-[11px] text-zinc-500">
-                            {t.qualityFixedNote}
-                          </span>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-5 gap-1.5">
-                        {QUALITIES.map((q) => {
-                          const active = effectiveDraftQuality === q;
-                          const disabled = !draftSupportsQuality && q !== 1;
-                          return (
-                            <button
-                              key={q}
-                              type="button"
-                              disabled={disabled}
-                              onClick={() => setDraftQuality(q)}
-                              className={`truncate rounded-md border px-1 py-1.5 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
-                                active
-                                  ? "border-zinc-100 bg-zinc-100 text-zinc-950"
-                                  : "border-white/[0.08] bg-[#161619] text-zinc-300 hover:border-white/[0.18] hover:text-white"
-                              }`}
-                            >
-                              {qualityShortLabel(q, language)}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
+                          <div className="grid grid-cols-5 gap-1.5">
+                            {QUALITIES.map((q) => {
+                              const active = effectiveDraftQuality === q;
+                              const disabled =
+                                !draftSupportsQuality && q !== 1;
+                              return (
+                                <button
+                                  key={q}
+                                  type="button"
+                                  disabled={disabled}
+                                  onClick={() => setDraftQuality(q)}
+                                  className={`truncate rounded-md border px-1 py-1.5 text-[11.5px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-35 ${
+                                    active
+                                      ? "border-zinc-100 bg-zinc-100 text-zinc-950"
+                                      : "border-white/[0.08] bg-[#161619] text-zinc-300 hover:border-white/[0.18] hover:text-white"
+                                  }`}
+                                >
+                                  {qualityShortLabel(q, language)}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    )}
 
                     {/* Quantity + City */}
                     <div className="grid grid-cols-2 gap-3">
@@ -1244,7 +1941,7 @@ export function MarketplaceBoard({
                       </div>
                     </div>
 
-                    {/* Silver Price + Cached Reference Market Hint */}
+                    {/* Silver Price */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2">
                         <label className="text-[12px] font-medium text-zinc-300">
@@ -1272,12 +1969,12 @@ export function MarketplaceBoard({
                         placeholder={isEs ? "1.500.000" : "1,500,000"}
                         suffixLabel="silver"
                         suffixClassName="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-medium text-zinc-500"
-                        className="wl-input tabular-nums w-full rounded-md py-2 pr-16 pl-3.5 text-[15px] font-bold text-amber-300"
+                        className="wl-input tabular-nums w-full rounded-md py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#F5C06B]"
                         ariaLabel={isEs ? "Precio (silver)" : "Price (silver)"}
                       />
                     </div>
 
-                    {/* Direct Contact Handles (pre-filled from profile) */}
+                    {/* Contact handles for trade closure */}
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div>
                         <label className="mb-1 flex items-center gap-1.5 text-[12px] font-medium text-zinc-300">
@@ -1331,135 +2028,80 @@ export function MarketplaceBoard({
                     </div>
                   </div>
 
-                  {/* RIGHT COLUMN (5 cols): Real-Time Live Preview Card */}
+                  {/* RIGHT COLUMN (5 cols): Storefront Card Live Preview */}
                   <div className="flex flex-col justify-between bg-[#0D0D10] p-5 md:col-span-5">
                     <div className="space-y-3">
-                      <div className="text-[11.5px] font-semibold uppercase tracking-wider text-zinc-500">
-                        {isEs ? "Vista previa" : "Live preview"}
+                      <div className="text-[11.5px] font-semibold tracking-wider text-zinc-500 uppercase">
+                        {isEs ? "Vista en escaparate" : "Storefront preview"}
                       </div>
 
-                      <div className="overflow-hidden rounded-lg border border-white/[0.1] bg-[#111113]">
-                        <div className="space-y-3.5 p-4">
-                          <div className="flex items-start gap-3">
+                      <div className="mx-auto max-w-[230px] overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113]">
+                        <div
+                          className="relative flex h-[156px] w-full items-center justify-center border-b border-white/[0.06]"
+                          style={{
+                            background: enchantmentStageGradient(
+                              draftIsLootTab ? 4 : effectiveDraftEnchant,
+                            ),
+                          }}
+                        >
+                          <span className="absolute top-2.5 left-2.5 rounded border border-white/[0.12] bg-[#09090B]/75 px-1.5 py-0.5 text-[10.5px] font-semibold leading-none text-zinc-200">
+                            {draftKind === "sell"
+                              ? isEs
+                                ? "Vendo"
+                                : "Selling"
+                              : isEs
+                                ? "Compro"
+                                : "Buying"}
+                          </span>
+
+                          {draftIsLootTab ? (
+                            <ChestIcon rarity="gold" size={84} />
+                          ) : (
                             <AlbionItemIcon
                               itemId={previewItemId}
                               quality={effectiveDraftQuality}
-                              size={56}
+                              size={88}
                               alt={previewTitle}
+                              className="!border-0 !bg-transparent"
                             />
-
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5 text-[11.5px] text-zinc-400">
-                                <span className="font-semibold text-zinc-200">
-                                  {draftKind === "sell"
-                                    ? isEs
-                                      ? "Vendo"
-                                      : "Selling"
-                                    : isEs
-                                      ? "Compro"
-                                      : "Buying"}
-                                </span>
-                                <span className="text-zinc-600">·</span>
-                                <span className="inline-flex items-center gap-1 truncate">
-                                  <MapPin className="h-3 w-3 text-zinc-500" />
-                                  {draftCity}
-                                </span>
-                              </div>
-
-                              <div
-                                className={`mt-1 line-clamp-2 text-[15px] font-semibold leading-snug ${
-                                  selectedCatalogItem
-                                    ? "text-zinc-100"
-                                    : "text-zinc-500"
-                                }`}
-                              >
-                                {previewTitle}
-                                {selectedCatalogItem &&
-                                effectiveDraftEnchant > 0
-                                  ? ` .${effectiveDraftEnchant}`
-                                  : ""}
-                              </div>
-
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-400">
-                                <span className="tabular-nums font-medium text-zinc-200">
-                                  ×{Math.max(1, draftQty)}
-                                </span>
-                                {draftSupportsQuality && (
-                                  <>
-                                    <span className="text-zinc-600">·</span>
-                                    <span>
-                                      {qualityLabel(
-                                        effectiveDraftQuality,
-                                        language,
-                                      )}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Price Readout */}
-                          <div className="flex items-baseline justify-between border-t border-white/[0.06] pt-3">
-                            <span className="text-[11.5px] font-medium text-zinc-500">
-                              {isEs ? "Precio total" : "Total price"}
-                            </span>
-                            <div className="text-right">
-                              <span className="tabular-nums text-[22px] font-bold tracking-tight text-amber-300">
-                                {draftPrice > 0
-                                  ? formatSilver(draftPrice, language)
-                                  : "—"}
-                              </span>
-                              <span className="ml-1.5 text-[11.5px] text-zinc-500">
-                                silver
-                              </span>
-                            </div>
-                          </div>
-
-                          {draftDescription.trim() && (
-                            <p className="border-t border-white/[0.06] pt-2.5 text-[12.5px] leading-relaxed text-zinc-300">
-                              {draftDescription.trim()}
-                            </p>
                           )}
+
+                          <span className="tabular-nums absolute right-2.5 bottom-2.5 rounded border border-white/[0.1] bg-[#09090B]/80 px-1.5 py-0.5 text-[11px] font-semibold leading-none text-zinc-200">
+                            ×{Math.max(1, draftQty)}
+                          </span>
                         </div>
 
-                        {/* Contact Preview Footer */}
-                        <div className="space-y-1.5 border-t border-white/[0.07] bg-[#161619] px-4 py-3 text-[12px]">
-                          <div className="flex items-center gap-2 text-zinc-200">
-                            <User className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                            <span className="truncate font-medium">
-                              /w {sellerPreviewName}
+                        <div className="space-y-1.5 p-3.5">
+                          <div className="truncate text-[13.5px] font-semibold text-zinc-100">
+                            {previewTitle}
+                            {!draftIsLootTab &&
+                            selectedCatalogItem &&
+                            effectiveDraftEnchant > 0
+                              ? ` .${effectiveDraftEnchant}`
+                              : ""}
+                          </div>
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="tabular-nums text-[12px] text-zinc-500">
+                              ×{Math.max(1, draftQty)}
+                            </span>
+                            <span className="tabular-nums text-[16px] font-bold text-[#F5C06B]">
+                              {draftPrice > 0
+                                ? formatSilver(draftPrice, language)
+                                : "—"}
                             </span>
                           </div>
-                          {draftDiscord.trim() && (
-                            <div className="flex items-center gap-2 text-zinc-300">
-                              <MessageCircle className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                              <span className="truncate">
-                                {draftDiscord.trim()}
-                              </span>
-                            </div>
-                          )}
-                          {draftSocial.trim() && (
-                            <div className="flex items-center gap-2 text-zinc-300">
-                              <AtSign className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                              <span className="truncate">
-                                {draftSocial.trim()}
-                              </span>
-                            </div>
-                          )}
                         </div>
                       </div>
                     </div>
 
                     <p className="mt-4 text-[11.5px] leading-relaxed text-zinc-500">
                       {isEs
-                        ? "Los compradores podrán copiar tu susurro en juego o tu Discord en un clic."
-                        : "Buyers can copy your in-game whisper or Discord handle in one click."}
+                        ? "Al hacer clic en la tarjeta se abrirá el foro del anuncio para recibir ofertas y cerrar el trato."
+                        : "Clicking the card opens the negotiation forum to receive offers and close the deal."}
                     </p>
                   </div>
                 </div>
 
-                {/* Modal Footer */}
                 <div className="flex items-center justify-end gap-2.5 border-t border-white/[0.08] bg-[#0D0D10] px-6 py-3.5">
                   <button
                     type="button"
@@ -1470,7 +2112,7 @@ export function MarketplaceBoard({
                   </button>
                   <button
                     type="submit"
-                    disabled={!selectedCatalogItem || draftPrice <= 0}
+                    disabled={!canPublish}
                     className="wl-btn-primary rounded-md px-5 py-2 text-[13px]"
                   >
                     {isEs ? "Publicar" : "Publish"}

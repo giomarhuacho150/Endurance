@@ -9,6 +9,7 @@ import {
 import { createPortal } from "react-dom";
 import {
   AlertCircle,
+  AlertTriangle,
   Clock,
   Flame,
   Hammer,
@@ -22,11 +23,13 @@ import {
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
+import { SilverInput } from "./SilverInput";
 import { Panel } from "./ui";
 import {
   buildEnchantedItemId,
   isRawAlbionItemId,
   itemSupportsEnchantment,
+  maxEnchantmentForItem,
   parseEnchantmentFromItemId,
   parseItemTier,
   replaceItemTier,
@@ -318,6 +321,56 @@ function pickSellPriceForCity(
   return { price: 0, city: null, isFallback: false };
 }
 
+/**
+ * Smooth requestAnimationFrame rolling number hook (ease-out cubic).
+ * Respects prefers-reduced-motion automatically.
+ */
+function useAnimatedNumber(target: number, durationMs = 320): number {
+  const safeTarget = Number.isFinite(target) ? target : 0;
+  const [display, setDisplay] = useState<number>(safeTarget);
+  const currentRef = useRef<number>(safeTarget);
+
+  useEffect(() => {
+    const startValue = currentRef.current;
+    if (Math.abs(safeTarget - startValue) < 0.001) {
+      currentRef.current = safeTarget;
+      setDisplay(safeTarget);
+      return;
+    }
+
+    const reducedMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion || durationMs <= 0) {
+      currentRef.current = safeTarget;
+      setDisplay(safeTarget);
+      return;
+    }
+
+    let frameId = 0;
+    const startTime = performance.now();
+
+    const tick = (now: number) => {
+      const progress = Math.min(1, (now - startTime) / durationMs);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = startValue + (safeTarget - startValue) * eased;
+      currentRef.current = next;
+      setDisplay(next);
+      if (progress < 1) {
+        frameId = requestAnimationFrame(tick);
+      } else {
+        currentRef.current = safeTarget;
+        setDisplay(safeTarget);
+      }
+    };
+
+    frameId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frameId);
+  }, [safeTarget, durationMs]);
+
+  return display;
+}
+
 export function CraftingCalculator({
   language,
   server,
@@ -477,18 +530,21 @@ export function CraftingCalculator({
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  const supportsEnchant = useMemo(
-    () => itemSupportsEnchantment(selectedBaseId),
+  const maxEnchant = useMemo(
+    () => maxEnchantmentForItem(selectedBaseId),
     [selectedBaseId],
   );
-  const effectiveEnchantment = supportsEnchant ? enchantment : 0;
+  const supportsEnchant = maxEnchant > 0;
+  const effectiveEnchantment = supportsEnchant
+    ? Math.min(enchantment, maxEnchant)
+    : 0;
   const activeTier = useMemo(
     () => parseItemTier(selectedBaseId),
     [selectedBaseId],
   );
   const targetItemId = useMemo(
-    () => buildEnchantedItemId(selectedBaseId, effectiveEnchantment),
-    [selectedBaseId, effectiveEnchantment],
+    () => buildEnchantedItemId(selectedBaseId, effectiveEnchantment, maxEnchant),
+    [selectedBaseId, effectiveEnchantment, maxEnchant],
   );
 
   // Fetch recipe from Rust whenever target item or enchantment changes
@@ -888,6 +944,30 @@ export function CraftingCalculator({
 
   const isProfitable = (profitReport?.net_profit_silver ?? 0) >= 0;
 
+  const missingPriceMaterials = useMemo(() => {
+    if (!recipe || !profitReport) return [];
+    return recipe.materials.filter(
+      (_, idx) => (profitReport.materials[idx]?.unit_price_silver ?? 0) <= 0,
+    );
+  }, [recipe, profitReport]);
+
+  const animatedNetProfit = useAnimatedNumber(
+    profitReport?.net_profit_silver ?? 0,
+  );
+  const animatedRoiPct = useAnimatedNumber(profitReport?.roi_pct ?? 0);
+  const animatedProfitPerUnit = useAnimatedNumber(
+    profitReport?.profit_per_unit_silver ?? 0,
+  );
+  const animatedTotalCost = useAnimatedNumber(
+    profitReport?.total_cost_silver ?? 0,
+  );
+  const animatedNetRevenue = useAnimatedNumber(
+    profitReport?.net_revenue_silver ?? 0,
+  );
+  const animatedSilverPerFocus = useAnimatedNumber(
+    profitReport?.silver_per_focus ?? 0,
+  );
+
   return (
     <div className="space-y-4">
       {/* Quick Craftable Picks Strip */}
@@ -1005,7 +1085,7 @@ export function CraftingCalculator({
               <div className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
                 {ENCHANTS.map((lvl) => {
                   const active = effectiveEnchantment === lvl;
-                  const disabled = !supportsEnchant && lvl > 0;
+                  const disabled = lvl > maxEnchant;
                   return (
                     <button
                       key={lvl}
@@ -1413,7 +1493,232 @@ export function CraftingCalculator({
             </Panel>
           ) : (
             <>
-              {/* SECTION 1: Materiales necesarios */}
+              {/* TOP VERDICT CARD: Prominent Animated Rentabilidad Neta (ABOVE Materiales necesarios) */}
+              <Panel
+                className={`overflow-hidden transition-colors duration-200 ${
+                  isProfitable
+                    ? "!border-emerald-400/20"
+                    : "!border-rose-400/25"
+                }`}
+              >
+                {/* Verdict Header + Editable Sell Unit Price */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3">
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                      {isEs ? "Rentabilidad neta" : "Net profitability"}
+                    </h4>
+                    <span className="tabular-nums rounded border border-white/[0.08] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                      {profitReport.total_output_units}{" "}
+                      {isEs
+                        ? profitReport.total_output_units === 1
+                          ? "ud."
+                          : "uds."
+                        : profitReport.total_output_units === 1
+                          ? "unit"
+                          : "units"}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-2 text-[12px]">
+                    <span className="text-zinc-400">
+                      {isEs
+                        ? `Venta en ${sellCity} (c/u):`
+                        : `Sell in ${sellCity} (ea):`}
+                    </span>
+                    <SilverInput
+                      value={effectiveSellUnitPrice}
+                      onChange={(next) => setSellPriceOverride(next)}
+                      language={language}
+                      ariaLabel={
+                        isEs ? "Precio de venta unitario" : "Unit sell price"
+                      }
+                      className={`wl-input tabular-nums w-32 rounded-md px-2.5 py-1 text-right text-[12.5px] font-bold ${
+                        sellPriceOverride !== null
+                          ? "border-sky-400/40 text-sky-200"
+                          : effectiveSellUnitPrice <= 0
+                            ? "border-amber-400/45 bg-amber-500/[0.08] text-amber-200"
+                            : "text-amber-300"
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                {/* Headline Animated Profit / Loss + ROI Band */}
+                <div
+                  className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
+                    isProfitable
+                      ? "bg-emerald-500/[0.06]"
+                      : "bg-rose-500/[0.07]"
+                  }`}
+                >
+                  <div className="px-5 py-5 sm:col-span-7">
+                    <div className="text-[12px] font-semibold tracking-tight text-zinc-300">
+                      {isProfitable
+                        ? isEs
+                          ? "Ganancia neta"
+                          : "Net profit"
+                        : isEs
+                          ? "Pérdida neta"
+                          : "Net loss"}
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
+                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      }`}
+                    >
+                      {Math.round(animatedNetProfit) > 0 ? "+" : ""}
+                      {formatSilver(Math.round(animatedNetProfit), language)}
+                      <span className="ml-2 text-[13px] font-medium text-zinc-400">
+                        silver
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col justify-center px-5 py-5 sm:col-span-5">
+                    <div className="text-[12px] font-semibold tracking-tight text-zinc-300">
+                      ROI %
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
+                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      }`}
+                    >
+                      {animatedRoiPct > 0.05 ? "+" : ""}
+                      {animatedRoiPct.toFixed(1)}%
+                    </div>
+                  </div>
+                </div>
+
+                {/* Missing Material Price Guard Banner */}
+                {!fetchingPrices && missingPriceMaterials.length > 0 && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 border-t border-amber-400/25 bg-amber-500/[0.09] px-5 py-2.5 text-[12.5px] text-amber-200"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
+                    <div className="min-w-0 leading-snug">
+                      <span className="font-semibold text-amber-200">
+                        {isEs
+                          ? `Falta precio en ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "es"} — la ganancia real puede ser menor`
+                          : `Missing price on ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "s"} — actual profit may be lower`}
+                      </span>
+                      <span className="ml-1.5 text-amber-200/75">
+                        (
+                        {missingPriceMaterials
+                          .map((m) => (isEs ? m.name_es : m.name_en))
+                          .join(", ")}
+                        )
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {/* Paired Supporting Metrics Strip: Coste total | Venta esperada | Por unidad | Plata / foco */}
+                <div className="grid grid-cols-2 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#111113] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11.5px] font-medium text-zinc-400">
+                      {isEs ? "Coste total" : "Total cost"}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
+                      {formatSilver(Math.round(animatedTotalCost), language)}
+                    </div>
+                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                      {formatSilver(
+                        Math.round(
+                          profitReport.total_cost_silver /
+                            profitReport.total_output_units,
+                        ),
+                        language,
+                      )}{" "}
+                      /{isEs ? "ud." : "unit"}
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11.5px] font-medium text-zinc-400">
+                      {isEs
+                        ? "Venta esperada (tras imp.)"
+                        : "Expected sell (after tax)"}
+                    </div>
+                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-amber-300">
+                      {formatSilver(Math.round(animatedNetRevenue), language)}
+                    </div>
+                    <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
+                      −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
+                      (
+                      {(
+                        profitReport.market_tax_pct + profitReport.setup_fee_pct
+                      ).toFixed(1)}
+                      %)
+                      {autoSellInfo.isFallback && sellPriceOverride === null && (
+                        <span className="ml-1 text-zinc-400">
+                          · {autoSellInfo.city}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11.5px] font-medium text-zinc-400">
+                      {isEs ? "Por unidad" : "Per unit"}
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1 text-[17px] font-bold leading-tight ${
+                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
+                      }`}
+                    >
+                      {Math.round(animatedProfitPerUnit) > 0 ? "+" : ""}
+                      {formatSilver(
+                        Math.round(animatedProfitPerUnit),
+                        language,
+                      )}
+                    </div>
+                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                      {isEs ? "neto por unidad" : "net per unit"}
+                    </div>
+                  </div>
+
+                  <div className="px-4 py-3.5">
+                    <div className="text-[11.5px] font-medium text-zinc-400">
+                      {isEs
+                        ? "Plata por punto de foco"
+                        : "Silver per focus"}
+                    </div>
+                    {profitReport.silver_per_focus !== null ? (
+                      <>
+                        <div
+                          className={`tabular-nums mt-1 text-[17px] font-bold leading-tight ${
+                            profitReport.silver_per_focus >= 0
+                              ? "text-sky-300"
+                              : "text-[#F87171]"
+                          }`}
+                        >
+                          {Math.round(animatedSilverPerFocus) > 0 ? "+" : ""}
+                          {formatSilver(
+                            Math.round(animatedSilverPerFocus),
+                            language,
+                          )}
+                        </div>
+                        <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                          {formatSilver(profitReport.total_focus_used, language)}{" "}
+                          {isEs ? "foco total" : "total focus"}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-600">
+                          —
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500">
+                          {isEs ? "Activa Foco" : "Enable Focus"}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </Panel>
+
+              {/* MATERIALS TABLE: Directly beneath the top verdict strip */}
               <Panel className="overflow-hidden">
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
                   <div className="flex items-center gap-2">
@@ -1464,11 +1769,17 @@ export function CraftingCalculator({
                           resolvedMaterialsPricing.hints[mat.item_id];
                         const isOverridden =
                           materialPriceOverrides[mat.item_id] !== undefined;
+                        const isMissingPrice =
+                          !fetchingPrices && row.unit_price_silver <= 0;
 
                         return (
                           <tr
                             key={mat.item_id}
-                            className="transition-colors hover:bg-white/[0.025]"
+                            className={`transition-colors ${
+                              isMissingPrice
+                                ? "bg-amber-500/[0.04] hover:bg-amber-500/[0.07]"
+                                : "hover:bg-white/[0.025]"
+                            }`}
                           >
                             <td className="py-2.5 pr-3">
                               <div className="flex items-center gap-2.5">
@@ -1481,14 +1792,20 @@ export function CraftingCalculator({
                                   <div className="truncate font-medium text-zinc-100">
                                     {matName}
                                   </div>
-                                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-500">
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
                                     {!mat.returnable ? (
                                       <span className="rounded border border-amber-400/25 bg-amber-400/10 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
                                         {isEs ? "Sin retorno" : "No RRR"}
                                       </span>
                                     ) : (
                                       <span>
-                                        ×{mat.quantity}/{isEs ? "craft" : "craft"}
+                                        ×{mat.quantity}/
+                                        {isEs ? "craft" : "craft"}
+                                      </span>
+                                    )}
+                                    {isMissingPrice && (
+                                      <span className="rounded border border-amber-400/35 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                                        {isEs ? "Falta precio" : "Missing price"}
                                       </span>
                                     )}
                                     {cityHint && (
@@ -1512,25 +1829,22 @@ export function CraftingCalculator({
                             </td>
 
                             <td className="px-2 py-2.5 text-right">
-                              <input
-                                type="number"
-                                min={0}
+                              <SilverInput
                                 value={row.unit_price_silver}
-                                onChange={(e) => {
-                                  const next = Math.max(
-                                    0,
-                                    Math.round(Number(e.target.value) || 0),
-                                  );
+                                onChange={(next) => {
                                   setMaterialPriceOverrides((prev) => ({
                                     ...prev,
                                     [mat.item_id]: next,
                                   }));
                                 }}
-                                aria-label={`${isEs ? "Precio de" : "Price for"} ${matName}`}
+                                language={language}
+                                ariaLabel={`${isEs ? "Precio de" : "Price for"} ${matName}`}
                                 className={`wl-input tabular-nums w-28 rounded-md px-2 py-1 text-right text-[12.5px] font-semibold ${
-                                  isOverridden
-                                    ? "border-sky-400/40 text-sky-200"
-                                    : "text-amber-300"
+                                  isMissingPrice
+                                    ? "!border-amber-400/55 !bg-amber-500/[0.1] text-amber-200 ring-1 ring-amber-400/20"
+                                    : isOverridden
+                                      ? "border-sky-400/40 text-sky-200"
+                                      : "text-amber-300"
                                 }`}
                               />
                             </td>
@@ -1569,179 +1883,6 @@ export function CraftingCalculator({
                       )}
                     </strong>
                   </span>
-                </div>
-              </Panel>
-
-              {/* SECTION 2: Rentabilidad neta */}
-              <Panel className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
-                  <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                    {isEs ? "Rentabilidad neta" : "Net profitability"}
-                  </h4>
-                  <div className="flex items-center gap-2 text-[12px]">
-                    <span className="text-zinc-400">
-                      {isEs ? `Venta en ${sellCity} (c/u):` : `Sell in ${sellCity} (ea):`}
-                    </span>
-                    <input
-                      type="number"
-                      min={0}
-                      value={effectiveSellUnitPrice}
-                      onChange={(e) =>
-                        setSellPriceOverride(
-                          Math.max(0, Math.round(Number(e.target.value) || 0)),
-                        )
-                      }
-                      aria-label={isEs ? "Precio de venta unitario" : "Unit sell price"}
-                      className={`wl-input tabular-nums w-32 rounded-md px-2.5 py-1 text-right text-[12.5px] font-bold ${
-                        sellPriceOverride !== null
-                          ? "border-sky-400/40 text-sky-200"
-                          : "text-amber-300"
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                {/* Cost vs Revenue Summary Rows */}
-                <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-b border-white/[0.08] sm:grid-cols-2 sm:divide-x sm:divide-y-0">
-                  <div className="px-5 py-3.5">
-                    <div className="text-[12px] font-medium text-zinc-400">
-                      {isEs
-                        ? "Coste total de materiales + tasa"
-                        : "Total materials + station fee"}
-                    </div>
-                    <div className="tabular-nums mt-1 text-[20px] font-bold tracking-tight text-zinc-100">
-                      {formatSilver(profitReport.total_cost_silver, language)}
-                    </div>
-                    <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-500">
-                      {formatSilver(
-                        Math.round(
-                          profitReport.total_cost_silver /
-                            profitReport.total_output_units,
-                        ),
-                        language,
-                      )}{" "}
-                      /{isEs ? "ud." : "unit"}
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-3.5">
-                    <div className="text-[12px] font-medium text-zinc-400">
-                      {isEs
-                        ? "Precio de venta esperado (tras impuestos)"
-                        : "Expected sell revenue (after tax)"}
-                    </div>
-                    <div className="tabular-nums mt-1 text-[20px] font-bold tracking-tight text-amber-300">
-                      {formatSilver(profitReport.net_revenue_silver, language)}
-                    </div>
-                    <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-500">
-                      −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
-                      ({(profitReport.market_tax_pct + profitReport.setup_fee_pct).toFixed(1)}%{" "}
-                      {isEs ? "imp." : "tax"})
-                      {autoSellInfo.isFallback && sellPriceOverride === null && (
-                        <span className="ml-1.5 text-zinc-400">
-                          · ref. {autoSellInfo.city}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Bold Profit / ROI / Silver-per-Focus Band */}
-                <div
-                  className={`grid grid-cols-1 divide-y divide-white/[0.08] sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${
-                    isProfitable ? "bg-emerald-500/[0.04]" : "bg-rose-500/[0.05]"
-                  }`}
-                >
-                  <div className="px-5 py-4">
-                    <div className="text-[12px] font-medium text-zinc-400">
-                      {isProfitable
-                        ? isEs
-                          ? "Ganancia neta"
-                          : "Net profit"
-                        : isEs
-                          ? "Pérdida neta"
-                          : "Net loss"}
-                    </div>
-                    <div
-                      className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
-                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
-                      }`}
-                    >
-                      {profitReport.net_profit_silver > 0 ? "+" : ""}
-                      {formatSilver(profitReport.net_profit_silver, language)}
-                    </div>
-                    <div className="tabular-nums mt-1.5 text-[12px] text-zinc-300">
-                      {profitReport.profit_per_unit_silver > 0 ? "+" : ""}
-                      {formatSilver(
-                        profitReport.profit_per_unit_silver,
-                        language,
-                      )}{" "}
-                      <span className="text-zinc-500">
-                        /{isEs ? "ud." : "unit"}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-4">
-                    <div className="text-[12px] font-medium text-zinc-400">
-                      ROI %
-                    </div>
-                    <div
-                      className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
-                        isProfitable ? "text-[#34D399]" : "text-[#F87171]"
-                      }`}
-                    >
-                      {profitReport.roi_pct > 0 ? "+" : ""}
-                      {profitReport.roi_pct.toFixed(1)}%
-                    </div>
-                    <div className="tabular-nums mt-1.5 text-[12px] text-zinc-500">
-                      {profitReport.total_output_units}{" "}
-                      {isEs
-                        ? profitReport.total_output_units === 1
-                          ? "unidad"
-                          : "unidades"
-                        : profitReport.total_output_units === 1
-                          ? "unit"
-                          : "units"}
-                    </div>
-                  </div>
-
-                  <div className="px-5 py-4">
-                    <div className="text-[12px] font-medium text-zinc-400">
-                      {isEs ? "Plata por punto de foco" : "Silver per focus"}
-                    </div>
-                    {profitReport.silver_per_focus !== null ? (
-                      <>
-                        <div
-                          className={`tabular-nums mt-1 text-[24px] font-bold leading-none tracking-tight ${
-                            profitReport.silver_per_focus >= 0
-                              ? "text-sky-300"
-                              : "text-[#F87171]"
-                          }`}
-                        >
-                          {profitReport.silver_per_focus > 0 ? "+" : ""}
-                          {Math.round(
-                            profitReport.silver_per_focus,
-                          ).toLocaleString()}
-                        </div>
-                        <div className="tabular-nums mt-1.5 text-[12px] text-zinc-400">
-                          {formatSilver(profitReport.total_focus_used, language)}{" "}
-                          {isEs ? "foco total" : "total focus"}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="tabular-nums mt-1 text-[22px] font-bold leading-none text-zinc-600">
-                          —
-                        </div>
-                        <div className="mt-1.5 text-[11.5px] text-zinc-500">
-                          {isEs
-                            ? "Activa Foco para calcular"
-                            : "Enable Focus to compute"}
-                        </div>
-                      </>
-                    )}
-                  </div>
                 </div>
               </Panel>
             </>

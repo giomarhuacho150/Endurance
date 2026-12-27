@@ -1,7 +1,8 @@
+use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use chrono::Utc;
+use chrono::{Duration as ChronoDuration, NaiveDate, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -168,6 +169,123 @@ pub struct MarketplaceListingRecord {
     pub created_at_utc: String,
     #[serde(default)]
     pub comments: Vec<MarketplaceCommentRecord>,
+}
+
+const VERIFIED_LOCAL_PLAYERS_KEY: &str = "verified_local_players";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VerifiedLocalPlayer {
+    pub server: AlbionServer,
+    pub player_name: String,
+    pub last_seen_at_utc: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FarmingRange {
+    #[serde(alias = "hoy")]
+    Today,
+    #[serde(rename = "7d", alias = "7D")]
+    Days7,
+    #[serde(rename = "30d", alias = "30D")]
+    Days30,
+    #[serde(alias = "all")]
+    Total,
+}
+
+impl FarmingRange {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::Total => "total",
+        }
+    }
+
+    pub fn parse_lossy(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "today" | "hoy" | "1d" => Self::Today,
+            "7d" | "7" | "week" => Self::Days7,
+            "30d" | "30" | "month" => Self::Days30,
+            _ => Self::Total,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FarmingStatsDelta {
+    pub server: AlbionServer,
+    pub player_name: String,
+    pub date_utc: String,
+    pub estimated_silver: i64,
+    pub active_minutes: i64,
+    pub dungeons_completed: i64,
+    pub chests_green: i64,
+    pub chests_blue: i64,
+    pub chests_purple: i64,
+    pub chests_gold: i64,
+    pub items_looted: i64,
+    pub best_drop_item_id: Option<String>,
+    pub best_drop_name_es: Option<String>,
+    pub best_drop_name_en: Option<String>,
+    pub best_drop_silver: i64,
+}
+
+impl FarmingStatsDelta {
+    pub fn is_empty(&self) -> bool {
+        self.estimated_silver <= 0
+            && self.active_minutes <= 0
+            && self.dungeons_completed <= 0
+            && self.chests_green <= 0
+            && self.chests_blue <= 0
+            && self.chests_purple <= 0
+            && self.chests_gold <= 0
+            && self.items_looted <= 0
+            && self.best_drop_silver <= 0
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FarmingBestDrop {
+    pub item_id: String,
+    pub name_es: String,
+    pub name_en: String,
+    pub estimated_silver: i64,
+    pub date_utc: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DailyFarmingPoint {
+    pub date_utc: String,
+    pub estimated_silver: i64,
+    pub active_minutes: i64,
+    pub dungeons_completed: i64,
+    pub chests_green: i64,
+    pub chests_blue: i64,
+    pub chests_purple: i64,
+    pub chests_gold: i64,
+    pub chests_total: i64,
+    pub items_looted: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FarmingSummary {
+    pub server: AlbionServer,
+    pub player_name: String,
+    pub range: String,
+    pub estimated_silver: i64,
+    pub active_minutes: i64,
+    pub dungeons_completed: i64,
+    pub chests_green: i64,
+    pub chests_blue: i64,
+    pub chests_purple: i64,
+    pub chests_gold: i64,
+    pub chests_total: i64,
+    pub items_looted: i64,
+    pub active_days: usize,
+    pub best_drop: Option<FarmingBestDrop>,
+    pub daily_series: Vec<DailyFarmingPoint>,
 }
 
 pub struct Database {
@@ -1103,6 +1221,386 @@ impl Database {
         )?;
         Ok(affected > 0)
     }
+
+    /// Lists character names automatically detected on this PC by the passive UDP engine.
+    pub fn list_verified_local_players(&self) -> Result<Vec<VerifiedLocalPlayer>, StorageError> {
+        let Some(raw) = self.get_setting_raw(VERIFIED_LOCAL_PLAYERS_KEY)? else {
+            return Ok(Vec::new());
+        };
+        Ok(serde_json::from_str::<Vec<VerifiedLocalPlayer>>(&raw).unwrap_or_default())
+    }
+
+    /// Persists a character name detected by the passive UDP engine on this PC.
+    pub fn record_verified_local_player(
+        &self,
+        server: AlbionServer,
+        player_name: &str,
+    ) -> Result<Vec<VerifiedLocalPlayer>, StorageError> {
+        let clean = player_name.trim();
+        if clean.is_empty() {
+            return self.list_verified_local_players();
+        }
+        let mut list = self.list_verified_local_players()?;
+        let now = Utc::now().to_rfc3339();
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|p| p.server == server && p.player_name.eq_ignore_ascii_case(clean))
+        {
+            existing.player_name = clean.to_string();
+            existing.last_seen_at_utc = now;
+        } else {
+            list.push(VerifiedLocalPlayer {
+                server,
+                player_name: clean.to_string(),
+                last_seen_at_utc: now,
+            });
+        }
+        list.sort_by(|a, b| b.last_seen_at_utc.cmp(&a.last_seen_at_utc));
+        let json = serde_json::to_string(&list)?;
+        self.set_setting_raw(VERIFIED_LOCAL_PLAYERS_KEY, &json)?;
+        Ok(list)
+    }
+
+    /// Upserts incremental daily farming totals for `(server, player_name, date_utc)`
+    /// while preserving the highest single drop recorded that day.
+    pub fn record_farming_delta(&self, delta: &FarmingStatsDelta) -> Result<(), StorageError> {
+        let clean_player = delta.player_name.trim();
+        if clean_player.is_empty() || delta.is_empty() {
+            return Ok(());
+        }
+        let player_key = clean_player.to_ascii_lowercase();
+        let date_utc = if delta.date_utc.trim().len() == 10
+            && NaiveDate::parse_from_str(delta.date_utc.trim(), "%Y-%m-%d").is_ok()
+        {
+            delta.date_utc.trim().to_string()
+        } else {
+            Utc::now().format("%Y-%m-%d").to_string()
+        };
+
+        let best_drop_id = delta
+            .best_drop_item_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_ascii_uppercase());
+        let best_drop_silver = if best_drop_id.is_some() {
+            delta.best_drop_silver.max(0)
+        } else {
+            0
+        };
+        let best_drop_es = best_drop_id.as_ref().map(|id| {
+            delta
+                .best_drop_name_es
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string()
+        });
+        let best_drop_en = best_drop_id.as_ref().map(|id| {
+            delta
+                .best_drop_name_en
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id.as_str())
+                .to_string()
+        });
+
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO daily_farming_stats (
+                server, player_name_key, player_name, date_utc,
+                estimated_silver, active_minutes, dungeons_completed,
+                chests_green, chests_blue, chests_purple, chests_gold,
+                items_looted, best_drop_item_id, best_drop_name_es,
+                best_drop_name_en, best_drop_silver, updated_at
+             ) VALUES (
+                ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17
+             )
+             ON CONFLICT(server, player_name_key, date_utc) DO UPDATE SET
+                player_name = excluded.player_name,
+                estimated_silver = daily_farming_stats.estimated_silver + excluded.estimated_silver,
+                active_minutes = daily_farming_stats.active_minutes + excluded.active_minutes,
+                dungeons_completed = daily_farming_stats.dungeons_completed + excluded.dungeons_completed,
+                chests_green = daily_farming_stats.chests_green + excluded.chests_green,
+                chests_blue = daily_farming_stats.chests_blue + excluded.chests_blue,
+                chests_purple = daily_farming_stats.chests_purple + excluded.chests_purple,
+                chests_gold = daily_farming_stats.chests_gold + excluded.chests_gold,
+                items_looted = daily_farming_stats.items_looted + excluded.items_looted,
+                best_drop_item_id = CASE
+                    WHEN excluded.best_drop_item_id IS NOT NULL
+                         AND excluded.best_drop_silver > daily_farming_stats.best_drop_silver
+                    THEN excluded.best_drop_item_id
+                    ELSE daily_farming_stats.best_drop_item_id
+                END,
+                best_drop_name_es = CASE
+                    WHEN excluded.best_drop_item_id IS NOT NULL
+                         AND excluded.best_drop_silver > daily_farming_stats.best_drop_silver
+                    THEN excluded.best_drop_name_es
+                    ELSE daily_farming_stats.best_drop_name_es
+                END,
+                best_drop_name_en = CASE
+                    WHEN excluded.best_drop_item_id IS NOT NULL
+                         AND excluded.best_drop_silver > daily_farming_stats.best_drop_silver
+                    THEN excluded.best_drop_name_en
+                    ELSE daily_farming_stats.best_drop_name_en
+                END,
+                best_drop_silver = CASE
+                    WHEN excluded.best_drop_item_id IS NOT NULL
+                         AND excluded.best_drop_silver > daily_farming_stats.best_drop_silver
+                    THEN excluded.best_drop_silver
+                    ELSE daily_farming_stats.best_drop_silver
+                END,
+                updated_at = excluded.updated_at",
+            params![
+                delta.server.as_str(),
+                player_key,
+                clean_player,
+                date_utc,
+                delta.estimated_silver.max(0),
+                delta.active_minutes.max(0),
+                delta.dungeons_completed.max(0),
+                delta.chests_green.max(0),
+                delta.chests_blue.max(0),
+                delta.chests_purple.max(0),
+                delta.chests_gold.max(0),
+                delta.items_looted.max(0),
+                best_drop_id,
+                best_drop_es,
+                best_drop_en,
+                best_drop_silver,
+                Utc::now().to_rfc3339(),
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Aggregates persistent daily farming stats for `(server, player_name)` over `Today`, `7D`, `30D`, or `Total`.
+    pub fn get_farming_summary(
+        &self,
+        server: AlbionServer,
+        player_name: &str,
+        range: FarmingRange,
+    ) -> Result<FarmingSummary, StorageError> {
+        self.get_farming_summary_at(server, player_name, range, Utc::now().date_naive())
+    }
+
+    pub fn get_farming_summary_at(
+        &self,
+        server: AlbionServer,
+        player_name: &str,
+        range: FarmingRange,
+        reference_date_utc: NaiveDate,
+    ) -> Result<FarmingSummary, StorageError> {
+        let clean_player = player_name.trim();
+        let player_key = clean_player.to_ascii_lowercase();
+
+        let start_date: Option<NaiveDate> = match range {
+            FarmingRange::Today => Some(reference_date_utc),
+            FarmingRange::Days7 => Some(reference_date_utc - ChronoDuration::days(6)),
+            FarmingRange::Days30 => Some(reference_date_utc - ChronoDuration::days(29)),
+            FarmingRange::Total => None,
+        };
+
+        struct RawRow {
+            date_utc: String,
+            estimated_silver: i64,
+            active_minutes: i64,
+            dungeons_completed: i64,
+            chests_green: i64,
+            chests_blue: i64,
+            chests_purple: i64,
+            chests_gold: i64,
+            items_looted: i64,
+            best_drop_item_id: Option<String>,
+            best_drop_name_es: Option<String>,
+            best_drop_name_en: Option<String>,
+            best_drop_silver: i64,
+        }
+
+        let rows: Vec<RawRow> = if player_key.is_empty() {
+            Vec::new()
+        } else {
+            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<RawRow> {
+                Ok(RawRow {
+                    date_utc: row.get(0)?,
+                    estimated_silver: row.get(1)?,
+                    active_minutes: row.get(2)?,
+                    dungeons_completed: row.get(3)?,
+                    chests_green: row.get(4)?,
+                    chests_blue: row.get(5)?,
+                    chests_purple: row.get(6)?,
+                    chests_gold: row.get(7)?,
+                    items_looted: row.get(8)?,
+                    best_drop_item_id: row.get(9)?,
+                    best_drop_name_es: row.get(10)?,
+                    best_drop_name_en: row.get(11)?,
+                    best_drop_silver: row.get(12)?,
+                })
+            };
+
+            if let Some(since) = start_date {
+                let start_str = since.format("%Y-%m-%d").to_string();
+                let end_str = reference_date_utc.format("%Y-%m-%d").to_string();
+                let mut stmt = conn.prepare(
+                    "SELECT date_utc, estimated_silver, active_minutes, dungeons_completed,
+                            chests_green, chests_blue, chests_purple, chests_gold, items_looted,
+                            best_drop_item_id, best_drop_name_es, best_drop_name_en, best_drop_silver
+                     FROM daily_farming_stats
+                     WHERE server = ?1 AND player_name_key = ?2
+                       AND date_utc >= ?3 AND date_utc <= ?4
+                     ORDER BY date_utc ASC",
+                )?;
+                let collected = stmt
+                    .query_map(params![server.as_str(), player_key, start_str, end_str], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                collected
+            } else {
+                let mut stmt = conn.prepare(
+                    "SELECT date_utc, estimated_silver, active_minutes, dungeons_completed,
+                            chests_green, chests_blue, chests_purple, chests_gold, items_looted,
+                            best_drop_item_id, best_drop_name_es, best_drop_name_en, best_drop_silver
+                     FROM daily_farming_stats
+                     WHERE server = ?1 AND player_name_key = ?2
+                     ORDER BY date_utc ASC",
+                )?;
+                let collected = stmt
+                    .query_map(params![server.as_str(), player_key], map_row)?
+                    .collect::<Result<Vec<_>, _>>()?;
+                collected
+            }
+        };
+
+        let mut estimated_silver = 0_i64;
+        let mut active_minutes = 0_i64;
+        let mut dungeons_completed = 0_i64;
+        let mut chests_green = 0_i64;
+        let mut chests_blue = 0_i64;
+        let mut chests_purple = 0_i64;
+        let mut chests_gold = 0_i64;
+        let mut items_looted = 0_i64;
+        let mut active_days = 0_usize;
+        let mut best_drop: Option<FarmingBestDrop> = None;
+        let mut by_date: HashMap<String, DailyFarmingPoint> = HashMap::with_capacity(rows.len());
+
+        for r in rows {
+            let chests_total = r.chests_green + r.chests_blue + r.chests_purple + r.chests_gold;
+            estimated_silver = estimated_silver.saturating_add(r.estimated_silver);
+            active_minutes = active_minutes.saturating_add(r.active_minutes);
+            dungeons_completed = dungeons_completed.saturating_add(r.dungeons_completed);
+            chests_green = chests_green.saturating_add(r.chests_green);
+            chests_blue = chests_blue.saturating_add(r.chests_blue);
+            chests_purple = chests_purple.saturating_add(r.chests_purple);
+            chests_gold = chests_gold.saturating_add(r.chests_gold);
+            items_looted = items_looted.saturating_add(r.items_looted);
+
+            if r.estimated_silver > 0
+                || r.active_minutes > 0
+                || r.dungeons_completed > 0
+                || chests_total > 0
+                || r.items_looted > 0
+            {
+                active_days += 1;
+            }
+
+            if let Some(ref item_id) = r.best_drop_item_id {
+                if r.best_drop_silver > 0 {
+                    let replace = match &best_drop {
+                        None => true,
+                        Some(curr) => {
+                            r.best_drop_silver > curr.estimated_silver
+                                || (r.best_drop_silver == curr.estimated_silver
+                                    && r.date_utc >= curr.date_utc)
+                        }
+                    };
+                    if replace {
+                        best_drop = Some(FarmingBestDrop {
+                            item_id: item_id.clone(),
+                            name_es: r
+                                .best_drop_name_es
+                                .clone()
+                                .unwrap_or_else(|| item_id.clone()),
+                            name_en: r
+                                .best_drop_name_en
+                                .clone()
+                                .unwrap_or_else(|| item_id.clone()),
+                            estimated_silver: r.best_drop_silver,
+                            date_utc: r.date_utc.clone(),
+                        });
+                    }
+                }
+            }
+
+            by_date.insert(
+                r.date_utc.clone(),
+                DailyFarmingPoint {
+                    date_utc: r.date_utc,
+                    estimated_silver: r.estimated_silver,
+                    active_minutes: r.active_minutes,
+                    dungeons_completed: r.dungeons_completed,
+                    chests_green: r.chests_green,
+                    chests_blue: r.chests_blue,
+                    chests_purple: r.chests_purple,
+                    chests_gold: r.chests_gold,
+                    chests_total,
+                    items_looted: r.items_looted,
+                },
+            );
+        }
+
+        let daily_series = match start_date {
+            Some(since) => {
+                let mut series = Vec::new();
+                let mut cursor = since;
+                while cursor <= reference_date_utc {
+                    let key = cursor.format("%Y-%m-%d").to_string();
+                    if let Some(pt) = by_date.remove(&key) {
+                        series.push(pt);
+                    } else {
+                        series.push(DailyFarmingPoint {
+                            date_utc: key,
+                            estimated_silver: 0,
+                            active_minutes: 0,
+                            dungeons_completed: 0,
+                            chests_green: 0,
+                            chests_blue: 0,
+                            chests_purple: 0,
+                            chests_gold: 0,
+                            chests_total: 0,
+                            items_looted: 0,
+                        });
+                    }
+                    cursor += ChronoDuration::days(1);
+                }
+                series
+            }
+            None => {
+                let mut series: Vec<DailyFarmingPoint> = by_date.into_values().collect();
+                series.sort_by(|a, b| a.date_utc.cmp(&b.date_utc));
+                series
+            }
+        };
+
+        Ok(FarmingSummary {
+            server,
+            player_name: clean_player.to_string(),
+            range: range.as_str().to_string(),
+            estimated_silver,
+            active_minutes,
+            dungeons_completed,
+            chests_green,
+            chests_blue,
+            chests_purple,
+            chests_gold,
+            chests_total: chests_green + chests_blue + chests_purple + chests_gold,
+            items_looted,
+            active_days,
+            best_drop,
+            daily_series,
+        })
+    }
 }
 
 #[cfg(test)]
@@ -1344,5 +1842,214 @@ mod tests {
         assert!(!db
             .delete_marketplace_comment("cmt-1")
             .expect("comment should be cascade-deleted"));
+    }
+
+    #[test]
+    fn daily_farming_stats_upserts_and_aggregates_today_7d_30d_and_total() {
+        let db = Database::open_in_memory().expect("in-memory sqlite should open");
+        let ref_date = NaiveDate::from_ymd_opt(2026, 12, 27).expect("valid date");
+
+        // Today (2026-12-27): two incremental flushes on same day with different casing
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Americas,
+            player_name: "Giomar".to_string(),
+            date_utc: "2026-12-27".to_string(),
+            estimated_silver: 1_200_000,
+            active_minutes: 35,
+            dungeons_completed: 2,
+            chests_green: 2,
+            chests_blue: 1,
+            chests_purple: 0,
+            chests_gold: 0,
+            items_looted: 18,
+            best_drop_item_id: Some("T7_BAG".to_string()),
+            best_drop_name_es: Some("Bolsa del gran maestro".to_string()),
+            best_drop_name_en: Some("Grandmaster's Bag".to_string()),
+            best_drop_silver: 420_000,
+        })
+        .expect("record flush 1");
+
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Americas,
+            player_name: "giomar".to_string(),
+            date_utc: "2026-12-27".to_string(),
+            estimated_silver: 800_000,
+            active_minutes: 25,
+            dungeons_completed: 1,
+            chests_green: 1,
+            chests_blue: 0,
+            chests_purple: 1,
+            chests_gold: 0,
+            items_looted: 12,
+            best_drop_item_id: Some("T4_RUNE".to_string()),
+            best_drop_name_es: Some("Runa del adepto".to_string()),
+            best_drop_name_en: Some("Adept's Rune".to_string()),
+            best_drop_silver: 25_000, // lower than 420k -> must NOT overwrite T7_BAG
+        })
+        .expect("record flush 2");
+
+        // 4 days ago (2026-12-23): inside 7D & 30D & Total, with higher drop
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Americas,
+            player_name: "Giomar".to_string(),
+            date_utc: "2026-12-23".to_string(),
+            estimated_silver: 3_500_000,
+            active_minutes: 90,
+            dungeons_completed: 4,
+            chests_green: 3,
+            chests_blue: 2,
+            chests_purple: 1,
+            chests_gold: 1,
+            items_looted: 45,
+            best_drop_item_id: Some("T8_2H_CLEAVER_HELL".to_string()),
+            best_drop_name_es: Some("Espada tallada del anciano".to_string()),
+            best_drop_name_en: Some("Elder's Carving Sword".to_string()),
+            best_drop_silver: 1_900_000,
+        })
+        .expect("record 4d ago");
+
+        // 15 days ago (2026-12-12): outside 7D, inside 30D & Total
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Americas,
+            player_name: "Giomar".to_string(),
+            date_utc: "2026-12-12".to_string(),
+            estimated_silver: 2_000_000,
+            active_minutes: 60,
+            dungeons_completed: 3,
+            chests_green: 0,
+            chests_blue: 2,
+            chests_purple: 0,
+            chests_gold: 0,
+            items_looted: 20,
+            best_drop_item_id: Some("T8_CAPE".to_string()),
+            best_drop_name_es: Some("Capa del anciano".to_string()),
+            best_drop_name_en: Some("Elder's Cape".to_string()),
+            best_drop_silver: 650_000,
+        })
+        .expect("record 15d ago");
+
+        // 45 days ago (2026-11-12): outside 30D, inside Total only, with biggest ever drop
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Americas,
+            player_name: "Giomar".to_string(),
+            date_utc: "2026-11-12".to_string(),
+            estimated_silver: 10_000_000,
+            active_minutes: 120,
+            dungeons_completed: 5,
+            chests_green: 1,
+            chests_blue: 1,
+            chests_purple: 1,
+            chests_gold: 2,
+            items_looted: 60,
+            best_drop_item_id: Some("T8_MOUNT_MAMMOTH_TRANSPORT".to_string()),
+            best_drop_name_es: Some("Mamut de transporte del anciano".to_string()),
+            best_drop_name_en: Some("Elder's Transport Mammoth".to_string()),
+            best_drop_silver: 8_500_000,
+        })
+        .expect("record 45d ago");
+
+        // Another server or player must remain isolated
+        db.record_farming_delta(&FarmingStatsDelta {
+            server: AlbionServer::Europe,
+            player_name: "Giomar".to_string(),
+            date_utc: "2026-12-27".to_string(),
+            estimated_silver: 9_999_999,
+            active_minutes: 50,
+            dungeons_completed: 1,
+            chests_green: 1,
+            chests_blue: 0,
+            chests_purple: 0,
+            chests_gold: 0,
+            items_looted: 5,
+            best_drop_item_id: None,
+            best_drop_name_es: None,
+            best_drop_name_en: None,
+            best_drop_silver: 0,
+        })
+        .expect("record eu isolated");
+
+        // 1. Today
+        let today = db
+            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Today, ref_date)
+            .expect("today summary");
+        assert_eq!(today.estimated_silver, 2_000_000);
+        assert_eq!(today.active_minutes, 60);
+        assert_eq!(today.dungeons_completed, 3);
+        assert_eq!(today.chests_green, 3);
+        assert_eq!(today.chests_blue, 1);
+        assert_eq!(today.chests_purple, 1);
+        assert_eq!(today.chests_gold, 0);
+        assert_eq!(today.chests_total, 5);
+        assert_eq!(today.items_looted, 30);
+        assert_eq!(today.active_days, 1);
+        assert_eq!(today.daily_series.len(), 1);
+        assert_eq!(
+            today.best_drop.as_ref().map(|d| (d.item_id.as_str(), d.estimated_silver)),
+            Some(("T7_BAG", 420_000))
+        );
+
+        // 2. 7D (2026-12-21 ..= 2026-12-27 -> 7 padded points)
+        let d7 = db
+            .get_farming_summary_at(AlbionServer::Americas, "GIOMAR", FarmingRange::Days7, ref_date)
+            .expect("7d summary");
+        assert_eq!(d7.estimated_silver, 5_500_000);
+        assert_eq!(d7.active_minutes, 150);
+        assert_eq!(d7.dungeons_completed, 7);
+        assert_eq!(d7.chests_total, 12);
+        assert_eq!(d7.chests_gold, 1);
+        assert_eq!(d7.items_looted, 75);
+        assert_eq!(d7.active_days, 2);
+        assert_eq!(d7.daily_series.len(), 7);
+        assert_eq!(d7.daily_series[0].date_utc, "2026-12-21");
+        assert_eq!(d7.daily_series[6].date_utc, "2026-12-27");
+        assert_eq!(
+            d7.best_drop.as_ref().map(|d| (d.item_id.as_str(), d.estimated_silver)),
+            Some(("T8_2H_CLEAVER_HELL", 1_900_000))
+        );
+
+        // 3. 30D (2026-11-28 ..= 2026-12-27 -> 30 padded points)
+        let d30 = db
+            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Days30, ref_date)
+            .expect("30d summary");
+        assert_eq!(d30.estimated_silver, 7_500_000);
+        assert_eq!(d30.active_minutes, 210);
+        assert_eq!(d30.dungeons_completed, 10);
+        assert_eq!(d30.chests_total, 14);
+        assert_eq!(d30.items_looted, 95);
+        assert_eq!(d30.active_days, 3);
+        assert_eq!(d30.daily_series.len(), 30);
+        assert_eq!(
+            d30.best_drop.as_ref().map(|d| d.item_id.as_str()),
+            Some("T8_2H_CLEAVER_HELL")
+        );
+
+        // 4. Total (all 4 recorded days)
+        let total = db
+            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Total, ref_date)
+            .expect("total summary");
+        assert_eq!(total.estimated_silver, 17_500_000);
+        assert_eq!(total.active_minutes, 330);
+        assert_eq!(total.dungeons_completed, 15);
+        assert_eq!(total.chests_total, 19);
+        assert_eq!(total.chests_gold, 3);
+        assert_eq!(total.items_looted, 155);
+        assert_eq!(total.active_days, 4);
+        assert_eq!(total.daily_series.len(), 4);
+        assert_eq!(
+            total.best_drop.as_ref().map(|d| (d.item_id.as_str(), d.estimated_silver)),
+            Some(("T8_MOUNT_MAMMOTH_TRANSPORT", 8_500_000))
+        );
+
+        // 5. Verified local players round-trip
+        let verified = db
+            .record_verified_local_player(AlbionServer::Americas, "Giomar")
+            .expect("record verified");
+        assert_eq!(verified.len(), 1);
+        assert_eq!(verified[0].player_name, "Giomar");
+        let verified_again = db
+            .record_verified_local_player(AlbionServer::Americas, "giomar")
+            .expect("dedupe case-insensitively");
+        assert_eq!(verified_again.len(), 1);
+        assert_eq!(verified_again[0].player_name, "giomar");
     }
 }

@@ -179,6 +179,32 @@ CREATE INDEX IF NOT EXISTS idx_marketplace_comments_listing
     ON marketplace_comments(listing_id, created_at_utc ASC);
 "#;
 
+const MIGRATION_V4_SQL: &str = r#"
+CREATE TABLE IF NOT EXISTS daily_farming_stats (
+    server TEXT NOT NULL,
+    player_name_key TEXT NOT NULL,
+    player_name TEXT NOT NULL,
+    date_utc TEXT NOT NULL,
+    estimated_silver INTEGER NOT NULL DEFAULT 0,
+    active_minutes INTEGER NOT NULL DEFAULT 0,
+    dungeons_completed INTEGER NOT NULL DEFAULT 0,
+    chests_green INTEGER NOT NULL DEFAULT 0,
+    chests_blue INTEGER NOT NULL DEFAULT 0,
+    chests_purple INTEGER NOT NULL DEFAULT 0,
+    chests_gold INTEGER NOT NULL DEFAULT 0,
+    items_looted INTEGER NOT NULL DEFAULT 0,
+    best_drop_item_id TEXT,
+    best_drop_name_es TEXT,
+    best_drop_name_en TEXT,
+    best_drop_silver INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (server, player_name_key, date_utc)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_farming_stats_lookup
+    ON daily_farming_stats(server, player_name_key, date_utc DESC);
+"#;
+
 pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
     conn.execute_batch(
         "PRAGMA foreign_keys = ON;
@@ -221,6 +247,16 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.execute(
             "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
             params![3_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
+    if current_version < 4 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(MIGRATION_V4_SQL)?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![4_i64, Utc::now().to_rfc3339()],
         )?;
         tx.commit()?;
     }

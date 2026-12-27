@@ -2383,7 +2383,7 @@ mod tests {
 
         db.upsert_cached_prices(&[PriceCacheEntry {
             server: AlbionServer::Americas,
-            item_id: "T8_MOUNT_DIREBOAR".to_string(),
+            item_id: "T7_MOUNT_DIREBOAR".to_string(),
             city: "Caerleon".to_string(),
             quality: 1,
             sell_price_min: 750_000,
@@ -2400,7 +2400,7 @@ mod tests {
         assert!(aodp.remaining_history_cooldown_secs().is_some());
 
         // cache_only serves SQLite cache immediately even when stale and strips invalid mount enchant
-        let items = vec!["T8_MOUNT_DIREBOAR@3".to_string()];
+        let items = vec!["T7_MOUNT_DIREBOAR@3".to_string()];
         let req = MarketPriceRequest {
             server: AlbionServer::Americas,
             item_ids: &items,
@@ -2417,7 +2417,7 @@ mod tests {
 
         assert!(resp.from_cache_only);
         assert!(!resp.rate_limited);
-        assert_eq!(resp.items[0].item_id, "T8_MOUNT_DIREBOAR");
+        assert_eq!(resp.items[0].item_id, "T7_MOUNT_DIREBOAR");
         assert!(!resp.items[0].supports_enchantment);
         assert!(!resp.items[0].supports_quality);
         assert_eq!(resp.items[0].cheapest_sell_price, 750_000);

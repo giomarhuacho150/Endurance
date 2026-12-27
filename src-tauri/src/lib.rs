@@ -17,7 +17,9 @@ use crate::api::aodp::{
     default_history_time_scale, AodpClient, MarketHistoryRequest, MarketHistoryResponse,
     MarketPriceRequest, MarketQueryResponse,
 };
-use crate::api::catalog::{CatalogItem, CatalogStatus, ItemCatalog};
+use crate::api::catalog::{
+    CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
+};
 use crate::api::killboard::{
     enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
     PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
@@ -49,8 +51,9 @@ use crate::economy::discord_fmt::{
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::lan_qr::{LanQrManager, LanQrStatus};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, MarketplaceCommentRecord,
-    MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord, SplitDbRecord,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, FarmingRange, FarmingSummary,
+    MarketplaceCommentRecord, MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord,
+    SplitDbRecord, VerifiedLocalPlayer,
 };
 
 pub struct AppState {
@@ -78,6 +81,7 @@ pub struct BootstrapPayload {
     pub default_presets: Vec<ActivityPreset>,
     pub player_snapshot: Option<PlayerProfileSnapshot>,
     pub region_snapshots: BTreeMap<String, PlayerProfileSnapshot>,
+    pub verified_local_players: Vec<VerifiedLocalPlayer>,
 }
 
 #[derive(Debug, Serialize)]
@@ -297,6 +301,10 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
     let player_snapshot = region_snapshots
         .get(config.active_server.as_str())
         .cloned();
+    let verified_local_players = state
+        .db
+        .list_verified_local_players()
+        .unwrap_or_default();
 
     Ok(BootstrapPayload {
         config,
@@ -305,6 +313,7 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         default_presets: ActivityPreset::all_defaults(),
         player_snapshot,
         region_snapshots,
+        verified_local_players,
     })
 }
 
@@ -692,6 +701,14 @@ fn cmd_search_market_catalog(
     limit: Option<usize>,
 ) -> Vec<CatalogItem> {
     state.catalog.search(&query, tier, limit.unwrap_or(25))
+}
+
+#[tauri::command]
+fn cmd_browse_market_catalog(
+    state: State<'_, AppState>,
+    payload: CatalogBrowseRequest,
+) -> CatalogBrowseResponse {
+    state.catalog.browse(&payload)
 }
 
 #[tauri::command]
@@ -1174,6 +1191,31 @@ fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
 }
 
 #[tauri::command]
+fn cmd_get_farming_summary(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    player_name: String,
+    range: String,
+) -> Result<FarmingSummary, String> {
+    state.capture.flush_pending_farming();
+    let parsed_range = FarmingRange::parse_lossy(&range);
+    state
+        .db
+        .get_farming_summary(server, &player_name, parsed_range)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn cmd_list_verified_local_players(
+    state: State<'_, AppState>,
+) -> Result<Vec<VerifiedLocalPlayer>, String> {
+    state
+        .db
+        .list_verified_local_players()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn cmd_reload_capture_opcodes(state: State<'_, AppState>) -> Result<String, String> {
     state.capture.reload_opcodes()
 }
@@ -1338,6 +1380,7 @@ pub fn run() {
             cmd_list_ping_splits,
             cmd_delete_ping_split,
             cmd_search_market_catalog,
+            cmd_browse_market_catalog,
             cmd_lookup_catalog_item,
             cmd_get_market_catalog_status,
             cmd_ensure_market_catalog,
@@ -1369,6 +1412,8 @@ pub fn run() {
             cmd_get_capture_diagnostic,
             cmd_configure_live_capture,
             cmd_reset_live_session,
+            cmd_get_farming_summary,
+            cmd_list_verified_local_players,
             cmd_reload_capture_opcodes,
             cmd_get_lan_qr_status,
             cmd_start_lan_qr,

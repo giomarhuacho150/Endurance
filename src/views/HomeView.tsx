@@ -5,11 +5,13 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
+  Eye,
   Image as ImageIcon,
   MessageCircle,
   Pencil,
   RefreshCw,
   Search,
+  ShieldCheck,
   Swords,
   Trophy,
   Tv,
@@ -25,6 +27,7 @@ import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import {
   formatCompactFame,
   formatCompactSilver,
+  formatHumanChartDate,
   formatHumanTimestamp,
   formatSilver,
   serverLabel,
@@ -36,6 +39,7 @@ import {
   savePlayerShowcase,
   type PlayerShowcasePrefs,
 } from "../lib/profileShowcase";
+import { subscribeLiveSessionUpdates } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import {
   computeTopWeapons,
@@ -46,11 +50,15 @@ import {
 import type {
   AlbionServer,
   AppConfig,
+  DailyFarmingPoint,
   EquipmentSlot,
+  FarmingRange,
+  FarmingSummary,
   KillboardEquipment,
   Language,
   PlayerCombatEntry,
   PlayerProfileSnapshot,
+  VerifiedLocalPlayer,
 } from "../types/pandora";
 
 interface HomeViewProps {
@@ -58,6 +66,8 @@ interface HomeViewProps {
   config: AppConfig;
   activeServer: AlbionServer;
   playerSnapshot: PlayerProfileSnapshot | null;
+  verifiedLocalPlayers: VerifiedLocalPlayer[];
+  liveDetectedPlayerName: string | null;
   syncingPlayer: boolean;
   onSyncPlayer: (
     server: AlbionServer,
@@ -67,6 +77,27 @@ interface HomeViewProps {
   ) => Promise<SyncPlayerResult>;
   onOpenAvatarPicker: () => void;
   onNotify: (msg: string) => void;
+}
+
+const FARMING_RANGES: readonly {
+  id: FarmingRange;
+  labelEs: string;
+  labelEn: string;
+}[] = [
+  { id: "today", labelEs: "Hoy", labelEn: "Today" },
+  { id: "7d", labelEs: "7D", labelEn: "7D" },
+  { id: "30d", labelEs: "30D", labelEn: "30D" },
+  { id: "total", labelEs: "Total", labelEn: "Total" },
+];
+
+function formatActiveDuration(totalMinutes: number, lang: Language): string {
+  const mins = Math.max(0, Math.trunc(totalMinutes || 0));
+  if (mins === 0) return "0m";
+  const hours = Math.floor(mins / 60);
+  const rem = mins % 60;
+  if (hours === 0) return `${rem}m`;
+  if (rem === 0) return `${hours}h`;
+  return lang === "es" ? `${hours}h ${rem}m` : `${hours}h ${rem}m`;
 }
 
 const INITIAL_PVP_VISIBLE = 10;
@@ -182,6 +213,8 @@ export function HomeView({
   config,
   activeServer,
   playerSnapshot,
+  verifiedLocalPlayers,
+  liveDetectedPlayerName,
   syncingPlayer,
   onSyncPlayer,
   onOpenAvatarPicker,
@@ -191,6 +224,15 @@ export function HomeView({
   const isEs = language === "es";
 
   const displayName = playerSnapshot?.name ?? config.player_name ?? "";
+
+  // Persistent personal farming progress (SQLite)
+  const [farmingRange, setFarmingRange] = useState<FarmingRange>("7d");
+  const [farmingSummary, setFarmingSummary] = useState<FarmingSummary | null>(
+    null,
+  );
+  const [hoveredFarmingDay, setHoveredFarmingDay] =
+    useState<DailyFarmingPoint | null>(null);
+  const [farmingRefreshNonce, setFarmingRefreshNonce] = useState(0);
 
   // Profile banner & optional contact links
   const [showcase, setShowcase] = useState<PlayerShowcasePrefs>(() =>
@@ -228,6 +270,51 @@ export function HomeView({
   useEffect(() => {
     setVisibleCount(INITIAL_PVP_VISIBLE);
   }, [pvpFilter, pvpQuery]);
+
+  // Load persistent SQLite farming summary for active server + character + range
+  useEffect(() => {
+    const cleanName = displayName.trim();
+    if (!cleanName) {
+      setFarmingSummary(null);
+      return;
+    }
+    let active = true;
+    setHoveredFarmingDay(null);
+    api
+      .getFarmingSummary(activeServer, cleanName, farmingRange)
+      .then((summary) => {
+        if (active) setFarmingSummary(summary);
+      })
+      .catch(() => {
+        if (active) setFarmingSummary(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeServer, displayName, farmingRange, farmingRefreshNonce]);
+
+  // Refresh farming summary softly when live UDP session updates arrive
+  useEffect(() => {
+    let active = true;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let unlisten = () => {};
+
+    void subscribeLiveSessionUpdates(() => {
+      if (!active) return;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        if (active) setFarmingRefreshNonce((n) => n + 1);
+      }, 1_500);
+    }).then((fn) => {
+      unlisten = fn;
+    });
+
+    return () => {
+      active = false;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unlisten();
+    };
+  }, []);
 
   const combats = useMemo(
     () => playerSnapshot?.combats ?? [],
@@ -486,17 +573,75 @@ export function HomeView({
     showcase.discord || showcase.twitch || showcase.social,
   );
 
+  // Automatic App <-> Player verification status (strictly local passive UDP detection)
+  const isLiveDetectedOnPc = useMemo(() => {
+    const detected = liveDetectedPlayerName?.trim().toLowerCase();
+    const current = displayName.trim().toLowerCase();
+    return Boolean(detected && current && detected === current);
+  }, [liveDetectedPlayerName, displayName]);
+
+  const isLinkedOnThisPc = useMemo(() => {
+    if (isLiveDetectedOnPc) return true;
+    const current = displayName.trim().toLowerCase();
+    if (!current) return false;
+    return verifiedLocalPlayers.some(
+      (p) =>
+        p.server === activeServer &&
+        p.player_name.trim().toLowerCase() === current,
+    );
+  }, [isLiveDetectedOnPc, verifiedLocalPlayers, activeServer, displayName]);
+
+  const farmingBarPoints = useMemo(() => {
+    const raw = farmingSummary?.daily_series ?? [];
+    if (farmingRange === "total" && raw.length > 30) {
+      return raw.slice(-30);
+    }
+    return raw;
+  }, [farmingSummary, farmingRange]);
+
+  const farmingBarMetric = useMemo(() => {
+    const maxSilver = Math.max(
+      0,
+      ...farmingBarPoints.map((d) => d.estimated_silver),
+    );
+    if (maxSilver > 0) {
+      return {
+        mode: "silver" as const,
+        max: maxSilver,
+      };
+    }
+    const maxActivity = Math.max(
+      0,
+      ...farmingBarPoints.map(
+        (d) => d.chests_total * 10 + d.active_minutes + d.items_looted,
+      ),
+    );
+    return {
+      mode: "activity" as const,
+      max: maxActivity,
+    };
+  }, [farmingBarPoints]);
+
+  const farmingHasActivity = Boolean(
+    farmingSummary &&
+      (farmingSummary.estimated_silver > 0 ||
+        farmingSummary.active_minutes > 0 ||
+        farmingSummary.dungeons_completed > 0 ||
+        farmingSummary.chests_total > 0 ||
+        farmingSummary.items_looted > 0),
+  );
+
   return (
     <div className="space-y-5">
       {/* ====================================================================
           COMMANDING FULL-BLEED HERO PROFILE BANNER (fades seamlessly into #09090B)
          ==================================================================== */}
-      <section className="wl-animate-fade relative -mx-4 -mt-5 min-h-[228px] overflow-hidden sm:min-h-[244px] lg:-mx-8">
+      <section className="group/hero wl-animate-fade relative -mx-4 -mt-5 min-h-[256px] overflow-hidden sm:min-h-[276px] lg:-mx-8">
         <img
           src={bannerUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.86]"
+          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.84]"
         />
 
         {/* Smooth full-bleed matte-black fades into #09090B on bottom & edges */}
@@ -505,7 +650,7 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(92deg, rgba(9,9,11,0.92) 0%, rgba(9,9,11,0.58) 44%, rgba(9,9,11,0.78) 100%)",
+              "linear-gradient(92deg, rgba(9,9,11,0.93) 0%, rgba(9,9,11,0.56) 44%, rgba(9,9,11,0.8) 100%)",
           }}
         />
         <div
@@ -513,22 +658,22 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(9,9,11,0.32) 0%, rgba(9,9,11,0.08) 38%, rgba(9,9,11,0.72) 78%, #09090B 100%)",
+              "linear-gradient(180deg, rgba(9,9,11,0.28) 0%, rgba(9,9,11,0.06) 36%, rgba(9,9,11,0.72) 78%, #09090B 100%)",
           }}
         />
 
         {/* Hero Content */}
-        <div className="relative z-10 mx-auto flex min-h-[228px] w-full max-w-[1380px] flex-col justify-between gap-5 px-4 pt-5 pb-6 sm:min-h-[244px] lg:px-8">
-          {/* Top-right subtle banner & refresh controls */}
+        <div className="relative z-10 mx-auto flex min-h-[256px] w-full max-w-[1380px] flex-col justify-between gap-6 px-4 pt-5 pb-7 sm:min-h-[276px] lg:px-8">
+          {/* Top-right quiet ghost banner chip & minimal icon-only refresh */}
           <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
               onClick={() => setBannerEditorOpen(true)}
               title={isEs ? "Editar portada" : "Edit banner"}
               aria-label={isEs ? "Editar portada" : "Edit banner"}
-              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#09090B]/65 px-3 text-[12px] font-medium text-zinc-200 backdrop-blur-sm transition-colors hover:border-white/[0.2] hover:bg-[#161619]/90 hover:text-white"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#09090B]/55 px-2.5 text-[11.5px] font-medium text-zinc-300 opacity-35 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.18] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100"
             >
-              <ImageIcon className="h-3.5 w-3.5 text-zinc-300" />
+              <ImageIcon className="h-3 w-3 text-zinc-400" />
               <span>{isEs ? "Editar portada" : "Edit banner"}</span>
             </button>
 
@@ -538,7 +683,7 @@ export function HomeView({
               onClick={() => void handleQuickRefresh()}
               title={t.homeSyncBtn}
               aria-label={t.homeSyncBtn}
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-white/[0.1] bg-[#09090B]/65 text-zinc-200 backdrop-blur-sm transition-colors hover:border-white/[0.2] hover:bg-[#161619]/90 hover:text-white disabled:opacity-50"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#09090B]/55 text-zinc-300 opacity-60 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.18] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
@@ -548,13 +693,13 @@ export function HomeView({
 
           {/* Main Identity Row + Prominent 5-Stat Strip */}
           <div className="flex flex-col justify-between gap-6 xl:flex-row xl:items-end">
-            {/* Left: Large Avatar (96-104px) + Bold Player Name + Clean [ALLY] GUILD */}
-            <div className="flex min-w-0 items-center gap-5">
+            {/* Left: Enlarged Avatar (112–124px) + Bold Player Name + Verification Badge + Guild */}
+            <div className="flex min-w-0 items-center gap-5 sm:gap-6">
               <button
                 type="button"
                 onClick={onOpenAvatarPicker}
                 title={isEs ? "Cambiar avatar y marco" : "Change avatar & frame"}
-                className="group relative h-[96px] w-[96px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.04] focus:outline-none sm:h-[104px] sm:w-[104px]"
+                className="group relative h-[112px] w-[112px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.035] focus:outline-none sm:h-[124px] sm:w-[124px]"
               >
                 <PlayerAvatar
                   src={avatarSrc}
@@ -562,12 +707,12 @@ export function HomeView({
                   frame={avatarFrame}
                   className="h-full w-full"
                 />
-                <div className="absolute inset-2 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="absolute inset-3 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
                   <ImageIcon className="h-5 w-5 text-zinc-100" />
                 </div>
               </button>
 
-              <div className="min-w-0 space-y-1.5">
+              <div className="min-w-0 space-y-2">
                 {editingIdentity ? (
                   <div className="space-y-1.5">
                     <form
@@ -616,8 +761,8 @@ export function HomeView({
                     )}
                   </div>
                 ) : (
-                  <div className="flex items-center gap-2.5">
-                    <h1 className="truncate text-3xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] sm:text-[34px]">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="truncate text-4xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.8)]">
                       {displayName}
                     </h1>
                     <button
@@ -635,12 +780,42 @@ export function HomeView({
                   </div>
                 )}
 
-                <div className="truncate text-[14.5px] font-medium tracking-tight text-zinc-300">
-                  {guildFullDisplay}
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <span className="truncate text-[15px] font-medium tracking-tight text-zinc-300">
+                    {guildFullDisplay}
+                  </span>
+
+                  {isLinkedOnThisPc ? (
+                    <span
+                      title={
+                        isEs
+                          ? "Personaje verificado automáticamente al detectar Albion en este PC. El progreso privado de farmeo se guarda solo en tu equipo."
+                          : "Character automatically matched via Albion on this PC. Private farming progress is stored strictly locally on this machine."
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300 backdrop-blur-sm"
+                    >
+                      <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-400" />
+                      <span>
+                        {isEs ? "Vinculado en este PC" : "Linked on this PC"}
+                      </span>
+                    </span>
+                  ) : (
+                    <span
+                      title={
+                        isEs
+                          ? "Perfil en modo consulta. El progreso de farmeo privado solo se registra de forma local cuando juegas con tu personaje en este PC."
+                          : "Lookup-only profile. Private farming logs are recorded strictly locally when playing your character on this PC."
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#09090B]/70 px-2 py-0.5 text-[11px] font-medium text-zinc-400 backdrop-blur-sm"
+                    >
+                      <Eye className="h-3 w-3 shrink-0 text-zinc-500" />
+                      <span>{isEs ? "Solo consulta" : "Lookup only"}</span>
+                    </span>
+                  )}
                 </div>
 
                 {hasContactLinks && (
-                  <div className="flex flex-wrap items-center gap-2 pt-1 text-[12px] text-zinc-300">
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[12px] text-zinc-300">
                     {showcase.discord && (
                       <button
                         type="button"
@@ -677,58 +852,58 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Right: 5 High-Contrast Core Stat Blocks */}
-            <div className="grid shrink-0 grid-cols-2 divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113]/88 backdrop-blur-md sm:grid-cols-5 sm:divide-x sm:divide-y-0">
+            {/* Right: Larger, High-Contrast 5-Stat Strip */}
+            <div className="grid shrink-0 grid-cols-2 divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/[0.12] bg-[#111113]/92 shadow-[0_12px_34px_rgba(0,0,0,0.55)] backdrop-blur-md sm:grid-cols-5 sm:divide-x sm:divide-y-0">
               <div
                 title={formatSilver(killFame, language)}
-                className="px-4 py-3 sm:min-w-[112px]"
+                className="px-4 py-3.5 sm:min-w-[122px]"
               >
                 <div className="text-[11.5px] font-medium text-zinc-400">
                   {t.homePvpFame}
                 </div>
-                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
                   {formatCompactFame(killFame)}
                 </div>
               </div>
 
               <div
                 title={formatSilver(pveFame, language)}
-                className="px-4 py-3 sm:min-w-[112px]"
+                className="px-4 py-3.5 sm:min-w-[122px]"
               >
                 <div className="text-[11.5px] font-medium text-zinc-400">
                   {t.homePveFame}
                 </div>
-                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
                   {formatCompactFame(pveFame)}
                 </div>
               </div>
 
-              <div className="px-4 py-3 sm:min-w-[104px]">
+              <div className="px-4 py-3.5 sm:min-w-[112px]">
                 <div className="text-[11.5px] font-medium text-zinc-400">
                   {isEs ? "IP Medio" : "Avg IP"}
                 </div>
-                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
                   {avgIpDisplay}
                 </div>
               </div>
 
               <div
                 title={`${recentKills}K / ${recentDeaths}D`}
-                className="px-4 py-3 sm:min-w-[96px]"
+                className="px-4 py-3.5 sm:min-w-[104px]"
               >
                 <div className="text-[11.5px] font-medium text-zinc-400">
                   K/D
                 </div>
-                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
                   {kdValue}
                 </div>
               </div>
 
-              <div className="col-span-2 px-4 py-3 sm:col-span-1 sm:min-w-[96px]">
+              <div className="col-span-2 px-4 py-3.5 sm:col-span-1 sm:min-w-[104px]">
                 <div className="text-[11.5px] font-medium text-zinc-400">
                   {isEs ? "Ratio" : "Ratio"}
                 </div>
-                <div className="tabular-nums mt-1 text-[21px] font-bold leading-none tracking-tight text-white">
+                <div className="tabular-nums mt-1.5 text-[24px] font-bold leading-none tracking-tight text-white sm:text-[26px]">
                   {fameRatio.toFixed(2)}
                 </div>
               </div>
@@ -1152,126 +1327,324 @@ export function HomeView({
             )}
           </section>
 
-          {/* Card 2: Resumen PvP reciente */}
+          {/* Card 2: Tu actividad en Albion (Persistent SQLite Farming Summary) */}
           <section className="wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-3">
               <h2 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                {isEs ? "Resumen PvP reciente" : "Recent PvP summary"}
+                {isEs ? "Tu actividad en Albion" : "Your Albion activity"}
               </h2>
-              {recentSummary.total > 0 && (
-                <span className="tabular-nums text-[12px] text-zinc-500">
-                  {recentSummary.total}{" "}
-                  {isEs ? "combates" : "fights"}
-                </span>
-              )}
+
+              <div
+                role="tablist"
+                aria-label={isEs ? "Período de actividad" : "Activity range"}
+                className="flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5"
+              >
+                {FARMING_RANGES.map((opt) => {
+                  const active = farmingRange === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFarmingRange(opt.id)}
+                      className={`tabular-nums rounded px-2 py-0.5 text-[11px] font-semibold transition-colors ${
+                        active
+                          ? "bg-zinc-100 text-zinc-950"
+                          : "text-zinc-400 hover:text-zinc-100"
+                      }`}
+                    >
+                      {isEs ? opt.labelEs : opt.labelEn}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
-            {recentSummary.total === 0 ? (
-              <InlineEmptyState
-                message={
-                  isEs
-                    ? "Sincroniza o juega PvP para ver tu rendimiento reciente."
-                    : "Sync or play PvP to view your recent performance."
-                }
-              />
-            ) : (
-              <div className="space-y-4 p-4">
-                {/* Win Rate Meter */}
-                <div className="space-y-2">
-                  <div className="flex items-baseline justify-between">
-                    <span className="text-[12px] font-medium text-zinc-400">
-                      {isEs ? "Porcentaje de victorias" : "Win rate"}
-                    </span>
-                    <div className="tabular-nums flex items-baseline gap-2">
-                      <span
-                        className={`text-[20px] font-bold leading-none ${
-                          (recentSummary.winRate ?? 0) >= 50
-                            ? "text-emerald-400"
-                            : "text-rose-400"
-                        }`}
-                      >
-                        {recentSummary.winRate ?? 0}%
-                      </span>
-                      <span className="text-[12px] text-zinc-400">
-                        {recentSummary.kills}W · {recentSummary.deaths}L
-                      </span>
+            <div className="space-y-4 p-4">
+              {/* 4 Core Farming Metrics */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                  <div className="text-[11.5px] text-zinc-400">
+                    {isEs ? "Plata farmeada" : "Silver farmed"}
+                  </div>
+                  <div
+                    title={formatSilver(
+                      farmingSummary?.estimated_silver ?? 0,
+                      language,
+                    )}
+                    className="tabular-nums mt-1 text-[18px] font-bold leading-tight text-amber-300"
+                  >
+                    {(farmingSummary?.estimated_silver ?? 0) >= 1_000_000
+                      ? formatCompactSilver(
+                          farmingSummary?.estimated_silver ?? 0,
+                          language,
+                        )
+                      : formatSilver(
+                          farmingSummary?.estimated_silver ?? 0,
+                          language,
+                        )}
+                  </div>
+                  {(farmingSummary?.items_looted ?? 0) > 0 && (
+                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                      {formatSilver(farmingSummary!.items_looted, language)}{" "}
+                      {isEs ? "objetos" : "items"}
                     </div>
-                  </div>
-                  <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
-                    {recentSummary.kills > 0 && (
-                      <div
-                        className="h-full bg-emerald-400"
-                        style={{
-                          width: `${recentSummary.winRate ?? 0}%`,
-                        }}
-                      />
-                    )}
-                    {recentSummary.deaths > 0 && (
-                      <div
-                        className="h-full bg-rose-400/85"
-                        style={{
-                          width: `${100 - (recentSummary.winRate ?? 0)}%`,
-                        }}
-                      />
-                    )}
-                  </div>
+                  )}
                 </div>
 
-                {/* Key Recent Metrics Grid */}
-                <div className="grid grid-cols-2 gap-2.5 pt-1">
-                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
-                    <div className="text-[11.5px] text-zinc-400">
-                      {isEs ? "Fama por bajas" : "Kill fame earned"}
-                    </div>
-                    <div
-                      title={formatSilver(recentSummary.totalKillFame, language)}
-                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100"
-                    >
-                      +{formatCompactFame(recentSummary.totalKillFame)}
-                    </div>
+                <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                  <div className="text-[11.5px] text-zinc-400">
+                    {isEs ? "Cofres" : "Chests"}
                   </div>
+                  <div className="tabular-nums mt-1 text-[18px] font-bold leading-tight text-zinc-100">
+                    {farmingSummary?.chests_total ?? 0}
+                  </div>
+                  {(farmingSummary?.chests_total ?? 0) > 0 && (
+                    <div className="tabular-nums mt-1 flex items-center gap-2 text-[10.5px] font-semibold">
+                      {farmingSummary!.chests_green > 0 && (
+                        <span className="text-emerald-400">
+                          {farmingSummary!.chests_green}
+                        </span>
+                      )}
+                      {farmingSummary!.chests_blue > 0 && (
+                        <span className="text-sky-400">
+                          {farmingSummary!.chests_blue}
+                        </span>
+                      )}
+                      {farmingSummary!.chests_purple > 0 && (
+                        <span className="text-purple-400">
+                          {farmingSummary!.chests_purple}
+                        </span>
+                      )}
+                      {farmingSummary!.chests_gold > 0 && (
+                        <span className="text-amber-300">
+                          {farmingSummary!.chests_gold}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </div>
 
-                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
-                    <div className="text-[11.5px] text-zinc-400">
-                      {isEs ? "IP medio reciente" : "Recent avg IP"}
-                    </div>
-                    <div className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
-                      {avgIpDisplay}
-                    </div>
+                <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                  <div className="text-[11.5px] text-zinc-400">
+                    {isEs ? "Tiempo" : "Time"}
                   </div>
+                  <div className="tabular-nums mt-1 text-[18px] font-bold leading-tight text-zinc-100">
+                    {formatActiveDuration(
+                      farmingSummary?.active_minutes ?? 0,
+                      language,
+                    )}
+                  </div>
+                  {(farmingSummary?.dungeons_completed ?? 0) > 0 && (
+                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                      {farmingSummary!.dungeons_completed}{" "}
+                      {farmingSummary!.dungeons_completed === 1
+                        ? isEs
+                          ? "mazmorra"
+                          : "dungeon"
+                        : isEs
+                          ? "mazmorras"
+                          : "dungeons"}
+                    </div>
+                  )}
+                </div>
 
-                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
-                    <div className="text-[11.5px] text-zinc-400">
-                      {isEs ? "Botín PvP est." : "Est. PvP loot"}
-                    </div>
-                    <div
-                      title={formatSilver(recentSummary.totalKillGear, language)}
-                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-amber-300"
-                    >
-                      {recentSummary.totalKillGear > 0
-                        ? `~${formatCompactSilver(recentSummary.totalKillGear, language)}`
-                        : "—"}
-                    </div>
+                <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
+                  <div className="text-[11.5px] text-zinc-400">
+                    {isEs ? "Mejor drop" : "Best drop"}
                   </div>
-
-                  <div className="rounded-lg border border-white/[0.06] bg-[#161619] px-3.5 py-3">
-                    <div className="text-[11.5px] text-zinc-400">
-                      {isEs ? "Duelos 1v1" : "1v1 duels"}
+                  {farmingSummary?.best_drop ? (
+                    <div className="mt-1 flex items-center gap-2">
+                      <AlbionItemIcon
+                        itemId={farmingSummary.best_drop.item_id}
+                        size={28}
+                        alt={
+                          isEs
+                            ? farmingSummary.best_drop.name_es
+                            : farmingSummary.best_drop.name_en
+                        }
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div
+                          title={
+                            isEs
+                              ? farmingSummary.best_drop.name_es
+                              : farmingSummary.best_drop.name_en
+                          }
+                          className="truncate text-[11.5px] font-medium text-zinc-200"
+                        >
+                          {isEs
+                            ? farmingSummary.best_drop.name_es
+                            : farmingSummary.best_drop.name_en}
+                        </div>
+                        <div className="tabular-nums text-[12px] font-bold text-amber-300">
+                          {formatCompactSilver(
+                            farmingSummary.best_drop.estimated_silver,
+                            language,
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div
-                      title={
-                        recentSummary.soloFights > 0
-                          ? `${recentSummary.soloKills}W · ${recentSummary.soloDeaths}L`
-                          : undefined
-                      }
-                      className="tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100"
-                    >
-                      {recentSummary.soloFights}
+                  ) : (
+                    <div className="tabular-nums mt-1 text-[18px] font-bold leading-tight text-zinc-500">
+                      —
                     </div>
-                  </div>
+                  )}
                 </div>
               </div>
-            )}
+
+              {/* Minimal Daily Activity Bar Strip */}
+              <div className="space-y-2 border-t border-white/[0.07] pt-3">
+                <div className="flex items-center justify-between gap-2 text-[11.5px]">
+                  <span className="font-medium text-zinc-400">
+                    {hoveredFarmingDay
+                      ? formatHumanChartDate(
+                          hoveredFarmingDay.date_utc,
+                          language,
+                          "tooltip",
+                        )
+                      : farmingRange === "today"
+                        ? isEs
+                          ? "Actividad de hoy"
+                          : "Today's activity"
+                        : farmingRange === "total"
+                          ? isEs
+                            ? `${farmingSummary?.active_days ?? 0} días activos`
+                            : `${farmingSummary?.active_days ?? 0} active days`
+                          : isEs
+                            ? "Evolución diaria"
+                            : "Daily breakdown"}
+                  </span>
+
+                  {hoveredFarmingDay ? (
+                    <span className="tabular-nums truncate font-medium text-zinc-200">
+                      <span className="text-amber-300">
+                        {formatCompactSilver(
+                          hoveredFarmingDay.estimated_silver,
+                          language,
+                        )}
+                      </span>
+                      {hoveredFarmingDay.chests_total > 0 && (
+                        <span className="text-zinc-400">
+                          {" "}
+                          · {hoveredFarmingDay.chests_total}{" "}
+                          {isEs ? "cof." : "ch."}
+                        </span>
+                      )}
+                      {hoveredFarmingDay.active_minutes > 0 && (
+                        <span className="text-zinc-500">
+                          {" "}
+                          · {hoveredFarmingDay.active_minutes}m
+                        </span>
+                      )}
+                    </span>
+                  ) : (
+                    <span className="tabular-nums text-zinc-500">
+                      {isEs ? "Plata diaria" : "Daily silver"}
+                    </span>
+                  )}
+                </div>
+
+                {farmingBarPoints.length > 0 && farmingBarMetric.max > 0 ? (
+                  <div className="space-y-1.5">
+                    <div
+                      className="flex h-14 items-end gap-1 rounded-md border border-white/[0.05] bg-[#0D0D10] px-2 py-2"
+                      onMouseLeave={() => setHoveredFarmingDay(null)}
+                    >
+                      {farmingBarPoints.map((pt) => {
+                        const rawVal =
+                          farmingBarMetric.mode === "silver"
+                            ? pt.estimated_silver
+                            : pt.chests_total * 10 +
+                              pt.active_minutes +
+                              pt.items_looted;
+                        const pct =
+                          rawVal > 0
+                            ? Math.max(
+                                14,
+                                Math.round(
+                                  (rawVal / farmingBarMetric.max) * 100,
+                                ),
+                              )
+                            : 5;
+                        const isHovered =
+                          hoveredFarmingDay?.date_utc === pt.date_utc;
+
+                        return (
+                          <button
+                            key={pt.date_utc}
+                            type="button"
+                            onMouseEnter={() => setHoveredFarmingDay(pt)}
+                            onFocus={() => setHoveredFarmingDay(pt)}
+                            aria-label={`${pt.date_utc}: ${formatSilver(pt.estimated_silver, language)}`}
+                            className="group flex h-full flex-1 items-end focus:outline-none"
+                          >
+                            <span
+                              style={{ height: `${pct}%` }}
+                              className={`block w-full rounded-t-[2px] transition-all duration-150 ${
+                                rawVal > 0
+                                  ? isHovered
+                                    ? "bg-amber-300"
+                                    : "bg-amber-300/65 group-hover:bg-amber-300"
+                                  : isHovered
+                                    ? "bg-white/[0.16]"
+                                    : "bg-white/[0.06]"
+                              }`}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="tabular-nums flex items-center justify-between text-[10.5px] text-zinc-500">
+                      <span>
+                        {formatHumanChartDate(
+                          farmingBarPoints[0].date_utc,
+                          language,
+                          "axis",
+                        )}
+                      </span>
+                      {farmingBarPoints.length > 2 && (
+                        <span>
+                          {formatHumanChartDate(
+                            farmingBarPoints[
+                              Math.floor(farmingBarPoints.length / 2)
+                            ].date_utc,
+                            language,
+                            "axis",
+                          )}
+                        </span>
+                      )}
+                      {farmingBarPoints.length > 1 && (
+                        <span>
+                          {formatHumanChartDate(
+                            farmingBarPoints[farmingBarPoints.length - 1]
+                              .date_utc,
+                            language,
+                            "axis",
+                          )}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="rounded-md border border-white/[0.05] bg-[#0D0D10] px-3 py-2.5 text-[12px] leading-relaxed text-zinc-500">
+                    {farmingHasActivity
+                      ? isEs
+                        ? "Actividad registrada en este período."
+                        : "Activity recorded for this period."
+                      : isLinkedOnThisPc
+                        ? isEs
+                          ? "Sin sesiones guardadas en este rango. Tu farmeo de CombatLoot se guarda automáticamente aquí."
+                          : "No sessions saved in this range. Your CombatLoot farming is saved here automatically."
+                        : isEs
+                          ? "Los registros de farmeo son estrictamente locales a tu PC y se acumulan al jugar con tu personaje."
+                          : "Farming logs are strictly local to your PC and accumulate while playing your character."}
+                  </p>
+                )}
+              </div>
+            </div>
           </section>
         </div>
       </div>

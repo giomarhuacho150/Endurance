@@ -39,6 +39,7 @@ pub const EVENT_LISTENER_STATUS: &str = "pandora://listener-status";
 const DEBUG_LOG_FILENAME: &str = "pandora_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
+const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
 
 struct WorkerHandle {
     stop_flag: Arc<AtomicBool>,
@@ -119,6 +120,7 @@ impl CaptureManager {
             debug_log_enabled: initial_debug_log,
             debug_log_path: Some(debug_log_path.display().to_string()),
             opcodes_config_path: Some(opcodes_path.display().to_string()),
+            detected_player_name: None,
         };
 
         let (snapshot_tx, _) = broadcast::channel(64);
@@ -267,6 +269,7 @@ impl CaptureManager {
             } else {
                 self.stop_worker();
                 let now_ms = Utc::now().timestamp_millis();
+                flush_farming_to_db(&self.tracker, &self.db, now_ms, true);
                 self.tracker
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -280,12 +283,22 @@ impl CaptureManager {
 
     pub fn reset_session(&self) -> LiveTelemetrySnapshot {
         let now_ms = Utc::now().timestamp_millis();
+        flush_farming_to_db(&self.tracker, &self.db, now_ms, true);
         self.tracker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .reset_session(now_ms);
         self.emit_all();
         self.current_snapshot()
+    }
+
+    pub fn flush_pending_farming(&self) {
+        flush_farming_to_db(
+            &self.tracker,
+            &self.db,
+            Utc::now().timestamp_millis(),
+            false,
+        );
     }
 
     pub fn reload_opcodes(&self) -> Result<String, String> {
@@ -381,6 +394,12 @@ impl CaptureManager {
 impl Drop for CaptureManager {
     fn drop(&mut self) {
         self.stop_worker();
+        flush_farming_to_db(
+            &self.tracker,
+            &self.db,
+            Utc::now().timestamp_millis(),
+            true,
+        );
     }
 }
 
@@ -438,6 +457,7 @@ fn run_capture_loop(
     let mut decoder = PhotonDecoder::new();
     let mut last_packet_at_ms: Option<i64> = None;
     let mut last_status_emit_ms: i64 = 0;
+    let mut last_farming_flush_ms: i64 = 0;
 
     while !stop_flag.load(Ordering::Relaxed) {
         match source.next_datagram() {
@@ -457,12 +477,13 @@ fn run_capture_loop(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .debug_log_enabled;
 
-                let (session_changed, combat_changed, debug_lines) = {
+                let (session_changed, combat_changed, detected_player_update, debug_lines) = {
                     let mut guard = tracker
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let mut s_changed = guard.set_connected(true, now_ms);
                     let mut c_changed = s_changed;
+                    let mut d_changed = false;
                     let mut lines = Vec::new();
 
                     for msg in &messages {
@@ -478,12 +499,27 @@ fn run_capture_loop(
                         let diff = guard.process_message(msg, now_ms, &catalog, &db);
                         s_changed |= diff.session_changed;
                         c_changed |= diff.combat_loot_changed;
+                        d_changed |= diff.detected_player_changed;
                     }
-                    (s_changed, c_changed, lines)
+                    let detected_update = if d_changed {
+                        guard.detected_local_player()
+                    } else {
+                        None
+                    };
+                    (s_changed, c_changed, detected_update, lines)
                 };
 
                 if !debug_lines.is_empty() {
                     append_debug_lines(&debug_log_path, &debug_lines);
+                }
+
+                if let Some((srv, ref detected_name)) = detected_player_update {
+                    let _ = db.record_verified_local_player(srv, detected_name);
+                }
+
+                if now_ms.saturating_sub(last_farming_flush_ms) >= FARMING_FLUSH_INTERVAL_MS {
+                    flush_farming_to_db(&tracker, &db, now_ms, false);
+                    last_farming_flush_ms = now_ms;
                 }
 
                 let status_changed = {
@@ -491,11 +527,17 @@ fn run_capture_loop(
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     let prev_state = st.state;
+                    let mut player_changed = false;
+                    if let Some((_, ref detected_name)) = detected_player_update {
+                        st.detected_player_name = Some(detected_name.clone());
+                        player_changed = true;
+                    }
                     st.state = ListenerConnectionState::Connected;
                     st.packets_seen = st.packets_seen.saturating_add(1);
                     st.events_decoded = st.events_decoded.saturating_add(messages.len() as u64);
                     st.last_packet_at_ms = Some(now_ms);
-                    prev_state != ListenerConnectionState::Connected
+                    player_changed
+                        || prev_state != ListenerConnectionState::Connected
                         || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
                 };
 
@@ -531,6 +573,8 @@ fn run_capture_loop(
                             }
                         };
                         if was_connected {
+                            flush_farming_to_db(&tracker, &db, now_ms, true);
+                            last_farming_flush_ms = now_ms;
                             tracker
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -553,6 +597,7 @@ fn run_capture_loop(
                     _ => (ListenerConnectionState::Error, false),
                 };
                 let now_ms = Utc::now().timestamp_millis();
+                flush_farming_to_db(&tracker, &db, now_ms, true);
                 tracker
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -573,6 +618,25 @@ fn run_capture_loop(
                 break;
             }
         }
+    }
+
+    flush_farming_to_db(&tracker, &db, Utc::now().timestamp_millis(), true);
+}
+
+fn flush_farming_to_db(
+    tracker: &Mutex<SessionTracker>,
+    db: &Database,
+    now_ms: i64,
+    finalize_partial_minute: bool,
+) {
+    let delta = {
+        let mut guard = tracker
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.drain_farming_delta(now_ms, finalize_partial_minute)
+    };
+    if let Some(d) = delta {
+        let _ = db.record_farming_delta(&d);
     }
 }
 

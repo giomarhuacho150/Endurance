@@ -172,17 +172,19 @@ export function stripTierPrefix(baseId: string): string {
 }
 
 /**
- * Returns false for non-enchantable Albion items:
- * mounts (MOUNT), repair/tracking kits & tools (TOOL_), journals, books, tomes,
- * artifacts, stone (ROCK/STONEBLOCK), runes/souls/relics, tokens, farmables, T1-T3 gear/resources.
+ * Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
+ * - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
+ *   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+ * - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
+ * - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
  */
-export function itemSupportsEnchantment(itemId: string): boolean {
+export function maxEnchantmentForItem(itemId: string): number {
   const tier = parseItemTier(itemId);
   const rest = stripTierPrefix(itemId);
-  if (!rest) return false;
+  if (!rest) return 0;
 
   if (NON_ENCHANT_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
-    return false;
+    return 0;
   }
 
   if (
@@ -191,6 +193,12 @@ export function itemSupportsEnchantment(itemId: string): boolean {
     rest.includes("_MOUNT") ||
     rest.includes("TOOL_") ||
     rest.includes("_TOOL") ||
+    rest.includes("GATHERER_") ||
+    rest.includes("_GATHERER") ||
+    rest.includes("FISHINGROD") ||
+    rest.includes("SIEGEHAMMER") ||
+    rest.includes("DEMOLITION") ||
+    rest.endsWith("_BP") ||
     rest.includes("REPAIRKIT") ||
     rest.includes("TRACKING") ||
     rest.includes("_TOKEN") ||
@@ -204,16 +212,33 @@ export function itemSupportsEnchantment(itemId: string): boolean {
     rest.includes("SKILLBOOK") ||
     rest.includes("_BOOK") ||
     rest.includes("_TOME") ||
-    rest.includes("TOME_")
+    rest.includes("TOME_") ||
+    rest.includes("FISHSAUCE")
   ) {
-    return false;
+    return 0;
   }
 
-  if (tier >= 1 && tier <= 3 && !rest.startsWith("MEAL_")) {
-    return false;
+  if (rest.startsWith("MEAL_")) {
+    return 3;
+  }
+  if (rest.startsWith("POTION_")) {
+    return tier >= 4 ? 3 : 0;
+  }
+  if (tier >= 1 && tier <= 3) {
+    return 0;
   }
 
-  return true;
+  return 4;
+}
+
+/**
+ * Returns false for non-enchantable Albion items:
+ * mounts (MOUNT), repair/tracking kits & tools (TOOL_), gatherer gear, cape crests (_BP),
+ * journals, books, tomes, artifacts, stone (ROCK/STONEBLOCK), runes/souls/relics, tokens,
+ * farmables, T1-T3 gear/resources.
+ */
+export function itemSupportsEnchantment(itemId: string): boolean {
+  return maxEnchantmentForItem(itemId) > 0;
 }
 
 /**
@@ -245,6 +270,10 @@ export function itemSupportsQuality(itemId: string): boolean {
     rest.includes("_MOUNT") ||
     rest.includes("TOOL_") ||
     rest.includes("_TOOL") ||
+    rest.includes("FISHINGROD") ||
+    rest.includes("SIEGEHAMMER") ||
+    rest.includes("DEMOLITION") ||
+    rest.endsWith("_BP") ||
     rest.includes("REPAIRKIT") ||
     rest.includes("TRACKING") ||
     rest.includes("_TOKEN") ||
@@ -268,20 +297,27 @@ export function itemSupportsQuality(itemId: string): boolean {
 
 /**
  * Builds the canonical Albion item ID for a base ID + enchantment level.
- * Automatically forces `.0` (base ID) for non-enchantable items and uses `_LEVELn@n` for enchantable resources.
+ * Automatically forces `.0` (base ID) for non-enchantable items, clamps food/potions to `.3`,
+ * and uses `_LEVELn@n` for enchantable resources.
  */
 export function buildEnchantedItemId(
   baseId: string,
   enchantment: number,
+  maxEnchantOverride?: number,
 ): string {
   const cleanBase = stripEnchantmentFromItemId(baseId);
   if (!cleanBase) return "";
 
-  if (!itemSupportsEnchantment(cleanBase)) {
+  const ruleMax = maxEnchantmentForItem(cleanBase);
+  const maxEnch =
+    maxEnchantOverride !== undefined
+      ? Math.min(ruleMax, Math.max(0, Math.trunc(maxEnchantOverride)))
+      : ruleMax;
+  if (maxEnch <= 0) {
     return cleanBase;
   }
 
-  const ench = Math.min(4, Math.max(0, Math.trunc(enchantment)));
+  const ench = Math.min(maxEnch, Math.max(0, Math.trunc(enchantment)));
   if (ench === 0) {
     return cleanBase;
   }

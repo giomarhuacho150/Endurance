@@ -700,3 +700,103 @@ fn external_photon_events_json_override_and_debug_logger_filtering_work() {
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
+
+#[test]
+fn tracker_drains_live_farming_deltas_and_persists_into_sqlite() {
+    use crate::storage::db::FarmingRange;
+    use chrono::NaiveDate;
+
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let mut decoder = PhotonDecoder::new();
+
+    // Fixed UTC timestamp: 2026-12-27T12:00:00Z = 1_798_372_800_000 ms
+    let base_ms: i64 = 1_798_372_800_000;
+
+    let join = encode_albion_op_response(
+        2,
+        0,
+        &[
+            (0, Protocol16Value::Int(101)),
+            (2, Protocol16Value::String("Giomar".to_string())),
+        ],
+    );
+    let open_gold = encode_albion_event(
+        390,
+        &[
+            (0, Protocol16Value::Int(504)),
+            (3, Protocol16Value::String("SOLO_CHEST_LEGENDARY_GOLD".to_string())),
+        ],
+    );
+    let opened = encode_albion_event(
+        391,
+        &[
+            (0, Protocol16Value::Int(504)),
+            (1, Protocol16Value::Byte(2)),
+        ],
+    );
+    let spawn_sword = encode_albion_event(
+        30,
+        &[
+            (0, Protocol16Value::Int(805)),
+            (1, Protocol16Value::Int(9001)),
+            (2, Protocol16Value::Int(1)),
+            (4, Protocol16Value::Byte(3)),
+        ],
+    );
+    let put_sword = encode_albion_event(26, &[(2, Protocol16Value::Int(805))]);
+
+    let events = [
+        (base_ms, join),
+        (base_ms + 30_000, open_gold),
+        (base_ms + 60_000, opened),
+        (base_ms + 90_000, spawn_sword),
+        (base_ms + 125_000, put_sword),
+    ];
+
+    for (idx, (ts, frame)) in events.iter().enumerate() {
+        let udp = wrap_reliable_udp(9, idx as i32 + 1, frame);
+        for msg in decoder.decode_udp_payload(5056, 51000, &udp, *ts) {
+            tracker.process_message(&msg, *ts, &catalog, &db);
+        }
+    }
+
+    assert_eq!(
+        tracker.detected_local_player(),
+        Some((AlbionServer::Americas, "Giomar".to_string()))
+    );
+
+    let delta = tracker
+        .drain_farming_delta(base_ms + 125_000, true)
+        .expect("should produce non-empty farming delta");
+    assert_eq!(delta.player_name, "Giomar");
+    assert_eq!(delta.estimated_silver, 1_250_000);
+    assert_eq!(delta.chests_gold, 1);
+    assert_eq!(delta.items_looted, 1);
+    assert_eq!(delta.active_minutes, 2);
+    assert_eq!(
+        delta.best_drop_item_id.as_deref(),
+        Some("T8_2H_CLEAVER_HELL")
+    );
+
+    db.record_farming_delta(&delta)
+        .expect("persist drained farming delta");
+    // Draining a second time immediately produces None (no double counting).
+    assert!(tracker
+        .drain_farming_delta(base_ms + 125_000, false)
+        .is_none());
+
+    let ref_date = NaiveDate::from_ymd_opt(2026, 12, 27).expect("valid date");
+    let summary = db
+        .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Today, ref_date)
+        .expect("query today summary");
+    assert_eq!(summary.estimated_silver, 1_250_000);
+    assert_eq!(summary.chests_gold, 1);
+    assert_eq!(summary.chests_total, 1);
+    assert_eq!(summary.active_minutes, 2);
+    assert_eq!(summary.items_looted, 1);
+    assert_eq!(
+        summary.best_drop.as_ref().map(|d| d.item_id.as_str()),
+        Some("T8_2H_CLEAVER_HELL")
+    );
+}

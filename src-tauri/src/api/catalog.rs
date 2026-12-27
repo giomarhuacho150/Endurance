@@ -25,6 +25,14 @@ fn default_supports_enchantment() -> bool {
     true
 }
 
+fn default_max_enchantment() -> u8 {
+    4
+}
+
+fn default_browse_limit() -> usize {
+    32
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CatalogItem {
     pub item_id: String,
@@ -36,6 +44,32 @@ pub struct CatalogItem {
     pub supports_quality: bool,
     #[serde(default = "default_supports_enchantment")]
     pub supports_enchantment: bool,
+    #[serde(default = "default_max_enchantment")]
+    pub max_enchantment: u8,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CatalogBrowseRequest {
+    pub branch: String,
+    #[serde(default)]
+    pub sub_filter: Option<String>,
+    #[serde(default)]
+    pub slot_filter: Option<String>,
+    #[serde(default)]
+    pub tier: Option<u8>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(default = "default_browse_limit")]
+    pub limit: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct CatalogBrowseResponse {
+    pub items: Vec<CatalogItem>,
+    pub total: usize,
+    pub has_more: bool,
+    pub supports_enchantment: bool,
+    pub max_enchantment: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,7 +181,16 @@ impl CatalogInner {
             item.item_id = key.clone();
             item.category = infer_category(&key).to_string();
             item.supports_quality = item_supports_quality(&key);
-            item.supports_enchantment = item_supports_enchantment(&key);
+            let rule_max_ench = item_max_enchantment(&key);
+            let resolved_max = if rule_max_ench == 0 {
+                0
+            } else if item.max_enchantment <= 4 && item.max_enchantment < rule_max_ench {
+                item.max_enchantment
+            } else {
+                rule_max_ench
+            };
+            item.max_enchantment = resolved_max;
+            item.supports_enchantment = resolved_max > 0;
             let idx = entries.len();
             let norm_id = normalize_key(&item.item_id);
             let norm_en = normalize_key(&item.name_en);
@@ -553,7 +596,8 @@ impl ItemCatalog {
                             category: base_item.category.clone(),
                             tier: base_item.tier,
                             supports_quality: item_supports_quality(&full_id),
-                            supports_enchantment: true,
+                            supports_enchantment: base_item.max_enchantment > 0,
+                            max_enchantment: base_item.max_enchantment,
                         },
                     );
                     results.truncate(limit);
@@ -585,6 +629,7 @@ impl ItemCatalog {
                         tier: parsed_tier,
                         supports_quality: item_supports_quality(&sanitized_id),
                         supports_enchantment: item_supports_enchantment(&sanitized_id),
+                        max_enchantment: item_max_enchantment(&sanitized_id),
                     },
                 );
                 results.truncate(limit);
@@ -592,6 +637,90 @@ impl ItemCatalog {
         }
 
         results
+    }
+
+    /// Browses verified items in the loaded catalog by real Albion Online branches and sub-filters.
+    /// When `tier` is `None`, deduplicates multi-tier item families keeping each item's highest
+    /// verified tier so every displayed card maps to an authentic catalog entry.
+    pub fn browse(&self, req: &CatalogBrowseRequest) -> CatalogBrowseResponse {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+
+        let branch = req.branch.trim().to_ascii_lowercase();
+        let sub = req
+            .sub_filter
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && s != "all");
+        let slot = req
+            .slot_filter
+            .as_deref()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty() && s != "all");
+        let limit = req.limit.clamp(1, 120);
+
+        let mut matched: Vec<&CatalogItem> = guard
+            .entries
+            .iter()
+            .map(|e| &e.item)
+            .filter(|item| {
+                if let Some(t) = req.tier {
+                    if item.tier != t {
+                        return false;
+                    }
+                }
+                matches_browse_branch(item, &branch, sub.as_deref(), slot.as_deref())
+            })
+            .collect();
+
+        // When browsing all tiers, collapse multi-tier variants (T4..T8) by tierless stem,
+        // keeping the highest real tier that exists for each item in the loaded catalog.
+        if req.tier.is_none() {
+            let mut by_stem: HashMap<String, &CatalogItem> = HashMap::with_capacity(matched.len());
+            for item in matched {
+                let (_, rest) = split_tier_and_rest(&item.item_id);
+                let stem = strip_resource_level_suffix(&rest)
+                    .unwrap_or(&rest)
+                    .to_string();
+                match by_stem.get(&stem) {
+                    Some(prev) if prev.tier > item.tier => {}
+                    Some(prev) if prev.tier == item.tier && prev.item_id <= item.item_id => {}
+                    _ => {
+                        by_stem.insert(stem, item);
+                    }
+                }
+            }
+            matched = by_stem.into_values().collect();
+        }
+
+        // Sort deterministically: higher tier first, then localized Spanish name, then item_id.
+        matched.sort_by(|a, b| {
+            b.tier
+                .cmp(&a.tier)
+                .then_with(|| a.name_es.cmp(&b.name_es))
+                .then_with(|| a.item_id.cmp(&b.item_id))
+        });
+
+        let max_enchantment = matched
+            .iter()
+            .map(|i| i.max_enchantment)
+            .max()
+            .unwrap_or(0);
+        let supports_enchantment = max_enchantment > 0;
+        let total = matched.len();
+        let start = req.offset.min(total);
+        let end = (start + limit).min(total);
+        let items: Vec<CatalogItem> = matched[start..end].iter().copied().cloned().collect();
+
+        CatalogBrowseResponse {
+            items,
+            total,
+            has_more: end < total,
+            supports_enchantment,
+            max_enchantment,
+        }
     }
 }
 
@@ -853,10 +982,11 @@ pub fn build_enchanted_item_id(base_id: &str, enchantment: u8) -> String {
     if clean_base.is_empty() {
         return clean_base;
     }
-    if !item_supports_enchantment(&clean_base) {
+    let max_ench = item_max_enchantment(&clean_base);
+    if max_ench == 0 {
         return clean_base;
     }
-    let ench = enchantment.min(4);
+    let ench = enchantment.min(max_ench);
     if ench == 0 {
         return clean_base;
     }
@@ -1080,6 +1210,12 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         || rest == "MOUNT"
         || rest.contains("TOOL_")
         || rest.contains("_TOOL")
+        || rest.contains("GATHERER_")
+        || rest.contains("_GATHERER")
+        || rest.contains("FISHINGROD")
+        || rest.contains("SIEGEHAMMER")
+        || rest.contains("DEMOLITION")
+        || rest.ends_with("_BP")
         || rest.contains("REPAIRKIT")
         || rest.contains("TRACKING")
         || rest.contains("_TOKEN")
@@ -1094,23 +1230,35 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         || rest.contains("_BOOK")
         || rest.contains("_TOME")
         || rest.contains("TOME_")
+        || rest.contains("FISHSAUCE")
 }
 
-/// Returns `false` for mounts, repair/tracking kits (`TOOL_`), journals, books, tomes,
+/// Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
+/// - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
+///   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+/// - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
+/// - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
+pub fn item_max_enchantment(item_id: &str) -> u8 {
+    let (tier, rest) = split_tier_and_rest(item_id);
+    if rest.is_empty() || is_non_enchantable_misc(&rest) {
+        return 0;
+    }
+    if rest.starts_with("MEAL_") {
+        return 3;
+    }
+    if rest.starts_with("POTION_") {
+        return if tier >= 4 { 3 } else { 0 };
+    }
+    if (1..=3).contains(&tier) {
+        return 0;
+    }
+    4
+}
+
+/// Returns `false` for mounts, repair/tracking kits (`TOOL_`), gatherer gear, journals, books, tomes,
 /// artifacts, stone (`ROCK`/`STONEBLOCK`), runes/souls/relics, and other non-enchantable Albion items.
 pub fn item_supports_enchantment(item_id: &str) -> bool {
-    let (tier, rest) = split_tier_and_rest(item_id);
-    if rest.is_empty() {
-        return false;
-    }
-    if is_non_enchantable_misc(&rest) {
-        return false;
-    }
-    // T1-T3 gear/resources/potions cannot be enchanted in Albion (only meals T1+ can use fish sauce).
-    if (1..=3).contains(&tier) && !rest.starts_with("MEAL_") {
-        return false;
-    }
-    true
+    item_max_enchantment(item_id) > 0
 }
 
 /// Canonicalizes an Albion/AODP market Item ID:
@@ -1154,6 +1302,10 @@ pub fn item_supports_quality(item_id: &str) -> bool {
         || rest.contains("_MOUNT")
         || rest.contains("TOOL_")
         || rest.contains("_TOOL")
+        || rest.contains("FISHINGROD")
+        || rest.contains("SIEGEHAMMER")
+        || rest.contains("DEMOLITION")
+        || rest.ends_with("_BP")
         || rest.contains("REPAIRKIT")
         || rest.contains("TRACKING")
         || rest.contains("_TOKEN")
@@ -1177,15 +1329,17 @@ pub fn item_supports_quality(item_id: &str) -> bool {
 
 pub fn infer_category(item_id: &str) -> &'static str {
     let u = item_id.to_ascii_uppercase();
-    if u.contains("_ARTEFACT") || u.contains("_ARTIFACT") {
+    if u.contains("_ARTEFACT") || u.contains("_ARTIFACT") || u.ends_with("_BP") {
         "Artifact"
     } else if u.contains("TOOL_")
         || u.contains("_TOOL")
+        || u.contains("FISHINGROD")
+        || u.contains("SIEGEHAMMER")
         || u.contains("REPAIRKIT")
         || u.contains("TRACKING")
     {
         "Tool"
-    } else if u.contains("_BAG") {
+    } else if u.contains("_BAG") && !u.contains("SILVERBAG") {
         "Bag"
     } else if u.contains("_CAPE") {
         "Cape"
@@ -1220,10 +1374,230 @@ pub fn infer_category(item_id: &str) -> &'static str {
         || u.contains("_RUNE")
         || u.contains("_SOUL")
         || u.contains("_RELIC")
+        || u.contains("FACTION_")
+        || u.contains("HEART_")
+        || u.contains("SHARD_AVALONIAN")
     {
         "Resource"
     } else {
         "Item"
+    }
+}
+
+fn classify_weapon_family(rest: &str) -> Option<&'static str> {
+    if !(rest.starts_with("2H_") || rest.starts_with("MAIN_")) {
+        return None;
+    }
+    if rest.contains("TOOL_")
+        || rest.contains("_TOOL")
+        || rest.contains("FISHINGROD")
+        || rest.contains("SIEGEHAMMER")
+        || rest.contains("DEMOLITION")
+        || rest.contains("TRACKING")
+        || rest.contains("ARTEFACT")
+        || rest.contains("ARTIFACT")
+    {
+        return None;
+    }
+    if rest.contains("SHAPESHIFTER") {
+        return Some("shapeshifter");
+    }
+    if rest.contains("KNUCKLES") {
+        return Some("gloves");
+    }
+    if rest.contains("CROSSBOW") {
+        return Some("crossbows");
+    }
+    if rest.contains("BOW") {
+        return Some("bows");
+    }
+    if rest.contains("CURSEDSTAFF") || rest.contains("DEMONICSTAFF") || rest.contains("SKULLORB") {
+        return Some("cursed");
+    }
+    if rest.contains("ARCANESTAFF")
+        || rest.contains("ENIGMATICSTAFF")
+        || rest.contains("ENIGMATICORB")
+        || rest.contains("ARCANE_")
+    {
+        return Some("arcane");
+    }
+    if rest.contains("FIRESTAFF") || rest.contains("INFERNOSTAFF") || rest.contains("FIRE_") {
+        return Some("fire");
+    }
+    if rest.contains("FROSTSTAFF")
+        || rest.contains("GLACIALSTAFF")
+        || rest.contains("ICEGAUNTLETS")
+        || rest.contains("ICECRYSTAL")
+    {
+        return Some("frost");
+    }
+    if rest.contains("HOLYSTAFF") || rest.contains("DIVINESTAFF") {
+        return Some("holy");
+    }
+    if rest.contains("NATURESTAFF") || rest.contains("WILDSTAFF") {
+        return Some("nature");
+    }
+    if rest.contains("DAGGER")
+        || rest.contains("CLAWPAIR")
+        || rest.contains("RAPIER")
+        || rest.contains("DUALSICKLE")
+    {
+        return Some("daggers");
+    }
+    if rest.contains("SPEAR")
+        || rest.contains("GLAIVE")
+        || rest.contains("HARPOON")
+        || rest.contains("TRIDENT")
+    {
+        return Some("spears");
+    }
+    if rest.contains("MACE") || rest.contains("FLAIL") {
+        return Some("maces");
+    }
+    if rest.contains("HAMMER") || rest.contains("RAM_") || rest.contains("POLEHAMMER") {
+        return Some("hammers");
+    }
+    if rest.contains("AXE") || rest.contains("HALBERD") || rest.contains("SCYTHE") {
+        return Some("axes");
+    }
+    if rest.contains("SWORD")
+        || rest.contains("CLAYMORE")
+        || rest.contains("CLEAVER")
+        || rest.contains("SCIMITAR")
+    {
+        return Some("swords");
+    }
+    None
+}
+
+fn matches_browse_branch(
+    item: &CatalogItem,
+    branch: &str,
+    sub_filter: Option<&str>,
+    slot_filter: Option<&str>,
+) -> bool {
+    let (_, rest) = split_tier_and_rest(&item.item_id);
+    if rest.is_empty() {
+        return false;
+    }
+
+    match branch {
+        "weapons" => {
+            let Some(family) = classify_weapon_family(&rest) else {
+                return false;
+            };
+            match sub_filter {
+                Some(f) => family == f,
+                None => true,
+            }
+        }
+        "armor" => {
+            if rest.contains("GATHERER")
+                || rest.contains("ARTEFACT")
+                || rest.contains("ARTIFACT")
+                || rest.contains("VANITY")
+                || rest.ends_with("_BP")
+            {
+                return false;
+            }
+            let slot_kind = if rest.starts_with("HEAD_") {
+                "head"
+            } else if rest.starts_with("ARMOR_") {
+                "chest"
+            } else if rest.starts_with("SHOES_") {
+                "shoes"
+            } else {
+                return false;
+            };
+            let material_kind = if rest.contains("_CLOTH_") {
+                "cloth"
+            } else if rest.contains("_LEATHER_") {
+                "leather"
+            } else if rest.contains("_PLATE_") {
+                "plate"
+            } else {
+                return false;
+            };
+            let mat_ok = sub_filter.is_none_or(|m| m == material_kind);
+            let slot_ok = slot_filter.is_none_or(|s| s == slot_kind);
+            mat_ok && slot_ok
+        }
+        "accessories" => {
+            if rest.contains("ARTEFACT")
+                || rest.contains("ARTIFACT")
+                || rest.ends_with("_BP")
+                || rest.contains("SILVERBAG")
+                || rest.contains("GATHERER")
+                || rest.contains("TOOL_")
+            {
+                return false;
+            }
+            let kind = if rest == "CAPE" || rest.starts_with("CAPEITEM_") {
+                "capes"
+            } else if rest == "BAG" || rest.starts_with("BAG_") {
+                "bags"
+            } else if rest.starts_with("OFF_") {
+                "offhand"
+            } else {
+                return false;
+            };
+            sub_filter.is_none_or(|k| k == kind)
+        }
+        "mounts" => {
+            (rest.starts_with("MOUNT_") || rest.starts_with("UNIQUE_MOUNT_"))
+                && !rest.contains("FARM_")
+                && !rest.contains("_BABY")
+                && !rest.contains("ARTEFACT")
+                && !rest.contains("ARTIFACT")
+        }
+        "resources" => {
+            let root = strip_resource_level_suffix(&rest).unwrap_or(&rest);
+            let is_raw = matches!(root, "ORE" | "WOOD" | "FIBER" | "HIDE" | "ROCK");
+            let is_refined = matches!(
+                root,
+                "METALBAR" | "PLANKS" | "CLOTH" | "LEATHER" | "STONEBLOCK"
+            );
+            let is_heart_or_artifact = rest.starts_with("FACTION_")
+                || rest.starts_with("HEART_")
+                || rest.starts_with("ARTEFACT_")
+                || rest.starts_with("ARTIFACT_")
+                || rest.contains("_ARTEFACT_")
+                || rest.contains("_ARTIFACT_")
+                || rest.ends_with("_BP")
+                || matches!(root, "RUNE" | "SOUL" | "RELIC")
+                || rest.starts_with("SHARD_AVALONIAN")
+                || rest.starts_with("ROYAL_SIGIL");
+
+            match sub_filter {
+                Some("raw") => is_raw,
+                Some("refined") => is_refined,
+                Some("hearts_artifacts") => is_heart_or_artifact,
+                _ => is_raw || is_refined || is_heart_or_artifact,
+            }
+        }
+        "consumables_tools" => {
+            if rest.contains("ARTEFACT") || rest.contains("ARTIFACT") {
+                return false;
+            }
+            let is_meal = rest.starts_with("MEAL_");
+            let is_potion = rest.starts_with("POTION_");
+            let is_tome = rest.starts_with("SKILLBOOK_") || rest.starts_with("TOME_");
+            let is_tool = rest.contains("TOOL_")
+                || rest.contains("_TOOL")
+                || rest.contains("FISHINGROD")
+                || rest.contains("SIEGEHAMMER")
+                || rest.contains("REPAIRKIT")
+                || rest.contains("TRACKING");
+
+            match sub_filter {
+                Some("meals") => is_meal,
+                Some("potions") => is_potion,
+                Some("tomes") => is_tome,
+                Some("tools") => is_tool,
+                _ => is_meal || is_potion || is_tome || is_tool,
+            }
+        }
+        _ => false,
     }
 }
 
@@ -1236,12 +1610,21 @@ pub fn parse_ao_items_and_indices(
 
     let mut by_index: HashMap<i32, String> = HashMap::with_capacity(raw_items.len());
     let mut base_ids: HashSet<String> = HashSet::with_capacity(raw_items.len() / 2);
+    let mut seen_max_ench: HashMap<String, u8> = HashMap::new();
     for raw in &raw_items {
         if let Some(ref uid) = raw.unique_name {
             let trimmed = uid.trim().to_ascii_uppercase();
             if !trimmed.is_empty() {
                 if let Some(idx) = raw.index {
                     by_index.entry(idx).or_insert_with(|| trimmed.clone());
+                }
+                let ench_lvl = parse_enchantment_from_item_id(&trimmed);
+                if ench_lvl > 0 {
+                    let clean_base = strip_enchantment_from_item_id(&trimmed);
+                    let entry = seen_max_ench.entry(clean_base).or_insert(0);
+                    if ench_lvl > *entry {
+                        *entry = ench_lvl;
+                    }
                 }
             }
             if !trimmed.is_empty()
@@ -1264,6 +1647,7 @@ pub fn parse_ao_items_and_indices(
             }
         }
     }
+    let has_full_enchant_dump = seen_max_ench.len() >= 100;
 
     let mut seen: HashSet<String> = HashSet::with_capacity(base_ids.len());
     let mut items = Vec::with_capacity(base_ids.len());
@@ -1309,7 +1693,15 @@ pub fn parse_ao_items_and_indices(
         let tier = parse_tier_from_item_id(&item_id);
         let category = infer_category(&item_id).to_string();
         let supports_quality = item_supports_quality(&item_id);
-        let supports_enchantment = item_supports_enchantment(&item_id);
+        let rule_max = item_max_enchantment(&item_id);
+        let max_enchantment = if rule_max == 0 {
+            0
+        } else if has_full_enchant_dump {
+            seen_max_ench.get(&item_id).copied().unwrap_or(0).min(rule_max)
+        } else {
+            rule_max
+        };
+        let supports_enchantment = max_enchantment > 0;
 
         items.push(CatalogItem {
             item_id,
@@ -1319,6 +1711,7 @@ pub fn parse_ao_items_and_indices(
             tier,
             supports_quality,
             supports_enchantment,
+            max_enchantment,
         });
     }
 
@@ -1435,21 +1828,49 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_2H_BOW_KEEPER", "Elder's Bow of Badon", "Arco de Badon del anciano", "Weapon", 8),
         ("T8_2H_FROSTSTAFF_CRYSTAL", "Elder's Permafrost Prism", "Prisma de escarcha del anciano", "Weapon", 8),
         ("T8_2H_FIRESTAFF_HELL", "Elder's Brimstone Staff", "Bastón de azufre del anciano", "Weapon", 8),
+        ("T8_2H_CROSSBOW_CANNON_AVALON", "Elder's Energy Shaper", "Modelador de energía del anciano", "Weapon", 8),
+        ("T8_2H_DUALCROSSBOW_HELL", "Elder's Boltcasters", "Lanzavirotes del anciano", "Weapon", 8),
+        ("T8_MAIN_DAGGER_HELL", "Elder's Demonfang", "Colmillo demoníaco del anciano", "Weapon", 8),
+        ("T8_2H_DUALSICKLE_UNDEAD", "Elder's Deathgivers", "Dagas de la muerte del anciano", "Weapon", 8),
+        ("T8_MAIN_SPEAR_KEEPER", "Elder's Heron Spear", "Lanza de garza del anciano", "Weapon", 8),
+        ("T8_2H_TRIDENT_UNDEAD", "Elder's Trinity Spear", "Lanza de la trinidad del anciano", "Weapon", 8),
+        ("T8_2H_KNUCKLES_AVALON", "Elder's Fists of Avalon", "Puños de Ávalon del anciano", "Weapon", 8),
+        ("T8_2H_KNUCKLES_HELL", "Elder's Hellfire Hands", "Manos de fuego infernal del anciano", "Weapon", 8),
+        ("T8_2H_SHAPESHIFTER_SET1", "Elder's Prowling Staff", "Bastón acechador del anciano", "Weapon", 8),
+        ("T8_2H_SHAPESHIFTER_HELL", "Elder's Hellspawn Staff", "Bastón engendro infernal del anciano", "Weapon", 8),
         ("T8_ARMOR_PLATE_SET2", "Elder's Knight Armor", "Armadura de caballero del anciano", "Armor", 8),
         ("T8_ARMOR_PLATE_SET3", "Elder's Guardian Armor", "Armadura de guardián del anciano", "Armor", 8),
         ("T8_ARMOR_PLATE_UNDEAD", "Elder's Judicator Armor", "Armadura de judicador del anciano", "Armor", 8),
+        ("T8_HEAD_PLATE_SET2", "Elder's Knight Helmet", "Casco de caballero del anciano", "Head", 8),
+        ("T8_SHOES_PLATE_SET2", "Elder's Knight Boots", "Botas de caballero del anciano", "Shoes", 8),
         ("T8_ARMOR_CLOTH_SET2", "Elder's Cleric Robe", "Túnica de clérigo del anciano", "Armor", 8),
         ("T6_ARMOR_CLOTH_SET2", "Master's Cleric Robe", "Túnica de clérigo del maestro", "Armor", 6),
         ("T4_ARMOR_CLOTH_SET2", "Adept's Cleric Robe", "Túnica de clérigo del adepto", "Armor", 4),
+        ("T8_HEAD_CLOTH_MORGANA", "Elder's Fiend Cowl", "Hábito demoníaco del anciano", "Head", 8),
+        ("T8_SHOES_CLOTH_SET2", "Elder's Cleric Sandals", "Sandalias de clérigo del anciano", "Shoes", 8),
         ("T8_ARMOR_LEATHER_MORGANA", "Elder's Stalker Jacket", "Chaqueta de acechador del anciano", "Armor", 8),
+        ("T8_ARMOR_LEATHER_SET3", "Elder's Assassin Jacket", "Chaqueta de asesino del anciano", "Armor", 8),
+        ("T8_HEAD_LEATHER_SET3", "Elder's Assassin Hood", "Capucha de asesino del anciano", "Head", 8),
+        ("T8_SHOES_LEATHER_SET3", "Elder's Assassin Shoes", "Zapatos de asesino del anciano", "Shoes", 8),
+        ("T8_OFF_SHIELD", "Elder's Shield", "Escudo del anciano", "Off-Hand", 8),
+        ("T8_OFF_BOOK", "Elder's Tome of Spells", "Tomo de hechizos del anciano", "Off-Hand", 8),
+        ("T8_OFF_TORCH", "Elder's Torch", "Antorcha del anciano", "Off-Hand", 8),
+        ("T8_OFF_HORN_KEEPER", "Elder's Mistcaller", "Llamador de niebla del anciano", "Off-Hand", 8),
+        ("T8_OFF_CENSER_AVALON", "Elder's Celestial Censer", "Incensario celestial del anciano", "Off-Hand", 8),
         ("T6_MOUNT_DIREWOLF", "Saddled Direwolf", "Huargo ensillado", "Mount", 6),
         ("T5_MOUNT_COUGAR_KEEPER", "Saddled Swiftclaw", "Garra veloz ensillada", "Mount", 5),
         ("T4_MOUNT_HORSE", "Adept's Riding Horse", "Caballo de montar del adepto", "Mount", 4),
         ("T6_MOUNT_OX", "Master's Transport Ox", "Buey de transporte del maestro", "Mount", 6),
-        ("T8_MOUNT_DIREBOAR", "Elder's Saddled Direboar", "Jabalí temible ensillado del anciano", "Mount", 8),
+        ("T7_MOUNT_DIREBOAR", "Grandmaster's Saddled Direboar", "Jabalí temible ensillado", "Mount", 7),
         ("T8_MOUNT_MAMMOTH_TRANSPORT", "Elder's Transport Mammoth", "Mamut de transporte del anciano", "Mount", 8),
         ("T8_MOUNT_ARMORED_HORSE", "Elder's Armored Horse", "Caballo blindado del anciano", "Mount", 8),
         ("T5_MOUNT_ARMORED_HORSE", "Expert's Armored Horse", "Caballo blindado del experto", "Mount", 5),
+        ("T1_FACTION_FOREST_TOKEN_1", "Treeheart", "Corazón de árbol", "Resource", 1),
+        ("T1_FACTION_HIGHLAND_TOKEN_1", "Rockheart", "Corazón de roca", "Resource", 1),
+        ("T1_FACTION_STEPPE_TOKEN_1", "Beastheart", "Corazón de bestia", "Resource", 1),
+        ("T1_FACTION_MOUNTAIN_TOKEN_1", "Mountainheart", "Corazón de montaña", "Resource", 1),
+        ("T1_FACTION_SWAMP_TOKEN_1", "Vineheart", "Corazón de vid", "Resource", 1),
+        ("T1_FACTION_CAERLEON_TOKEN_1", "Shadowheart", "Corazón de sombra", "Resource", 1),
         ("T4_SKILLBOOK_STANDARD", "Tome of Insight", "Tomo de conocimiento", "Consumable", 4),
         ("T8_POTION_REVIVE", "Major Gigantify Potion", "Poción de agigantamiento mayor", "Consumable", 8),
         ("T8_MEAL_STEW", "Beef Stew", "Estofado de ternera", "Consumable", 8),
@@ -1516,18 +1937,27 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T6_2H_TOOL_TRACKING", "Master's Tracking Toolkit", "Kit de rastreo del maestro", "Tool", 6),
         ("T7_2H_TOOL_TRACKING", "Grandmaster's Tracking Toolkit", "Kit de rastreo del gran maestro", "Tool", 7),
         ("T8_2H_TOOL_TRACKING", "Elder's Tracking Toolkit", "Kit de rastreo del anciano", "Tool", 8),
+        ("T8_2H_TOOL_PICK", "Elder's Pickaxe", "Pico del anciano", "Tool", 8),
+        ("T8_2H_TOOL_AXE", "Elder's Axe", "Hacha del anciano", "Tool", 8),
+        ("T8_2H_TOOL_SICKLE", "Elder's Sickle", "Hoz del anciano", "Tool", 8),
+        ("T8_2H_TOOL_KNIFE", "Elder's Skinning Knife", "Cuchillo de desollador del anciano", "Tool", 8),
+        ("T8_2H_TOOL_HAMMER", "Elder's Stone Hammer", "Martillo de piedra del anciano", "Tool", 8),
     ];
 
     items
         .into_iter()
-        .map(|(id, en, es, cat, tier)| CatalogItem {
-            item_id: id.to_string(),
-            name_en: en.to_string(),
-            name_es: es.to_string(),
-            category: cat.to_string(),
-            tier,
-            supports_quality: item_supports_quality(id),
-            supports_enchantment: item_supports_enchantment(id),
+        .map(|(id, en, es, cat, tier)| {
+            let max_enchantment = item_max_enchantment(id);
+            CatalogItem {
+                item_id: id.to_string(),
+                name_en: en.to_string(),
+                name_es: es.to_string(),
+                category: cat.to_string(),
+                tier,
+                supports_quality: item_supports_quality(id),
+                supports_enchantment: max_enchantment > 0,
+                max_enchantment,
+            }
         })
         .collect()
 }
@@ -1736,7 +2166,7 @@ mod tests {
         assert!(item_supports_quality("T8_CAPEITEM_FW_MARTLOCK"));
 
         // Mounts are treated as non-quality items for clean AODP lookups
-        assert!(!item_supports_quality("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_quality("T7_MOUNT_DIREBOAR"));
         assert!(!item_supports_quality("T6_MOUNT_DIREWOLF"));
 
         // Fallback catalog includes minerals/ores for immediate ES/EN search
@@ -1749,11 +2179,13 @@ mod tests {
     #[test]
     fn enforces_real_albion_enchantment_and_kit_quality_rules() {
         // Non-enchantable items
-        assert!(!item_supports_enchantment("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_enchantment("T7_MOUNT_DIREBOAR"));
         assert!(!item_supports_enchantment("T6_MOUNT_DIREWOLF"));
         assert!(!item_supports_enchantment("T8_MOUNT_MAMMOTH_TRANSPORT"));
         assert!(!item_supports_enchantment("T8_2H_TOOL_TRACKING"));
         assert!(!item_supports_enchantment("T6_TOOL_REPAIRKIT"));
+        assert!(!item_supports_enchantment("T8_ARMOR_GATHERER_ORE"));
+        assert!(!item_supports_enchantment("T8_CAPEITEM_FW_MARTLOCK_BP"));
         assert!(!item_supports_enchantment("T8_JOURNAL_WARRIOR_EMPTY"));
         assert!(!item_supports_enchantment("T4_SKILLBOOK_STANDARD"));
         assert!(!item_supports_enchantment("T8_ARTEFACT_2H_CLEAVER_HELL"));
@@ -1767,21 +2199,22 @@ mod tests {
         assert!(!item_supports_quality("T8_2H_TOOL_TRACKING"));
         assert!(!item_supports_quality("T6_TOOL_REPAIRKIT"));
         assert!(!item_supports_quality("T8_JOURNAL_WARRIOR_EMPTY"));
-        assert!(!item_supports_quality("T8_MOUNT_DIREBOAR"));
+        assert!(!item_supports_quality("T7_MOUNT_DIREBOAR"));
         assert!(!item_supports_quality("T6_MOUNT_DIREWOLF"));
 
-        // Enchantable gear and resources
-        assert!(item_supports_enchantment("T8_2H_CLEAVER_HELL"));
-        assert!(item_supports_enchantment("T8_BAG"));
-        assert!(item_supports_enchantment("T8_ORE"));
-        assert!(item_supports_enchantment("T8_METALBAR"));
-        assert!(item_supports_enchantment("T8_POTION_REVIVE"));
-        assert!(item_supports_enchantment("T8_MEAL_STEW"));
+        // Enchantable gear and resources (with real Albion caps: food/potions cap at .3)
+        assert_eq!(item_max_enchantment("T8_2H_CLEAVER_HELL"), 4);
+        assert_eq!(item_max_enchantment("T8_BAG"), 4);
+        assert_eq!(item_max_enchantment("T8_ORE"), 4);
+        assert_eq!(item_max_enchantment("T8_METALBAR"), 4);
+        assert_eq!(item_max_enchantment("T8_POTION_REVIVE"), 3);
+        assert_eq!(item_max_enchantment("T8_MEAL_STEW"), 3);
+        assert_eq!(build_enchanted_item_id("T8_MEAL_STEW", 4), "T8_MEAL_STEW@3");
 
         // Sanitizer strips invalid enchantment from mounts and kits
         assert_eq!(
-            sanitize_market_item_id("T8_MOUNT_DIREBOAR@2"),
-            "T8_MOUNT_DIREBOAR"
+            sanitize_market_item_id("T7_MOUNT_DIREBOAR@2"),
+            "T7_MOUNT_DIREBOAR"
         );
         assert_eq!(
             sanitize_market_item_id("T8_2H_TOOL_TRACKING@3"),
@@ -1914,5 +2347,69 @@ mod tests {
         assert!(fallback.search("espada tallada", None, 5)[0].item_id.ends_with("_2H_CLEAVER_HELL"));
         assert_eq!(fallback.search("huargo", None, 5)[0].item_id, "T6_MOUNT_DIREWOLF");
         assert!(fallback.search("kit de rastreo", None, 5)[0].item_id.ends_with("_2H_TOOL_TRACKING"));
+    }
+
+    #[test]
+    fn browses_real_albion_branches_with_subfilters_and_valid_direboar_id() {
+        let fallback = ItemCatalog::default();
+
+        // Mounts include real T7_MOUNT_DIREBOAR and never support enchantment
+        let mounts = fallback.browse(&CatalogBrowseRequest {
+            branch: "mounts".to_string(),
+            sub_filter: None,
+            slot_filter: None,
+            tier: None,
+            offset: 0,
+            limit: 50,
+        });
+        assert!(!mounts.supports_enchantment);
+        assert_eq!(mounts.max_enchantment, 0);
+        assert!(mounts.items.iter().any(|i| i.item_id == "T7_MOUNT_DIREBOAR"));
+        assert!(!mounts.items.iter().any(|i| i.item_id == "T8_MOUNT_DIREBOAR"));
+
+        // Armor filters by material (plate) + slot (chest)
+        let plate_chest = fallback.browse(&CatalogBrowseRequest {
+            branch: "armor".to_string(),
+            sub_filter: Some("plate".to_string()),
+            slot_filter: Some("chest".to_string()),
+            tier: None,
+            offset: 0,
+            limit: 50,
+        });
+        assert!(!plate_chest.items.is_empty());
+        assert!(plate_chest
+            .items
+            .iter()
+            .all(|i| i.item_id.contains("_ARMOR_PLATE_")));
+
+        // Weapons filter by family (shapeshifter)
+        let shapeshifter = fallback.browse(&CatalogBrowseRequest {
+            branch: "weapons".to_string(),
+            sub_filter: Some("shapeshifter".to_string()),
+            slot_filter: None,
+            tier: None,
+            offset: 0,
+            limit: 50,
+        });
+        assert!(!shapeshifter.items.is_empty());
+        assert!(shapeshifter
+            .items
+            .iter()
+            .all(|i| i.item_id.contains("_SHAPESHIFTER_")));
+
+        // Resources -> hearts & artifacts disables enchantment
+        let hearts = fallback.browse(&CatalogBrowseRequest {
+            branch: "resources".to_string(),
+            sub_filter: Some("hearts_artifacts".to_string()),
+            slot_filter: None,
+            tier: None,
+            offset: 0,
+            limit: 50,
+        });
+        assert!(!hearts.supports_enchantment);
+        assert!(hearts
+            .items
+            .iter()
+            .any(|i| i.item_id == "T1_FACTION_FOREST_TOKEN_1"));
     }
 }

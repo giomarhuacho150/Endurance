@@ -433,6 +433,7 @@ mod tests {
                     picked_at_ms: 1_750_000_100_000,
                 }],
                 zone_name: Some("Oakcopse".to_string()),
+                detected_player_name: Some("Giomar".to_string()),
             },
             combat_loot: CombatLootLiveUpdate {
                 connected: true,

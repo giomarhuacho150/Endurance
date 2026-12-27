@@ -11,13 +11,14 @@ use crate::capture::opcodes::{
 use crate::capture::photon::PhotonMessage;
 use crate::capture::source::PermissionDiagnostic;
 use crate::core::config::AlbionServer;
-use crate::storage::db::Database;
+use crate::storage::db::{Database, FarmingStatsDelta};
 
 const MAX_HIGHLIGHTED_LOOT: usize = 12;
 const MAX_RECENT_PICKUPS: usize = 12;
 const DEDUPE_WINDOW_MS: i64 = 1_200;
 const CHEST_LOOT_CONTEXT_MS: i64 = 15_000;
 const BAG_LOOT_CONTEXT_MS: i64 = 12_000;
+const MAX_ACTIVE_STEP_MS: i64 = 45_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +100,8 @@ pub struct LiveSessionPayload {
     pub highlighted_loot: Vec<LiveLootHighlight>,
     pub recent_pickups: Vec<LiveLootHighlight>,
     pub zone_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_player_name: Option<String>,
 }
 
 impl Default for LiveSessionPayload {
@@ -114,6 +117,7 @@ impl Default for LiveSessionPayload {
             highlighted_loot: Vec::new(),
             recent_pickups: Vec::new(),
             zone_name: None,
+            detected_player_name: None,
         }
     }
 }
@@ -172,6 +176,8 @@ pub struct ListenerStatusPayload {
     pub debug_log_enabled: bool,
     pub debug_log_path: Option<String>,
     pub opcodes_config_path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_player_name: Option<String>,
 }
 
 impl Default for ListenerStatusPayload {
@@ -189,6 +195,7 @@ impl Default for ListenerStatusPayload {
             debug_log_enabled: false,
             debug_log_path: None,
             opcodes_config_path: None,
+            detected_player_name: None,
         }
     }
 }
@@ -205,6 +212,20 @@ pub struct LiveTelemetrySnapshot {
 pub struct TrackerUpdateFlags {
     pub session_changed: bool,
     pub combat_loot_changed: bool,
+    pub detected_player_changed: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct PendingFarmingDelta {
+    estimated_silver: i64,
+    active_ms: i64,
+    dungeons_completed: i64,
+    chests: ChestCounts,
+    items_looted: i64,
+    best_drop_item_id: Option<String>,
+    best_drop_name_es: Option<String>,
+    best_drop_name_en: Option<String>,
+    best_drop_silver: i64,
 }
 
 #[derive(Debug, Clone)]
@@ -287,6 +308,10 @@ pub struct SessionTracker {
     in_party: bool,
     party_members: BTreeMap<String, PartyMemberState>,
     recent_dedupe: VecDeque<RecentDedupeKey>,
+
+    // Persistent SQLite farming increment accumulator
+    pending_farming: PendingFarmingDelta,
+    last_active_tick_ms: Option<i64>,
 }
 
 impl SessionTracker {
@@ -322,11 +347,102 @@ impl SessionTracker {
             in_party: false,
             party_members: BTreeMap::new(),
             recent_dedupe: VecDeque::new(),
+            pending_farming: PendingFarmingDelta::default(),
+            last_active_tick_ms: None,
         }
     }
 
     pub fn opcodes(&self) -> &PhotonEventsConfig {
         &self.opcodes
+    }
+
+    pub fn detected_local_player(&self) -> Option<(AlbionServer, String)> {
+        self.local_player_name
+            .as_ref()
+            .filter(|n| !n.trim().is_empty())
+            .map(|n| (self.server, n.clone()))
+    }
+
+    fn farming_target_player_name(&self) -> Option<String> {
+        self.local_player_name
+            .clone()
+            .or_else(|| self.fallback_player_hint.clone())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    fn record_active_tick(&mut self, now_ms: i64) {
+        if let Some(prev) = self.last_active_tick_ms {
+            let step = now_ms.saturating_sub(prev).clamp(0, MAX_ACTIVE_STEP_MS);
+            if step > 0 {
+                self.pending_farming.active_ms =
+                    self.pending_farming.active_ms.saturating_add(step);
+            }
+        }
+        self.last_active_tick_ms = Some(now_ms);
+    }
+
+    /// Drains accumulated live farming increments for safe upsert into SQLite `daily_farming_stats`.
+    /// Keeps sub-minute remainder unless `finalize_partial_minute` is true (on disconnect/reset/shutdown).
+    pub fn drain_farming_delta(
+        &mut self,
+        now_ms: i64,
+        finalize_partial_minute: bool,
+    ) -> Option<FarmingStatsDelta> {
+        if self.connected {
+            self.record_active_tick(now_ms);
+        }
+
+        let player_name = self.farming_target_player_name()?;
+
+        let mut whole_minutes = self.pending_farming.active_ms / 60_000;
+        let mut remainder_ms = self.pending_farming.active_ms % 60_000;
+        let has_non_time_activity = self.pending_farming.estimated_silver > 0
+            || self.pending_farming.dungeons_completed > 0
+            || self.pending_farming.chests.total() > 0
+            || self.pending_farming.items_looted > 0
+            || self.pending_farming.best_drop_silver > 0;
+
+        if finalize_partial_minute {
+            if remainder_ms >= 30_000 || (whole_minutes == 0 && remainder_ms > 0 && has_non_time_activity) {
+                whole_minutes += 1;
+            }
+            remainder_ms = 0;
+        }
+
+        if whole_minutes <= 0 && !has_non_time_activity {
+            return None;
+        }
+
+        let date_utc = DateTime::<Utc>::from_timestamp_millis(now_ms)
+            .unwrap_or_else(Utc::now)
+            .format("%Y-%m-%d")
+            .to_string();
+
+        let delta = FarmingStatsDelta {
+            server: self.server,
+            player_name,
+            date_utc,
+            estimated_silver: self.pending_farming.estimated_silver,
+            active_minutes: whole_minutes,
+            dungeons_completed: self.pending_farming.dungeons_completed,
+            chests_green: i64::from(self.pending_farming.chests.green),
+            chests_blue: i64::from(self.pending_farming.chests.blue),
+            chests_purple: i64::from(self.pending_farming.chests.purple),
+            chests_gold: i64::from(self.pending_farming.chests.gold),
+            items_looted: self.pending_farming.items_looted,
+            best_drop_item_id: self.pending_farming.best_drop_item_id.take(),
+            best_drop_name_es: self.pending_farming.best_drop_name_es.take(),
+            best_drop_name_en: self.pending_farming.best_drop_name_en.take(),
+            best_drop_silver: self.pending_farming.best_drop_silver,
+        };
+
+        self.pending_farming = PendingFarmingDelta {
+            active_ms: remainder_ms,
+            ..PendingFarmingDelta::default()
+        };
+
+        Some(delta)
     }
 
     pub fn set_opcodes(&mut self, opcodes: PhotonEventsConfig) {
@@ -344,9 +460,14 @@ impl SessionTracker {
     pub fn set_connected(&mut self, connected: bool, now_ms: i64) -> bool {
         let changed = self.connected != connected;
         self.connected = connected;
-        if connected && self.started_at_ms.is_none() {
-            self.started_at_ms = Some(now_ms);
-            self.last_activity_ms = Some(now_ms);
+        if connected {
+            if self.started_at_ms.is_none() {
+                self.started_at_ms = Some(now_ms);
+                self.last_activity_ms = Some(now_ms);
+            }
+            self.record_active_tick(now_ms);
+        } else {
+            self.last_active_tick_ms = None;
         }
         changed
     }
@@ -355,6 +476,8 @@ impl SessionTracker {
     pub fn reset_session(&mut self, now_ms: i64) {
         self.started_at_ms = if self.connected { Some(now_ms) } else { None };
         self.last_activity_ms = self.started_at_ms;
+        self.last_active_tick_ms = if self.connected { Some(now_ms) } else { None };
+        self.pending_farming = PendingFarmingDelta::default();
         self.dungeons_completed = 0;
         self.estimated_silver = 0;
         self.chests = ChestCounts::default();
@@ -403,6 +526,7 @@ impl SessionTracker {
             highlighted_loot: self.highlighted_loot.clone(),
             recent_pickups: self.recent_pickups.iter().cloned().collect(),
             zone_name: self.current_zone_name.clone(),
+            detected_player_name: self.local_player_name.clone(),
         }
     }
 
@@ -453,6 +577,7 @@ impl SessionTracker {
             flags.session_changed = true;
         }
         self.last_activity_ms = Some(now_ms);
+        self.record_active_tick(now_ms);
 
         match msg {
             PhotonMessage::OperationResponse {
@@ -585,6 +710,10 @@ impl SessionTracker {
                     .contains(albion_code)
                 {
                     self.dungeons_completed = self.dungeons_completed.saturating_add(1);
+                    self.pending_farming.dungeons_completed = self
+                        .pending_farming
+                        .dungeons_completed
+                        .saturating_add(1);
                     self.dungeon_chest_opened_in_zone = false;
                     flags.session_changed = true;
                 }
@@ -661,7 +790,15 @@ impl SessionTracker {
                     flags.combat_loot_changed = true;
                 }
             }
+            let changed = self
+                .local_player_name
+                .as_deref()
+                .is_none_or(|prev| !prev.eq_ignore_ascii_case(&name));
             self.local_player_name = Some(name);
+            if changed {
+                flags.detected_player_changed = true;
+                flags.session_changed = true;
+            }
         }
 
         let cluster_id = first_str(params, &cfg.cluster_id_keys).map(ToOwned::to_owned);
@@ -704,6 +841,10 @@ impl SessionTracker {
 
         if changed_cluster && self.in_dungeon && self.dungeon_chest_opened_in_zone {
             self.dungeons_completed = self.dungeons_completed.saturating_add(1);
+            self.pending_farming.dungeons_completed = self
+                .pending_farming
+                .dungeons_completed
+                .saturating_add(1);
             self.dungeon_chest_opened_in_zone = false;
             flags.session_changed = true;
         }
@@ -1006,6 +1147,10 @@ impl SessionTracker {
 
         if is_silver {
             self.estimated_silver = self.estimated_silver.saturating_add(quantity);
+            self.pending_farming.estimated_silver = self
+                .pending_farming
+                .estimated_silver
+                .saturating_add(quantity);
             flags.session_changed = true;
             return;
         }
@@ -1203,6 +1348,7 @@ impl SessionTracker {
         entry.opened = true;
         let rarity = entry.rarity;
         self.chests.increment(rarity);
+        self.pending_farming.chests.increment(rarity);
         self.last_opened_chest = Some((rarity, now_ms));
         if self.in_dungeon {
             self.dungeon_chest_opened_in_zone = true;
@@ -1374,7 +1520,21 @@ impl SessionTracker {
         if is_local_or_party {
             if total_silver > 0 {
                 self.estimated_silver = self.estimated_silver.saturating_add(total_silver);
+                self.pending_farming.estimated_silver = self
+                    .pending_farming
+                    .estimated_silver
+                    .saturating_add(total_silver);
+                if total_silver > self.pending_farming.best_drop_silver {
+                    self.pending_farming.best_drop_silver = total_silver;
+                    self.pending_farming.best_drop_item_id = Some(clean_item_id.clone());
+                    self.pending_farming.best_drop_name_es = Some(name_es.clone());
+                    self.pending_farming.best_drop_name_en = Some(name_en.clone());
+                }
             }
+            self.pending_farming.items_looted = self
+                .pending_farming
+                .items_looted
+                .saturating_add(quantity);
             if source == LootSource::Bag {
                 self.loot_bags.items_count =
                     self.loot_bags.items_count.saturating_add(quantity as u64);

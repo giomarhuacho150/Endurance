@@ -38,6 +38,7 @@ import {
   isRawAlbionItemId,
   itemSupportsEnchantment,
   itemSupportsQuality,
+  maxEnchantmentForItem,
   parseEnchantmentFromItemId,
   parseItemTier,
   replaceItemTier,
@@ -58,6 +59,7 @@ import type {
   CatalogItem,
   CatalogStatus,
   Language,
+  MarketBrowseBranch,
   MarketHistoryResponse,
   MarketQueryResponse,
 } from "../types/pandora";
@@ -69,6 +71,7 @@ interface MarketViewProps {
 }
 
 type MarketSubTab = "prices" | "crafting";
+type ExplorerBranchId = "pinned" | MarketBrowseBranch;
 
 interface FocusedItemRef {
   baseId: string;
@@ -76,6 +79,7 @@ interface FocusedItemRef {
   nameEs: string;
   supportsQuality: boolean;
   supportsEnchantment: boolean;
+  maxEnchantment: number;
 }
 
 interface PinnedItem {
@@ -86,6 +90,7 @@ interface PinnedItem {
   nameEs: string;
   supportsQuality: boolean;
   supportsEnchantment: boolean;
+  maxEnchantment: number;
 }
 
 interface DropdownRect {
@@ -99,496 +104,113 @@ interface HistoryCacheEntry {
   data: MarketHistoryResponse;
 }
 
-interface ExplorerTile {
-  baseId: string;
-  shortEs: string;
-  shortEn: string;
-  fullEs: string;
-  fullEn: string;
-  tierFlexible?: boolean;
-}
-
-interface ExplorerCategory {
+interface FilterPillOption {
   id: string;
-  titleEs: string;
-  titleEn: string;
-  items: readonly ExplorerTile[];
+  labelEs: string;
+  labelEn: string;
 }
 
 const TIERS = [4, 5, 6, 7, 8] as const;
 const QUALITIES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_PINNED_ITEMS = 6;
 const HISTORY_CACHE_TTL_MS = 15 * 60 * 1000;
+const BROWSE_PAGE_SIZE = 32;
 
-const EXPLORER_CATEGORIES: readonly ExplorerCategory[] = [
+const PRIMARY_BRANCHES: readonly {
+  id: MarketBrowseBranch;
+  labelEs: string;
+  labelEn: string;
+}[] = [
+  { id: "weapons", labelEs: "Armas", labelEn: "Weapons" },
+  { id: "armor", labelEs: "Armaduras", labelEn: "Armor" },
+  { id: "accessories", labelEs: "Accesorios", labelEn: "Accessories" },
+  { id: "mounts", labelEs: "Monturas", labelEn: "Mounts" },
+  { id: "resources", labelEs: "Recursos", labelEn: "Resources" },
   {
-    id: "weapons",
-    titleEs: "Armas Meta",
-    titleEn: "Meta Weapons",
-    items: [
-      {
-        baseId: "T8_2H_CLEAVER_HELL",
-        shortEs: "Espada tallada",
-        shortEn: "Carving Sword",
-        fullEs: "Espada tallada del anciano",
-        fullEn: "Elder's Carving Sword",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_AXE_AVALON",
-        shortEs: "Romperreinos",
-        shortEn: "Realmbreaker",
-        fullEs: "Romperreinos del anciano",
-        fullEn: "Elder's Realmbreaker",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_SCYTHE_HELL",
-        shortEs: "Guadaña infernal",
-        shortEn: "Infernal Scythe",
-        fullEs: "Guadaña infernal del anciano",
-        fullEn: "Elder's Infernal Scythe",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_MAIN_CURSEDSTAFF_AVALON",
-        shortEs: "Invocador",
-        shortEn: "Shadowcaller",
-        fullEs: "Invocador de sombras del anciano",
-        fullEn: "Elder's Shadowcaller",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_MACE_MORGANA",
-        shortEs: "Camlann",
-        shortEn: "Camlann Mace",
-        fullEs: "Maza de Camlann del anciano",
-        fullEn: "Elder's Camlann Mace",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_MAIN_MACE_HELL",
-        shortEs: "Íncubo",
-        shortEn: "Incubus Mace",
-        fullEs: "Maza de íncubo del anciano",
-        fullEn: "Elder's Incubus Mace",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_HAMMER_AVALON",
-        shortEs: "Mano Justicia",
-        shortEn: "Hand of Justice",
-        fullEs: "Mano de la justicia del anciano",
-        fullEn: "Elder's Hand of Justice",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_RAM_KEEPER",
-        shortEs: "Guardabosques",
-        shortEn: "Grovekeeper",
-        fullEs: "Guardabosques del anciano",
-        fullEn: "Elder's Grovekeeper",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_HOLYSTAFF_HELL",
-        shortEs: "Bastón caído",
-        shortEn: "Fallen Staff",
-        fullEs: "Bastón caído del anciano",
-        fullEn: "Elder's Fallen Staff",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_NATURESTAFF_HELL",
-        shortEs: "Plaga",
-        shortEn: "Blight Staff",
-        fullEs: "Bastón de plaga del anciano",
-        fullEn: "Elder's Blight Staff",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_BOW_KEEPER",
-        shortEs: "Arco de Badon",
-        shortEn: "Bow of Badon",
-        fullEs: "Arco de Badon del anciano",
-        fullEn: "Elder's Bow of Badon",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_FROSTSTAFF_CRYSTAL",
-        shortEs: "Permafrost",
-        shortEn: "Permafrost",
-        fullEs: "Prisma de escarcha del anciano",
-        fullEn: "Elder's Permafrost Prism",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_FIRESTAFF_HELL",
-        shortEs: "Azufre",
-        shortEn: "Brimstone",
-        fullEs: "Bastón de azufre del anciano",
-        fullEn: "Elder's Brimstone Staff",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_ARCANE_RINGPAIR_AVALON",
-        shortEs: "Bastón astral",
-        shortEn: "Astral Staff",
-        fullEs: "Bastón astral del anciano",
-        fullEn: "Elder's Astral Staff",
-        tierFlexible: true,
-      },
-    ],
-  },
-  {
-    id: "armor",
-    titleEs: "Armaduras",
-    titleEn: "Armor",
-    items: [
-      {
-        baseId: "T8_ARMOR_PLATE_SET2",
-        shortEs: "Caballero",
-        shortEn: "Knight Armor",
-        fullEs: "Armadura de caballero del anciano",
-        fullEn: "Elder's Knight Armor",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_PLATE_SET3",
-        shortEs: "Guardián",
-        shortEn: "Guardian Armor",
-        fullEs: "Armadura de guardián del anciano",
-        fullEn: "Elder's Guardian Armor",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_PLATE_UNDEAD",
-        shortEs: "Judicador",
-        shortEn: "Judicator",
-        fullEs: "Armadura de judicador del anciano",
-        fullEn: "Elder's Judicator Armor",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_CLOTH_SET2",
-        shortEs: "Clérigo",
-        shortEn: "Cleric Robe",
-        fullEs: "Túnica de clérigo del anciano",
-        fullEn: "Elder's Cleric Robe",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_LEATHER_MORGANA",
-        shortEs: "Acechador",
-        shortEn: "Stalker Jacket",
-        fullEs: "Chaqueta de acechador del anciano",
-        fullEn: "Elder's Stalker Jacket",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_LEATHER_SET3",
-        shortEs: "Asesino",
-        shortEn: "Assassin Jacket",
-        fullEs: "Chaqueta de asesino del anciano",
-        fullEn: "Elder's Assassin Jacket",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_ARMOR_LEATHER_SET1",
-        shortEs: "Mercenario",
-        shortEn: "Mercenary Jacket",
-        fullEs: "Chaqueta de mercenario del anciano",
-        fullEn: "Elder's Mercenary Jacket",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_HEAD_CLOTH_MORGANA",
-        shortEs: "Capucha maligna",
-        shortEn: "Fiend Cowl",
-        fullEs: "Hábito demoníaco del anciano",
-        fullEn: "Elder's Fiend Cowl",
-        tierFlexible: true,
-      },
-    ],
-  },
-  {
-    id: "mounts",
-    titleEs: "Monturas",
-    titleEn: "Mounts",
-    items: [
-      {
-        baseId: "T5_MOUNT_COUGAR_KEEPER",
-        shortEs: "Garra veloz",
-        shortEn: "Swiftclaw",
-        fullEs: "Garra veloz ensillada",
-        fullEn: "Saddled Swiftclaw",
-      },
-      {
-        baseId: "T6_MOUNT_DIREWOLF",
-        shortEs: "Huargo",
-        shortEn: "Direwolf",
-        fullEs: "Huargo ensillado",
-        fullEn: "Saddled Direwolf",
-      },
-      {
-        baseId: "T4_MOUNT_HORSE",
-        shortEs: "Caballo T4",
-        shortEn: "T4 Horse",
-        fullEs: "Caballo de montar del adepto",
-        fullEn: "Adept's Riding Horse",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_MOUNT_ARMORED_HORSE",
-        shortEs: "Blindado T8",
-        shortEn: "Armored Horse",
-        fullEs: "Caballo blindado del anciano",
-        fullEn: "Elder's Armored Horse",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T6_MOUNT_OX",
-        shortEs: "Buey transp.",
-        shortEn: "Transport Ox",
-        fullEs: "Buey de transporte del maestro",
-        fullEn: "Master's Transport Ox",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_MOUNT_DIREBOAR",
-        shortEs: "Jabalí temible",
-        shortEn: "Direboar",
-        fullEs: "Jabalí temible ensillado del anciano",
-        fullEn: "Elder's Saddled Direboar",
-      },
-      {
-        baseId: "T8_MOUNT_MAMMOTH_TRANSPORT",
-        shortEs: "Mamut transp.",
-        shortEn: "Mammoth",
-        fullEs: "Mamut de transporte del anciano",
-        fullEn: "Elder's Transport Mammoth",
-      },
-    ],
-  },
-  {
-    id: "capes_bags",
-    titleEs: "Capas y Bolsas",
-    titleEn: "Capes & Bags",
-    items: [
-      {
-        baseId: "T8_BAG",
-        shortEs: "Bolsa",
-        shortEn: "Bag",
-        fullEs: "Bolsa del anciano",
-        fullEn: "Elder's Bag",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPE",
-        shortEs: "Capa base",
-        shortEn: "Plain Cape",
-        fullEs: "Capa del anciano",
-        fullEn: "Elder's Cape",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPEITEM_FW_MARTLOCK",
-        shortEs: "Martlock",
-        shortEn: "Martlock Cape",
-        fullEs: "Capa de Martlock del anciano",
-        fullEn: "Elder's Martlock Cape",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPEITEM_FW_FORTSTERLING",
-        shortEs: "Fort Sterling",
-        shortEn: "Fort Sterling",
-        fullEs: "Capa de Fort Sterling del anciano",
-        fullEn: "Elder's Fort Sterling Cape",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPEITEM_FW_LYMHURST",
-        shortEs: "Lymhurst",
-        shortEn: "Lymhurst Cape",
-        fullEs: "Capa de Lymhurst del anciano",
-        fullEn: "Elder's Lymhurst Cape",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPEITEM_FW_BRIDGEWATCH",
-        shortEs: "Bridgewatch",
-        shortEn: "Bridgewatch",
-        fullEs: "Capa de Bridgewatch del anciano",
-        fullEn: "Elder's Bridgewatch Cape",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CAPEITEM_FW_THETFORD",
-        shortEs: "Thetford",
-        shortEn: "Thetford Cape",
-        fullEs: "Capa de Thetford del anciano",
-        fullEn: "Elder's Thetford Cape",
-        tierFlexible: true,
-      },
-    ],
-  },
-  {
-    id: "tools",
-    titleEs: "Herramientas y Rastreo",
-    titleEn: "Tools & Tracking",
-    items: [
-      {
-        baseId: "T8_2H_TOOL_TRACKING",
-        shortEs: "Kit rastreo",
-        shortEn: "Tracking Kit",
-        fullEs: "Kit de rastreo del anciano",
-        fullEn: "Elder's Tracking Toolkit",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_TOOL_PICK",
-        shortEs: "Pico",
-        shortEn: "Pickaxe",
-        fullEs: "Pico del anciano",
-        fullEn: "Elder's Pickaxe",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_TOOL_AXE",
-        shortEs: "Hacha leñador",
-        shortEn: "Wood Axe",
-        fullEs: "Hacha del anciano",
-        fullEn: "Elder's Axe",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_TOOL_SICKLE",
-        shortEs: "Hoz",
-        shortEn: "Sickle",
-        fullEs: "Hoz del anciano",
-        fullEn: "Elder's Sickle",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_TOOL_KNIFE",
-        shortEs: "Cuchillo piel",
-        shortEn: "Skinning Knife",
-        fullEs: "Cuchillo de desollador del anciano",
-        fullEn: "Elder's Skinning Knife",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_2H_TOOL_HAMMER",
-        shortEs: "Martillo piedra",
-        shortEn: "Stone Hammer",
-        fullEs: "Martillo de piedra del anciano",
-        fullEn: "Elder's Stone Hammer",
-        tierFlexible: true,
-      },
-    ],
-  },
-  {
-    id: "resources",
-    titleEs: "Recursos y Consumibles",
-    titleEn: "Resources & Consumables",
-    items: [
-      {
-        baseId: "T8_ORE",
-        shortEs: "Mineral",
-        shortEn: "Ore",
-        fullEs: "Mineral de adamantio",
-        fullEn: "Adamantium Ore",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_METALBAR",
-        shortEs: "Lingote",
-        shortEn: "Metal Bar",
-        fullEs: "Lingote de acero de adamantio",
-        fullEn: "Adamantium Steel Bar",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_PLANKS",
-        shortEs: "Tablones",
-        shortEn: "Planks",
-        fullEs: "Tablones de madera blanca",
-        fullEn: "Whitewood Planks",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_CLOTH",
-        shortEs: "Tela",
-        shortEn: "Cloth",
-        fullEs: "Tela barroca",
-        fullEn: "Baroque Cloth",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_LEATHER",
-        shortEs: "Cuero",
-        shortEn: "Leather",
-        fullEs: "Cuero fortificado",
-        fullEn: "Fortified Leather",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_STONEBLOCK",
-        shortEs: "Bloque piedra",
-        shortEn: "Stone Block",
-        fullEs: "Bloque de mármol",
-        fullEn: "Marble Block",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_RUNE",
-        shortEs: "Runa",
-        shortEn: "Rune",
-        fullEs: "Runa del anciano",
-        fullEn: "Elder's Rune",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_SOUL",
-        shortEs: "Alma",
-        shortEn: "Soul",
-        fullEs: "Alma del anciano",
-        fullEn: "Elder's Soul",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_RELIC",
-        shortEs: "Reliquia",
-        shortEn: "Relic",
-        fullEs: "Reliquia del anciano",
-        fullEn: "Elder's Relic",
-        tierFlexible: true,
-      },
-      {
-        baseId: "T8_MEAL_STEW",
-        shortEs: "Estofado",
-        shortEn: "Beef Stew",
-        fullEs: "Estofado de ternera",
-        fullEn: "Beef Stew",
-      },
-      {
-        baseId: "T8_POTION_REVIVE",
-        shortEs: "Poción gigante",
-        shortEn: "Gigantify Pot",
-        fullEs: "Poción de agigantamiento mayor",
-        fullEn: "Major Gigantify Potion",
-      },
-      {
-        baseId: "T4_SKILLBOOK_STANDARD",
-        shortEs: "Tomo conoc.",
-        shortEn: "Tome of Insight",
-        fullEs: "Tomo de conocimiento",
-        fullEn: "Tome of Insight",
-      },
-    ],
+    id: "consumables_tools",
+    labelEs: "Consumibles y Herramientas",
+    labelEn: "Consumables & Tools",
   },
 ];
+
+const WEAPON_FAMILIES: readonly FilterPillOption[] = [
+  { id: "all", labelEs: "Todas", labelEn: "All" },
+  { id: "swords", labelEs: "Espadas", labelEn: "Swords" },
+  { id: "axes", labelEs: "Hachas", labelEn: "Axes" },
+  { id: "bows", labelEs: "Arcos", labelEn: "Bows" },
+  { id: "crossbows", labelEs: "Ballestas", labelEn: "Crossbows" },
+  { id: "daggers", labelEs: "Dagas", labelEn: "Daggers" },
+  { id: "spears", labelEs: "Lanzas", labelEn: "Spears" },
+  { id: "maces", labelEs: "Mazas", labelEn: "Maces" },
+  { id: "hammers", labelEs: "Martillos", labelEn: "Hammers" },
+  { id: "gloves", labelEs: "Guantes", labelEn: "War Gloves" },
+  { id: "fire", labelEs: "Fuego", labelEn: "Fire" },
+  { id: "frost", labelEs: "Hielo", labelEn: "Frost" },
+  { id: "holy", labelEs: "Sagrado", labelEn: "Holy" },
+  { id: "nature", labelEs: "Naturaleza", labelEn: "Nature" },
+  { id: "arcane", labelEs: "Arcano", labelEn: "Arcane" },
+  { id: "cursed", labelEs: "Maldito", labelEn: "Cursed" },
+  { id: "shapeshifter", labelEs: "Cambiaformas", labelEn: "Shapeshifter" },
+];
+
+const ARMOR_MATERIALS: readonly FilterPillOption[] = [
+  { id: "all", labelEs: "Todas", labelEn: "All" },
+  { id: "cloth", labelEs: "Tela", labelEn: "Cloth" },
+  { id: "leather", labelEs: "Cuero", labelEn: "Leather" },
+  { id: "plate", labelEs: "Placas", labelEn: "Plate" },
+];
+
+const ARMOR_SLOTS: readonly FilterPillOption[] = [
+  { id: "all", labelEs: "Todas", labelEn: "All" },
+  { id: "head", labelEs: "Cascos", labelEn: "Helmets" },
+  { id: "chest", labelEs: "Pecheras", labelEn: "Armor" },
+  { id: "shoes", labelEs: "Botas", labelEn: "Shoes" },
+];
+
+const ACCESSORY_KINDS: readonly FilterPillOption[] = [
+  { id: "all", labelEs: "Todos", labelEn: "All" },
+  { id: "capes", labelEs: "Capas", labelEn: "Capes" },
+  { id: "bags", labelEs: "Bolsas", labelEn: "Bags" },
+  { id: "offhand", labelEs: "Mano secundaria", labelEn: "Off-hand" },
+];
+
+const RESOURCE_KINDS: readonly FilterPillOption[] = [
+  { id: "raw", labelEs: "Brutos", labelEn: "Raw" },
+  { id: "refined", labelEs: "Refinados", labelEn: "Refined" },
+  {
+    id: "hearts_artifacts",
+    labelEs: "Corazones y Artefactos",
+    labelEn: "Hearts & Artifacts",
+  },
+];
+
+const CONSUMABLE_TOOL_KINDS: readonly FilterPillOption[] = [
+  { id: "all", labelEs: "Todos", labelEn: "All" },
+  { id: "meals", labelEs: "Comidas", labelEn: "Food" },
+  { id: "potions", labelEs: "Pociones", labelEn: "Potions" },
+  { id: "tomes", labelEs: "Tomos", labelEn: "Tomes" },
+  { id: "tools", labelEs: "Herramientas", labelEn: "Tools" },
+];
+
+function compactCatalogTileName(raw: string, language: Language): string {
+  const clean = raw.trim();
+  if (!clean) return "";
+  if (language === "es") {
+    return clean
+      .replace(
+        /\s+del\s+(principiante|novato|jornalero|adepto|experto|maestro|gran maestro|anciano)$/i,
+        "",
+      )
+      .replace(/\s+de\s+principiante$/i, "")
+      .trim();
+  }
+  return clean
+    .replace(
+      /^(Beginner's|Novice's|Journeyman's|Adept's|Expert's|Master's|Grandmaster's|Elder's)\s+/i,
+      "",
+    )
+    .trim();
+}
 
 function enchantBadgeTone(enchant: number): string {
   switch (enchant) {
@@ -672,7 +294,24 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const [dropdownRect, setDropdownRect] = useState<DropdownRect | null>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
 
-  // Never auto-load a hardcoded item on entry: show the visual Explorador rápido first.
+  // Structured Albion branch navigator state
+  const [activeBranch, setActiveBranch] = useState<ExplorerBranchId>("weapons");
+  const [weaponFamily, setWeaponFamily] = useState<string>("all");
+  const [armorMaterial, setArmorMaterial] = useState<string>("all");
+  const [armorSlot, setArmorSlot] = useState<string>("all");
+  const [accessoryKind, setAccessoryKind] = useState<string>("all");
+  const [resourceKind, setResourceKind] = useState<string>("raw");
+  const [consumableKind, setConsumableKind] = useState<string>("all");
+
+  const [browseItems, setBrowseItems] = useState<CatalogItem[]>([]);
+  const [browseTotal, setBrowseTotal] = useState<number>(0);
+  const [browseHasMore, setBrowseHasMore] = useState<boolean>(false);
+  const [browseMaxEnchant, setBrowseMaxEnchant] = useState<number>(4);
+  const [browseLoading, setBrowseLoading] = useState<boolean>(false);
+  const [browseLoadingMore, setBrowseLoadingMore] = useState<boolean>(false);
+  const browseSeqRef = useRef(0);
+
+  // Never auto-load a hardcoded item on entry: show the structured Albion branch navigator first.
   const [focusedItem, setFocusedItem] = useState<FocusedItemRef | null>(null);
   const [selectionNonce, setSelectionNonce] = useState(0);
   const [pinnedItems, setPinnedItems] = useState<PinnedItem[]>([]);
@@ -792,20 +431,155 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     return () => document.removeEventListener("mousedown", handleOutsideClick);
   }, []);
 
-  const supportsEnchantment = useMemo(() => {
-    if (!focusedItem) return true;
-    return (
-      focusedItem.supportsEnchantment &&
-      itemSupportsEnchantment(focusedItem.baseId)
-    );
-  }, [focusedItem]);
+  // Fall back to weapons branch automatically if all pinned items are removed while viewing Fijados
+  useEffect(() => {
+    if (activeBranch === "pinned" && pinnedItems.length === 0) {
+      setActiveBranch("weapons");
+    }
+  }, [activeBranch, pinnedItems.length]);
 
-  const effectiveEnchantment = supportsEnchantment ? enchantment : 0;
+  const activeBrowseParams = useMemo(() => {
+    if (activeBranch === "pinned") return null;
+    switch (activeBranch) {
+      case "weapons":
+        return {
+          branch: "weapons" as MarketBrowseBranch,
+          sub_filter: weaponFamily,
+          slot_filter: null,
+        };
+      case "armor":
+        return {
+          branch: "armor" as MarketBrowseBranch,
+          sub_filter: armorMaterial,
+          slot_filter: armorSlot,
+        };
+      case "accessories":
+        return {
+          branch: "accessories" as MarketBrowseBranch,
+          sub_filter: accessoryKind,
+          slot_filter: null,
+        };
+      case "mounts":
+        return {
+          branch: "mounts" as MarketBrowseBranch,
+          sub_filter: null,
+          slot_filter: null,
+        };
+      case "resources":
+        return {
+          branch: "resources" as MarketBrowseBranch,
+          sub_filter: resourceKind,
+          slot_filter: null,
+        };
+      case "consumables_tools":
+        return {
+          branch: "consumables_tools" as MarketBrowseBranch,
+          sub_filter: consumableKind,
+          slot_filter: null,
+        };
+    }
+  }, [
+    activeBranch,
+    weaponFamily,
+    armorMaterial,
+    armorSlot,
+    accessoryKind,
+    resourceKind,
+    consumableKind,
+  ]);
+
+  // Browse verified real items from the loaded Rust catalog whenever branch/filters/tier/catalog change
+  useEffect(() => {
+    if (!activeBrowseParams || subTab !== "prices") return;
+    const seq = ++browseSeqRef.current;
+    setBrowseLoading(true);
+    api
+      .browseMarketCatalog({
+        branch: activeBrowseParams.branch,
+        sub_filter: activeBrowseParams.sub_filter,
+        slot_filter: activeBrowseParams.slot_filter,
+        tier: tierFilter,
+        offset: 0,
+        limit: BROWSE_PAGE_SIZE,
+      })
+      .then((res) => {
+        if (seq !== browseSeqRef.current) return;
+        setBrowseItems(res.items);
+        setBrowseTotal(res.total);
+        setBrowseHasMore(res.has_more);
+        setBrowseMaxEnchant(res.max_enchantment);
+      })
+      .catch(() => {
+        if (seq !== browseSeqRef.current) return;
+        setBrowseItems([]);
+        setBrowseTotal(0);
+        setBrowseHasMore(false);
+        setBrowseMaxEnchant(0);
+      })
+      .finally(() => {
+        if (seq === browseSeqRef.current) setBrowseLoading(false);
+      });
+  }, [activeBrowseParams, tierFilter, catalogStatus?.total_items, subTab]);
+
+  async function handleLoadMoreBrowse() {
+    if (!activeBrowseParams || browseLoadingMore || !browseHasMore) return;
+    const seq = browseSeqRef.current;
+    setBrowseLoadingMore(true);
+    try {
+      const res = await api.browseMarketCatalog({
+        branch: activeBrowseParams.branch,
+        sub_filter: activeBrowseParams.sub_filter,
+        slot_filter: activeBrowseParams.slot_filter,
+        tier: tierFilter,
+        offset: browseItems.length,
+        limit: BROWSE_PAGE_SIZE,
+      });
+      if (seq !== browseSeqRef.current) return;
+      setBrowseItems((prev) => {
+        const seen = new Set(prev.map((i) => i.item_id));
+        const additions = res.items.filter((i) => !seen.has(i.item_id));
+        return [...prev, ...additions];
+      });
+      setBrowseTotal(res.total);
+      setBrowseHasMore(res.has_more);
+    } catch {
+      /* ignore */
+    } finally {
+      setBrowseLoadingMore(false);
+    }
+  }
+
+  const maxEnchantmentAllowed = useMemo(() => {
+    if (focusedItem) {
+      const ruleMax = maxEnchantmentForItem(focusedItem.baseId);
+      if (!focusedItem.supportsEnchantment || ruleMax === 0) return 0;
+      return Math.min(ruleMax, focusedItem.maxEnchantment);
+    }
+    if (activeBranch === "pinned") {
+      return Math.max(
+        0,
+        ...pinnedItems.map((p) =>
+          p.supportsEnchantment ? p.maxEnchantment : 0,
+        ),
+      );
+    }
+    return browseMaxEnchant;
+  }, [focusedItem, activeBranch, pinnedItems, browseMaxEnchant]);
+
+  const supportsEnchantment = maxEnchantmentAllowed > 0;
+
+  const effectiveEnchantment = supportsEnchantment
+    ? Math.min(enchantment, maxEnchantmentAllowed)
+    : 0;
 
   const effectiveItemId = useMemo(() => {
     if (!focusedItem) return "";
-    return buildEnchantedItemId(focusedItem.baseId, effectiveEnchantment);
-  }, [focusedItem, effectiveEnchantment]);
+    return buildEnchantedItemId(
+      focusedItem.baseId,
+      effectiveEnchantment,
+      maxEnchantmentAllowed,
+    );
+  }, [focusedItem, effectiveEnchantment, maxEnchantmentAllowed]);
 
   const supportsQuality = useMemo(() => {
     if (!focusedItem || !effectiveItemId) return true;
@@ -1069,9 +843,14 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     const parsedEnch = parseEnchantmentFromItemId(item.item_id);
     const supportsQ =
       item.supports_quality !== false && itemSupportsQuality(cleanBase);
-    const supportsEnch =
-      item.supports_enchantment !== false &&
-      itemSupportsEnchantment(cleanBase);
+    const ruleMax = maxEnchantmentForItem(cleanBase);
+    const maxEnch =
+      item.supports_enchantment === false
+        ? 0
+        : item.max_enchantment !== undefined
+          ? Math.min(ruleMax, item.max_enchantment)
+          : ruleMax;
+    const supportsEnch = maxEnch > 0 && itemSupportsEnchantment(cleanBase);
 
     if (focusedBaseIdRef.current !== cleanBase) {
       setQuality(0);
@@ -1083,56 +862,19 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       nameEs: item.name_es.replace(/\s+\.[1-4]$/, ""),
       supportsQuality: supportsQ,
       supportsEnchantment: supportsEnch,
+      maxEnchantment: maxEnch,
     });
     if (!supportsEnch) {
       setEnchantment(0);
     } else if (parsedEnch > 0) {
-      setEnchantment(parsedEnch);
+      setEnchantment(Math.min(parsedEnch, maxEnch));
+    } else {
+      setEnchantment((prev) => Math.min(prev, maxEnch));
     }
     setSelectionNonce((n) => n + 1);
     setSearchQuery("");
     setDropdownOpen(false);
   }, []);
-
-  const selectExplorerTile = useCallback(
-    async (tile: ExplorerTile) => {
-      const targetId =
-        tile.tierFlexible && tierFilter !== null
-          ? (replaceItemTier(tile.baseId, tierFilter) ?? tile.baseId)
-          : tile.baseId;
-      const cleanBase = stripEnchantmentFromItemId(targetId);
-      const supportsQ = itemSupportsQuality(cleanBase);
-      const supportsEnch = itemSupportsEnchantment(cleanBase);
-
-      let resolvedEs = tile.fullEs;
-      let resolvedEn = tile.fullEn;
-      try {
-        const hit = await api.lookupCatalogItem(cleanBase);
-        if (hit) {
-          resolvedEs = hit.name_es.replace(/\s+\.[1-4]$/, "");
-          resolvedEn = hit.name_en.replace(/\s+\.[1-4]$/, "");
-        }
-      } catch {
-        /* fallback to static tile label */
-      }
-
-      setQuality(0);
-      setFocusedItem({
-        baseId: cleanBase,
-        nameEn: resolvedEn,
-        nameEs: resolvedEs,
-        supportsQuality: supportsQ,
-        supportsEnchantment: supportsEnch,
-      });
-      if (!supportsEnch) {
-        setEnchantment(0);
-      }
-      setSelectionNonce((n) => n + 1);
-      setSearchQuery("");
-      setDropdownOpen(false);
-    },
-    [tierFilter],
-  );
 
   async function handleTierFilterChange(nextTier: number | null) {
     setTierFilter(nextTier);
@@ -1145,20 +887,34 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         const cleanBase = stripEnchantmentFromItemId(hit.item_id);
         const supportsQ =
           hit.supports_quality !== false && itemSupportsQuality(cleanBase);
-        const supportsEnch =
-          hit.supports_enchantment !== false &&
-          itemSupportsEnchantment(cleanBase);
+        const ruleMax = maxEnchantmentForItem(cleanBase);
+        const maxEnch =
+          hit.supports_enchantment === false
+            ? 0
+            : hit.max_enchantment !== undefined
+              ? Math.min(ruleMax, hit.max_enchantment)
+              : ruleMax;
+        const supportsEnch = maxEnch > 0 && itemSupportsEnchantment(cleanBase);
         setFocusedItem({
           baseId: cleanBase,
           nameEn: hit.name_en.replace(/\s+\.[1-4]$/, ""),
           nameEs: hit.name_es.replace(/\s+\.[1-4]$/, ""),
           supportsQuality: supportsQ,
           supportsEnchantment: supportsEnch,
+          maxEnchantment: maxEnch,
         });
         if (!supportsEnch) {
           setEnchantment(0);
+        } else {
+          setEnchantment((prev) => Math.min(prev, maxEnch));
         }
         setSelectionNonce((n) => n + 1);
+      } else {
+        onNotifyRef.current(
+          isEs
+            ? `Este objeto no existe en Tier ${nextTier}.`
+            : `This item does not exist at Tier ${nextTier}.`,
+        );
       }
     } catch {
       /* ignore outside Tauri */
@@ -1266,6 +1022,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         nameEs: `${focusedItem.nameEs}${enchSuffix}`,
         supportsQuality,
         supportsEnchantment,
+        maxEnchantment: maxEnchantmentAllowed,
       },
     ]);
   }
@@ -1277,8 +1034,13 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       nameEs: pinned.nameEs.replace(/\s+\.[1-4]$/, ""),
       supportsQuality: pinned.supportsQuality,
       supportsEnchantment: pinned.supportsEnchantment,
+      maxEnchantment: pinned.maxEnchantment,
     });
-    setEnchantment(pinned.supportsEnchantment ? pinned.enchantment : 0);
+    setEnchantment(
+      pinned.supportsEnchantment
+        ? Math.min(pinned.enchantment, pinned.maxEnchantment)
+        : 0,
+    );
     setSelectionNonce((n) => n + 1);
   }
 
@@ -1408,18 +1170,23 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               </div>
             ) : (
               catalogMatches.map((item, idx) => {
-                const itemEnchOk =
-                  item.supports_enchantment !== false &&
-                  itemSupportsEnchantment(item.item_id);
+                const ruleMax = maxEnchantmentForItem(item.item_id);
+                const itemMaxEnch =
+                  item.supports_enchantment === false
+                    ? 0
+                    : item.max_enchantment !== undefined
+                      ? Math.min(ruleMax, item.max_enchantment)
+                      : ruleMax;
                 const itemQualOk =
                   item.supports_quality !== false &&
                   itemSupportsQuality(item.item_id);
                 const previewEnch =
                   parseEnchantmentFromItemId(item.item_id) ||
-                  (itemEnchOk ? effectiveEnchantment : 0);
+                  (itemMaxEnch > 0 ? Math.min(effectiveEnchantment, itemMaxEnch) : 0);
                 const previewId = buildEnchantedItemId(
                   item.item_id,
                   previewEnch,
+                  itemMaxEnch,
                 );
                 const primary = isEs ? item.name_es : item.name_en;
                 const secondary = isEs ? item.name_en : item.name_es;
@@ -1595,7 +1362,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     }
                   >
                     {supportsEnchantment ? (
-                      [0, 1, 2, 3, 4].map((lvl) => (
+                      Array.from(
+                        { length: maxEnchantmentAllowed + 1 },
+                        (_, lvl) => lvl,
+                      ).map((lvl) => (
                         <option key={lvl} value={lvl}>
                           {t.enchantLabel} .{lvl}
                         </option>
@@ -1680,146 +1450,389 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             )}
           </Panel>
 
-          {/* Visual Explorador rápido (when no item is selected) */}
+          {/* Structured Albion Category Navigator (when no item is selected) */}
           {!focusedItem ? (
-            <div className="space-y-5 pt-1">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-[15px] font-semibold tracking-tight text-zinc-100">
-                    {isEs ? "Explorador rápido" : "Quick explorer"}
-                  </h3>
-                  <p className="mt-0.5 text-[12.5px] text-zinc-400">
-                    {isEs
-                      ? "Busca cualquier objeto arriba o pulsa un icono para ver precios por ciudad y tendencia."
-                      : "Search any item above or click an icon to inspect city quotes and price trends."}
-                  </p>
+            <div className="space-y-4 pt-1">
+              {/* Primary Branch Pills + Active Region */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div
+                  role="tablist"
+                  aria-label={
+                    isEs ? "Categorías del catálogo" : "Catalog branches"
+                  }
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {pinnedItems.length > 0 && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeBranch === "pinned"}
+                      onClick={() => setActiveBranch("pinned")}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                        activeBranch === "pinned"
+                          ? "border-white/25 bg-zinc-100 text-zinc-950"
+                          : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+                      }`}
+                    >
+                      <Pin className="h-3.5 w-3.5" />
+                      <span>{isEs ? "Fijados" : "Pinned"}</span>
+                      <span
+                        className={`tabular-nums text-[11px] ${
+                          activeBranch === "pinned"
+                            ? "text-zinc-700"
+                            : "text-zinc-500"
+                        }`}
+                      >
+                        {pinnedItems.length}
+                      </span>
+                    </button>
+                  )}
+
+                  {PRIMARY_BRANCHES.map((branch) => {
+                    const active = activeBranch === branch.id;
+                    return (
+                      <button
+                        key={branch.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveBranch(branch.id)}
+                        className={`rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
+                          active
+                            ? "border-white/25 bg-zinc-100 text-zinc-950"
+                            : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+                        }`}
+                      >
+                        {isEs ? branch.labelEs : branch.labelEn}
+                      </button>
+                    );
+                  })}
                 </div>
+
                 <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#111113] px-2.5 py-1 text-[12px] text-zinc-300">
                   <Globe className="h-3.5 w-3.5 text-zinc-400" />
                   <span>{serverLabel(server, language)}</span>
                 </span>
               </div>
 
-              {/* Pinned section first if user has pinned items */}
-              {pinnedItems.length > 0 && (
-                <section className="space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <h4 className="text-[12px] font-semibold tracking-wider text-zinc-400 uppercase">
-                      {isEs ? "Fijados" : "Pinned"}
-                    </h4>
-                    <span className="tabular-nums text-[11.5px] text-zinc-500">
-                      {pinnedItems.length}
+              {/* Contextual Sub-filters per Branch */}
+              {activeBranch === "weapons" && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                  {WEAPON_FAMILIES.map((fam) => {
+                    const active = weaponFamily === fam.id;
+                    return (
+                      <button
+                        key={fam.id}
+                        type="button"
+                        onClick={() => setWeaponFamily(fam.id)}
+                        className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                          active
+                            ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                            : "border-transparent bg-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                        }`}
+                      >
+                        {isEs ? fam.labelEs : fam.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeBranch === "armor" && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#111113] px-3 py-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+                      {isEs ? "Material:" : "Material:"}
                     </span>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8">
-                    {pinnedItems.map((pinned) => {
-                      const label = isEs ? pinned.nameEs : pinned.nameEn;
-                      const tier = parseItemTier(pinned.itemId);
+                    {ARMOR_MATERIALS.map((mat) => {
+                      const active = armorMaterial === mat.id;
                       return (
-                        <div
-                          key={pinned.itemId}
-                          className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-2.5 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
+                        <button
+                          key={mat.id}
+                          type="button"
+                          onClick={() => setArmorMaterial(mat.id)}
+                          className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                            active
+                              ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                              : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                          }`}
                         >
-                          <button
-                            type="button"
-                            onClick={() => removePinnedItem(pinned.itemId)}
-                            aria-label={`Unpin ${label}`}
-                            className="absolute top-1.5 right-1.5 rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/[0.08] hover:text-zinc-100"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => focusPinnedItem(pinned)}
-                            className="flex w-full flex-col items-center gap-1.5"
-                          >
-                            <div className="relative">
-                              <AlbionItemIcon
-                                itemId={pinned.itemId}
-                                size={52}
-                                alt={label}
-                              />
-                              {tier > 0 && (
-                                <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
-                                  T{tier}
-                                  {pinned.enchantment > 0
-                                    ? `.${pinned.enchantment}`
-                                    : ""}
-                                </span>
-                              )}
-                            </div>
-                            <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-200 group-hover:text-white">
-                              {label}
-                            </span>
-                          </button>
-                        </div>
+                          {isEs ? mat.labelEs : mat.labelEn}
+                        </button>
                       );
                     })}
                   </div>
-                </section>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+                      {isEs ? "Pieza:" : "Slot:"}
+                    </span>
+                    {ARMOR_SLOTS.map((slot) => {
+                      const active = armorSlot === slot.id;
+                      return (
+                        <button
+                          key={slot.id}
+                          type="button"
+                          onClick={() => setArmorSlot(slot.id)}
+                          className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                            active
+                              ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                              : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                          }`}
+                        >
+                          {isEs ? slot.labelEs : slot.labelEn}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
 
-              {/* Dota 2 Heroes-inspired category icon grids */}
-              <div className="space-y-5">
-                {EXPLORER_CATEGORIES.map((category) => (
-                  <section key={category.id} className="space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-white/[0.06] pb-1.5">
-                      <h4 className="text-[12px] font-semibold tracking-wider text-zinc-400 uppercase">
-                        {isEs ? category.titleEs : category.titleEn}
-                      </h4>
-                      <span className="tabular-nums text-[11px] text-zinc-600">
-                        {category.items.length}
+              {activeBranch === "accessories" && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                  {ACCESSORY_KINDS.map((acc) => {
+                    const active = accessoryKind === acc.id;
+                    return (
+                      <button
+                        key={acc.id}
+                        type="button"
+                        onClick={() => setAccessoryKind(acc.id)}
+                        className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                          active
+                            ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                            : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                        }`}
+                      >
+                        {isEs ? acc.labelEs : acc.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeBranch === "resources" && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                  {RESOURCE_KINDS.map((resOpt) => {
+                    const active = resourceKind === resOpt.id;
+                    return (
+                      <button
+                        key={resOpt.id}
+                        type="button"
+                        onClick={() => setResourceKind(resOpt.id)}
+                        className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                          active
+                            ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                            : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                        }`}
+                      >
+                        {isEs ? resOpt.labelEs : resOpt.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {activeBranch === "consumables_tools" && (
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                  {CONSUMABLE_TOOL_KINDS.map((kind) => {
+                    const active = consumableKind === kind.id;
+                    return (
+                      <button
+                        key={kind.id}
+                        type="button"
+                        onClick={() => setConsumableKind(kind.id)}
+                        className={`rounded-md border px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                          active
+                            ? "border-white/20 bg-white/[0.14] font-semibold text-white"
+                            : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
+                        }`}
+                      >
+                        {isEs ? kind.labelEs : kind.labelEn}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Branch Results Grid */}
+              {activeBranch === "pinned" ? (
+                <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8">
+                  {pinnedItems.map((pinned) => {
+                    const label = isEs ? pinned.nameEs : pinned.nameEn;
+                    const tier = parseItemTier(pinned.itemId);
+                    return (
+                      <div
+                        key={pinned.itemId}
+                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-2.5 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => removePinnedItem(pinned.itemId)}
+                          aria-label={`Unpin ${label}`}
+                          className="absolute top-1.5 right-1.5 rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/[0.08] hover:text-zinc-100"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => focusPinnedItem(pinned)}
+                          className="flex w-full flex-col items-center gap-1.5"
+                        >
+                          <div className="relative">
+                            <AlbionItemIcon
+                              itemId={pinned.itemId}
+                              size={52}
+                              alt={label}
+                            />
+                            {tier > 0 && (
+                              <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
+                                T{tier}
+                                {pinned.enchantment > 0
+                                  ? `.${pinned.enchantment}`
+                                  : ""}
+                              </span>
+                            )}
+                          </div>
+                          <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-200 group-hover:text-white">
+                            {label}
+                          </span>
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-zinc-400">
+                    <span className="tabular-nums">
+                      {browseLoading
+                        ? isEs
+                          ? "Cargando catálogo..."
+                          : "Loading catalog..."
+                        : isEs
+                          ? `${browseTotal} objetos reales en el catálogo`
+                          : `${browseTotal} verified catalog items`}
+                    </span>
+                    {!supportsEnchantment && (
+                      <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500">
+                        <Lock className="h-3 w-3" />
+                        <span>
+                          {isEs
+                            ? "Sin encantamiento en esta categoría"
+                            : "Non-enchantable category"}
+                        </span>
                       </span>
+                    )}
+                  </div>
+
+                  {browseLoading && browseItems.length === 0 ? (
+                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-8">
+                      {Array.from({ length: 16 }).map((_, idx) => (
+                        <div
+                          key={idx}
+                          className="h-[92px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
+                        />
+                      ))}
                     </div>
+                  ) : browseItems.length === 0 ? (
+                    <Panel className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[13px] text-zinc-400">
+                      <span>
+                        {tierFilter !== null
+                          ? isEs
+                            ? `No hay objetos en esta categoría para Tier ${tierFilter}.`
+                            : `No items in this category at Tier ${tierFilter}.`
+                          : isEs
+                            ? "Sin objetos en esta categoría."
+                            : "No items in this category."}
+                      </span>
+                      {tierFilter !== null && (
+                        <button
+                          type="button"
+                          onClick={() => void handleTierFilterChange(null)}
+                          className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
+                        >
+                          {t.searchAllTiersHint}
+                        </button>
+                      )}
+                    </Panel>
+                  ) : (
+                    <>
+                      <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8">
+                        {browseItems.map((item) => {
+                          const ruleMax = maxEnchantmentForItem(item.item_id);
+                          const itemMaxEnch =
+                            item.supports_enchantment === false
+                              ? 0
+                              : item.max_enchantment !== undefined
+                                ? Math.min(ruleMax, item.max_enchantment)
+                                : ruleMax;
+                          const appliedEnch =
+                            itemMaxEnch > 0
+                              ? Math.min(effectiveEnchantment, itemMaxEnch)
+                              : 0;
+                          const previewId = buildEnchantedItemId(
+                            item.item_id,
+                            appliedEnch,
+                            itemMaxEnch,
+                          );
+                          const fullName = isEs ? item.name_es : item.name_en;
+                          const shortLabel =
+                            compactCatalogTileName(fullName, language) ||
+                            fullName;
 
-                    <div className="grid grid-cols-3 gap-2 sm:grid-cols-5 md:grid-cols-6 lg:grid-cols-7 xl:grid-cols-8">
-                      {category.items.map((tile) => {
-                        const effectiveBase =
-                          tile.tierFlexible && tierFilter !== null
-                            ? (replaceItemTier(tile.baseId, tierFilter) ??
-                              tile.baseId)
-                            : tile.baseId;
-                        const tileTier = parseItemTier(effectiveBase);
-                        const tileEnchOk = itemSupportsEnchantment(effectiveBase);
-                        const previewId = buildEnchantedItemId(
-                          effectiveBase,
-                          tileEnchOk ? enchantment : 0,
-                        );
-                        const shortLabel = isEs ? tile.shortEs : tile.shortEn;
+                          return (
+                            <button
+                              key={item.item_id}
+                              type="button"
+                              onClick={() => selectCatalogItem(item)}
+                              title={fullName}
+                              className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
+                            >
+                              <div className="relative transition-transform duration-150 group-hover:scale-[1.06]">
+                                <AlbionItemIcon
+                                  itemId={previewId}
+                                  size={52}
+                                  alt={shortLabel}
+                                />
+                                {item.tier > 0 && (
+                                  <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
+                                    T{item.tier}
+                                    {appliedEnch > 0 ? `.${appliedEnch}` : ""}
+                                  </span>
+                                )}
+                              </div>
+                              <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-300 transition-colors group-hover:text-white">
+                                {shortLabel}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
 
-                        return (
+                      {browseHasMore && (
+                        <div className="flex justify-center pt-2">
                           <button
-                            key={tile.baseId}
                             type="button"
-                            onClick={() => void selectExplorerTile(tile)}
-                            title={isEs ? tile.fullEs : tile.fullEn}
-                            className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
+                            disabled={browseLoadingMore}
+                            onClick={() => void handleLoadMoreBrowse()}
+                            className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[12.5px]"
                           >
-                            <div className="relative transition-transform duration-150 group-hover:scale-[1.06]">
-                              <AlbionItemIcon
-                                itemId={previewId}
-                                size={52}
-                                alt={shortLabel}
-                              />
-                              {tileTier > 0 && (
-                                <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-200">
-                                  T{tileTier}
-                                  {tileEnchOk && enchantment > 0
-                                    ? `.${enchantment}`
-                                    : ""}
-                                </span>
-                              )}
-                            </div>
-                            <span className="line-clamp-1 w-full text-[11.5px] font-medium text-zinc-300 transition-colors group-hover:text-white">
-                              {shortLabel}
+                            {browseLoadingMore && (
+                              <RefreshCw className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+                            )}
+                            <span>
+                              {isEs ? "Mostrar más" : "Show more"}
+                            </span>
+                            <span className="tabular-nums text-zinc-400">
+                              ({Math.max(0, browseTotal - browseItems.length)})
                             </span>
                           </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             /* Active Item Star Hero + Quotes & Auto-Loaded Interactive Chart */

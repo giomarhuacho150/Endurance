@@ -14,12 +14,10 @@ import {
   Heart,
   History,
   MapPin,
-  Plus,
   RotateCcw,
   ShieldAlert,
   Skull,
   Trash2,
-  Upload,
   User,
   Users,
   X,
@@ -29,16 +27,15 @@ import { ChestIcon } from "../components/ChestIcon";
 import {
   LootSplitWizard,
   pingRecordToCardData,
+  ReceiptExportActions,
   SplitSummaryCard,
   type MissingPlayerAlert,
 } from "../components/LootSplitWizard";
 import { SilverInput } from "../components/SilverInput";
 import {
-  CustomizableCard,
-  CustomizeBanner,
-  CustomizeToggleButton,
   InlineEmptyState,
   PageHeader,
+  Panel,
   SubTabBar,
 } from "../components/ui";
 import {
@@ -49,7 +46,7 @@ import {
   formatSilver,
   TEXT,
 } from "../lib/i18n";
-import { useSectionLayout } from "../lib/layoutPrefs";
+import { formatReceiptDiscordText } from "../lib/splitReceipt";
 import {
   computeSilverPerHour,
   createIdleLiveSession,
@@ -98,12 +95,6 @@ interface CombatLootViewProps {
 
 type CombatLootSubTab = "solo" | "party";
 
-interface LootSourceBatch {
-  id: string;
-  name: string;
-  raw: string;
-}
-
 interface PlayerCombatMetrics {
   weaponId?: string;
   role?: string;
@@ -125,9 +116,6 @@ interface ChestMeta {
   tileActiveCls: string;
   badgeCls: string;
 }
-
-const SOLO_DEFAULT_ORDER = ["overview", "chests", "bags", "loot"] as const;
-const PARTY_DEFAULT_ORDER = ["session", "roster", "history"] as const;
 
 const CHEST_RARITIES: ChestMeta[] = [
   {
@@ -306,10 +294,6 @@ export function CombatLootView({
   const isEs = language === "es";
 
   const [subTab, setSubTab] = useState<CombatLootSubTab>("solo");
-  const [customizing, setCustomizing] = useState(false);
-
-  const soloLayout = useSectionLayout("combatloot_solo", SOLO_DEFAULT_ORDER);
-  const partyLayout = useSectionLayout("combatloot_party", PARTY_DEFAULT_ORDER);
 
   // ── TAB 1: Individual (Live Personal Farming Session) ─────────────────────
   const [session, setSession] = useState<LiveSessionState>(() =>
@@ -421,9 +405,6 @@ export function CombatLootView({
   const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(
     null,
   );
-  const [lootBatches, setLootBatches] = useState<LootSourceBatch[]>([
-    { id: "l1", name: isEs ? "Lista 1" : "List 1", raw: "" },
-  ]);
   const [deathLosses, setDeathLosses] = useState<DeathLossEntry[]>([]);
   const [resolutions, setResolutions] = useState<ManualResolution[]>([]);
   const [combatMetrics, setCombatMetrics] = useState<
@@ -445,7 +426,6 @@ export function CombatLootView({
 
   const [rowFilter, setRowFilter] = useState<RowFilter>("all");
   const [chestModalOpen, setChestModalOpen] = useState(false);
-  const [lootModalOpen, setLootModalOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [wizardKey, setWizardKey] = useState(0);
   const [busy, setBusy] = useState(false);
@@ -454,7 +434,6 @@ export function CombatLootView({
   const [pingFilter, setPingFilter] = useState<"all" | ActivityProfile>("all");
   const [viewingPing, setViewingPing] = useState<PingSplitRecord | null>(null);
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
-  const [copiedCardModal, setCopiedCardModal] = useState(false);
 
   useEffect(() => {
     if (!hasCustomTitle) {
@@ -616,18 +595,14 @@ export function CombatLootView({
   const recomputeContent = useCallback(
     async (params: {
       chestRaw: string;
-      batches: LootSourceBatch[];
       deaths: DeathLossEntry[];
       manualRes: ManualResolution[];
       filter: ChestTimeFilter;
       liveEvents?: ExternalLootEvent[];
     }) => {
       const hasChest = params.chestRaw.trim().length > 0;
-      const filledBatches = params.batches.filter(
-        (b) => b.raw.trim().length > 0,
-      );
       const liveEvs = params.liveEvents ?? liveLootEvents;
-      if (!hasChest && filledBatches.length === 0 && liveEvs.length === 0) {
+      if (!hasChest && liveEvs.length === 0) {
         setChestPreview(null);
         setAuditReport(null);
         return;
@@ -652,13 +627,6 @@ export function CombatLootView({
           parsedBatches.push({
             caller_name: isEs ? "En vivo" : "Live",
             events: liveEvs,
-          });
-        }
-        for (const slot of filledBatches) {
-          const parsed = await api.parseExternalLootLog(slot.raw, slot.name);
-          parsedBatches.push({
-            caller_name: slot.name,
-            events: parsed.events,
           });
         }
 
@@ -695,7 +663,6 @@ export function CombatLootView({
     const timer = setTimeout(() => {
       void recomputeContent({
         chestRaw: rawChestLog,
-        batches: lootBatches,
         deaths: deathLosses,
         manualRes: resolutions,
         filter: activeTimeFilter,
@@ -745,7 +712,7 @@ export function CombatLootView({
   useEffect(() => {
     if (subTab !== "party") return;
     function handleWindowPaste(e: ClipboardEvent) {
-      if (chestModalOpen || lootModalOpen || wizardOpen || viewingPing) return;
+      if (chestModalOpen || wizardOpen || viewingPing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -761,7 +728,6 @@ export function CombatLootView({
       setRawChestLog(text);
       void recomputeContent({
         chestRaw: text,
-        batches: lootBatches,
         deaths: deathLosses,
         manualRes: resolutions,
         filter: activeTimeFilter,
@@ -775,10 +741,8 @@ export function CombatLootView({
   }, [
     subTab,
     chestModalOpen,
-    lootModalOpen,
     wizardOpen,
     viewingPing,
-    lootBatches,
     deathLosses,
     resolutions,
     activeTimeFilter,
@@ -794,7 +758,6 @@ export function CombatLootView({
         setRawChestLog(text);
         await recomputeContent({
           chestRaw: text,
-          batches: lootBatches,
           deaths: deathLosses,
           manualRes: resolutions,
           filter: activeTimeFilter,
@@ -816,31 +779,9 @@ export function CombatLootView({
     setChestModalOpen(false);
     await recomputeContent({
       chestRaw: rawChestLog,
-      batches: lootBatches,
       deaths: deathLosses,
       manualRes: resolutions,
       filter: activeTimeFilter,
-    });
-  }
-
-  async function handleApplyLootModal() {
-    setLootModalOpen(false);
-    await recomputeContent({
-      chestRaw: rawChestLog,
-      batches: lootBatches,
-      deaths: deathLosses,
-      manualRes: resolutions,
-      filter: activeTimeFilter,
-    });
-  }
-
-  function handleLootFileUpload(batchId: string, file: File | null) {
-    if (!file) return;
-    void file.text().then((content) => {
-      const next = lootBatches.map((b) =>
-        b.id === batchId ? { ...b, raw: content } : b,
-      );
-      setLootBatches(next);
     });
   }
 
@@ -854,7 +795,6 @@ export function CombatLootView({
     setContentTitle(buildDefaultSessionTitle(activity, language, freshHHMM));
     setRawChestLog("");
     setChestPreview(null);
-    setLootBatches([{ id: "l1", name: isEs ? "Lista 1" : "List 1", raw: "" }]);
     setDeathLosses([]);
     setResolutions([]);
     setCombatMetrics({});
@@ -886,7 +826,6 @@ export function CombatLootView({
     setResolutions(nextRes);
     await recomputeContent({
       chestRaw: rawChestLog,
-      batches: lootBatches,
       deaths: deathLosses,
       manualRes: nextRes,
       filter: activeTimeFilter,
@@ -908,7 +847,6 @@ export function CombatLootView({
     setDeathLosses(nextDeaths);
     await recomputeContent({
       chestRaw: rawChestLog,
-      batches: lootBatches,
       deaths: nextDeaths,
       manualRes: resolutions,
       filter: activeTimeFilter,
@@ -1124,19 +1062,18 @@ export function CombatLootView({
     });
   }
 
-  async function handleCopyPingText(record: PingSplitRecord, fromModal = false) {
-    const ok = await copyToClipboard(record.discord_markdown);
+  async function handleCopyPingText(record: PingSplitRecord) {
+    const receiptText = formatReceiptDiscordText(
+      pingRecordToCardData(record),
+      language,
+    );
+    const ok = await copyToClipboard(receiptText);
     if (!ok) return;
     onNotify(t.copied);
-    if (fromModal) {
-      setCopiedCardModal(true);
-      setTimeout(() => setCopiedCardModal(false), 1800);
-    } else {
-      setCopiedPingId(record.id);
-      setTimeout(() => {
-        setCopiedPingId((curr) => (curr === record.id ? null : curr));
-      }, 1800);
-    }
+    setCopiedPingId(record.id);
+    setTimeout(() => {
+      setCopiedPingId((curr) => (curr === record.id ? null : curr));
+    }, 1800);
   }
 
   async function handleDeletePing(id: string) {
@@ -1151,19 +1088,6 @@ export function CombatLootView({
     }
     onNotify(isEs ? "Ping eliminado." : "Ping deleted.");
   }
-
-  const soloCardTitles: Record<string, string> = {
-    overview: t.homeLiveSessionTitle,
-    chests: t.homeChestsTitle,
-    bags: t.homeLootBagsTitle,
-    loot: isEs ? "Recogido y botín" : "Pickups & top drops",
-  };
-
-  const partyCardTitles: Record<string, string> = {
-    session: isEs ? "Sesión y cofre" : "Session & chest",
-    roster: isEs ? "Resumen por jugador" : "Player summary",
-    history: isEs ? "Historial de Pings" : "Ping History",
-  };
 
   // ── SOLO TAB CARD RENDERERS ───────────────────────────────────────────────
 
@@ -1759,7 +1683,7 @@ export function CombatLootView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {/* Sole Primary Action on Grupo Tab: Paste Chest (Ctrl+V) */}
+            {/* Primary Action 1: Paste Chest (Ctrl+V) */}
             <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.16] bg-zinc-50 text-[#08080A] shadow-sm">
               <button
                 type="button"
@@ -1787,19 +1711,11 @@ export function CombatLootView({
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setLootModalOpen(true)}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]"
-            >
-              <Upload className="h-3.5 w-3.5 text-zinc-400" />
-              <span>{t.importLootBtn}</span>
-            </button>
-
+            {/* Primary Action 2: Repartir Loot */}
             <button
               type="button"
               onClick={openSplitWizard}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] font-semibold text-zinc-100"
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold text-zinc-100"
             >
               <Coins className="h-3.5 w-3.5 text-amber-300" />
               <span>{t.splitLootBtn}</span>
@@ -2064,8 +1980,8 @@ export function CombatLootView({
           <InlineEmptyState
             message={
               isEs
-                ? "Pega un cofre (Ctrl+V) o importa loot para empezar."
-                : "Paste a chest (Ctrl+V) or import loot to start."
+                ? "Pega un cofre (Ctrl+V) para revisar el botín del grupo."
+                : "Paste a chest log (Ctrl+V) to review party loot."
             }
           />
         ) : (
@@ -2479,12 +2395,13 @@ export function CombatLootView({
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
-                        onClick={() => {
-                          setCopiedCardModal(false);
-                          setViewingPing(ping);
-                        }}
-                        title={isEs ? "Ver tarjeta" : "View card"}
-                        aria-label={isEs ? "Ver tarjeta" : "View card"}
+                        onClick={() => setViewingPing(ping)}
+                        title={
+                          isEs ? "Ver comprobante" : "View receipt"
+                        }
+                        aria-label={
+                          isEs ? "Ver comprobante" : "View receipt"
+                        }
                         className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
                       >
                         <Eye className="h-4 w-4" />
@@ -2526,20 +2443,9 @@ export function CombatLootView({
     );
   }
 
-  const activeLayout = subTab === "solo" ? soloLayout : partyLayout;
-
   return (
     <div className="space-y-4 pb-6">
-      <PageHeader
-        title={t.navCombatLoot}
-        actions={
-          <CustomizeToggleButton
-            active={customizing}
-            language={language}
-            onToggle={() => setCustomizing((v) => !v)}
-          />
-        }
-      />
+      <PageHeader title={t.navCombatLoot} />
 
       <SubTabBar<CombatLootSubTab>
         activeTab={subTab}
@@ -2567,85 +2473,26 @@ export function CombatLootView({
         ]}
       />
 
-      {customizing && (
-        <CustomizeBanner
-          language={language}
-          canReset={activeLayout.isCustomized}
-          onReset={activeLayout.reset}
-          onDone={() => setCustomizing(false)}
-        />
-      )}
-
       {subTab === "solo" ? (
-        <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-12">
-          {soloLayout.order.map((cardId, idx) => {
-            const spanCls =
-              cardId === "chests"
-                ? "lg:col-span-7"
-                : cardId === "bags"
-                  ? "lg:col-span-5"
-                  : "lg:col-span-12";
-
-            return (
-              <CustomizableCard
-                key={cardId}
-                cardId={cardId}
-                title={soloCardTitles[cardId] ?? cardId}
-                tint={soloLayout.getTint(cardId)}
-                customizing={customizing}
-                index={idx}
-                total={soloLayout.order.length}
-                language={language}
-                isDragging={soloLayout.draggingId === cardId}
-                isDragOver={soloLayout.dragOverId === cardId}
-                onMoveUp={() => soloLayout.moveUp(cardId)}
-                onMoveDown={() => soloLayout.moveDown(cardId)}
-                onChangeTint={(tint) => soloLayout.setTint(cardId, tint)}
-                onDragStart={soloLayout.handleDragStart}
-                onDragOver={soloLayout.handleDragOver}
-                onDrop={soloLayout.handleDrop}
-                onDragEnd={soloLayout.handleDragEnd}
-                wrapperClassName={spanCls}
-                className="h-full overflow-hidden"
-              >
-                {cardId === "overview" && renderSoloOverviewCard()}
-                {cardId === "chests" && renderSoloChestsCard()}
-                {cardId === "bags" && renderSoloBagsCard()}
-                {cardId === "loot" && renderSoloLootCard()}
-              </CustomizableCard>
-            );
-          })}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <Panel className="overflow-hidden lg:col-span-12">
+            {renderSoloOverviewCard()}
+          </Panel>
+          <Panel className="h-full overflow-hidden lg:col-span-7">
+            {renderSoloChestsCard()}
+          </Panel>
+          <Panel className="h-full overflow-hidden lg:col-span-5">
+            {renderSoloBagsCard()}
+          </Panel>
+          <Panel className="overflow-hidden lg:col-span-12">
+            {renderSoloLootCard()}
+          </Panel>
         </div>
       ) : (
         <div className="space-y-4">
-          {partyLayout.order.map((cardId, idx) => (
-            <CustomizableCard
-              key={cardId}
-              cardId={cardId}
-              title={partyCardTitles[cardId] ?? cardId}
-              tint={partyLayout.getTint(cardId)}
-              customizing={customizing}
-              index={idx}
-              total={partyLayout.order.length}
-              language={language}
-              isDragging={partyLayout.draggingId === cardId}
-              isDragOver={partyLayout.dragOverId === cardId}
-              onMoveUp={() => partyLayout.moveUp(cardId)}
-              onMoveDown={() => partyLayout.moveDown(cardId)}
-              onChangeTint={(tint) => partyLayout.setTint(cardId, tint)}
-              onDragStart={partyLayout.handleDragStart}
-              onDragOver={partyLayout.handleDragOver}
-              onDrop={partyLayout.handleDrop}
-              onDragEnd={partyLayout.handleDragEnd}
-              className={
-                cardId === "session" ? "relative z-20" : "overflow-hidden"
-              }
-            >
-              {cardId === "session" && renderPartySessionCard()}
-              {cardId === "roster" && renderPartyRosterCard()}
-              {cardId === "history" && renderPartyHistoryCard()}
-            </CustomizableCard>
-          ))}
+          <Panel className="relative z-20">{renderPartySessionCard()}</Panel>
+          <Panel className="overflow-hidden">{renderPartyRosterCard()}</Panel>
+          <Panel className="overflow-hidden">{renderPartyHistoryCard()}</Panel>
         </div>
       )}
 
@@ -2746,141 +2593,7 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Import Loot Modal */}
-      {lootModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
-        >
-          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
-              <div className="flex items-center gap-2">
-                <Upload className="h-4 w-4 text-zinc-400" />
-                <span className="text-[14.5px] font-semibold text-zinc-100">
-                  {t.importLootBtn}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setLootModalOpen(false)}
-                className="rounded-lg p-1 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="max-h-[70vh] space-y-3 overflow-y-auto p-5">
-              {lootBatches.map((batch, idx) => (
-                <div
-                  key={batch.id}
-                  className="space-y-2.5 rounded-lg border border-white/[0.1] bg-white/[0.03] p-3.5"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <input
-                      value={batch.name}
-                      onChange={(e) =>
-                        setLootBatches((prev) =>
-                          prev.map((b) =>
-                            b.id === batch.id
-                              ? { ...b, name: e.target.value }
-                              : b,
-                          ),
-                        )
-                      }
-                      className="wl-input w-40 rounded-lg px-2.5 py-1.5 text-[12.5px]"
-                    />
-                    <div className="flex items-center gap-2">
-                      <label className="wl-btn-secondary inline-flex cursor-pointer items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]">
-                        <Upload className="h-3.5 w-3.5" />
-                        <span>{isEs ? "Subir archivo" : "Upload file"}</span>
-                        <input
-                          type="file"
-                          accept=".csv,.txt,.tsv"
-                          className="hidden"
-                          onChange={(e) =>
-                            handleLootFileUpload(
-                              batch.id,
-                              e.target.files?.[0] ?? null,
-                            )
-                          }
-                        />
-                      </label>
-                      {idx > 0 && (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLootBatches((prev) =>
-                              prev.filter((b) => b.id !== batch.id),
-                            )
-                          }
-                          className="p-1 text-zinc-300 hover:text-[#F87171]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <textarea
-                    value={batch.raw}
-                    onChange={(e) =>
-                      setLootBatches((prev) =>
-                        prev.map((b) =>
-                          b.id === batch.id ? { ...b, raw: e.target.value } : b,
-                        ),
-                      )
-                    }
-                    rows={4}
-                    placeholder={
-                      isEs
-                        ? "Pega aquí la lista de objetos looteados o sube un archivo..."
-                        : "Paste looted items list here or upload a file..."
-                    }
-                    className="wl-input code-mono w-full resize-y rounded-lg p-3 text-[12px]"
-                  />
-                </div>
-              ))}
-
-              <button
-                type="button"
-                onClick={() =>
-                  setLootBatches((prev) => [
-                    ...prev,
-                    {
-                      id: `l-${Date.now()}`,
-                      name: `${isEs ? "Lista" : "List"} ${prev.length + 1}`,
-                      raw: "",
-                    },
-                  ])
-                }
-                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{t.addCaller}</span>
-              </button>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-white/[0.09] px-5 py-3.5">
-              <button
-                type="button"
-                onClick={() => setLootModalOpen(false)}
-                className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
-              >
-                {isEs ? "Cancelar" : "Cancel"}
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleApplyLootModal()}
-                className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
-              >
-                {isEs ? "Cargar loot" : "Load loot"}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Saved Ping Card Preview Modal */}
+      {/* Saved Ping Comprobante Preview Modal */}
       {viewingPing && (
         <div
           role="dialog"
@@ -2890,13 +2603,13 @@ export function CombatLootView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-xl"
+            className="wl-modal-surface wl-animate-card relative w-full max-w-[600px] overflow-hidden rounded-xl"
           >
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Coins className="h-4 w-4 text-zinc-400" />
                 <span className="text-[14px] font-semibold text-zinc-100">
-                  {isEs ? "Tarjeta de reparto" : "Split summary card"}
+                  {isEs ? "Comprobante de reparto" : "Loot split receipt"}
                 </span>
               </div>
               <button
@@ -2915,28 +2628,16 @@ export function CombatLootView({
                 language={language}
               />
 
-              <div className="flex items-center justify-end gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => void handleCopyPingText(viewingPing, true)}
-                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
-                >
-                  {copiedCardModal ? (
-                    <>
-                      <Check className="h-4 w-4 text-[#08080A]" />
-                      <span>{t.copied}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="h-4 w-4" />
-                      <span>{t.copyTextBtn}</span>
-                    </>
-                  )}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] pt-3.5">
+                <ReceiptExportActions
+                  data={pingRecordToCardData(viewingPing)}
+                  language={language}
+                  onNotify={onNotify}
+                />
                 <button
                   type="button"
                   onClick={() => setViewingPing(null)}
-                  className="wl-btn-secondary rounded-lg px-3.5 py-2 text-[13px]"
+                  className="wl-btn-secondary rounded-lg px-3.5 py-2 text-[12.5px]"
                 >
                   {isEs ? "Cerrar" : "Close"}
                 </button>

@@ -12,6 +12,7 @@ import type {
   AuditSessionRecord,
   BootstrapPayload,
   CacheStats,
+  CatalogBrowseResponse,
   CatalogItem,
   CatalogStatus,
   ChestParseResult,
@@ -22,6 +23,8 @@ import type {
   CraftingRecipe,
   CreateMarketplaceListingPayload,
   ExternalLootParseResult,
+  FarmingRange,
+  FarmingSummary,
   GuildMemberEntry,
   GuildProfile,
   GuildSearchHit,
@@ -29,6 +32,7 @@ import type {
   Language,
   ListenerStatusPayload,
   MarketHistoryResponse,
+  MarketBrowseBranch,
   MarketplaceCommentRecord,
   MarketplaceListingRecord,
   MarketQueryResponse,
@@ -42,6 +46,7 @@ import type {
   SplitComputationResponse,
   SplitDbRecord,
   SplitInput,
+  VerifiedLocalPlayer,
 } from "../types/pandora";
 import type { LiveSessionState } from "./session";
 
@@ -132,6 +137,15 @@ export const api = {
     tier: number | null = null,
     limit = 25,
   ) => invoke<CatalogItem[]>("cmd_search_market_catalog", { query, tier, limit }),
+
+  browseMarketCatalog: (payload: {
+    branch: MarketBrowseBranch;
+    sub_filter?: string | null;
+    slot_filter?: string | null;
+    tier?: number | null;
+    offset?: number;
+    limit?: number;
+  }) => invoke<CatalogBrowseResponse>("cmd_browse_market_catalog", { payload }),
 
   lookupCatalogItem: (itemId: string) =>
     invoke<CatalogItem | null>("cmd_lookup_catalog_item", { itemId }),
@@ -256,6 +270,20 @@ export const api = {
       combat_loot: CombatLootLiveUpdate;
       listener_status: ListenerStatusPayload;
     }>("cmd_reset_live_session"),
+
+  getFarmingSummary: (
+    server: AlbionServer,
+    playerName: string,
+    range: FarmingRange,
+  ) =>
+    invoke<FarmingSummary>("cmd_get_farming_summary", {
+      server,
+      playerName,
+      range,
+    }),
+
+  listVerifiedLocalPlayers: () =>
+    invoke<VerifiedLocalPlayer[]>("cmd_list_verified_local_players"),
 
   reloadCaptureOpcodes: () => invoke<string>("cmd_reload_capture_opcodes"),
 

@@ -45,6 +45,7 @@ import type {
   ListenerConnectionState,
   PlayerProfileSnapshot,
   RegionPlayerSession,
+  VerifiedLocalPlayer,
 } from "./types/pandora";
 import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
@@ -91,6 +92,12 @@ export default function App() {
   const [savedProfiles, setSavedProfiles] = useState<SavedPlayerProfile[]>(() =>
     loadSavedProfiles(),
   );
+  const [verifiedLocalPlayers, setVerifiedLocalPlayers] = useState<
+    VerifiedLocalPlayer[]
+  >([]);
+  const [liveDetectedPlayerName, setLiveDetectedPlayerName] = useState<
+    string | null
+  >(null);
   const [syncingPlayer, setSyncingPlayer] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -155,6 +162,7 @@ export default function App() {
         nextSnaps[payload.player_snapshot.server] = payload.player_snapshot;
       }
       setRegionSnapshots(nextSnaps);
+      setVerifiedLocalPlayers(payload.verified_local_players ?? []);
       setSavedProfiles((prev) =>
         mergeProfilesFromConfig(prev, payload.config, nextSnaps),
       );
@@ -205,6 +213,9 @@ export default function App() {
       .then((st) => {
         if (!active) return;
         prevListenerStateRef.current = st.state;
+        if (st.detected_player_name) {
+          setLiveDetectedPlayerName(st.detected_player_name);
+        }
       })
       .catch(() => {
         /* outside Tauri */
@@ -213,6 +224,17 @@ export default function App() {
     let unlistenStatus = () => {};
     void subscribeListenerStatus((st) => {
       if (!active) return;
+      if (st.detected_player_name) {
+        setLiveDetectedPlayerName(st.detected_player_name);
+        api
+          .listVerifiedLocalPlayers()
+          .then((list) => {
+            if (active) setVerifiedLocalPlayers(list);
+          })
+          .catch(() => {
+            /* ignore */
+          });
+      }
       const prev = prevListenerStateRef.current;
       prevListenerStateRef.current = st.state;
       if (prev === null || prev === st.state) return;
@@ -717,6 +739,8 @@ export default function App() {
                   config={config}
                   activeServer={activeServer}
                   playerSnapshot={playerSnapshot}
+                  verifiedLocalPlayers={verifiedLocalPlayers}
+                  liveDetectedPlayerName={liveDetectedPlayerName}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
                   onOpenAvatarPicker={() => setAvatarPickerOpen(true)}

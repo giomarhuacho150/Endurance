@@ -90,6 +90,53 @@ export interface GuildProfile {
   updated_at: string;
 }
 
+export interface VerifiedLocalPlayer {
+  server: AlbionServer;
+  player_name: string;
+  last_seen_at_utc: string;
+}
+
+export type FarmingRange = "today" | "7d" | "30d" | "total";
+
+export interface FarmingBestDrop {
+  item_id: string;
+  name_es: string;
+  name_en: string;
+  estimated_silver: number;
+  date_utc: string;
+}
+
+export interface DailyFarmingPoint {
+  date_utc: string;
+  estimated_silver: number;
+  active_minutes: number;
+  dungeons_completed: number;
+  chests_green: number;
+  chests_blue: number;
+  chests_purple: number;
+  chests_gold: number;
+  chests_total: number;
+  items_looted: number;
+}
+
+export interface FarmingSummary {
+  server: AlbionServer;
+  player_name: string;
+  range: FarmingRange | string;
+  estimated_silver: number;
+  active_minutes: number;
+  dungeons_completed: number;
+  chests_green: number;
+  chests_blue: number;
+  chests_purple: number;
+  chests_gold: number;
+  chests_total: number;
+  items_looted: number;
+  active_days: number;
+  best_drop: FarmingBestDrop | null;
+  daily_series: DailyFarmingPoint[];
+}
+
 export interface BootstrapPayload {
   config: AppConfig;
   active_profile: GuildProfile;
@@ -97,6 +144,7 @@ export interface BootstrapPayload {
   default_presets: ActivityPreset[];
   player_snapshot: PlayerProfileSnapshot | null;
   region_snapshots?: Record<string, PlayerProfileSnapshot>;
+  verified_local_players?: VerifiedLocalPlayer[];
 }
 
 export type ChestTimeFilter =
@@ -426,6 +474,23 @@ export interface CatalogItem {
   tier: number;
   supports_quality: boolean;
   supports_enchantment?: boolean;
+  max_enchantment?: number;
+}
+
+export type MarketBrowseBranch =
+  | "weapons"
+  | "armor"
+  | "accessories"
+  | "mounts"
+  | "resources"
+  | "consumables_tools";
+
+export interface CatalogBrowseResponse {
+  items: CatalogItem[];
+  total: number;
+  has_more: boolean;
+  supports_enchantment: boolean;
+  max_enchantment: number;
 }
 
 export type CatalogSource = "live" | "cached" | "fallback";
@@ -708,6 +773,7 @@ export interface ListenerStatusPayload {
   debug_log_enabled: boolean;
   debug_log_path: string | null;
   opcodes_config_path: string | null;
+  detected_player_name?: string | null;
 }
 
 export interface LiveLootedItem {

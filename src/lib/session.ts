@@ -41,6 +41,7 @@ export interface LiveSessionState {
   highlightedLoot: LiveLootHighlight[];
   recentPickups: LiveLootHighlight[];
   zoneName: string | null;
+  detectedPlayerName?: string | null;
 }
 
 const STORAGE_KEY = "pandora_live_session_v2";
@@ -72,6 +73,7 @@ export function createIdleLiveSession(): LiveSessionState {
     highlightedLoot: [],
     recentPickups: [],
     zoneName: null,
+    detectedPlayerName: null,
   };
 }
 
@@ -173,6 +175,11 @@ export function normalizeLiveSession(
     zoneName:
       typeof raw.zoneName === "string" && raw.zoneName.trim().length > 0
         ? raw.zoneName.trim()
+        : null,
+    detectedPlayerName:
+      typeof raw.detectedPlayerName === "string" &&
+      raw.detectedPlayerName.trim().length > 0
+        ? raw.detectedPlayerName.trim()
         : null,
   };
 }

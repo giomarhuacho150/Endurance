@@ -5,7 +5,6 @@ import {
   LogOut,
   QrCode,
   Settings,
-  Skull,
   Store,
   Swords,
   TrendingUp,
@@ -24,7 +23,6 @@ import type {
 export type ActiveTab =
   | "home"
   | "combatloot"
-  | "pvp"
   | "market"
   | "marketplace"
   | "mobileqr"
@@ -56,11 +54,11 @@ function formatUtcClock(now: Date): string {
   return `${hh}:${mm}:${ss} UTC`;
 }
 
-export function PandoraShieldMark({ size = 50 }: { size?: number }) {
+export function PandoraShieldMark({ size = 46 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 overflow-hidden rounded-xl border border-white/[0.16] border-t-white/[0.24] bg-[#0B0B0F] shadow-[0_8px_22px_rgba(0,0,0,0.48)]"
+      className="shrink-0 overflow-hidden rounded-lg border border-white/[0.16] border-t-white/[0.24] bg-[#0B0B0F] shadow-[0_6px_18px_rgba(0,0,0,0.45)]"
     >
       <img
         src={pandoraLogoWebp}
@@ -94,7 +92,6 @@ export function Sidebar({
   const navItems: NavItem[] = [
     { id: "home", label: t.navHome, icon: Home },
     { id: "combatloot", label: t.navCombatLoot, icon: Swords },
-    { id: "pvp", label: t.navPvpHistory, icon: Skull },
     { id: "market", label: t.navMarket, icon: TrendingUp },
     { id: "marketplace", label: t.navMarketplace, icon: Store },
     { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
@@ -119,20 +116,20 @@ export function Sidebar({
         key={item.id}
         type="button"
         onClick={() => onSelectTab(item.id)}
-        className={`group relative flex w-full items-center gap-3 rounded-xl border px-3 py-2.5 text-left text-[13.5px] font-medium transition-all duration-150 active:scale-[0.98] ${
+        className={`group relative flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left text-[13.5px] font-medium transition-all duration-150 active:scale-[0.98] ${
           active
-            ? "border-white/[0.12] bg-white/[0.09] text-[#FAFAFA] shadow-[0_4px_16px_rgba(0,0,0,0.28)]"
-            : "border-transparent text-[#98989F] hover:border-white/[0.06] hover:bg-white/[0.04] hover:text-[#FAFAFA]"
+            ? "border-white/[0.14] bg-white/[0.1] text-zinc-50 shadow-[0_4px_14px_rgba(0,0,0,0.28)]"
+            : "border-transparent text-zinc-300 hover:border-white/[0.08] hover:bg-white/[0.05] hover:text-zinc-50"
         }`}
       >
         {active && (
-          <span className="absolute top-2.5 bottom-2.5 left-0 w-[2.5px] rounded-r-full bg-[#E2B866]" />
+          <span className="absolute top-2 bottom-2 left-0 w-[2.5px] rounded-r-full bg-[#E2B866]" />
         )}
         <Icon
-          className={`h-[17px] w-[17px] shrink-0 transition-transform duration-150 group-hover:scale-110 ${
+          className={`h-[17px] w-[17px] shrink-0 transition-colors ${
             active
-              ? "text-[#FAFAFA]"
-              : "text-[#8E8E93] group-hover:text-[#FAFAFA]"
+              ? "text-zinc-50"
+              : "text-zinc-400 group-hover:text-zinc-100"
           }`}
         />
         <span className="truncate">{item.label}</span>
@@ -151,27 +148,27 @@ export function Sidebar({
         : "Get started";
 
   return (
-    <aside className="relative z-10 flex h-screen w-[252px] shrink-0 flex-col border-r border-white/[0.08] bg-[#07070A]/72 text-[#FAFAFA] backdrop-blur-xl">
-      {/* Header: Enlarged Animated Zelda Brand Mark + Wordmark + Live UTC Clock + Region Selector */}
-      <div className="space-y-3.5 border-b border-white/[0.08] px-4 py-4">
-        <div className="flex items-center gap-3.5">
-          <PandoraShieldMark size={50} />
+    <aside className="relative z-10 flex h-screen w-[244px] shrink-0 flex-col border-r border-white/[0.09] bg-[#07070A]/80 text-zinc-50 backdrop-blur-xl">
+      {/* Brand + UTC Clock + Region Selector */}
+      <div className="space-y-3 border-b border-white/[0.09] px-3.5 py-3.5">
+        <div className="flex items-center gap-3">
+          <PandoraShieldMark size={44} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-semibold leading-tight tracking-tight text-[#FAFAFA]">
+            <h1 className="truncate text-[18px] font-semibold leading-tight tracking-tight text-zinc-50">
               Pandora
             </h1>
-            <div className="tabular-nums mt-1 flex items-center gap-1.5 text-[11.5px] text-[#98989F]">
-              <Clock className="h-3 w-3 shrink-0 text-[#E2B866]/85" />
+            <div className="tabular-nums mt-0.5 flex items-center gap-1.5 text-[11.5px] text-zinc-300">
+              <Clock className="h-3 w-3 shrink-0 text-[#E2B866]" />
               <span>{utcTime}</span>
             </div>
           </div>
         </div>
 
-        {/* Global Region Selector (per-region saved character sessions) */}
+        {/* Region Selector */}
         <div
           role="radiogroup"
           aria-label={language === "es" ? "Servidor" : "Server"}
-          className="grid grid-cols-3 gap-1 rounded-xl border border-white/[0.08] bg-[#08080A]/65 p-1"
+          className="grid grid-cols-3 gap-1 rounded-lg border border-white/[0.1] bg-[#08080C]/80 p-1"
         >
           {SERVERS.map((srv) => {
             const selected = activeServer === srv;
@@ -188,17 +185,17 @@ export function Sidebar({
                     : serverLabel(srv, language)
                 }
                 onClick={() => onChangeServer(srv)}
-                className={`relative rounded-lg px-1.5 py-1.5 text-center text-[11.5px] font-semibold transition-all duration-150 active:scale-[0.96] ${
+                className={`relative rounded-md px-1.5 py-1.5 text-center text-[11.5px] font-semibold transition-all duration-150 active:scale-[0.96] ${
                   selected
-                    ? "bg-[#FAFAFA] text-[#08080A] shadow-sm"
-                    : "text-[#8E8E93] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                    ? "bg-zinc-50 text-[#08080A] shadow-sm"
+                    : "text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
                 }`}
               >
                 <span>{serverLabel(srv, language)}</span>
                 {linkedName && !selected && (
                   <span
                     aria-hidden="true"
-                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#E2B866]/80"
+                    className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[#E2B866]"
                   />
                 )}
               </button>
@@ -207,26 +204,26 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Main Navigation: 6 Clean Sections */}
-      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
+      {/* Main Navigation: 5 Clean Sections */}
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3.5">
         {navItems.map(renderNavButton)}
       </nav>
 
-      {/* Fixed Footer: Ajustes + Compact Player Card + Switch Account / Sign Out */}
-      <div className="space-y-2.5 border-t border-white/[0.08] p-3">
+      {/* Footer: Settings + Compact Character Card */}
+      <div className="space-y-2 border-t border-white/[0.09] p-3">
         {renderNavButton({
           id: "settings",
           label: t.navSettings,
           icon: Settings,
         })}
 
-        <div className="overflow-hidden rounded-xl border border-white/[0.08] border-t-white/[0.12] bg-[#101014]/70 backdrop-blur-xl">
+        <div className="overflow-hidden rounded-xl border border-white/[0.1] border-t-white/[0.14] bg-[#101015]/80 backdrop-blur-xl">
           <button
             type="button"
             onClick={() => onSelectTab("home")}
             className="flex w-full items-center gap-2.5 p-2.5 text-left transition-colors hover:bg-white/[0.04]"
           >
-            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.1] bg-[#17171A]">
+            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-lg border border-white/[0.12] bg-[#17171B]">
               {avatarUrl ? (
                 <img
                   src={avatarUrl}
@@ -242,18 +239,18 @@ export function Sidebar({
                   className="!rounded-none !border-0 !bg-transparent"
                 />
               ) : (
-                <span className="flex h-full w-full items-center justify-center text-[12px] font-semibold tracking-tight text-[#FAFAFA]">
+                <span className="flex h-full w-full items-center justify-center text-[12px] font-semibold tracking-tight text-zinc-50">
                   {playerInitials(playerName)}
                 </span>
               )}
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-semibold leading-snug text-[#FAFAFA]">
+              <div className="truncate text-[13px] font-semibold leading-snug text-zinc-50">
                 {playerName ??
                   (language === "es" ? "Tu personaje" : "Your character")}
               </div>
-              <div className="truncate text-[11.5px] text-[#98989F]">
+              <div className="truncate text-[11.5px] text-zinc-300">
                 {guildLine}
               </div>
             </div>
@@ -262,13 +259,13 @@ export function Sidebar({
           <button
             type="button"
             onClick={onLogoutRegion}
-            className="flex w-full items-center justify-center gap-1.5 border-t border-white/[0.06] px-2.5 py-2 text-[11.5px] font-medium text-[#98989F] transition-colors hover:bg-white/[0.05] hover:text-[#FAFAFA]"
+            className="flex w-full items-center justify-center gap-1.5 border-t border-white/[0.07] px-2.5 py-2 text-[11.5px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
           >
-            <LogOut className="h-3.5 w-3.5 shrink-0" />
+            <LogOut className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
             <span className="truncate">
               {language === "es"
-                ? "Cambiar cuenta / Cerrar sesión"
-                : "Switch account / Sign out"}
+                ? "Cambiar cuenta"
+                : "Switch account"}
             </span>
           </button>
         </div>

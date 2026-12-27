@@ -32,7 +32,16 @@ use crate::lan_qr::qr::{
 };
 
 pub const EVENT_LAN_QR_STATUS: &str = "pandora://lan-qr-status";
-const PREFERRED_LAN_PORT: u16 = 47821;
+pub const DEFAULT_LAN_PORT: u16 = 47920;
+
+/// Binds to `preferred_port` first so users only need a one-time firewall rule,
+/// falling back to an OS-assigned ephemeral port (`0`) only if occupied.
+async fn bind_lan_listener(ip: [u8; 4], preferred_port: u16) -> Result<TcpListener, std::io::Error> {
+    match TcpListener::bind(SocketAddr::from((ip, preferred_port))).await {
+        Ok(listener) => Ok(listener),
+        Err(_) => TcpListener::bind(SocketAddr::from((ip, 0))).await,
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LanQrStatus {
@@ -259,14 +268,9 @@ impl LanQrManager {
             return Ok(self.status());
         }
 
-        let listener = match TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], PREFERRED_LAN_PORT)))
+        let listener = bind_lan_listener([0, 0, 0, 0], DEFAULT_LAN_PORT)
             .await
-        {
-            Ok(l) => l,
-            Err(_) => TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], 0)))
-                .await
-                .map_err(|e| format!("No se pudo abrir el puerto local ({e})"))?,
-        };
+            .map_err(|e| format!("No se pudo abrir el puerto local ({e})"))?;
 
         let port = listener
             .local_addr()
@@ -471,9 +475,38 @@ mod tests {
         assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
         assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
 
-        let svg = render_qr_svg("http://192.168.1.50:47821/?t=testtoken123").expect("qr svg");
+        let svg = render_qr_svg("http://192.168.1.50:47920/?t=testtoken123").expect("qr svg");
         assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
         assert!(svg.contains("</svg>"));
+    }
+
+    #[tokio::test]
+    async fn bind_lan_listener_prefers_fixed_port_and_falls_back_when_occupied() {
+        assert_eq!(DEFAULT_LAN_PORT, 47920);
+
+        // Pick a guaranteed free loopback port by binding :0, recording it, and dropping it.
+        let probe = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
+            .await
+            .expect("probe free port");
+        let chosen_port = probe.local_addr().expect("probe addr").port();
+        drop(probe);
+
+        // 1. When free, bind_lan_listener acquires the exact preferred port.
+        let primary = bind_lan_listener([127, 0, 0, 1], chosen_port)
+            .await
+            .expect("bind preferred port");
+        assert_eq!(
+            primary.local_addr().expect("primary addr").port(),
+            chosen_port
+        );
+
+        // 2. While occupied, bind_lan_listener falls back to an OS-assigned non-zero port.
+        let fallback = bind_lan_listener([127, 0, 0, 1], chosen_port)
+            .await
+            .expect("bind fallback port");
+        let fallback_port = fallback.local_addr().expect("fallback addr").port();
+        assert_ne!(fallback_port, 0);
+        assert_ne!(fallback_port, chosen_port);
     }
 
     #[tokio::test]

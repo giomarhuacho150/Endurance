@@ -14,16 +14,19 @@ import {
   Flame,
   Heart,
   History,
+  MapPin,
   Plus,
   RotateCcw,
   ShieldAlert,
   Skull,
   Trash2,
   Upload,
+  User,
   Users,
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
+import { ChestIcon } from "../components/ChestIcon";
 import {
   LootSplitWizard,
   pingRecordToCardData,
@@ -31,7 +34,14 @@ import {
   type MissingPlayerAlert,
 } from "../components/LootSplitWizard";
 import { SilverInput } from "../components/SilverInput";
-import { Panel } from "../components/ui";
+import {
+  CustomizableCard,
+  CustomizeBanner,
+  CustomizeToggleButton,
+  InlineEmptyState,
+  PageHeader,
+  SubTabBar,
+} from "../components/ui";
 import {
   ACTIVITY_PARTY_CAP,
   activityLabel,
@@ -40,7 +50,21 @@ import {
   formatSilver,
   TEXT,
 } from "../lib/i18n";
-import { subscribeCombatLootUpdates } from "../lib/session";
+import { getCardTintPreset, useSectionLayout } from "../lib/layoutPrefs";
+import {
+  computeSilverPerHour,
+  createIdleLiveSession,
+  formatDurationHms,
+  hasLiveSessionActivity,
+  loadLiveSession,
+  normalizeLiveSession,
+  saveLiveSession,
+  subscribeCombatLootUpdates,
+  subscribeListenerStatus,
+  subscribeLiveSessionUpdates,
+  type ChestRarity,
+  type LiveSessionState,
+} from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
@@ -54,6 +78,7 @@ import type {
   ExternalLootEvent,
   GuildProfile,
   Language,
+  ListenerStatusPayload,
   ManualResolution,
   PingSplitRecord,
   PlayerProfileSnapshot,
@@ -64,8 +89,11 @@ interface CombatLootViewProps {
   language: Language;
   activeProfile: GuildProfile | null;
   playerSnapshot: PlayerProfileSnapshot | null;
+  onOpenSettings?: () => void;
   onNotify: (msg: string) => void;
 }
+
+type CombatLootSubTab = "solo" | "party";
 
 interface LootSourceBatch {
   id: string;
@@ -82,6 +110,96 @@ interface PlayerCombatMetrics {
 
 type TimePreset = "2h" | "4h" | "8h" | "manual" | "all";
 type RowFilter = "all" | "missing" | "clear";
+
+interface ChestMeta {
+  key: ChestRarity;
+  labelEs: string;
+  labelEn: string;
+  rarityEs: string;
+  rarityEn: string;
+  barCls: string;
+  textCls: string;
+  tileActiveCls: string;
+  badgeCls: string;
+}
+
+const SOLO_DEFAULT_ORDER = ["overview", "chests", "bags", "loot"] as const;
+const PARTY_DEFAULT_ORDER = ["session", "roster", "split", "history"] as const;
+
+const CHEST_RARITIES: ChestMeta[] = [
+  {
+    key: "green",
+    labelEs: "Verde",
+    labelEn: "Green",
+    rarityEs: "Poco común",
+    rarityEn: "Uncommon",
+    barCls: "bg-gradient-to-r from-emerald-500 to-emerald-300",
+    textCls: "text-emerald-300",
+    tileActiveCls:
+      "border-emerald-400/28 bg-emerald-500/[0.06] hover:border-emerald-400/45",
+    badgeCls: "bg-emerald-400/12 text-emerald-300 border-emerald-400/25",
+  },
+  {
+    key: "blue",
+    labelEs: "Azul",
+    labelEn: "Blue",
+    rarityEs: "Raro",
+    rarityEn: "Rare",
+    barCls: "bg-gradient-to-r from-sky-500 to-sky-300",
+    textCls: "text-sky-300",
+    tileActiveCls:
+      "border-sky-400/28 bg-sky-500/[0.06] hover:border-sky-400/45",
+    badgeCls: "bg-sky-400/12 text-sky-300 border-sky-400/25",
+  },
+  {
+    key: "purple",
+    labelEs: "Morado",
+    labelEn: "Purple",
+    rarityEs: "Épico",
+    rarityEn: "Epic",
+    barCls: "bg-gradient-to-r from-purple-500 to-fuchsia-300",
+    textCls: "text-purple-300",
+    tileActiveCls:
+      "border-purple-400/30 bg-purple-500/[0.07] hover:border-purple-400/48",
+    badgeCls: "bg-purple-400/14 text-purple-300 border-purple-400/30",
+  },
+  {
+    key: "gold",
+    labelEs: "Dorado",
+    labelEn: "Gold",
+    rarityEs: "Legendario",
+    rarityEn: "Legendary",
+    barCls: "bg-gradient-to-r from-amber-500 to-yellow-300",
+    textCls: "text-amber-300",
+    tileActiveCls:
+      "border-amber-400/32 bg-amber-500/[0.07] hover:border-amber-400/50",
+    badgeCls: "bg-amber-400/14 text-amber-300 border-amber-400/30",
+  },
+];
+
+const ARTIFACT_RELIC_ITEMS = [
+  {
+    key: "runes" as const,
+    itemId: "T4_RUNE",
+    tint: "text-sky-300",
+    frameCls:
+      "border-sky-400/30 bg-sky-500/[0.08] shadow-[0_4px_16px_rgba(56,189,248,0.14)]",
+  },
+  {
+    key: "souls" as const,
+    itemId: "T4_SOUL",
+    tint: "text-purple-300",
+    frameCls:
+      "border-purple-400/30 bg-purple-500/[0.09] shadow-[0_4px_16px_rgba(192,132,252,0.15)]",
+  },
+  {
+    key: "relics" as const,
+    itemId: "T4_RELIC",
+    tint: "text-amber-300",
+    frameCls:
+      "border-amber-400/32 bg-amber-500/[0.09] shadow-[0_4px_16px_rgba(245,184,65,0.16)]",
+  },
+];
 
 const ACTIVITIES: ActivityProfile[] = [
   "world_boss",
@@ -180,11 +298,109 @@ export function CombatLootView({
   language,
   activeProfile,
   playerSnapshot,
+  onOpenSettings,
   onNotify,
 }: CombatLootViewProps) {
   const t = TEXT[language];
   const isEs = language === "es";
 
+  const [subTab, setSubTab] = useState<CombatLootSubTab>("solo");
+  const [customizing, setCustomizing] = useState(false);
+
+  const soloLayout = useSectionLayout("combatloot_solo", SOLO_DEFAULT_ORDER);
+  const partyLayout = useSectionLayout("combatloot_party", PARTY_DEFAULT_ORDER);
+
+  // ── TAB 1: Individual (Live Personal Farming Session) ─────────────────────
+  const [session, setSession] = useState<LiveSessionState>(() =>
+    loadLiveSession(),
+  );
+  const [listenerStatus, setListenerStatus] =
+    useState<ListenerStatusPayload | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    saveLiveSession(session);
+  }, [session]);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getLiveSessionState()
+      .then((snap) => {
+        if (active && snap) setSession(normalizeLiveSession(snap));
+      })
+      .catch(() => {
+        /* ignore outside desktop runtime */
+      });
+    api
+      .getListenerStatus()
+      .then((st) => {
+        if (active) setListenerStatus(st);
+      })
+      .catch(() => {
+        /* ignore outside desktop runtime */
+      });
+
+    let unlistenSession = () => {};
+    let unlistenStatus = () => {};
+    void subscribeLiveSessionUpdates((next) => {
+      if (active) setSession(next);
+    }).then((fn) => {
+      unlistenSession = fn;
+    });
+    void subscribeListenerStatus((next) => {
+      if (active) setListenerStatus(next);
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
+
+    return () => {
+      active = false;
+      unlistenSession();
+      unlistenStatus();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (session.status !== "active" || !session.startedAt) return;
+    const timer = setInterval(() => setNowMs(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [session.status, session.startedAt]);
+
+  async function handleResetSoloSession() {
+    try {
+      const snap = await api.resetLiveSession();
+      setSession(normalizeLiveSession(snap.session));
+      setListenerStatus(snap.listener_status);
+      setLiveCombatLoot(snap.combat_loot);
+    } catch {
+      setSession(createIdleLiveSession());
+    }
+    onNotify(isEs ? "Sesión reiniciada." : "Session reset.");
+  }
+
+  const isSessionActive =
+    session.status === "active" || listenerStatus?.state === "connected";
+  const needsPermission =
+    listenerStatus?.state === "permission_required" ||
+    listenerStatus?.state === "error";
+  const isListenerDisabled = listenerStatus?.state === "disabled";
+  const effectiveElapsedMs =
+    isSessionActive && session.startedAt
+      ? Math.max(session.elapsedMs, nowMs - session.startedAt)
+      : session.elapsedMs;
+  const silverPerHour = computeSilverPerHour(
+    session.estimatedSilver,
+    effectiveElapsedMs,
+  );
+  const totalChests =
+    session.chests.green +
+    session.chests.blue +
+    session.chests.purple +
+    session.chests.gold;
+  const sessionHasData = hasLiveSessionActivity(session);
+
+  // ── TAB 2: Grupo (Party & Reparto) ────────────────────────────────────────
   const initialActivity: ActivityProfile =
     activeProfile?.economy.default_activity ?? "world_boss";
   const initialUtcHHMM = useMemo(() => currentUtcHourHHMM(), []);
@@ -239,7 +455,6 @@ export function CombatLootView({
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
   const [copiedCardModal, setCopiedCardModal] = useState(false);
 
-  // Keep auto-generated title synced when language, activity, or UTC hour changes
   useEffect(() => {
     if (!hasCustomTitle) {
       setContentTitle(
@@ -295,7 +510,6 @@ export function CombatLootView({
     setHasCustomTitle(trimmed.length > 0 && trimmed !== defaultForCurrent);
   }
 
-  // Load persisted ping history from SQLite and subscribe to live party/combat/loot telemetry
   useEffect(() => {
     let active = true;
     api
@@ -329,7 +543,6 @@ export function CombatLootView({
     };
   }, []);
 
-  // Keep per-player Damage/Healing & weapon metrics synced with live telemetry
   useEffect(() => {
     if (!liveCombatLoot) return;
     setCombatMetrics((prev) => {
@@ -467,7 +680,6 @@ export function CombatLootView({
     [activeProfile?.members, onNotify, liveLootEvents, isEs],
   );
 
-  // Re-run whenever UTC time filter or live loot updates arrive
   useEffect(() => {
     if (!rawChestLog.trim() && liveLootEvents.length === 0) return;
     const timer = setTimeout(() => {
@@ -484,7 +696,6 @@ export function CombatLootView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTimeFilter, liveLootSignature]);
 
-  // Resolve real Albion icons for chest-only items without item_id via local catalog
   useEffect(() => {
     if (!auditReport) return;
     const missingNames = new Set<string>();
@@ -520,8 +731,9 @@ export function CombatLootView({
     };
   }, [auditReport, resolvedIcons]);
 
-  // Global Ctrl+V listener when not focused inside an editable field
+  // Global Ctrl+V listener when on Grupo tab and not focused inside an editable field
   useEffect(() => {
+    if (subTab !== "party") return;
     function handleWindowPaste(e: ClipboardEvent) {
       if (chestModalOpen || lootModalOpen || wizardOpen || viewingPing) return;
       const target = e.target as HTMLElement | null;
@@ -545,14 +757,13 @@ export function CombatLootView({
         filter: activeTimeFilter,
       });
       onNotify(
-        isEs
-          ? "Cofre pegado y revisado."
-          : "Chest pasted and checked.",
+        isEs ? "Cofre pegado y revisado." : "Chest pasted and checked.",
       );
     }
     window.addEventListener("paste", handleWindowPaste);
     return () => window.removeEventListener("paste", handleWindowPaste);
   }, [
+    subTab,
     chestModalOpen,
     lootModalOpen,
     wizardOpen,
@@ -642,7 +853,11 @@ export function CombatLootView({
     setRowFilter("all");
     void api
       .resetLiveSession()
-      .then((snap) => setLiveCombatLoot(snap.combat_loot))
+      .then((snap) => {
+        setSession(normalizeLiveSession(snap.session));
+        setListenerStatus(snap.listener_status);
+        setLiveCombatLoot(snap.combat_loot);
+      })
       .catch(() => {
         setLiveCombatLoot(null);
       });
@@ -704,7 +919,6 @@ export function CombatLootView({
     [resolvedIcons],
   );
 
-  // Build unified per-player rows (merges pasted chest audit + live party/damage/healing/loot)
   const playerRows = useMemo<UnifiedPlayerRow[]>(() => {
     const itemsByPlayer = new Map<string, AuditItemRecord[]>();
     const withdrawalsByPlayer = new Map<string, SuspiciousWithdrawal[]>();
@@ -772,7 +986,6 @@ export function CombatLootView({
       }
     }
 
-    // Include live party members who have damage/healing or are synced in party even before looting/depositing
     if (liveCombatLoot) {
       for (const member of liveCombatLoot.party_members) {
         const key = member.player_name.toLowerCase();
@@ -806,7 +1019,6 @@ export function CombatLootView({
       }
     }
 
-    // Missing / problematic players always surface at the top
     return rows.sort((a, b) => {
       if (a.hasIssue !== b.hasIssue) return a.hasIssue ? -1 : 1;
       if (b.missingSilver !== a.missingSilver) {
@@ -930,430 +1142,907 @@ export function CombatLootView({
     onNotify(isEs ? "Ping eliminado." : "Ping deleted.");
   }
 
-  return (
-    <div className="space-y-5 pb-6">
-      {/* Unified Content Header (frosted glass + hairline KPI strip + UTC hour picker, no Demo button) */}
-      <Panel className="relative z-20">
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-0 overflow-hidden rounded-2xl"
-        >
-          <div
-            className="absolute inset-x-0 top-0 h-32"
-            style={{
-              background:
-                "radial-gradient(ellipse 75% 80% at 20% 0%, rgba(226, 184, 102, 0.08), transparent 70%)",
-            }}
-          />
+  const soloCardTitles: Record<string, string> = {
+    overview: t.homeLiveSessionTitle,
+    chests: t.homeChestsTitle,
+    bags: t.homeLootBagsTitle,
+    loot: isEs ? "Recogido y botín" : "Pickups & top drops",
+  };
+
+  const partyCardTitles: Record<string, string> = {
+    session: isEs ? "Sesión y cofre" : "Session & chest",
+    roster: isEs ? "Resumen por jugador" : "Player summary",
+    split: t.splitLootBtn,
+    history: isEs ? "Historial de Pings" : "Ping History",
+  };
+
+  // ── SOLO TAB CARD RENDERERS ───────────────────────────────────────────────
+
+  function renderSoloOverviewCard() {
+    const tint = soloLayout.getTint("overview");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+              />
+            )}
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
+              {t.homeLiveSessionTitle}
+            </h3>
+
+            {needsPermission && onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 rounded-md border border-[#F87171]/35 bg-[#F87171]/12 px-2.5 py-0.5 text-[12px] font-medium text-[#FCA5A5] transition-colors hover:bg-[#F87171]/20"
+              >
+                <span className="h-2 w-2 rounded-full bg-[#F87171]" />
+                <span>{t.homePermNeeded}</span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-0.5 text-[12px] font-medium ${
+                  isSessionActive
+                    ? "border-emerald-400/30 bg-emerald-400/12 text-[#6EE7B7]"
+                    : needsPermission
+                      ? "border-[#F87171]/35 bg-[#F87171]/12 text-[#FCA5A5]"
+                      : "border-white/[0.1] bg-white/[0.04] text-zinc-200"
+                }`}
+              >
+                <span className="relative flex h-2 w-2">
+                  {!isListenerDisabled && !needsPermission && (
+                    <span
+                      className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-65 ${
+                        isSessionActive ? "bg-emerald-400" : "bg-[#E2B866]"
+                      }`}
+                    />
+                  )}
+                  <span
+                    className={`relative inline-flex h-2 w-2 rounded-full ${
+                      isSessionActive
+                        ? "bg-emerald-400"
+                        : needsPermission
+                          ? "bg-[#F87171]"
+                          : isListenerDisabled
+                            ? "bg-zinc-400"
+                            : "bg-[#E2B866]"
+                    }`}
+                  />
+                </span>
+                <span>
+                  {isSessionActive
+                    ? t.homeInMatch
+                    : needsPermission
+                      ? t.homePermNeeded
+                      : isListenerDisabled
+                        ? t.homeDetectionPaused
+                        : t.homeWaitingAlbion}
+                </span>
+              </span>
+            )}
+
+            {session.zoneName && (
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.04] px-2.5 py-0.5 text-[12px] font-medium text-zinc-200">
+                <MapPin className="h-3.5 w-3.5 text-[#E2B866]" />
+                <span className="max-w-[220px] truncate">{session.zoneName}</span>
+              </span>
+            )}
+          </div>
+
+          {sessionHasData && (
+            <button
+              type="button"
+              onClick={() => void handleResetSoloSession()}
+              className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>{t.homeResetSession}</span>
+            </button>
+          )}
         </div>
 
-        <div className="relative">
-          {/* Top Line: Activity + Interactive UTC Hour Picker + Title + Primary Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-3 p-5 sm:px-6 sm:py-5">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <select
-                value={activity}
-                onChange={(e) =>
-                  handleActivityChange(e.target.value as ActivityProfile)
-                }
-                className="wl-input rounded-xl px-3 py-2 text-[13px] font-semibold text-[#E2B866]"
+        <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.07] lg:grid-cols-12 lg:divide-y-0 lg:divide-x">
+          {/* Primary Hero Metric 1: Session Time */}
+          <div className="flex flex-col justify-center px-6 py-5 lg:col-span-4">
+            <div className="text-[12px] font-medium text-zinc-400">
+              {t.homeSessionTime}
+            </div>
+            <div className="tabular-nums mt-2 text-3xl font-bold leading-none tracking-tight text-zinc-50 sm:text-4xl">
+              {formatDurationHms(effectiveElapsedMs)}
+            </div>
+          </div>
+
+          {/* Primary Hero Metric 2: Estimated Silver */}
+          <div
+            className="relative flex flex-col justify-center px-6 py-5 lg:col-span-5"
+            style={{
+              background:
+                "radial-gradient(ellipse 75% 80% at 18% 50%, rgba(226, 184, 102, 0.085), transparent 74%)",
+            }}
+          >
+            <div className="text-[12px] font-medium text-zinc-400">
+              {t.homeSessionSilver}
+            </div>
+            <div className="mt-2 flex items-baseline gap-2.5">
+              <span
+                title={formatSilver(session.estimatedSilver, language)}
+                className="tabular-nums text-3xl font-bold leading-none tracking-tight text-[#E2B866] sm:text-4xl"
               >
-                {ACTIVITIES.map((act) => (
-                  <option key={act} value={act}>
-                    {activityLabel(act, language)}
-                  </option>
-                ))}
-              </select>
+                {session.estimatedSilver >= 1_000_000
+                  ? formatCompactSilver(session.estimatedSilver, language)
+                  : formatSilver(session.estimatedSilver, language)}
+              </span>
+              <span className="text-[13px] font-medium text-zinc-400">
+                {isEs ? "plata" : "silver"}
+              </span>
+            </div>
+          </div>
 
-              {/* UTC Hour Picker right next to the content dropdown */}
-              <div ref={utcPickerRef} className="relative">
-                <div className="inline-flex items-center overflow-hidden rounded-xl border border-white/[0.1] bg-[#101014]/70 backdrop-blur-md">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, -1))
-                    }
-                    title="-1h UTC"
-                    aria-label="-1h UTC"
-                    className="px-2 py-2 text-[#98989F] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
-                  >
-                    <ChevronLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCustomUtcDraft(sessionUtcHHMM);
-                      setUtcPickerOpen((o) => !o);
-                    }}
-                    className="tabular-nums inline-flex items-center gap-1.5 border-x border-white/[0.07] px-2.5 py-2 text-[12.5px] font-semibold text-[#FAFAFA] transition-colors hover:bg-white/[0.05]"
-                  >
-                    <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
-                    <span>{sessionUtcHHMM} UTC</span>
-                    <ChevronDown className="h-3 w-3 text-[#8E8E93]" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, 1))
-                    }
-                    title="+1h UTC"
-                    aria-label="+1h UTC"
-                    className="px-2 py-2 text-[#98989F] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
-                  >
-                    <ChevronRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+          {/* Subordinate Secondary Metrics: Silver/h & Dungeons */}
+          <div className="grid grid-cols-2 divide-x divide-white/[0.07] bg-white/[0.015] lg:col-span-3 lg:grid-cols-1 lg:divide-x-0 lg:divide-y">
+            <div className="flex items-center justify-between gap-2 px-5 py-3.5">
+              <span className="text-[12px] font-medium text-zinc-400">
+                {isEs ? "Plata/h" : "Silver/h"}
+              </span>
+              <span className="tabular-nums text-[19px] font-semibold tracking-tight text-[#F0CE86]">
+                {silverPerHour > 0
+                  ? `${formatCompactSilver(silverPerHour, language)}/h`
+                  : "0/h"}
+              </span>
+            </div>
 
-                {utcPickerOpen && (
-                  <div className="wl-modal-surface wl-animate-fade absolute top-full left-0 z-40 mt-2 w-72 rounded-2xl p-3.5">
-                    <div className="flex items-center justify-between gap-2 pb-2.5">
-                      <span className="text-[11.5px] font-semibold tracking-wide text-[#98989F]">
-                        {isEs ? "Hora de sesión (UTC)" : "Session hour (UTC)"}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          applySessionUtcHour(currentUtcHourHHMM());
-                          setUtcPickerOpen(false);
-                        }}
-                        className="rounded-lg border border-[#E2B866]/30 bg-[#E2B866]/12 px-2 py-0.5 text-[11.5px] font-semibold text-[#E2B866] transition-colors hover:bg-[#E2B866]/20"
-                      >
-                        {isEs ? "Ahora" : "Now"}
-                      </button>
-                    </div>
+            <div className="flex items-center justify-between gap-2 px-5 py-3.5">
+              <span className="text-[12px] font-medium text-zinc-400">
+                {isEs ? "Mazmorras" : "Dungeons"}
+              </span>
+              <span className="tabular-nums text-[19px] font-semibold tracking-tight text-zinc-100">
+                {session.dungeonsCompleted}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
-                    <div className="grid grid-cols-4 gap-1.5">
-                      {QUICK_UTC_HOURS.map((hour) => {
-                        const active = sessionUtcHHMM === hour;
-                        return (
-                          <button
-                            key={hour}
-                            type="button"
-                            onClick={() => {
-                              applySessionUtcHour(hour);
-                              setUtcPickerOpen(false);
-                            }}
-                            className={`tabular-nums rounded-lg py-1.5 text-[12px] font-semibold transition-colors ${
-                              active
-                                ? "bg-[#FAFAFA] text-[#08080A]"
-                                : "border border-white/[0.07] bg-white/[0.03] text-[#D4D4D8] hover:bg-white/[0.08] hover:text-[#FAFAFA]"
-                            }`}
-                          >
-                            {hour}
-                          </button>
-                        );
-                      })}
-                    </div>
+  function renderSoloChestsCard() {
+    const tint = soloLayout.getTint("chests");
+    const tintPreset = getCardTintPreset(tint);
 
-                    <div className="mt-3 flex items-center gap-2 border-t border-white/[0.07] pt-3">
-                      <input
-                        value={customUtcDraft}
-                        onChange={(e) => setCustomUtcDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            applySessionUtcHour(customUtcDraft);
-                            setUtcPickerOpen(false);
-                          }
-                        }}
-                        placeholder="18:00"
-                        maxLength={5}
-                        className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold"
-                      />
-                      <span className="text-[11.5px] font-medium text-[#8E8E93]">
-                        UTC
-                      </span>
-                      <button
-                        type="button"
-                        disabled={!/^\d{2}:\d{2}$/.test(customUtcDraft.trim())}
-                        onClick={() => {
-                          applySessionUtcHour(customUtcDraft);
-                          setUtcPickerOpen(false);
-                        }}
-                        className="wl-btn-primary ml-auto rounded-lg px-3 py-1.5 text-[12px]"
-                      >
-                        {isEs ? "Aplicar" : "Apply"}
-                      </button>
-                    </div>
-
-                    <p className="mt-2.5 text-[11px] leading-snug text-[#8E8E93]">
-                      {isEs
-                        ? "Actualiza el título y filtra Pegar Cofre (Ctrl+V) desde esta hora UTC."
-                        : "Updates the title and filters Paste Chest (Ctrl+V) from this UTC hour."}
-                    </p>
-                  </div>
-                )}
-              </div>
-
-              <input
-                value={contentTitle}
-                onChange={(e) => handleTitleInputChange(e.target.value)}
-                placeholder={isEs ? "Nombre del contenido" : "Content title"}
-                className="wl-input w-48 rounded-xl px-3.5 py-2 text-[14px] font-semibold text-[#FAFAFA] sm:w-56"
+    return (
+      <div className="relative px-5 py-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
               />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Primary Action: Paste Chest (Ctrl+V) */}
-              <div className="inline-flex items-center overflow-hidden rounded-xl border border-white/[0.14] bg-[#FAFAFA] text-[#08080A] shadow-sm">
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleQuickPasteChest()}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-semibold transition-colors hover:bg-white/90 active:scale-[0.98]"
-                >
-                  <ClipboardPaste className="h-4 w-4" />
-                  <span>{t.pasteChestBtn}</span>
-                  <kbd className="hidden rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-bold sm:inline-block">
-                    Ctrl+V
-                  </kbd>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChestModalOpen(true)}
-                  title={
-                    isEs
-                      ? "Abrir editor y rango UTC del cofre"
-                      : "Open chest paste & UTC window"
-                  }
-                  className="border-l border-black/10 px-2.5 py-2 text-[#08080A]/75 transition-colors hover:bg-black/10 hover:text-[#08080A]"
-                >
-                  <Clock className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Direct Action: Import Loot */}
-              <button
-                type="button"
-                onClick={() => setLootModalOpen(true)}
-                className="wl-btn-secondary inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-[13px]"
-              >
-                <Upload className="h-4 w-4 text-[#E2B866]" />
-                <span>{t.importLootBtn}</span>
-              </button>
-
-              {playerRows.length > 0 && (
-                <button
-                  type="button"
-                  onClick={handleClearContent}
-                  title={isEs ? "Limpiar sesión" : "Clear session"}
-                  className="wl-btn-secondary rounded-xl p-2 text-[#8E8E93] hover:text-[#FAFAFA]"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                </button>
-              )}
-            </div>
+            )}
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
+              {t.homeChestsTitle}
+            </h3>
+            <span className="tabular-nums rounded-md border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[12px] font-semibold text-zinc-200">
+              {totalChests}
+            </span>
           </div>
 
-          {/* Unified Hairline Metrics Band (no nested sub-boxes or corner icon squares) */}
-          <div className="grid grid-cols-1 divide-y divide-white/[0.06] border-t border-white/[0.06] sm:grid-cols-3 sm:divide-y-0 sm:divide-x">
-            {/* Total Accumulated Silver */}
-            <div className="px-6 py-4">
-              <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
-                {t.accumulatedSilver}
-              </div>
-              {editingSilver ? (
-                <div className="mt-1.5 flex items-center gap-1.5">
-                  <SilverInput
-                    value={activeChestSilver}
-                    onChange={(next) => setManualSilverOverride(next)}
-                    language={language}
-                    autoFocus
-                    onBlur={() => setEditingSilver(false)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === "Escape") {
-                        setEditingSilver(false);
-                      }
-                    }}
-                    className="wl-input tabular-nums w-full rounded-lg px-2.5 py-1 text-[16px] font-bold text-[#E2B866]"
-                    ariaLabel={t.accumulatedSilver}
-                  />
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setEditingSilver(true)}
-                  title={
-                    isEs
-                      ? "Pulsa para editar el total"
-                      : "Click to edit total"
-                  }
-                  className="tabular-nums mt-1.5 block w-full truncate text-left text-[26px] font-semibold leading-snug tracking-tight text-[#E2B866] transition-opacity hover:opacity-85"
-                >
-                  {formatSilver(activeChestSilver, language)}
-                  <span className="ml-1.5 text-[12px] font-medium text-[#8E8E93]">
-                    silver
-                  </span>
-                </button>
-              )}
-            </div>
-
-            {/* Participants with Activity Capacity */}
-            <div className="px-6 py-4">
-              <div className="flex items-center justify-between gap-2 text-[11.5px] font-medium tracking-wide text-[#98989F]">
-                <span>{t.participantsLabel}</span>
-                {isOverCap ? (
-                  <span className="tabular-nums text-[11px] font-semibold text-amber-300">
-                    +{partyCount - partyCap} {isEs ? "extra" : "over"}
-                  </span>
-                ) : isAtCap ? (
-                  <span className="text-[11px] font-semibold text-[#34D399]">
-                    {isEs ? "Completo" : "Full"}
-                  </span>
-                ) : partyCap === null ? (
-                  <span className="text-[11px] text-[#8E8E93]">
-                    {isEs ? "Abierto" : "Open"}
-                  </span>
-                ) : null}
-              </div>
-              <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-snug">
-                <span
-                  className={`text-[26px] font-semibold ${
-                    isOverCap
-                      ? "text-amber-300"
-                      : isAtCap
-                        ? "text-[#34D399]"
-                        : "text-[#FAFAFA]"
-                  }`}
-                >
-                  {partyCount}
-                </span>
-                {partyCap !== null && (
-                  <span className="text-[15px] font-medium text-[#8E8E93]">
-                    / {partyCap}
-                  </span>
-                )}
-                {chestPreview && (
-                  <span className="ml-1 truncate text-[12px] font-medium text-[#8E8E93]">
-                    · +{chestPreview.total_deposits}{" "}
-                    {isEs ? "en cofre" : "in chest"}
-                  </span>
-                )}
-              </div>
-              {partyCap !== null && (
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+          {totalChests > 0 && (
+            <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08] sm:w-56">
+              {CHEST_RARITIES.map((rarity) => {
+                const count = session.chests[rarity.key];
+                if (count === 0) return null;
+                const pct = (count / totalChests) * 100;
+                return (
                   <div
-                    className={`wl-bar-smooth h-full rounded-full ${
-                      isOverCap
-                        ? "bg-amber-400"
-                        : isAtCap
-                          ? "bg-[#34D399]"
-                          : "bg-[#E2B866]"
-                    }`}
-                    style={{ width: `${partyFillPct}%` }}
+                    key={rarity.key}
+                    className={`wl-animate-bar wl-bar-smooth h-full ${rarity.barCls}`}
+                    style={{ width: `${pct}%` }}
                   />
-                </div>
-              )}
-            </div>
-
-            {/* Missing / Clean Status */}
-            <div
-              className={`px-6 py-4 transition-colors ${
-                missingPlayersAlert.length > 0 ? "bg-[#F87171]/[0.06]" : ""
-              }`}
-            >
-              <div className="text-[11.5px] font-medium tracking-wide text-[#98989F]">
-                {t.missingLabel}
-              </div>
-              <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-snug">
-                {missingPlayersAlert.length > 0 ? (
-                  <>
-                    <span className="text-[26px] font-semibold text-[#F87171]">
-                      {missingPlayersAlert.length}
-                    </span>
-                    <span className="truncate text-[12px] font-medium text-[#FCA5A5]">
-                      {isEs
-                        ? missingPlayersAlert.length === 1
-                          ? "jugador pendiente"
-                          : "jugadores pendientes"
-                        : missingPlayersAlert.length === 1
-                          ? "player pending"
-                          : "players pending"}
-                    </span>
-                  </>
-                ) : (
-                  <span className="text-[22px] font-semibold text-[#34D399]">
-                    {playerRows.length > 0
-                      ? isEs
-                        ? "Todo devuelto"
-                        : "All returned"
-                      : "—"}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Automatic UTC Filter Strip */}
-          {filterSummary && (
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-6 py-2.5 text-[12px] text-[#98989F]">
-              <div className="inline-flex items-center gap-2">
-                <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
-                <span className="tabular-nums">
-                  {isEs ? "Filtro automático UTC:" : "Automatic UTC filter:"}{" "}
-                  <strong className="text-[#FAFAFA]">
-                    {timePreset === "all"
-                      ? isEs
-                        ? "Todo"
-                        : "All"
-                      : timePreset === "manual"
-                        ? `${isEs ? "Desde" : "Since"} ${manualSinceUtc} UTC`
-                        : isEs
-                          ? `Últimas ${timePreset}`
-                          : `Last ${timePreset}`}
-                  </strong>
-                </span>
-                {filterSummary.discarded_entries > 0 && (
-                  <span className="tabular-nums text-[11.5px] font-medium text-[#34D399]">
-                    · {filterSummary.discarded_entries}{" "}
-                    {isEs ? "anteriores ignorados" : "older ignored"}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => setChestModalOpen(true)}
-                className="text-[12px] font-medium text-[#98989F] underline decoration-white/20 underline-offset-4 hover:text-[#FAFAFA]"
-              >
-                {isEs ? "Cambiar ventana" : "Change window"}
-              </button>
+                );
+              })}
             </div>
           )}
         </div>
-      </Panel>
 
-      {/* Suspicious Withdrawals Alert Banner */}
-      {auditReport && auditReport.suspicious_withdrawals.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#F87171]/35 bg-[#F87171]/[0.1] px-4 py-3 text-[13px] text-[#FCA5A5]">
-          <div className="flex items-center gap-2.5 font-semibold text-[#F87171]">
-            <ShieldAlert className="h-4 w-4 shrink-0" />
-            <span>{t.suspiciousWithdrawalsTitle}</span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {auditReport.suspicious_withdrawals.map((w, idx) => (
-              <span
-                key={`${w.player_name}-${w.item_name}-${idx}`}
-                className="tabular-nums rounded-lg border border-[#F87171]/30 bg-[#08080A]/80 px-2.5 py-1 text-[12px] text-[#FAFAFA]"
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {CHEST_RARITIES.map((rarity) => {
+            const count = session.chests[rarity.key];
+            const sharePct =
+              totalChests > 0 ? Math.round((count / totalChests) * 100) : 0;
+            const label = isEs ? rarity.labelEs : rarity.labelEn;
+            const raritySub = isEs ? rarity.rarityEs : rarity.rarityEn;
+
+            return (
+              <div
+                key={rarity.key}
+                className={`relative overflow-hidden rounded-xl border p-3.5 transition-colors ${
+                  count > 0
+                    ? rarity.tileActiveCls
+                    : "border-white/[0.08] bg-white/[0.02] hover:border-white/[0.14]"
+                }`}
               >
-                <strong className="text-[#F87171]">{w.player_name}</strong> ·{" "}
-                {w.item_name}
-                {w.enchantment > 0 ? ` .${w.enchantment}` : ""} (-
-                {w.net_withdrawn})
-              </span>
-            ))}
+                <div className="flex items-center gap-3.5">
+                  <ChestIcon rarity={rarity.key} size={48} alt={label} />
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`truncate text-[13.5px] font-semibold leading-tight ${rarity.textCls}`}
+                      >
+                        {label}
+                      </span>
+                      {totalChests > 0 && count > 0 && (
+                        <span
+                          className={`tabular-nums shrink-0 rounded border px-1.5 py-0.5 text-[10.5px] font-semibold leading-none ${rarity.badgeCls}`}
+                        >
+                          {sharePct}%
+                        </span>
+                      )}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-zinc-400">
+                      {raritySub}
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1.5 text-2xl font-bold leading-none tracking-tight ${
+                        count > 0 ? "text-zinc-50" : "text-zinc-400"
+                      }`}
+                    >
+                      {count}
+                    </div>
+                  </div>
+                </div>
+
+                {count > 0 && (
+                  <div className="mt-3 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                    <div
+                      className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${rarity.barCls}`}
+                      style={{ width: `${sharePct}%` }}
+                    />
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+    );
+  }
+
+  function renderSoloBagsCard() {
+    const tint = soloLayout.getTint("bags");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative px-5 py-4">
+        <div className="mb-3.5 flex items-center gap-2.5">
+          {tint !== "neutral" && (
+            <span
+              className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+            />
+          )}
+          <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
+            {t.homeLootBagsTitle}
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+          {/* Bags & Total Items */}
+          <div className="grid grid-cols-2 divide-x divide-white/[0.07] rounded-xl border border-white/[0.08] bg-white/[0.02] lg:col-span-4">
+            <div className="flex flex-col justify-center px-4 py-3">
+              <div className="text-[12px] font-medium text-zinc-400">
+                {t.homeBagsOpened}
+              </div>
+              <div className="tabular-nums mt-1 text-2xl font-bold leading-none tracking-tight text-zinc-50">
+                {session.lootBags.bagsOpened}
+              </div>
+            </div>
+
+            <div className="flex flex-col justify-center px-4 py-3">
+              <div className="text-[12px] font-medium text-zinc-400">
+                {t.homeBagItems}
+              </div>
+              <div className="tabular-nums mt-1 text-2xl font-bold leading-none tracking-tight text-zinc-50">
+                {session.lootBags.itemsCount}
+              </div>
+            </div>
+          </div>
+
+          {/* Enlarged Rune / Soul / Relic Counters */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 lg:col-span-8">
+            {ARTIFACT_RELIC_ITEMS.map((entry) => {
+              const label =
+                entry.key === "runes"
+                  ? t.homeRunes
+                  : entry.key === "souls"
+                    ? t.homeSouls
+                    : t.homeRelics;
+              const value = session.lootBags[entry.key];
+
+              return (
+                <div
+                  key={entry.key}
+                  className="flex items-center gap-3.5 rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-2.5 transition-colors hover:border-white/[0.15]"
+                >
+                  <div
+                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${entry.frameCls}`}
+                  >
+                    <AlbionItemIcon
+                      itemId={entry.itemId}
+                      size={40}
+                      alt={label}
+                      className="!border-0 !bg-transparent"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <div
+                      className={`truncate text-[12px] font-semibold ${entry.tint}`}
+                    >
+                      {label}
+                    </div>
+                    <div
+                      className={`tabular-nums mt-1 text-2xl font-bold leading-none tracking-tight ${
+                        value > 0 ? "text-zinc-50" : "text-zinc-400"
+                      }`}
+                    >
+                      {value}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
-      )}
+      </div>
+    );
+  }
 
-      {/* Live Per-Player Table */}
-      <Panel className="overflow-hidden">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-6 py-4">
+  function renderSoloLootCard() {
+    const tint = soloLayout.getTint("loot");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative divide-y divide-white/[0.07]">
+        {/* Recent Pickups Strip */}
+        <div className="px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+              />
+            )}
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
+              {t.homeRecentPickupsTitle}
+            </h3>
+            {session.recentPickups.length > 0 && (
+              <span className="tabular-nums text-[12px] font-medium text-zinc-400">
+                {session.recentPickups.length}
+              </span>
+            )}
+          </div>
+
+          {session.recentPickups.length === 0 ? (
+            <p className="mt-2 text-[13px] text-zinc-400">
+              {isEs ? "Sin objetos recogidos aún." : "No pickups yet."}
+            </p>
+          ) : (
+            <div className="mt-3 flex gap-2.5 overflow-x-auto pb-1">
+              {session.recentPickups.map((item) => {
+                const itemName = isEs ? item.nameEs : item.nameEn;
+                const sourceLabel =
+                  item.source === "chest"
+                    ? t.homeSourceChest
+                    : item.source === "bag"
+                      ? t.homeSourceBag
+                      : t.homeSourcePickup;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex w-[204px] shrink-0 items-center gap-2.5 rounded-xl border border-white/[0.09] bg-white/[0.03] p-2.5 transition-colors hover:border-white/[0.18]"
+                  >
+                    <div className="relative shrink-0">
+                      <AlbionItemIcon
+                        itemId={item.itemId}
+                        quality={item.quality}
+                        size={40}
+                        alt={itemName}
+                      />
+                      <span className="tabular-nums absolute -right-1.5 -bottom-1.5 rounded border border-white/[0.18] bg-[#111115] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-50">
+                        ×{item.quantity}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        title={itemName}
+                        className="truncate text-[13px] font-semibold text-zinc-50"
+                      >
+                        {itemName}
+                      </div>
+                      <div className="mt-0.5 flex items-center justify-between gap-2">
+                        <span className="text-[11.5px] text-zinc-400">
+                          {sourceLabel}
+                        </span>
+                        {item.estimatedSilver > 0 && (
+                          <span className="tabular-nums text-[12.5px] font-bold text-[#E2B866]">
+                            {formatCompactSilver(item.estimatedSilver, language)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Highlighted / Top Drops */}
+        <div className="px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
+              {t.homeHighlightedLootTitle}
+            </h3>
+            {session.highlightedLoot.length > 0 && (
+              <span className="tabular-nums text-[12px] font-medium text-zinc-400">
+                {session.highlightedLoot.length}
+              </span>
+            )}
+          </div>
+
+          {session.highlightedLoot.length === 0 ? (
+            <p className="mt-2 text-[13px] text-zinc-400">
+              {t.homeHighlightedLootEmpty}
+            </p>
+          ) : (
+            <div className="mt-3 flex gap-3 overflow-x-auto pb-1">
+              {session.highlightedLoot.map((item) => {
+                const itemName = isEs ? item.nameEs : item.nameEn;
+                const sourceLabel =
+                  item.source === "chest"
+                    ? t.homeSourceChest
+                    : item.source === "bag"
+                      ? t.homeSourceBag
+                      : t.homeSourcePickup;
+
+                return (
+                  <div
+                    key={item.id}
+                    className="flex w-[216px] shrink-0 items-center gap-3 rounded-xl border border-white/[0.09] bg-white/[0.03] p-2.5 transition-colors hover:border-[#E2B866]/35"
+                  >
+                    <div className="relative shrink-0">
+                      <AlbionItemIcon
+                        itemId={item.itemId}
+                        quality={item.quality}
+                        size={46}
+                        alt={itemName}
+                      />
+                      {item.quantity > 1 && (
+                        <span className="tabular-nums absolute -right-1.5 -bottom-1.5 rounded border border-white/[0.18] bg-[#111115] px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-50">
+                          ×{item.quantity}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        title={itemName}
+                        className="truncate text-[13px] font-semibold text-zinc-50"
+                      >
+                        {itemName}
+                      </div>
+                      <div className="mt-1 flex items-center justify-between gap-2">
+                        <span className="tabular-nums text-[13.5px] font-bold text-[#E2B866]">
+                          {formatCompactSilver(item.estimatedSilver, language)}
+                        </span>
+                        <span className="text-[11.5px] text-zinc-400">
+                          {sourceLabel}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── PARTY TAB CARD RENDERERS ──────────────────────────────────────────────
+
+  function renderPartySessionCard() {
+    return (
+      <div className="relative">
+        {/* Top Controls: Activity + UTC Picker + Title + Primary Paste Chest */}
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={activity}
+              onChange={(e) =>
+                handleActivityChange(e.target.value as ActivityProfile)
+              }
+              className="wl-input rounded-lg px-3 py-1.5 text-[13px] font-semibold text-[#E2B866]"
+            >
+              {ACTIVITIES.map((act) => (
+                <option key={act} value={act}>
+                  {activityLabel(act, language)}
+                </option>
+              ))}
+            </select>
+
+            {/* UTC Hour Picker */}
+            <div ref={utcPickerRef} className="relative">
+              <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.12] bg-[#111116]/85">
+                <button
+                  type="button"
+                  onClick={() =>
+                    applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, -1))
+                  }
+                  title="-1h UTC"
+                  aria-label="-1h UTC"
+                  className="px-2 py-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomUtcDraft(sessionUtcHHMM);
+                    setUtcPickerOpen((o) => !o);
+                  }}
+                  className="tabular-nums inline-flex items-center gap-1.5 border-x border-white/[0.09] px-2.5 py-1.5 text-[12.5px] font-semibold text-zinc-50 transition-colors hover:bg-white/[0.05]"
+                >
+                  <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
+                  <span>{sessionUtcHHMM} UTC</span>
+                  <ChevronDown className="h-3 w-3 text-zinc-400" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, 1))
+                  }
+                  title="+1h UTC"
+                  aria-label="+1h UTC"
+                  className="px-2 py-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {utcPickerOpen && (
+                <div className="wl-modal-surface wl-animate-fade absolute top-full left-0 z-40 mt-2 w-72 rounded-xl p-3.5">
+                  <div className="flex items-center justify-between gap-2 pb-2.5">
+                    <span className="text-[12px] font-semibold text-zinc-200">
+                      {isEs ? "Hora de sesión (UTC)" : "Session hour (UTC)"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applySessionUtcHour(currentUtcHourHHMM());
+                        setUtcPickerOpen(false);
+                      }}
+                      className="rounded-md border border-[#E2B866]/35 bg-[#E2B866]/14 px-2 py-0.5 text-[11.5px] font-semibold text-[#F0CE86] transition-colors hover:bg-[#E2B866]/24"
+                    >
+                      {isEs ? "Ahora" : "Now"}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {QUICK_UTC_HOURS.map((hour) => {
+                      const active = sessionUtcHHMM === hour;
+                      return (
+                        <button
+                          key={hour}
+                          type="button"
+                          onClick={() => {
+                            applySessionUtcHour(hour);
+                            setUtcPickerOpen(false);
+                          }}
+                          className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors ${
+                            active
+                              ? "bg-zinc-50 text-[#08080A]"
+                              : "border border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-zinc-50"
+                          }`}
+                        >
+                          {hour}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="mt-3 flex items-center gap-2 border-t border-white/[0.08] pt-3">
+                    <input
+                      value={customUtcDraft}
+                      onChange={(e) => setCustomUtcDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          applySessionUtcHour(customUtcDraft);
+                          setUtcPickerOpen(false);
+                        }
+                      }}
+                      placeholder="18:00"
+                      maxLength={5}
+                      className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold"
+                    />
+                    <span className="text-[12px] font-medium text-zinc-300">
+                      UTC
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!/^\d{2}:\d{2}$/.test(customUtcDraft.trim())}
+                      onClick={() => {
+                        applySessionUtcHour(customUtcDraft);
+                        setUtcPickerOpen(false);
+                      }}
+                      className="wl-btn-primary ml-auto rounded-lg px-3 py-1.5 text-[12px]"
+                    >
+                      {isEs ? "Aplicar" : "Apply"}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <input
+              value={contentTitle}
+              onChange={(e) => handleTitleInputChange(e.target.value)}
+              placeholder={isEs ? "Nombre del contenido" : "Content title"}
+              className="wl-input w-48 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-zinc-50 sm:w-56"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {/* Sole Primary Action on Grupo Tab: Paste Chest (Ctrl+V) */}
+            <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.16] bg-zinc-50 text-[#08080A] shadow-sm">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleQuickPasteChest()}
+                className="inline-flex items-center gap-2 px-3.5 py-1.5 text-[13px] font-semibold transition-colors hover:bg-white active:scale-[0.98]"
+              >
+                <ClipboardPaste className="h-4 w-4" />
+                <span>{t.pasteChestBtn}</span>
+                <kbd className="hidden rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-bold sm:inline-block">
+                  Ctrl+V
+                </kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChestModalOpen(true)}
+                title={
+                  isEs
+                    ? "Abrir editor y rango UTC del cofre"
+                    : "Open chest paste & UTC window"
+                }
+                className="border-l border-black/12 px-2.5 py-1.5 text-[#08080A]/80 transition-colors hover:bg-black/10 hover:text-[#08080A]"
+              >
+                <Clock className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setLootModalOpen(true)}
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px]"
+            >
+              <Upload className="h-3.5 w-3.5 text-[#E2B866]" />
+              <span>{t.importLootBtn}</span>
+            </button>
+
+            {playerRows.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearContent}
+                title={isEs ? "Limpiar sesión" : "Clear session"}
+                className="wl-btn-secondary rounded-lg p-2 text-zinc-300 hover:text-zinc-50"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Hairline Metrics Strip */}
+        <div className="grid grid-cols-1 divide-y divide-white/[0.07] border-t border-white/[0.07] sm:grid-cols-12 sm:divide-y-0 sm:divide-x">
+          <div
+            className="px-5 py-4 sm:col-span-5"
+            style={{
+              background:
+                "radial-gradient(ellipse 75% 80% at 15% 50%, rgba(226, 184, 102, 0.08), transparent 74%)",
+            }}
+          >
+            <div className="text-[12px] font-medium text-zinc-400">
+              {t.accumulatedSilver}
+            </div>
+            {editingSilver ? (
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <SilverInput
+                  value={activeChestSilver}
+                  onChange={(next) => setManualSilverOverride(next)}
+                  language={language}
+                  autoFocus
+                  onBlur={() => setEditingSilver(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === "Escape") {
+                      setEditingSilver(false);
+                    }
+                  }}
+                  className="wl-input tabular-nums w-full rounded-lg px-2.5 py-1 text-[18px] font-bold text-[#E2B866]"
+                  ariaLabel={t.accumulatedSilver}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setEditingSilver(true)}
+                title={isEs ? "Pulsa para editar el total" : "Click to edit total"}
+                className="tabular-nums mt-1.5 block w-full truncate text-left text-[28px] font-bold leading-none tracking-tight text-[#E2B866] transition-opacity hover:opacity-85 sm:text-[32px]"
+              >
+                {formatSilver(activeChestSilver, language)}
+                <span className="ml-1.5 text-[12.5px] font-medium text-zinc-400">
+                  {isEs ? "plata" : "silver"}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="px-5 py-4 sm:col-span-4">
+            <div className="flex items-center justify-between gap-2 text-[12px] font-medium text-zinc-400">
+              <span>{t.participantsLabel}</span>
+              {isOverCap ? (
+                <span className="tabular-nums text-[11.5px] font-semibold text-amber-300">
+                  +{partyCount - partyCap} {isEs ? "extra" : "over"}
+                </span>
+              ) : isAtCap ? (
+                <span className="text-[11.5px] font-semibold text-[#34D399]">
+                  {isEs ? "Completo" : "Full"}
+                </span>
+              ) : partyCap === null ? (
+                <span className="text-[11.5px] text-zinc-400">
+                  {isEs ? "Abierto" : "Open"}
+                </span>
+              ) : null}
+            </div>
+            <div className="tabular-nums mt-1.5 flex items-baseline gap-1.5 leading-none">
+              <span
+                className={`text-[28px] font-bold tracking-tight ${
+                  isOverCap
+                    ? "text-amber-300"
+                    : isAtCap
+                      ? "text-[#34D399]"
+                      : "text-zinc-50"
+                }`}
+              >
+                {partyCount}
+              </span>
+              {partyCap !== null && (
+                <span className="text-[15px] font-medium text-zinc-400">
+                  / {partyCap}
+                </span>
+              )}
+              {chestPreview && (
+                <span className="ml-1 truncate text-[12px] font-medium text-zinc-300">
+                  · +{chestPreview.total_deposits}{" "}
+                  {isEs ? "en cofre" : "in chest"}
+                </span>
+              )}
+            </div>
+            {partyCap !== null && partyCount > 0 && (
+              <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className={`wl-bar-smooth h-full rounded-full ${
+                    isOverCap
+                      ? "bg-amber-400"
+                      : isAtCap
+                        ? "bg-[#34D399]"
+                        : "bg-[#E2B866]"
+                  }`}
+                  style={{ width: `${partyFillPct}%` }}
+                />
+              </div>
+            )}
+          </div>
+
+          <div
+            className={`px-5 py-4 transition-colors sm:col-span-3 ${
+              missingPlayersAlert.length > 0 ? "bg-[#F87171]/[0.07]" : ""
+            }`}
+          >
+            <div className="text-[12px] font-medium text-zinc-400">
+              {t.missingLabel}
+            </div>
+            <div className="tabular-nums mt-1.5 flex items-baseline gap-2 leading-none">
+              {missingPlayersAlert.length > 0 ? (
+                <>
+                  <span className="text-[28px] font-bold tracking-tight text-[#F87171]">
+                    {missingPlayersAlert.length}
+                  </span>
+                  <span className="truncate text-[12px] font-medium text-[#FCA5A5]">
+                    {isEs
+                      ? missingPlayersAlert.length === 1
+                        ? "pendiente"
+                        : "pendientes"
+                      : "pending"}
+                  </span>
+                </>
+              ) : (
+                <span className="text-[24px] font-bold tracking-tight text-[#34D399]">
+                  {playerRows.length > 0
+                    ? isEs
+                      ? "Al día"
+                      : "All clear"
+                    : "—"}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* UTC Filter Strip */}
+        {filterSummary && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-5 py-2 text-[12px] text-zinc-300">
+            <div className="inline-flex items-center gap-2">
+              <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
+              <span className="tabular-nums">
+                {isEs ? "Ventana UTC:" : "UTC window:"}{" "}
+                <strong className="text-zinc-50">
+                  {timePreset === "all"
+                    ? isEs
+                      ? "Todo"
+                      : "All"
+                    : timePreset === "manual"
+                      ? `${isEs ? "Desde" : "Since"} ${manualSinceUtc} UTC`
+                      : isEs
+                        ? `Últimas ${timePreset}`
+                        : `Last ${timePreset}`}
+                </strong>
+              </span>
+              {filterSummary.discarded_entries > 0 && (
+                <span className="tabular-nums text-[12px] font-medium text-[#34D399]">
+                  · {filterSummary.discarded_entries}{" "}
+                  {isEs ? "anteriores ignorados" : "older ignored"}
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => setChestModalOpen(true)}
+              className="text-[12px] font-medium text-zinc-200 underline decoration-white/25 underline-offset-4 hover:text-zinc-50"
+            >
+              {isEs ? "Cambiar ventana" : "Change window"}
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  function renderPartyRosterCard() {
+    const tint = partyLayout.getTint("roster");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.07] px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
-            <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+              />
+            )}
+            <h3 className="text-[15px] font-semibold text-zinc-50">
               {isEs ? "Resumen por jugador" : "Player summary"}
             </h3>
             {liveCombatLoot?.connected && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[11px] font-semibold text-[#34D399]">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[11.5px] font-semibold text-[#6EE7B7]">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 <span>{isEs ? "En vivo" : "Live"}</span>
               </span>
@@ -1361,7 +2050,7 @@ export function CombatLootView({
           </div>
 
           {playerRows.length > 0 && (
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-[#0B0B0F]/80 p-0.5">
               {(
                 [
                   ["all", `${t.statusAll} (${playerRows.length})`],
@@ -1379,12 +2068,12 @@ export function CombatLootView({
                   key={key}
                   type="button"
                   onClick={() => setRowFilter(key)}
-                  className={`tabular-nums rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                  className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                     rowFilter === key
                       ? key === "missing" && missingPlayersAlert.length > 0
-                        ? "bg-[#F87171] font-semibold text-[#08080A]"
-                        : "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                      : "border border-white/[0.07] bg-white/[0.04] text-[#98989F] hover:text-[#FAFAFA]"
+                        ? "bg-[#F87171] text-[#08080A]"
+                        : "bg-zinc-50 text-[#08080A]"
+                      : "text-zinc-300 hover:text-zinc-50"
                   }`}
                 >
                   {label}
@@ -1394,41 +2083,50 @@ export function CombatLootView({
           )}
         </div>
 
-        {/* Subtle 1-line party sync hint when not yet synced in a live party */}
-        {!liveCombatLoot?.in_party && (
-          <div className="border-b border-white/[0.05] bg-white/[0.015] px-6 py-2 text-[12px] text-[#8E8E93]">
-            {isEs
-              ? "Si ya estabas en grupo, cambia de mapa para sincronizar la party."
-              : "If you were already in a party, change zones to sync your group."}
+        {/* Suspicious Withdrawals Alert inside roster card */}
+        {auditReport && auditReport.suspicious_withdrawals.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#F87171]/30 bg-[#F87171]/10 px-5 py-2.5 text-[12.5px] text-[#FCA5A5]">
+            <div className="flex items-center gap-2 font-semibold text-[#F87171]">
+              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <span>{t.suspiciousWithdrawalsTitle}</span>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {auditReport.suspicious_withdrawals.map((w, idx) => (
+                <span
+                  key={`${w.player_name}-${w.item_name}-${idx}`}
+                  className="tabular-nums rounded-md border border-[#F87171]/35 bg-[#08080C]/85 px-2 py-0.5 text-[12px] text-zinc-50"
+                >
+                  <strong className="text-[#FCA5A5]">{w.player_name}</strong> ·{" "}
+                  {w.item_name}
+                  {w.enchantment > 0 ? ` .${w.enchantment}` : ""} (-
+                  {w.net_withdrawn})
+                </span>
+              ))}
+            </div>
           </div>
         )}
 
         {playerRows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
-            <h4 className="text-[15px] font-semibold text-[#FAFAFA]">
-              {isEs
-                ? "Sin datos en esta sesión"
-                : "No session data yet"}
-            </h4>
-            <p className="mt-1.5 max-w-lg text-[13px] leading-relaxed text-[#98989F]">
-              {isEs
-                ? "Las estadísticas del grupo, el daño/curación y el control de botín se llenarán aquí al usar Pegar Cofre (Ctrl+V), Importar Loot o al activar el seguimiento en vivo."
-                : "Party stats, damage/healing, and loot tracking will populate here when you use Paste Chest (Ctrl+V), Import Loot, or enable live tracking."}
-            </p>
-          </div>
+          <InlineEmptyState
+            message={
+              isEs
+                ? "Pega un cofre (Ctrl+V) o importa loot para empezar."
+                : "Paste a chest (Ctrl+V) or import loot to start."
+            }
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">
               <thead>
-                <tr className="border-b border-white/[0.08] bg-white/[0.02] text-[11px] font-semibold uppercase tracking-wider text-[#98989F]">
-                  <th className="py-3 pr-3 pl-5">{t.colPlayer}</th>
-                  <th className="px-3 py-3">{t.colDamageHeal}</th>
-                  <th className="px-3 py-3">{t.colLooted}</th>
-                  <th className="px-3 py-3">{t.colDeposited}</th>
-                  <th className="py-3 pr-5 pl-3">{t.colMissing}</th>
+                <tr className="border-b border-white/[0.09] bg-white/[0.025] text-[12px] font-medium text-zinc-300">
+                  <th className="py-2.5 pr-3 pl-5">{t.colPlayer}</th>
+                  <th className="px-3 py-2.5">{t.colDamageHeal}</th>
+                  <th className="px-3 py-2.5">{t.colLooted}</th>
+                  <th className="px-3 py-2.5">{t.colDeposited}</th>
+                  <th className="py-2.5 pr-5 pl-3">{t.colMissing}</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-white/[0.06]">
+              <tbody className="divide-y divide-white/[0.07]">
                 {visibleRows.map((row) => {
                   const dmgPct =
                     row.damage > 0
@@ -1451,34 +2149,29 @@ export function CombatLootView({
                           : "hover:bg-white/[0.025]"
                       }`}
                     >
-                      {/* Player + Real Albion Icon */}
                       <td
-                        className={`py-3.5 pr-3 pl-5 ${
+                        className={`py-3 pr-3 pl-5 ${
                           row.hasIssue
                             ? "border-l-[3px] border-l-[#F87171]"
                             : "border-l-[3px] border-l-transparent"
                         }`}
                       >
-                        <div className="flex items-center gap-3">
+                        <div className="flex items-center gap-2.5">
                           <AlbionItemIcon
                             itemId={row.weaponId}
-                            size={38}
+                            size={36}
                             alt={row.playerName}
                           />
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`truncate text-[14px] font-semibold ${
-                                  row.hasIssue
-                                    ? "text-[#FCA5A5]"
-                                    : "text-[#FAFAFA]"
-                                }`}
-                              >
-                                {row.playerName}
-                              </span>
+                            <div
+                              className={`truncate text-[13.5px] font-semibold ${
+                                row.hasIssue ? "text-[#FCA5A5]" : "text-zinc-50"
+                              }`}
+                            >
+                              {row.playerName}
                             </div>
                             {row.role && (
-                              <span className="mt-0.5 inline-block rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10.5px] font-medium text-[#98989F]">
+                              <span className="mt-0.5 inline-block rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[11px] font-medium text-zinc-300">
                                 {row.role}
                               </span>
                             )}
@@ -1486,19 +2179,18 @@ export function CombatLootView({
                         </div>
                       </td>
 
-                      {/* Damage / Healing */}
-                      <td className="px-3 py-3.5">
+                      <td className="px-3 py-3">
                         {row.damage > 0 || row.healing > 0 ? (
                           <div className="w-36 space-y-1.5">
                             {row.damage > 0 && (
                               <div>
-                                <div className="tabular-nums flex items-center justify-between text-[11.5px]">
+                                <div className="tabular-nums flex items-center justify-between text-[12px]">
                                   <span className="inline-flex items-center gap-1 text-[#FCA5A5]">
                                     <Flame className="h-3 w-3 text-[#F87171]" />
                                     {formatCompactStat(row.damage)}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                   <div
                                     className="h-full rounded-full bg-gradient-to-r from-amber-500 to-rose-400"
                                     style={{ width: `${dmgPct}%` }}
@@ -1508,13 +2200,13 @@ export function CombatLootView({
                             )}
                             {row.healing > 0 && (
                               <div>
-                                <div className="tabular-nums flex items-center justify-between text-[11.5px]">
+                                <div className="tabular-nums flex items-center justify-between text-[12px]">
                                   <span className="inline-flex items-center gap-1 text-[#6EE7B7]">
                                     <Heart className="h-3 w-3 text-[#34D399]" />
                                     {formatCompactStat(row.healing)}
                                   </span>
                                 </div>
-                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                                <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
                                   <div
                                     className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-300"
                                     style={{ width: `${healPct}%` }}
@@ -1524,30 +2216,29 @@ export function CombatLootView({
                             )}
                           </div>
                         ) : (
-                          <span className="text-[12.5px] text-[#6E6E73]">—</span>
+                          <span className="text-[12.5px] text-zinc-400">—</span>
                         )}
                       </td>
 
-                      {/* Looted */}
-                      <td className="px-3 py-3.5">
+                      <td className="px-3 py-3">
                         {row.lootedItems.length === 0 ? (
-                          <span className="text-[12.5px] text-[#6E6E73]">—</span>
+                          <span className="text-[12.5px] text-zinc-400">—</span>
                         ) : (
                           <div className="flex max-w-[260px] flex-wrap gap-1.5">
                             {row.lootedItems.map((item) => (
                               <div
                                 key={`loot-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#141418] py-1 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#14141A] py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
-                                  size={24}
+                                  size={22}
                                   alt={item.item_name}
                                 />
-                                <span className="max-w-[145px] truncate font-medium text-[#FAFAFA]">
+                                <span className="max-w-[140px] truncate font-medium text-zinc-50">
                                   {item.item_name}
                                 </span>
-                                <span className="tabular-nums text-[11px] font-semibold text-[#98989F]">
+                                <span className="tabular-nums text-[11.5px] font-semibold text-zinc-300">
                                   ×{item.quantity_looted}
                                 </span>
                               </div>
@@ -1556,26 +2247,25 @@ export function CombatLootView({
                         )}
                       </td>
 
-                      {/* Deposited */}
-                      <td className="px-3 py-3.5">
+                      <td className="px-3 py-3">
                         {row.depositedItems.length === 0 ? (
-                          <span className="text-[12.5px] text-[#6E6E73]">—</span>
+                          <span className="text-[12.5px] text-zinc-400">—</span>
                         ) : (
                           <div className="flex max-w-[260px] flex-wrap gap-1.5">
                             {row.depositedItems.map((item) => (
                               <div
                                 key={`dep-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#34D399]/25 bg-[#34D399]/[0.08] py-1 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#34D399]/30 bg-[#34D399]/[0.09] py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
-                                  size={24}
+                                  size={22}
                                   alt={item.item_name}
                                 />
-                                <span className="max-w-[145px] truncate font-medium text-[#FAFAFA]">
+                                <span className="max-w-[140px] truncate font-medium text-zinc-50">
                                   {item.item_name}
                                 </span>
-                                <span className="tabular-nums text-[11px] font-semibold text-[#34D399]">
+                                <span className="tabular-nums text-[11.5px] font-semibold text-[#6EE7B7]">
                                   ×{item.quantity_deposited}
                                 </span>
                               </div>
@@ -1584,10 +2274,9 @@ export function CombatLootView({
                         )}
                       </td>
 
-                      {/* Missing (Clear Red Highlight) */}
-                      <td className="py-3.5 pr-5 pl-3">
+                      <td className="py-3 pr-5 pl-3">
                         {!row.hasIssue ? (
-                          <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#34D399]/30 bg-[#34D399]/10 px-2.5 py-1 text-[12px] font-semibold text-[#34D399]">
+                          <span className="inline-flex items-center gap-1.5 rounded-md border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-1 text-[12px] font-semibold text-[#6EE7B7]">
                             <CheckCircle2 className="h-3.5 w-3.5" />
                             <span>{t.allClearLabel}</span>
                           </span>
@@ -1596,26 +2285,26 @@ export function CombatLootView({
                             {row.missingItems.map((item) => (
                               <div
                                 key={`miss-${item.item_key}-${item.player_name}`}
-                                className="flex items-center justify-between gap-2 rounded-xl border border-[#F87171]/40 bg-[#F87171]/15 py-1.5 pr-2 pl-1.5"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-[#F87171]/40 bg-[#F87171]/14 py-1 pr-2 pl-1.5"
                               >
                                 <div className="flex min-w-0 items-center gap-2">
                                   <AlbionItemIcon
                                     itemId={resolveIconForItem(item)}
-                                    size={26}
+                                    size={24}
                                     alt={item.item_name}
                                   />
                                   <div className="min-w-0">
-                                    <div className="truncate text-[12.5px] font-semibold text-[#FAFAFA]">
+                                    <div className="truncate text-[12.5px] font-semibold text-zinc-50">
                                       {item.item_name}
                                       {item.enchantment > 0
                                         ? ` .${item.enchantment}`
                                         : ""}
                                     </div>
-                                    <div className="tabular-nums text-[11px] font-semibold text-[#FCA5A5]">
+                                    <div className="tabular-nums text-[11.5px] font-semibold text-[#FCA5A5]">
                                       {isEs ? "Falta" : "Missing"} ×
                                       {item.quantity_missing}
                                       {item.estimated_missing_value > 0
-                                        ? ` · ${formatCompactSilver(item.estimated_missing_value)}`
+                                        ? ` · ${formatCompactSilver(item.estimated_missing_value, language)}`
                                         : ""}
                                     </div>
                                   </div>
@@ -1630,7 +2319,7 @@ export function CombatLootView({
                                         ? "Marcar como devuelto"
                                         : "Mark as returned"
                                     }
-                                    className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/15 p-1 text-[#34D399] transition-colors hover:bg-[#34D399]/25"
+                                    className="rounded-md border border-[#34D399]/35 bg-[#34D399]/15 p-1 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/25"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1644,7 +2333,7 @@ export function CombatLootView({
                                         ? "Perdido al morir"
                                         : "Lost on death"
                                     }
-                                    className="rounded-lg border border-white/[0.12] bg-black/30 p-1 text-[#98989F] transition-colors hover:text-[#FAFAFA]"
+                                    className="rounded-md border border-white/[0.14] bg-black/35 p-1 text-zinc-300 transition-colors hover:text-zinc-50"
                                   >
                                     <Skull className="h-3.5 w-3.5" />
                                   </button>
@@ -1655,7 +2344,7 @@ export function CombatLootView({
                             {row.withdrawals.map((w, idx) => (
                               <div
                                 key={`wd-${w.item_name}-${idx}`}
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[#F87171]/40 bg-[#F87171]/15 px-2.5 py-1 text-[12px] font-semibold text-[#FCA5A5]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-[#F87171]/40 bg-[#F87171]/14 px-2.5 py-1 text-[12px] font-semibold text-[#FCA5A5]"
                               >
                                 <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
                                 <span className="tabular-nums">
@@ -1675,57 +2364,77 @@ export function CombatLootView({
             </table>
           </div>
         )}
-      </Panel>
+      </div>
+    );
+  }
 
-      {/* Bottom Action Panel: Repartir Loot */}
-      <Panel className="border-[#E2B866]/20 px-6 py-4.5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
-                {t.splitLootBtn}
-              </h3>
-              {activeChestSilver > 0 && (
-                <span className="tabular-nums text-[13px] font-semibold text-[#E2B866]">
-                  · {formatSilver(activeChestSilver, language)} silver
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 text-[12.5px] text-[#98989F]">
-              {missingPlayersAlert.length > 0
-                ? isEs
-                  ? `Hay ${missingPlayersAlert.length} jugador(es) con objetos pendientes por devolver.`
-                  : `${missingPlayersAlert.length} player(s) still have pending returns.`
-                : isEs
-                  ? "Calcula el reparto en 4 pasos rápidos y obtén tu tarjeta lista para Discord."
-                  : "Split loot in 4 quick steps and get a screenshot-ready card for Discord."}
-            </p>
+  function renderPartySplitCard() {
+    const tint = partyLayout.getTint("split");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+              />
+            )}
+            <h3 className="text-[15px] font-semibold text-zinc-50">
+              {t.splitLootBtn}
+            </h3>
+            {activeChestSilver > 0 && (
+              <span className="tabular-nums text-[13px] font-semibold text-[#E2B866]">
+                · {formatSilver(activeChestSilver, language)} silver
+              </span>
+            )}
           </div>
-
-          <button
-            type="button"
-            onClick={openSplitWizard}
-            className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
-          >
-            <Coins className="h-4 w-4" />
-            <span>{t.splitLootBtn}</span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
+          {missingPlayersAlert.length > 0 && (
+            <p className="mt-0.5 text-[12.5px] text-[#FCA5A5]">
+              {isEs
+                ? `${missingPlayersAlert.length} jugador(es) con devoluciones pendientes.`
+                : `${missingPlayersAlert.length} player(s) have pending returns.`}
+            </p>
+          )}
         </div>
-      </Panel>
 
-      {/* Persistent Ping / Split History */}
-      <Panel className="overflow-hidden">
+        <button
+          type="button"
+          onClick={openSplitWizard}
+          className="inline-flex items-center gap-2 rounded-lg border border-[#E2B866]/40 bg-[#E2B866]/14 px-4 py-2 text-[13.5px] font-semibold text-[#F5D08A] transition-colors hover:bg-[#E2B866]/22 active:scale-[0.98]"
+        >
+          <Coins className="h-4 w-4" />
+          <span>{t.splitLootBtn}</span>
+          <ArrowRight className="h-4 w-4" />
+        </button>
+      </div>
+    );
+  }
+
+  function renderPartyHistoryCard() {
+    const tint = partyLayout.getTint("history");
+    const tintPreset = getCardTintPreset(tint);
+
+    return (
+      <div className="relative">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex flex-wrap items-center gap-2.5">
+            {tint !== "neutral" && (
+              <span
+                className={`h-4 w-[2.5px] shrink-0 rounded-full ${tintPreset.barClass}`}
+              />
+            )}
             <History className="h-4 w-4 text-[#E2B866]" />
-            <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
+            <h3 className="text-[15px] font-semibold text-zinc-50">
               {isEs ? "Historial de Pings" : "Ping History"}
             </h3>
-            <span className="tabular-nums rounded-full border border-[#E2B866]/25 bg-[#E2B866]/10 px-2.5 py-0.5 text-[11.5px] font-semibold text-[#E2B866]">
+            <span className="tabular-nums text-[12px] font-medium text-zinc-300">
               {filteredPings.length}{" "}
               {filteredPings.length === 1 ? "ping" : "pings"} ·{" "}
-              {formatCompactSilver(totalFilteredPingSilver, language)} silver
+              <span className="text-[#E2B866]">
+                {formatCompactSilver(totalFilteredPingSilver, language)} silver
+              </span>
             </span>
           </div>
 
@@ -1733,10 +2442,10 @@ export function CombatLootView({
             <button
               type="button"
               onClick={() => setPingFilter("all")}
-              className={`rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+              className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                 pingFilter === "all"
-                  ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                  : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                  ? "bg-zinc-50 text-[#08080A]"
+                  : "border border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
               }`}
             >
               {isEs ? "Todos" : "All"}
@@ -1746,10 +2455,10 @@ export function CombatLootView({
                 key={act}
                 type="button"
                 onClick={() => setPingFilter(act)}
-                className={`rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
                   pingFilter === act
-                    ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                    : "border border-white/[0.07] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                    ? "bg-zinc-50 text-[#08080A]"
+                    : "border border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
                 }`}
               >
                 {activityLabel(act, language)}
@@ -1759,17 +2468,19 @@ export function CombatLootView({
         </div>
 
         {filteredPings.length === 0 ? (
-          <div className="px-5 py-8 text-center text-[13px] text-[#8E8E93]">
-            {pingHistory.length === 0
-              ? isEs
-                ? "Todavía no hay repartos guardados. Cada ping finalizado en Repartir Loot se guardará aquí automáticamente."
-                : "No splits saved yet. Completed pings from Split Loot will appear here automatically."
-              : isEs
-                ? "No hay pings guardados para este tipo de contenido."
-                : "No pings logged for this content type."}
-          </div>
+          <InlineEmptyState
+            message={
+              pingHistory.length === 0
+                ? isEs
+                  ? "Sin repartos guardados todavía."
+                  : "No saved splits yet."
+                : isEs
+                  ? "Sin pings para este tipo de contenido."
+                  : "No pings for this activity type."
+            }
+          />
         ) : (
-          <div className="divide-y divide-white/[0.06]">
+          <div className="divide-y divide-white/[0.07]">
             {filteredPings.map((ping) => {
               const pingOverCap =
                 ping.party_cap !== null &&
@@ -1792,34 +2503,33 @@ export function CombatLootView({
               return (
                 <div
                   key={ping.id}
-                  className="flex flex-col gap-3 px-5 py-3.5 transition-colors hover:bg-white/[0.025] lg:flex-row lg:items-center lg:justify-between"
+                  className="flex flex-col gap-3 px-5 py-3 transition-colors hover:bg-white/[0.025] lg:flex-row lg:items-center lg:justify-between"
                 >
-                  {/* Identity: Badge, Title, UTC Timestamp, Caller/Scouts */}
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="shrink-0 rounded-md border border-[#E2B866]/30 bg-[#E2B866]/10 px-2 py-0.5 text-[11px] font-semibold text-[#E2B866]">
+                      <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
                         {activityLabel(ping.activity_type, language)}
                       </span>
-                      <span className="truncate text-[14px] font-semibold text-[#FAFAFA]">
+                      <span className="truncate text-[14px] font-semibold text-zinc-50">
                         {ping.title}
                       </span>
-                      <span className="tabular-nums shrink-0 text-[11.5px] text-[#8E8E93]">
+                      <span className="tabular-nums shrink-0 text-[12px] text-zinc-400">
                         {ping.utc_stamp}
                       </span>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-[#98989F]">
+                    <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] text-zinc-300">
                       {extraParts.length > 0 ? (
                         <span className="tabular-nums">
                           {extraParts.join(" · ")}
                         </span>
                       ) : (
-                        <span className="text-[#6E6E73]">
+                        <span className="text-zinc-400">
                           {isEs ? "Reparto directo" : "Direct split"}
                         </span>
                       )}
                       {ping.bank_repair_silver > 0 && (
-                        <span className="tabular-nums text-[#8E8E93]">
+                        <span className="tabular-nums text-zinc-400">
                           · −{formatCompactSilver(ping.bank_repair_silver, language)}{" "}
                           {isEs ? "reparación" : "repair"}
                         </span>
@@ -1827,12 +2537,10 @@ export function CombatLootView({
                     </div>
                   </div>
 
-                  {/* Numbers + Actions */}
-                  <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end sm:gap-6">
+                  <div className="flex flex-wrap items-center justify-between gap-4 sm:justify-end sm:gap-5">
                     <div className="flex items-center gap-5">
-                      {/* Party count */}
-                      <div className="min-w-[60px]">
-                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                      <div className="min-w-[58px]">
+                        <div className="text-[11px] font-medium text-zinc-400">
                           {isEs ? "Grupo" : "Party"}
                         </div>
                         <div
@@ -1841,10 +2549,10 @@ export function CombatLootView({
                               ? "text-amber-300"
                               : pingAtCap
                                 ? "text-[#34D399]"
-                                : "text-[#FAFAFA]"
+                                : "text-zinc-50"
                           }`}
                         >
-                          <Users className="h-3.5 w-3.5 opacity-75" />
+                          <Users className="h-3.5 w-3.5 text-zinc-400" />
                           <span>
                             {ping.party_cap !== null
                               ? `${ping.participants_count}/${ping.party_cap}`
@@ -1853,28 +2561,25 @@ export function CombatLootView({
                         </div>
                       </div>
 
-                      {/* Net chest */}
-                      <div className="min-w-[100px] text-right">
-                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                      <div className="min-w-[96px] text-right">
+                        <div className="text-[11px] font-medium text-zinc-400">
                           {isEs ? "Cofre neto" : "Net chest"}
                         </div>
-                        <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-[#FAFAFA]">
+                        <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-50">
                           {formatSilver(ping.net_chest_silver, language)}
                         </div>
                       </div>
 
-                      {/* Payout per person */}
-                      <div className="min-w-[106px] text-right">
-                        <div className="text-[10.5px] font-medium uppercase tracking-wider text-[#8E8E93]">
+                      <div className="min-w-[104px] text-right">
+                        <div className="text-[11px] font-medium text-zinc-400">
                           {isEs ? "Por persona" : "Per person"}
                         </div>
-                        <div className="tabular-nums mt-0.5 text-[14px] font-bold text-[#E2B866]">
+                        <div className="tabular-nums mt-0.5 text-[15.5px] font-bold text-[#E2B866]">
                           {formatSilver(ping.per_person_silver, language)}
                         </div>
                       </div>
                     </div>
 
-                    {/* 3 Icon Actions */}
                     <div className="flex shrink-0 items-center gap-1.5">
                       <button
                         type="button"
@@ -1884,7 +2589,7 @@ export function CombatLootView({
                         }}
                         title={isEs ? "Ver tarjeta" : "View card"}
                         aria-label={isEs ? "Ver tarjeta" : "View card"}
-                        className="rounded-lg border border-white/[0.09] bg-[#17171A] p-2 text-[#FAFAFA] transition-colors hover:border-[#E2B866]/40 hover:text-[#E2B866]"
+                        className="rounded-lg border border-white/[0.11] bg-[#16161C] p-1.5 text-zinc-200 transition-colors hover:border-[#E2B866]/40 hover:text-[#E2B866]"
                       >
                         <Eye className="h-4 w-4" />
                       </button>
@@ -1893,10 +2598,10 @@ export function CombatLootView({
                         onClick={() => void handleCopyPingText(ping)}
                         title={t.copyTextBtn}
                         aria-label={t.copyTextBtn}
-                        className={`rounded-lg border p-2 transition-colors ${
+                        className={`rounded-lg border p-1.5 transition-colors ${
                           copiedPingId === ping.id
-                            ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#34D399]"
-                            : "border-white/[0.09] bg-[#17171A] text-[#FAFAFA] hover:border-white/[0.2]"
+                            ? "border-[#34D399]/40 bg-[#34D399]/15 text-[#6EE7B7]"
+                            : "border-white/[0.11] bg-[#16161C] text-zinc-200 hover:border-white/[0.22] hover:text-zinc-50"
                         }`}
                       >
                         {copiedPingId === ping.id ? (
@@ -1910,7 +2615,7 @@ export function CombatLootView({
                         onClick={() => void handleDeletePing(ping.id)}
                         title={isEs ? "Eliminar" : "Delete"}
                         aria-label={isEs ? "Eliminar" : "Delete"}
-                        className="rounded-lg border border-white/[0.09] bg-[#17171A] p-2 text-[#98989F] transition-colors hover:border-[#F87171]/40 hover:bg-[#F87171]/12 hover:text-[#F87171]"
+                        className="rounded-lg border border-white/[0.11] bg-[#16161C] p-1.5 text-zinc-300 transition-colors hover:border-[#F87171]/40 hover:bg-[#F87171]/12 hover:text-[#F87171]"
                       >
                         <Trash2 className="h-4 w-4" />
                       </button>
@@ -1921,35 +2626,151 @@ export function CombatLootView({
             })}
           </div>
         )}
-      </Panel>
+      </div>
+    );
+  }
 
-      {/* Paste Chest Modal (frosted translucency) */}
+  const activeLayout = subTab === "solo" ? soloLayout : partyLayout;
+
+  return (
+    <div className="space-y-4 pb-6">
+      <PageHeader
+        title={t.navCombatLoot}
+        actions={
+          <CustomizeToggleButton
+            active={customizing}
+            language={language}
+            onToggle={() => setCustomizing((v) => !v)}
+          />
+        }
+      />
+
+      <SubTabBar<CombatLootSubTab>
+        activeTab={subTab}
+        onChange={setSubTab}
+        tabs={[
+          {
+            id: "solo",
+            label: t.combatTabSolo,
+            icon: User,
+            badge: isSessionActive ? (isEs ? "En vivo" : "Live") : undefined,
+            badgeTone: "emerald",
+          },
+          {
+            id: "party",
+            label: t.combatTabParty,
+            icon: Users,
+            badge:
+              missingPlayersAlert.length > 0
+                ? missingPlayersAlert.length
+                : partyCount > 0
+                  ? partyCount
+                  : undefined,
+            badgeTone: missingPlayersAlert.length > 0 ? "rose" : "neutral",
+          },
+        ]}
+      />
+
+      {customizing && (
+        <CustomizeBanner
+          language={language}
+          canReset={activeLayout.isCustomized}
+          onReset={activeLayout.reset}
+          onDone={() => setCustomizing(false)}
+        />
+      )}
+
+      {subTab === "solo" ? (
+        <div className="space-y-4">
+          {soloLayout.order.map((cardId, idx) => (
+            <CustomizableCard
+              key={cardId}
+              cardId={cardId}
+              title={soloCardTitles[cardId] ?? cardId}
+              tint={soloLayout.getTint(cardId)}
+              customizing={customizing}
+              index={idx}
+              total={soloLayout.order.length}
+              language={language}
+              isDragging={soloLayout.draggingId === cardId}
+              isDragOver={soloLayout.dragOverId === cardId}
+              onMoveUp={() => soloLayout.moveUp(cardId)}
+              onMoveDown={() => soloLayout.moveDown(cardId)}
+              onChangeTint={(tint) => soloLayout.setTint(cardId, tint)}
+              onDragStart={soloLayout.handleDragStart}
+              onDragOver={soloLayout.handleDragOver}
+              onDrop={soloLayout.handleDrop}
+              onDragEnd={soloLayout.handleDragEnd}
+              className="overflow-hidden"
+            >
+              {cardId === "overview" && renderSoloOverviewCard()}
+              {cardId === "chests" && renderSoloChestsCard()}
+              {cardId === "bags" && renderSoloBagsCard()}
+              {cardId === "loot" && renderSoloLootCard()}
+            </CustomizableCard>
+          ))}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {partyLayout.order.map((cardId, idx) => (
+            <CustomizableCard
+              key={cardId}
+              cardId={cardId}
+              title={partyCardTitles[cardId] ?? cardId}
+              tint={partyLayout.getTint(cardId)}
+              customizing={customizing}
+              index={idx}
+              total={partyLayout.order.length}
+              language={language}
+              isDragging={partyLayout.draggingId === cardId}
+              isDragOver={partyLayout.dragOverId === cardId}
+              onMoveUp={() => partyLayout.moveUp(cardId)}
+              onMoveDown={() => partyLayout.moveDown(cardId)}
+              onChangeTint={(tint) => partyLayout.setTint(cardId, tint)}
+              onDragStart={partyLayout.handleDragStart}
+              onDragOver={partyLayout.handleDragOver}
+              onDrop={partyLayout.handleDrop}
+              onDragEnd={partyLayout.handleDragEnd}
+              className={
+                cardId === "session" ? "relative z-20" : "overflow-hidden"
+              }
+            >
+              {cardId === "session" && renderPartySessionCard()}
+              {cardId === "roster" && renderPartyRosterCard()}
+              {cardId === "split" && renderPartySplitCard()}
+              {cardId === "history" && renderPartyHistoryCard()}
+            </CustomizableCard>
+          ))}
+        </div>
+      )}
+
+      {/* Paste Chest Modal */}
       {chestModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-xl">
+            <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <ClipboardPaste className="h-4 w-4 text-[#E2B866]" />
-                <span className="text-[14.5px] font-semibold text-[#FAFAFA]">
+                <span className="text-[14.5px] font-semibold text-zinc-50">
                   {t.pasteChestBtn} (Ctrl+V)
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setChestModalOpen(false)}
-                className="rounded-lg p-1 text-[#8E8E93] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                className="rounded-lg p-1 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="space-y-4 p-5">
-              <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-2.5">
-                <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#98989F]">
+              <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.1] bg-white/[0.03] p-2.5">
+                <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-200">
                   <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
                   {isEs ? "Ventana UTC" : "UTC window"}
                 </span>
@@ -1966,10 +2787,10 @@ export function CombatLootView({
                     key={key}
                     type="button"
                     onClick={() => setTimePreset(key)}
-                    className={`rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       timePreset === key
-                        ? "bg-[#FAFAFA] font-semibold text-[#08080A]"
-                        : "text-[#98989F] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                        ? "bg-zinc-50 font-semibold text-[#08080A]"
+                        : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
                     }`}
                   >
                     {label}
@@ -1996,21 +2817,21 @@ export function CombatLootView({
                 autoFocus
                 rows={8}
                 placeholder={t.chestLogPlaceholder}
-                className="wl-input code-mono w-full resize-y rounded-xl p-3.5 text-[12.5px] leading-relaxed"
+                className="wl-input code-mono w-full resize-y rounded-lg p-3.5 text-[12.5px] leading-relaxed"
               />
 
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setChestModalOpen(false)}
-                  className="wl-btn-secondary rounded-xl px-4 py-2 text-[13px]"
+                  className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Cancelar" : "Cancel"}
                 </button>
                 <button
                   type="button"
                   onClick={() => void handleApplyChestModal()}
-                  className="wl-btn-primary rounded-xl px-4 py-2 text-[13px]"
+                  className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Aplicar cofre" : "Apply chest"}
                 </button>
@@ -2020,25 +2841,25 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Import Loot Modal (frosted translucency) */}
+      {/* Import Loot Modal */}
       {lootModalOpen && (
         <div
           role="dialog"
           aria-modal="true"
           className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+          <div className="wl-modal-surface wl-animate-card w-full max-w-[600px] overflow-hidden rounded-xl">
+            <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Upload className="h-4 w-4 text-[#E2B866]" />
-                <span className="text-[14.5px] font-semibold text-[#FAFAFA]">
+                <span className="text-[14.5px] font-semibold text-zinc-50">
                   {t.importLootBtn}
                 </span>
               </div>
               <button
                 type="button"
                 onClick={() => setLootModalOpen(false)}
-                className="rounded-lg p-1 text-[#8E8E93] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                className="rounded-lg p-1 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2048,7 +2869,7 @@ export function CombatLootView({
               {lootBatches.map((batch, idx) => (
                 <div
                   key={batch.id}
-                  className="space-y-2.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-3.5"
+                  className="space-y-2.5 rounded-lg border border-white/[0.1] bg-white/[0.03] p-3.5"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <input
@@ -2088,7 +2909,7 @@ export function CombatLootView({
                               prev.filter((b) => b.id !== batch.id),
                             )
                           }
-                          className="p-1 text-[#8E8E93] hover:text-[#F87171]"
+                          className="p-1 text-zinc-300 hover:text-[#F87171]"
                         >
                           <Trash2 className="h-4 w-4" />
                         </button>
@@ -2107,8 +2928,8 @@ export function CombatLootView({
                     rows={4}
                     placeholder={
                       isEs
-                        ? "Pega aquí la lista de objetos looteados o sube el archivo arriba..."
-                        : "Paste looted items list here or upload a file above..."
+                        ? "Pega aquí la lista de objetos looteados o sube un archivo..."
+                        : "Paste looted items list here or upload a file..."
                     }
                     className="wl-input code-mono w-full resize-y rounded-lg p-3 text-[12px]"
                   />
@@ -2127,25 +2948,25 @@ export function CombatLootView({
                     },
                   ])
                 }
-                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-[12.5px]"
+                className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>{t.addCaller}</span>
               </button>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] px-5 py-3.5">
+            <div className="flex items-center justify-end gap-2 border-t border-white/[0.09] px-5 py-3.5">
               <button
                 type="button"
                 onClick={() => setLootModalOpen(false)}
-                className="wl-btn-secondary rounded-xl px-4 py-2 text-[13px]"
+                className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
               >
                 {isEs ? "Cancelar" : "Cancel"}
               </button>
               <button
                 type="button"
                 onClick={() => void handleApplyLootModal()}
-                className="wl-btn-primary rounded-xl px-4 py-2 text-[13px]"
+                className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
               >
                 {isEs ? "Cargar loot" : "Load loot"}
               </button>
@@ -2154,7 +2975,7 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Saved Ping Card Preview Modal (frosted translucency) */}
+      {/* Saved Ping Card Preview Modal */}
       {viewingPing && (
         <div
           role="dialog"
@@ -2164,12 +2985,12 @@ export function CombatLootView({
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl"
+            className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-xl"
           >
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+            <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Coins className="h-4 w-4 text-[#E2B866]" />
-                <span className="text-[14px] font-semibold text-[#FAFAFA]">
+                <span className="text-[14px] font-semibold text-zinc-50">
                   {isEs ? "Tarjeta de reparto" : "Split summary card"}
                 </span>
               </div>
@@ -2177,13 +2998,13 @@ export function CombatLootView({
                 type="button"
                 onClick={() => setViewingPing(null)}
                 aria-label={isEs ? "Cerrar" : "Close"}
-                className="rounded-lg p-1.5 text-[#8E8E93] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-4 p-5 sm:p-6">
+            <div className="space-y-4 p-5">
               <SplitSummaryCard
                 data={pingRecordToCardData(viewingPing)}
                 language={language}
@@ -2193,7 +3014,7 @@ export function CombatLootView({
                 <button
                   type="button"
                   onClick={() => void handleCopyPingText(viewingPing, true)}
-                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13.5px]"
+                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                 >
                   {copiedCardModal ? (
                     <>
@@ -2210,7 +3031,7 @@ export function CombatLootView({
                 <button
                   type="button"
                   onClick={() => setViewingPing(null)}
-                  className="wl-btn-secondary rounded-xl px-3.5 py-2 text-[13px]"
+                  className="wl-btn-secondary rounded-lg px-3.5 py-2 text-[13px]"
                 >
                   {isEs ? "Cerrar" : "Close"}
                 </button>

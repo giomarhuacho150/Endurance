@@ -103,35 +103,35 @@ export function SplitSummaryCard({
   const displayTitle = data.title.trim() || activityLabel(data.activity, language);
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#E2B866]/30 bg-gradient-to-b from-[#121216] via-[#0B0B0E] to-[#08080A] p-5 shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
+    <div className="relative overflow-hidden rounded-xl border border-[#E2B866]/30 bg-gradient-to-b from-[#121216] via-[#0B0B0E] to-[#08080A] p-5 shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
       {/* Warm gold top accent glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-28"
+        className="pointer-events-none absolute inset-x-0 top-0 h-24"
         style={{
           background:
-            "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.16), transparent 72%)",
+            "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.14), transparent 72%)",
         }}
       />
 
       {/* Card Header */}
-      <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3.5">
+      <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.09] pb-3.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md border border-[#E2B866]/30 bg-[#E2B866]/12 px-2 py-0.5 text-[11px] font-semibold text-[#E2B866]">
+            <span className="rounded border border-[#E2B866]/35 bg-[#E2B866]/14 px-2 py-0.5 text-[11px] font-semibold text-[#F0CE86]">
               {activityLabel(data.activity, language)}
             </span>
-            <span className="tabular-nums text-[11.5px] font-medium text-[#98989F]">
+            <span className="tabular-nums text-[12px] font-medium text-zinc-300">
               {data.utcStamp}
             </span>
           </div>
-          <h4 className="mt-1.5 truncate text-[18px] font-bold tracking-tight text-[#FAFAFA]">
+          <h4 className="mt-1.5 truncate text-[17px] font-bold tracking-tight text-zinc-50">
             {displayTitle}
           </h4>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <PandoraShieldMark size={30} />
-          <span className="text-[12px] font-semibold tracking-tight text-[#98989F]">
+          <PandoraShieldMark size={28} />
+          <span className="text-[12px] font-semibold tracking-tight text-zinc-300">
             Pandora
           </span>
         </div>
@@ -139,13 +139,13 @@ export function SplitSummaryCard({
 
       {/* Hero Payout per Person */}
       <div className="relative py-5 text-center">
-        <div className="text-[11.5px] font-semibold uppercase tracking-[0.14em] text-[#98989F]">
+        <div className="text-[12px] font-medium text-zinc-300">
           {isEs ? "Pago por persona" : "Payout per person"}
         </div>
-        <div className="tabular-nums mt-1.5 text-[38px] font-bold leading-none tracking-tight text-[#E2B866] sm:text-[42px]">
+        <div className="tabular-nums mt-1 text-[36px] font-bold leading-none tracking-tight text-[#E2B866] sm:text-[40px]">
           {formatSilver(data.perPerson, language)}
         </div>
-        <div className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] px-3 py-1 text-[12px] font-medium text-[#FAFAFA]">
+        <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-white/[0.05] px-3 py-1 text-[12px] font-medium text-zinc-100">
           <Users className="h-3.5 w-3.5 text-[#E2B866]" />
           <span className="tabular-nums">
             {data.partyCap !== null
@@ -162,17 +162,17 @@ export function SplitSummaryCard({
         </div>
       </div>
 
-      {/* Compact Breakdown Grid (clean hairline dividers, no inner card chrome) */}
-      <div className="relative grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.08] pt-3.5">
+      {/* Compact Breakdown Grid */}
+      <div className="relative grid grid-cols-2 divide-x divide-white/[0.08] border-t border-white/[0.09] pt-3.5">
         <div className="pr-3.5 pb-1">
-          <div className="text-[11px] font-medium text-[#98989F]">
+          <div className="text-[11.5px] font-medium text-zinc-300">
             {isEs ? "Cofre neto" : "Net chest"}
           </div>
-          <div className="tabular-nums mt-0.5 text-[15px] font-semibold text-[#FAFAFA]">
+          <div className="tabular-nums mt-0.5 text-[15px] font-semibold text-zinc-50">
             {formatSilver(data.netAfterRepair, language)}
           </div>
           {data.repair > 0 && (
-            <div className="tabular-nums mt-0.5 text-[11px] text-[#8E8E93]">
+            <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-400">
               −{formatSilver(data.repair, language)}{" "}
               {isEs ? "reparación" : "repair"}
             </div>
@@ -180,13 +180,13 @@ export function SplitSummaryCard({
         </div>
 
         <div className="pl-3.5 pb-1">
-          <div className="text-[11px] font-medium text-[#98989F]">
+          <div className="text-[11.5px] font-medium text-zinc-300">
             {isEs ? "A repartir" : "Distributable"}
           </div>
           <div className="tabular-nums mt-0.5 text-[15px] font-semibold text-[#34D399]">
             {formatSilver(data.distributable, language)}
           </div>
-          <div className="tabular-nums mt-0.5 text-[11px] text-[#8E8E93]">
+          <div className="tabular-nums mt-0.5 text-[11.5px] text-zinc-400">
             {data.players} × {formatSilver(data.perPerson, language)}
           </div>
         </div>
@@ -194,10 +194,10 @@ export function SplitSummaryCard({
 
       {(data.callerSilver > 0 ||
         (data.activeScouts > 0 && data.scoutsTotalSilver > 0)) && (
-        <div className="relative mt-3 grid grid-cols-2 divide-x divide-white/[0.06] border-t border-white/[0.06] pt-3">
+        <div className="relative mt-3 grid grid-cols-2 divide-x divide-white/[0.08] border-t border-white/[0.08] pt-3">
           {data.callerSilver > 0 && (
             <div className="pr-3.5">
-              <div className="text-[11px] font-medium text-[#98989F]">
+              <div className="text-[11.5px] font-medium text-zinc-300">
                 Caller ({data.callerPct}%)
               </div>
               <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
@@ -208,12 +208,12 @@ export function SplitSummaryCard({
 
           {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
             <div className={data.callerSilver > 0 ? "pl-3.5" : "pr-3.5"}>
-              <div className="text-[11px] font-medium text-[#98989F]">
+              <div className="text-[11.5px] font-medium text-zinc-300">
                 Scouts ({data.activeScouts})
               </div>
               <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
                 {formatSilver(data.perScoutSilver, language)}{" "}
-                <span className="text-[11px] font-normal text-[#98989F]">
+                <span className="text-[11.5px] font-normal text-zinc-300">
                   {isEs ? "c/u" : "ea"}
                 </span>
               </div>
@@ -224,7 +224,7 @@ export function SplitSummaryCard({
 
       {/* Missing Items Warning inside card when applicable */}
       {data.missingPlayers.length > 0 && (
-        <div className="relative mt-3.5 flex items-start gap-2.5 rounded-xl border border-[#F87171]/35 bg-[#F87171]/12 px-3.5 py-2.5 text-[12px] text-[#FCA5A5]">
+        <div className="relative mt-3.5 flex items-start gap-2.5 rounded-lg border border-[#F87171]/35 bg-[#F87171]/12 px-3.5 py-2.5 text-[12px] text-[#FCA5A5]">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F87171]" />
           <div className="min-w-0 leading-snug">
             <span className="font-semibold text-[#F87171]">
@@ -554,16 +554,16 @@ export function LootSplitWizard({
       aria-modal="true"
       className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
     >
-      <div className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-2xl">
+      <div className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-xl">
         {/* Top Bar */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <Coins className="h-4 w-4 text-[#E2B866]" />
-            <span className="text-[14px] font-semibold text-[#FAFAFA]">
+            <span className="text-[14px] font-semibold text-zinc-50">
               {t.splitLootBtn}
             </span>
             {step < 5 && (
-              <span className="tabular-nums rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-[#98989F]">
+              <span className="tabular-nums rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
                 {step}/4
               </span>
             )}
@@ -572,7 +572,7 @@ export function LootSplitWizard({
             type="button"
             onClick={onClose}
             aria-label={isEs ? "Cerrar" : "Close"}
-            className="rounded-lg p-1.5 text-[#8E8E93] transition-colors hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+            className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
           >
             <X className="h-4 w-4" />
           </button>
@@ -596,19 +596,12 @@ export function LootSplitWizard({
         <div className="p-5 sm:p-6">
           {/* STEP 1: Chest Silver + Optional Bank Repair */}
           {step === 1 && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-[18px] font-semibold tracking-tight text-[#FAFAFA]">
-                  {isEs
-                    ? "¿Cuánto dinero hay en el cofre?"
-                    : "How much silver is in the chest?"}
-                </h3>
-                <p className="mt-1 text-[13px] text-[#98989F]">
-                  {isEs
-                    ? "Escribe el valor total o ajusta el estimado del cofre."
-                    : "Enter the total chest value or adjust the estimate."}
-                </p>
-              </div>
+            <div className="space-y-4">
+              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
+                {isEs
+                  ? "¿Cuánto dinero hay en el cofre?"
+                  : "How much silver is in the chest?"}
+              </h3>
 
               <div>
                 <SilverInput
@@ -617,22 +610,22 @@ export function LootSplitWizard({
                   language={language}
                   autoFocus
                   suffixLabel="silver"
-                  suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold uppercase tracking-wider text-[#98989F]"
-                  className="wl-input tabular-nums w-full rounded-xl py-3.5 pr-20 pl-4 text-[24px] font-bold text-[#E2B866]"
+                  suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold text-zinc-300"
+                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#E2B866]"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
                 />
               </div>
 
               {/* Optional Bank Repair */}
-              <div className="rounded-xl border border-white/[0.08] bg-[#111113]/80 p-3.5">
+              <div className="rounded-lg border border-white/[0.1] bg-[#111116]/85 p-3">
                 {!showRepairInput && bankRepair === 0 ? (
                   <button
                     type="button"
                     onClick={() => setShowRepairInput(true)}
-                    className="flex w-full items-center justify-between text-left text-[13px] font-medium text-[#98989F] transition-colors hover:text-[#FAFAFA]"
+                    className="flex w-full items-center justify-between text-left text-[13px] font-medium text-zinc-300 transition-colors hover:text-zinc-50"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Wrench className="h-3.5 w-3.5" />
+                      <Wrench className="h-3.5 w-3.5 text-zinc-400" />
                       {isEs
                         ? "Añadir reparación del banco (opcional)"
                         : "Add bank repair cost (optional)"}
@@ -642,7 +635,7 @@ export function LootSplitWizard({
                 ) : (
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[#FAFAFA]">
+                      <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-100">
                         <Wrench className="h-3.5 w-3.5 text-[#E2B866]" />
                         {isEs ? "Reparación del banco" : "Bank repair"}
                       </label>
@@ -652,7 +645,7 @@ export function LootSplitWizard({
                           setBankRepair(0);
                           setShowRepairInput(false);
                         }}
-                        className="text-[11.5px] text-[#8E8E93] transition-colors hover:text-[#FAFAFA]"
+                        className="text-[12px] text-zinc-300 transition-colors hover:text-zinc-50"
                       >
                         {isEs ? "Quitar" : "Clear"}
                       </button>
@@ -663,12 +656,12 @@ export function LootSplitWizard({
                       onChange={setBankRepair}
                       language={language}
                       suffixLabel="silver"
-                      className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-16 pl-3.5 text-[16px] font-bold text-[#FAFAFA]"
+                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-zinc-50"
                       ariaLabel={isEs ? "Reparación del banco" : "Bank repair"}
                     />
 
                     {repairExceedsChest && (
-                      <p className="text-[11.5px] text-amber-300/90">
+                      <p className="text-[12px] text-amber-300">
                         {isEs
                           ? "La reparación supera el cofre; el cofre neto quedará en 0."
                           : "Repair exceeds the chest value; net chest will be 0."}
@@ -683,7 +676,7 @@ export function LootSplitWizard({
                   type="button"
                   disabled={chestSilver <= 0}
                   onClick={() => setStep(2)}
-                  className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
+                  className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                 >
                   <span>{isEs ? "Siguiente" : "Next"}</span>
                   <ArrowRight className="h-4 w-4" />
@@ -694,29 +687,22 @@ export function LootSplitWizard({
 
           {/* STEP 2: How many people? */}
           {step === 2 && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-[18px] font-semibold tracking-tight text-[#FAFAFA]">
-                  {isEs
-                    ? "¿Cuántas personas son?"
-                    : "How many people are splitting?"}
-                </h3>
-                <p className="mt-1 text-[13px] text-[#98989F]">
-                  {isEs
-                    ? "Jugadores que reciben parte igual del botín."
-                    : "Players receiving an equal share of the loot."}
-                </p>
-              </div>
+            <div className="space-y-4">
+              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
+                {isEs
+                  ? "¿Cuántas personas son?"
+                  : "How many people are splitting?"}
+              </h3>
 
               <div className="flex items-center justify-center gap-4 py-2">
                 <button
                   type="button"
                   onClick={() => setPeopleCount((n) => Math.max(1, n - 1))}
-                  className="wl-btn-secondary flex h-12 w-12 items-center justify-center rounded-xl"
+                  className="wl-btn-secondary flex h-11 w-11 items-center justify-center rounded-lg"
                 >
                   <Minus className="h-5 w-5" />
                 </button>
-                <div className="flex items-center gap-2 rounded-xl border border-white/[0.12] bg-[#111113] px-5 py-2.5">
+                <div className="flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#111116] px-5 py-2">
                   <Users className="h-5 w-5 text-[#E2B866]" />
                   <input
                     type="number"
@@ -728,10 +714,10 @@ export function LootSplitWizard({
                         Math.max(1, Math.trunc(Number(e.target.value) || 1)),
                       )
                     }
-                    className="no-spinners tabular-nums w-16 bg-transparent text-center text-[28px] font-bold text-[#FAFAFA] outline-none"
+                    className="no-spinners tabular-nums w-16 bg-transparent text-center text-[26px] font-bold text-zinc-50 outline-none"
                   />
                   {partyCap !== null && (
-                    <span className="tabular-nums text-[15px] font-semibold text-[#8E8E93]">
+                    <span className="tabular-nums text-[15px] font-semibold text-zinc-400">
                       / {partyCap}
                     </span>
                   )}
@@ -739,14 +725,14 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setPeopleCount((n) => Math.min(200, n + 1))}
-                  className="wl-btn-secondary flex h-12 w-12 items-center justify-center rounded-xl"
+                  className="wl-btn-secondary flex h-11 w-11 items-center justify-center rounded-lg"
                 >
                   <Plus className="h-5 w-5" />
                 </button>
               </div>
 
               {partyCap !== null && (
-                <div className="text-center text-[12px] text-[#98989F]">
+                <div className="text-center text-[12px] text-zinc-300">
                   {peopleCount > partyCap ? (
                     <span className="text-amber-300">
                       {isEs
@@ -756,8 +742,8 @@ export function LootSplitWizard({
                   ) : (
                     <span>
                       {isEs
-                        ? `Capacidad estándar de ${activityLabel(activity, language)}: ${partyCap} jugadores`
-                        : `Standard ${activityLabel(activity, language)} party size: ${partyCap} players`}
+                        ? `Capacidad estándar de ${activityLabel(activity, language)}: ${partyCap}`
+                        : `Standard ${activityLabel(activity, language)} cap: ${partyCap}`}
                     </span>
                   )}
                 </div>
@@ -769,10 +755,10 @@ export function LootSplitWizard({
                     key={preset}
                     type="button"
                     onClick={() => setPeopleCount(preset)}
-                    className={`tabular-nums rounded-xl border px-3.5 py-1.5 text-[13px] font-semibold transition-all ${
+                    className={`tabular-nums rounded-lg border px-3.5 py-1.5 text-[13px] font-semibold transition-all ${
                       peopleCount === preset
-                        ? "border-white/30 bg-[#FAFAFA] text-[#08080A]"
-                        : "border-white/[0.08] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                        ? "border-white/30 bg-zinc-50 text-[#08080A]"
+                        : "border-white/[0.1] bg-[#16161C] text-zinc-200 hover:text-zinc-50"
                     }`}
                   >
                     {preset}
@@ -784,7 +770,7 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-[13.5px]"
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   <span>{isEs ? "Atrás" : "Back"}</span>
@@ -792,7 +778,7 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
+                  className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                 >
                   <span>{isEs ? "Siguiente" : "Next"}</span>
                   <ArrowRight className="h-4 w-4" />
@@ -803,19 +789,12 @@ export function LootSplitWizard({
 
           {/* STEP 3: Caller / Organizer Cut % */}
           {step === 3 && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-[18px] font-semibold tracking-tight text-[#FAFAFA]">
-                  {isEs
-                    ? "¿Qué % te quedas tú / caller?"
-                    : "What % do you / the caller keep?"}
-                </h3>
-                <p className="mt-1 text-[13px] text-[#98989F]">
-                  {isEs
-                    ? "Elige un porcentaje rápido o escribe uno manual."
-                    : "Pick a quick percentage or enter a custom value."}
-                </p>
-              </div>
+            <div className="space-y-4">
+              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
+                {isEs
+                  ? "¿Qué % te quedas tú / caller?"
+                  : "What % do you / the caller keep?"}
+              </h3>
 
               <div className="grid grid-cols-4 gap-2">
                 {[0, 5, 10].map((pct) => {
@@ -828,10 +807,10 @@ export function LootSplitWizard({
                         setCallerManualMode(false);
                         setCallerPct(pct);
                       }}
-                      className={`tabular-nums rounded-xl border py-3.5 text-[16px] font-bold transition-all active:scale-[0.97] ${
+                      className={`tabular-nums rounded-lg border py-3 text-[15px] font-bold transition-all active:scale-[0.97] ${
                         selected
-                          ? "border-[#E2B866]/50 bg-[#FAFAFA] text-[#08080A] shadow-md"
-                          : "border-white/[0.08] bg-[#17171A] text-[#FAFAFA] hover:border-white/[0.2]"
+                          ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A] shadow-md"
+                          : "border-white/[0.1] bg-[#16161C] text-zinc-100 hover:border-white/[0.22]"
                       }`}
                     >
                       {pct}%
@@ -841,10 +820,10 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setCallerManualMode(true)}
-                  className={`rounded-xl border py-3.5 text-[13.5px] font-semibold transition-all active:scale-[0.97] ${
+                  className={`rounded-lg border py-3 text-[13px] font-semibold transition-all active:scale-[0.97] ${
                     callerManualMode
-                      ? "border-[#E2B866]/50 bg-[#FAFAFA] text-[#08080A] shadow-md"
-                      : "border-white/[0.08] bg-[#17171A] text-[#98989F] hover:border-white/[0.2] hover:text-[#FAFAFA]"
+                      ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A] shadow-md"
+                      : "border-white/[0.1] bg-[#16161C] text-zinc-200 hover:border-white/[0.22] hover:text-zinc-50"
                   }`}
                 >
                   {isEs ? "Manual" : "Custom"}
@@ -865,14 +844,14 @@ export function LootSplitWizard({
                         Math.min(50, Math.max(0, Number(e.target.value) || 0)),
                       )
                     }
-                    className="no-spinners wl-input tabular-nums w-full rounded-xl py-3 pr-10 pl-4 text-[18px] font-bold text-[#FAFAFA]"
+                    className="no-spinners wl-input tabular-nums w-full rounded-lg py-2.5 pr-10 pl-4 text-[17px] font-bold text-zinc-50"
                   />
-                  <Percent className="pointer-events-none absolute top-1/2 right-4 h-4 w-4 -translate-y-1/2 text-[#98989F]" />
+                  <Percent className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-zinc-300" />
                 </div>
               )}
 
-              <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-[#111113]/80 px-4 py-3 text-[13px]">
-                <span className="text-[#98989F]">
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.1] bg-[#111116]/85 px-4 py-2.5 text-[13px]">
+                <span className="text-zinc-300">
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
                 <span className="tabular-nums font-semibold text-[#E2B866]">
@@ -884,7 +863,7 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setStep(2)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-[13.5px]"
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   <span>{isEs ? "Atrás" : "Back"}</span>
@@ -892,7 +871,7 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setStep(4)}
-                  className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
+                  className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                 >
                   <span>{isEs ? "Siguiente" : "Next"}</span>
                   <ArrowRight className="h-4 w-4" />
@@ -903,17 +882,10 @@ export function LootSplitWizard({
 
           {/* STEP 4: Scouts? */}
           {step === 4 && (
-            <div className="space-y-5">
-              <div>
-                <h3 className="text-[18px] font-semibold tracking-tight text-[#FAFAFA]">
-                  {isEs ? "¿Hubo scouts?" : "Were there any scouts?"}
-                </h3>
-                <p className="mt-1 text-[13px] text-[#98989F]">
-                  {isEs
-                    ? "Si no hubo scouts, pasa directo a la tarjeta final."
-                    : "Choose No to jump straight to the final summary card."}
-                </p>
-              </div>
+            <div className="space-y-4">
+              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
+                {isEs ? "¿Hubo scouts?" : "Were there any scouts?"}
+              </h3>
 
               <div className="grid grid-cols-2 gap-3">
                 <button
@@ -922,14 +894,14 @@ export function LootSplitWizard({
                     setHasScouts(false);
                     setStep(5);
                   }}
-                  className={`rounded-xl border px-4 py-4 text-center transition-all active:scale-[0.98] ${
+                  className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     !hasScouts
-                      ? "border-white/[0.16] bg-[#17171A] text-[#FAFAFA] hover:bg-white/[0.1]"
-                      : "border-white/[0.08] bg-[#111113] text-[#98989F] hover:text-[#FAFAFA]"
+                      ? "border-white/[0.18] bg-[#17171D] text-zinc-50 hover:bg-white/[0.1]"
+                      : "border-white/[0.1] bg-[#111116] text-zinc-300 hover:text-zinc-50"
                   }`}
                 >
-                  <div className="text-[16px] font-bold">No</div>
-                  <div className="mt-0.5 text-[12px] text-[#98989F]">
+                  <div className="text-[15px] font-bold">No</div>
+                  <div className="mt-0.5 text-[12px] text-zinc-300">
                     {isEs ? "Ir al resumen" : "Go to summary"}
                   </div>
                 </button>
@@ -937,26 +909,26 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setHasScouts(true)}
-                  className={`rounded-xl border px-4 py-4 text-center transition-all active:scale-[0.98] ${
+                  className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     hasScouts
-                      ? "border-[#E2B866]/50 bg-[#E2B866]/14 text-[#FAFAFA]"
-                      : "border-white/[0.08] bg-[#111113] text-[#98989F] hover:border-white/[0.16] hover:text-[#FAFAFA]"
+                      ? "border-[#E2B866]/50 bg-[#E2B866]/14 text-zinc-50"
+                      : "border-white/[0.1] bg-[#111116] text-zinc-300 hover:border-white/[0.18] hover:text-zinc-50"
                   }`}
                 >
-                  <div className="flex items-center justify-center gap-1.5 text-[16px] font-bold">
+                  <div className="flex items-center justify-center gap-1.5 text-[15px] font-bold">
                     <Eye className="h-4 w-4 text-[#E2B866]" />
                     <span>{isEs ? "Sí" : "Yes"}</span>
                   </div>
-                  <div className="mt-0.5 text-[12px] text-[#98989F]">
+                  <div className="mt-0.5 text-[12px] text-zinc-300">
                     {isEs ? "Indicar pago" : "Set payout"}
                   </div>
                 </button>
               </div>
 
               {hasScouts && (
-                <div className="wl-animate-fade space-y-4 rounded-xl border border-white/[0.08] bg-[#111113]/85 p-4">
+                <div className="wl-animate-fade space-y-3.5 rounded-lg border border-white/[0.1] bg-[#111116]/88 p-4">
                   <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-medium text-[#FAFAFA]">
+                    <span className="text-[13px] font-medium text-zinc-100">
                       {isEs ? "¿Cuántos scouts?" : "How many scouts?"}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -965,10 +937,10 @@ export function LootSplitWizard({
                           key={n}
                           type="button"
                           onClick={() => setScoutCount(n)}
-                          className={`tabular-nums h-8 w-9 rounded-lg text-[13px] font-semibold transition-colors ${
+                          className={`tabular-nums h-8 w-9 rounded-md text-[13px] font-semibold transition-colors ${
                             scoutCount === n
-                              ? "bg-[#FAFAFA] text-[#08080A]"
-                              : "border border-white/[0.08] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                              ? "bg-zinc-50 text-[#08080A]"
+                              : "border border-white/[0.1] bg-[#17171D] text-zinc-200 hover:text-zinc-50"
                           }`}
                         >
                           {n}
@@ -984,19 +956,19 @@ export function LootSplitWizard({
                             Math.max(1, Math.trunc(Number(e.target.value) || 1)),
                           )
                         }
-                        className="no-spinners wl-input tabular-nums h-8 w-14 rounded-lg px-2 text-center text-[13px] font-semibold"
+                        className="no-spinners wl-input tabular-nums h-8 w-14 rounded-md px-2 text-center text-[13px] font-semibold"
                       />
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#08080A] p-1">
+                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#08080C] p-1">
                     <button
                       type="button"
                       onClick={() => setScoutPayKind("fixed")}
                       className={`rounded-md py-1.5 text-[12.5px] font-semibold transition-colors ${
                         scoutPayKind === "fixed"
-                          ? "bg-[#FAFAFA] text-[#08080A]"
-                          : "text-[#98989F] hover:text-[#FAFAFA]"
+                          ? "bg-zinc-50 text-[#08080A]"
+                          : "text-zinc-300 hover:text-zinc-50"
                       }`}
                     >
                       {isEs ? "Pago fijo c/u" : "Fixed each"}
@@ -1006,8 +978,8 @@ export function LootSplitWizard({
                       onClick={() => setScoutPayKind("percent")}
                       className={`rounded-md py-1.5 text-[12.5px] font-semibold transition-colors ${
                         scoutPayKind === "percent"
-                          ? "bg-[#FAFAFA] text-[#08080A]"
-                          : "text-[#98989F] hover:text-[#FAFAFA]"
+                          ? "bg-zinc-50 text-[#08080A]"
+                          : "text-zinc-300 hover:text-zinc-50"
                       }`}
                     >
                       {isEs ? "Porcentaje total" : "Total %"}
@@ -1020,7 +992,7 @@ export function LootSplitWizard({
                       onChange={setScoutFixedPerScout}
                       language={language}
                       suffixLabel="silver"
-                      className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-16 pl-3.5 text-[16px] font-bold text-[#E2B866]"
+                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#E2B866]"
                       ariaLabel={
                         isEs ? "Pago fijo por scout" : "Fixed pay per scout"
                       }
@@ -1033,10 +1005,10 @@ export function LootSplitWizard({
                             key={pct}
                             type="button"
                             onClick={() => setScoutTotalPct(pct)}
-                            className={`tabular-nums rounded-lg border py-2 text-[13px] font-semibold ${
+                            className={`tabular-nums rounded-md border py-2 text-[13px] font-semibold ${
                               scoutTotalPct === pct
-                                ? "border-[#E2B866]/50 bg-[#FAFAFA] text-[#08080A]"
-                                : "border-white/[0.08] bg-[#17171A] text-[#98989F] hover:text-[#FAFAFA]"
+                                ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A]"
+                                : "border-white/[0.1] bg-[#17171D] text-zinc-200 hover:text-zinc-50"
                             }`}
                           >
                             {pct}%
@@ -1055,10 +1027,10 @@ export function LootSplitWizard({
                               ),
                             )
                           }
-                          className="no-spinners wl-input tabular-nums rounded-lg px-2 py-2 text-center text-[13px] font-semibold"
+                          className="no-spinners wl-input tabular-nums rounded-md px-2 py-2 text-center text-[13px] font-semibold"
                         />
                       </div>
-                      <div className="tabular-nums flex items-center justify-between text-[12px] text-[#98989F]">
+                      <div className="tabular-nums flex items-center justify-between text-[12px] text-zinc-300">
                         <span>
                           {isEs ? "Cada scout recibe" : "Each scout gets"}
                         </span>
@@ -1075,7 +1047,7 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => setStep(3)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-[13.5px]"
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                 >
                   <ArrowLeft className="h-4 w-4" />
                   <span>{isEs ? "Atrás" : "Back"}</span>
@@ -1084,7 +1056,7 @@ export function LootSplitWizard({
                   <button
                     type="button"
                     onClick={() => setStep(5)}
-                    className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-[14px]"
+                    className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                   >
                     <span>{isEs ? "Ver resumen" : "View summary"}</span>
                     <ArrowRight className="h-4 w-4" />
@@ -1099,12 +1071,11 @@ export function LootSplitWizard({
             <div className="space-y-4">
               <SplitSummaryCard data={cardData} language={language} />
 
-              {/* Footer Buttons (outside screenshot frame) */}
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-[13px]"
+                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
                   <span>{isEs ? "Editar" : "Edit"}</span>
@@ -1115,7 +1086,7 @@ export function LootSplitWizard({
                     type="button"
                     disabled={saving}
                     onClick={() => void handleCopySummary()}
-                    className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13.5px]"
+                    className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
                   >
                     {copied ? (
                       <>
@@ -1133,7 +1104,7 @@ export function LootSplitWizard({
                     type="button"
                     disabled={saving}
                     onClick={() => void handleDone()}
-                    className="wl-btn-secondary rounded-xl px-3.5 py-2 text-[13px]"
+                    className="wl-btn-secondary rounded-lg px-3.5 py-2 text-[13px]"
                   >
                     {isEs ? "Listo" : "Done"}
                   </button>

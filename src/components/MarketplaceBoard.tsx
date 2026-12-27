@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { SilverInput } from "./SilverInput";
-import { PageHeader, Panel } from "./ui";
+import { InlineEmptyState, PageHeader, Panel } from "./ui";
 import {
   buildEnchantedItemId,
   itemSupportsEnchantment,
@@ -539,7 +539,7 @@ export function MarketplaceBoard({
                     {label}
                   </span>
                   {item.tier > 0 && (
-                    <span className="tabular-nums rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-[#98989F]">
+                    <span className="tabular-nums rounded border border-white/[0.1] bg-white/[0.05] px-1.5 py-0.5 text-[11px] text-zinc-300">
                       T{item.tier}
                     </span>
                   )}
@@ -552,139 +552,130 @@ export function MarketplaceBoard({
       : null;
 
   return (
-    <div className="space-y-5">
-      <PageHeader title={t.navMarketplace} />
-
-      <p className="flex items-center gap-1.5 text-[12px] text-[#8E8E93]">
-        <Info className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
-        <span>{t.marketplaceLocalNote}</span>
-      </p>
-
-      {/* Top Filter & Publish Bar (ONLY + Publicar anuncio button lives here) */}
-      <Panel className="p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Kind Filter Pills */}
-            <div className="inline-flex rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
-              {(
-                [
-                  [
-                    "all",
-                    isEs
-                      ? `Todos (${serverListings.length})`
-                      : `All (${serverListings.length})`,
-                  ],
-                  [
-                    "sell",
-                    isEs ? `Vendo (${sellCount})` : `Selling (${sellCount})`,
-                  ],
-                  [
-                    "buy",
-                    isEs ? `Compro (${buyCount})` : `Buying (${buyCount})`,
-                  ],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setKindFilter(key)}
-                  className={`tabular-nums rounded-lg px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
-                    kindFilter === key
-                      ? key === "sell"
-                        ? "bg-[#34D399] text-[#08080A]"
-                        : key === "buy"
-                          ? "bg-[#E2B866] text-[#08080A]"
-                          : "bg-[#FAFAFA] text-[#08080A]"
-                      : "text-[#98989F] hover:text-[#FAFAFA]"
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {/* City Filter */}
-            <select
-              value={cityFilter}
-              onChange={(e) => setCityFilter(e.target.value)}
-              className="wl-input rounded-xl px-3 py-2 text-[13px]"
-            >
-              <option value="all">
-                {isEs ? "Todas las ciudades" : "All cities"}
-              </option>
-              {CITIES.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                </option>
-              ))}
-            </select>
-
-            {/* Search Input */}
-            <div className="relative w-56 sm:w-64">
-              <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-[#8E8E93]" />
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={
-                  isEs
-                    ? "Buscar objeto o jugador..."
-                    : "Search item or player..."
-                }
-                className="wl-input w-full rounded-xl py-2 pr-3 pl-8 text-[13px]"
-              />
-            </div>
-          </div>
-
+    <div className="space-y-4 pb-6">
+      <PageHeader
+        title={t.navMarketplace}
+        actions={
           <button
             type="button"
             onClick={() => setCreateOpen(true)}
-            className="wl-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13.5px]"
+            className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
           >
             <Plus className="h-4 w-4" />
             <span>{isEs ? "Publicar anuncio" : "Post listing"}</span>
           </button>
+        }
+      />
+
+      <p className="flex items-center gap-1.5 text-[12px] text-zinc-400">
+        <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        <span>{t.marketplaceLocalNote}</span>
+      </p>
+
+      {/* Filter Bar */}
+      <Panel className="p-3.5 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#0B0B0F]/80 p-0.5">
+            {(
+              [
+                [
+                  "all",
+                  isEs
+                    ? `Todos (${serverListings.length})`
+                    : `All (${serverListings.length})`,
+                ],
+                [
+                  "sell",
+                  isEs ? `Vendo (${sellCount})` : `Selling (${sellCount})`,
+                ],
+                [
+                  "buy",
+                  isEs ? `Compro (${buyCount})` : `Buying (${buyCount})`,
+                ],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setKindFilter(key)}
+                className={`tabular-nums rounded-md px-2.5 py-1 text-[12.5px] font-semibold transition-colors ${
+                  kindFilter === key
+                    ? key === "sell"
+                      ? "bg-[#34D399] text-[#08080A]"
+                      : key === "buy"
+                        ? "bg-[#E2B866] text-[#08080A]"
+                        : "bg-zinc-50 text-[#08080A]"
+                    : "text-zinc-300 hover:text-zinc-50"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={cityFilter}
+            onChange={(e) => setCityFilter(e.target.value)}
+            className="wl-input rounded-lg px-3 py-1.5 text-[13px]"
+          >
+            <option value="all">
+              {isEs ? "Todas las ciudades" : "All cities"}
+            </option>
+            {CITIES.map((city) => (
+              <option key={city} value={city}>
+                {city}
+              </option>
+            ))}
+          </select>
+
+          <div className="relative min-w-[210px] flex-1 sm:max-w-xs">
+            <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={
+                isEs
+                  ? "Buscar objeto o jugador..."
+                  : "Search item or player..."
+              }
+              className="wl-input w-full rounded-lg py-1.5 pr-3 pl-8 text-[13px]"
+            />
+          </div>
         </div>
       </Panel>
 
-      {/* Listings Grid or Clean Empty Board (NO duplicate + Publicar anuncio button here) */}
+      {/* Listings Grid or Compact Inline Empty State */}
       {filteredListings.length === 0 ? (
-        <Panel className="flex flex-col items-center justify-center px-6 py-16 text-center">
-          <h3 className="text-[17px] font-semibold tracking-tight text-[#FAFAFA]">
-            {serverListings.length === 0
-              ? isEs
-                ? `Marketplace de ${serverLabel(server, language)}`
-                : `${serverLabel(server, language)} Marketplace`
-              : isEs
-                ? "Sin anuncios con este filtro"
-                : "No listings match this filter"}
-          </h3>
-          <p className="mt-2 max-w-md text-[13.5px] leading-relaxed text-[#98989F]">
-            {serverListings.length === 0
-              ? isEs
-                ? "Publica los objetos que vendes o buscas con el botón superior para cerrar tratos directos entre jugadores sin tasas de subasta."
-                : "Use the button above to post items you are buying or selling and trade directly with other players without market fees."
-              : isEs
-                ? "Prueba a cambiar de ciudad o limpia la búsqueda para ver todos los anuncios activos."
-                : "Try switching cities or clearing your search to view all active listings."}
-          </p>
-          {serverListings.length > 0 && (
-            <div className="mt-5">
-              <button
-                type="button"
-                onClick={() => {
-                  setKindFilter("all");
-                  setCityFilter("all");
-                  setQuery("");
-                }}
-                className="wl-btn-secondary rounded-xl px-4 py-2 text-[13px]"
-              >
-                {isEs ? "Ver todos" : "Show all"}
-              </button>
-            </div>
-          )}
+        <Panel>
+          <InlineEmptyState
+            message={
+              serverListings.length === 0
+                ? isEs
+                  ? `Sin anuncios en ${serverLabel(server, language)} todavía.`
+                  : `No listings on ${serverLabel(server, language)} yet.`
+                : isEs
+                  ? "Ningún anuncio coincide con este filtro."
+                  : "No listings match this filter."
+            }
+            action={
+              serverListings.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setKindFilter("all");
+                    setCityFilter("all");
+                    setQuery("");
+                  }}
+                  className="wl-btn-secondary rounded-lg px-3 py-1 text-[12px]"
+                >
+                  {isEs ? "Ver todos" : "Show all"}
+                </button>
+              ) : undefined
+            }
+          />
         </Panel>
       ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2">
           {filteredListings.map((listing) => {
             const isSell = listing.kind === "sell";
             const displayName = isEs
@@ -699,24 +690,24 @@ export function MarketplaceBoard({
             return (
               <Panel
                 key={listing.id}
-                className="flex flex-col justify-between overflow-hidden transition-colors hover:border-white/[0.15]"
+                className="flex flex-col justify-between overflow-hidden transition-colors hover:border-white/[0.18]"
               >
-                <div className="space-y-3.5 p-5">
+                <div className="space-y-3 p-4">
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3.5">
+                    <div className="flex min-w-0 items-center gap-3">
                       <AlbionItemIcon
                         itemId={listing.item_id}
                         quality={listing.quality}
-                        size={48}
+                        size={44}
                         alt={displayName}
                       />
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span
-                            className={`rounded-md border px-2 py-0.5 text-[10.5px] font-bold uppercase tracking-wide ${
+                            className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
                               isSell
-                                ? "border-[#34D399]/30 bg-[#34D399]/12 text-[#34D399]"
-                                : "border-[#E2B866]/30 bg-[#E2B866]/12 text-[#E2B866]"
+                                ? "border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]"
+                                : "border-[#E2B866]/35 bg-[#E2B866]/12 text-[#F0CE86]"
                             }`}
                           >
                             {isSell
@@ -727,56 +718,56 @@ export function MarketplaceBoard({
                                 ? "Compro"
                                 : "Buying"}
                           </span>
-                          <span className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[#98989F]">
-                            <MapPin className="h-3 w-3" />
+                          <span className="inline-flex items-center gap-1 text-[12px] font-medium text-zinc-300">
+                            <MapPin className="h-3 w-3 text-zinc-400" />
                             {listing.city}
                           </span>
                         </div>
-                        <h4 className="mt-1 truncate text-[15px] font-semibold text-[#FAFAFA]">
+                        <h4 className="mt-1 truncate text-[14.5px] font-semibold text-zinc-50">
                           {displayName}
                           {listing.enchantment > 0
                             ? ` .${listing.enchantment}`
                             : ""}
                         </h4>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[#98989F]">
-                          <span className="tabular-nums font-medium text-[#FAFAFA]">
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[12px] text-zinc-300">
+                          <span className="tabular-nums font-medium text-zinc-100">
                             ×{listing.quantity}
                           </span>
                           {listing.supports_quality && (
                             <>
-                              <span>·</span>
+                              <span className="text-zinc-500">·</span>
                               <span>
                                 {qualityLabel(listing.quality, language)}
                               </span>
                             </>
                           )}
-                          <span>·</span>
+                          <span className="text-zinc-500">·</span>
                           <span>{listing.seller_name}</span>
                         </div>
                       </div>
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <div className="tabular-nums text-[19px] font-bold text-[#E2B866]">
+                      <div className="tabular-nums text-[18px] font-bold text-[#E2B866]">
                         {formatSilver(listing.price_silver, language)}
                       </div>
-                      <div className="text-[11px] font-medium text-[#8E8E93]">
+                      <div className="text-[11.5px] font-medium text-zinc-400">
                         silver
                       </div>
                     </div>
                   </div>
 
                   {listing.description && (
-                    <p className="whitespace-pre-wrap border-t border-white/[0.06] pt-3 text-[13px] leading-relaxed text-[#D4D4D8]">
+                    <p className="whitespace-pre-wrap border-t border-white/[0.07] pt-2.5 text-[13px] leading-relaxed text-zinc-200">
                       {listing.description}
                     </p>
                   )}
                 </div>
 
                 {/* Footer Actions */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] bg-white/[0.015] px-5 py-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-white/[0.02] px-4 py-2.5">
                   <div className="flex items-center gap-3">
-                    <span className="tabular-nums text-[11.5px] text-[#8E8E93]">
+                    <span className="tabular-nums text-[12px] text-zinc-400">
                       {listing.created_at_utc} UTC
                     </span>
                     <button
@@ -787,10 +778,10 @@ export function MarketplaceBoard({
                           [listing.id]: !prev[listing.id],
                         }))
                       }
-                      className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[12px] font-medium transition-colors ${
+                      className={`inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium transition-colors ${
                         isCommentsOpen || commentCount > 0
-                          ? "text-[#FAFAFA] hover:bg-white/[0.06]"
-                          : "text-[#98989F] hover:bg-white/[0.05] hover:text-[#FAFAFA]"
+                          ? "text-zinc-100 hover:bg-white/[0.06]"
+                          : "text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
                       }`}
                     >
                       <MessageSquare className="h-3.5 w-3.5 text-[#E2B866]" />
@@ -799,9 +790,9 @@ export function MarketplaceBoard({
                         {commentCount > 0 ? ` (${commentCount})` : ""}
                       </span>
                       {isCommentsOpen ? (
-                        <ChevronUp className="h-3 w-3 text-[#8E8E93]" />
+                        <ChevronUp className="h-3 w-3 text-zinc-400" />
                       ) : (
-                        <ChevronDown className="h-3 w-3 text-[#8E8E93]" />
+                        <ChevronDown className="h-3 w-3 text-zinc-400" />
                       )}
                     </button>
                   </div>
@@ -810,7 +801,7 @@ export function MarketplaceBoard({
                     <button
                       type="button"
                       onClick={() => void handleCopyWhisper(listing)}
-                      className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+                      className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px]"
                     >
                       {isCopied ? (
                         <>
@@ -830,24 +821,24 @@ export function MarketplaceBoard({
                       type="button"
                       onClick={() => void handleDeleteListing(listing.id)}
                       title={isEs ? "Eliminar anuncio" : "Remove listing"}
-                      className="rounded-lg border border-white/[0.08] p-1.5 text-[#8E8E93] transition-colors hover:border-[#F87171]/30 hover:bg-[#F87171]/10 hover:text-[#F87171]"
+                      className="rounded-lg border border-white/[0.1] p-1.5 text-zinc-300 transition-colors hover:border-[#F87171]/35 hover:bg-[#F87171]/12 hover:text-[#F87171]"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 </div>
 
-                {/* Expandable Comments / Offers Drawer (persisted in SQLite) */}
+                {/* Expandable Comments / Offers Drawer */}
                 {isCommentsOpen && (
-                  <div className="wl-animate-fade space-y-3 border-t border-white/[0.06] bg-white/[0.02] px-5 py-4">
+                  <div className="wl-animate-fade space-y-3 border-t border-white/[0.07] bg-white/[0.02] px-4 py-3.5">
                     {listing.comments.length === 0 ? (
-                      <p className="text-[12.5px] text-[#8E8E93]">
+                      <p className="text-[12.5px] text-zinc-300">
                         {isEs
-                          ? "Aún no hay comentarios ni ofertas. Deja la primera propuesta abajo."
-                          : "No comments or offers yet. Leave the first offer below."}
+                          ? "Sin ofertas ni comentarios todavía."
+                          : "No offers or comments yet."}
                       </p>
                     ) : (
-                      <div className="divide-y divide-white/[0.06]">
+                      <div className="divide-y divide-white/[0.07]">
                         {listing.comments.map((cmt) => (
                           <div
                             key={cmt.id}
@@ -855,22 +846,22 @@ export function MarketplaceBoard({
                           >
                             <div className="min-w-0 flex-1 space-y-1">
                               <div className="flex flex-wrap items-center gap-2 text-[12px]">
-                                <span className="font-semibold text-[#FAFAFA]">
+                                <span className="font-semibold text-zinc-50">
                                   {cmt.author_name}
                                 </span>
                                 {cmt.offer_silver !== null &&
                                   cmt.offer_silver > 0 && (
-                                    <span className="tabular-nums rounded-md border border-[#E2B866]/30 bg-[#E2B866]/12 px-2 py-0.5 text-[11px] font-semibold text-[#E2B866]">
+                                    <span className="tabular-nums rounded border border-[#E2B866]/35 bg-[#E2B866]/14 px-2 py-0.5 text-[11px] font-semibold text-[#F0CE86]">
                                       {formatSilver(cmt.offer_silver, language)}{" "}
                                       silver
                                     </span>
                                   )}
-                                <span className="tabular-nums text-[11px] text-[#71717A]">
+                                <span className="tabular-nums text-[11.5px] text-zinc-400">
                                   {cmt.created_at_utc} UTC
                                 </span>
                               </div>
                               {cmt.message && (
-                                <p className="whitespace-pre-wrap text-[12.5px] leading-snug text-[#D4D4D8]">
+                                <p className="whitespace-pre-wrap text-[12.5px] leading-snug text-zinc-200">
                                   {cmt.message}
                                 </p>
                               )}
@@ -881,7 +872,7 @@ export function MarketplaceBoard({
                                 void handleDeleteComment(listing.id, cmt.id)
                               }
                               aria-label={isEs ? "Borrar" : "Delete"}
-                              className="shrink-0 rounded p-1 text-[#71717A] transition-colors hover:text-[#F87171]"
+                              className="shrink-0 rounded p-1 text-zinc-400 transition-colors hover:text-[#F87171]"
                             >
                               <X className="h-3.5 w-3.5" />
                             </button>
@@ -892,10 +883,10 @@ export function MarketplaceBoard({
 
                     <form
                       onSubmit={(e) => void handleAddComment(e, listing.id)}
-                      className="space-y-2 border-t border-white/[0.06] pt-3"
+                      className="space-y-2 border-t border-white/[0.07] pt-3"
                     >
                       <div className="flex flex-wrap items-center gap-2">
-                        <div className="w-44">
+                        <div className="w-40">
                           <SilverInput
                             value={draftOffer}
                             onChange={(val) =>
@@ -909,7 +900,7 @@ export function MarketplaceBoard({
                               isEs ? "Oferta (opcional)" : "Offer (optional)"
                             }
                             suffixLabel="silver"
-                            suffixClassName="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10px] font-semibold uppercase tracking-wider text-[#8E8E93]"
+                            suffixClassName="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10.5px] font-medium text-zinc-400"
                             className="wl-input tabular-nums w-full rounded-lg py-1.5 pr-12 pl-2.5 text-[12.5px] font-semibold text-[#E2B866]"
                             ariaLabel={
                               isEs ? "Oferta en silver" : "Offer in silver"
@@ -929,12 +920,12 @@ export function MarketplaceBoard({
                               ? "Escribe una oferta o comentario..."
                               : "Write an offer or comment..."
                           }
-                          className="wl-input min-w-[180px] flex-1 rounded-lg px-3 py-1.5 text-[12.5px]"
+                          className="wl-input min-w-[170px] flex-1 rounded-lg px-3 py-1.5 text-[12.5px]"
                         />
                         <button
                           type="submit"
                           disabled={!draftMsg.trim() && draftOffer <= 0}
-                          className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
+                          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
                         >
                           <Send className="h-3.5 w-3.5" />
                           <span>{isEs ? "Enviar" : "Send"}</span>
@@ -949,18 +940,18 @@ export function MarketplaceBoard({
         </div>
       )}
 
-      {/* Create Listing Modal (uniform frosted translucency over blurred Albion backdrop) */}
+      {/* Create Listing Modal */}
       {createOpen && (
         <div
           role="dialog"
           aria-modal="true"
           className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="wl-modal-surface wl-animate-card w-full max-w-[540px] overflow-hidden rounded-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+          <div className="wl-modal-surface wl-animate-card w-full max-w-[540px] overflow-hidden rounded-xl">
+            <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <Tag className="h-4 w-4 text-[#E2B866]" />
-                <span className="text-[15px] font-semibold text-[#FAFAFA]">
+                <span className="text-[14.5px] font-semibold text-zinc-50">
                   {isEs ? "Nuevo anuncio" : "New listing"} ·{" "}
                   {serverLabel(server, language)}
                 </span>
@@ -968,7 +959,7 @@ export function MarketplaceBoard({
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1 text-[#8E8E93] hover:bg-white/[0.06] hover:text-[#FAFAFA]"
+                className="rounded-lg p-1 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -979,14 +970,14 @@ export function MarketplaceBoard({
               className="space-y-4 p-5"
             >
               {/* Sell / Buy Toggle */}
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0B0F]/80 p-1">
                 <button
                   type="button"
                   onClick={() => setDraftKind("sell")}
-                  className={`rounded-lg py-2 text-[13px] font-semibold transition-colors ${
+                  className={`rounded-md py-1.5 text-[13px] font-semibold transition-colors ${
                     draftKind === "sell"
                       ? "bg-[#34D399] text-[#08080A]"
-                      : "text-[#98989F] hover:text-[#FAFAFA]"
+                      : "text-zinc-300 hover:text-zinc-50"
                   }`}
                 >
                   {isEs ? "Vendo" : "Selling"}
@@ -994,10 +985,10 @@ export function MarketplaceBoard({
                 <button
                   type="button"
                   onClick={() => setDraftKind("buy")}
-                  className={`rounded-lg py-2 text-[13px] font-semibold transition-colors ${
+                  className={`rounded-md py-1.5 text-[13px] font-semibold transition-colors ${
                     draftKind === "buy"
                       ? "bg-[#E2B866] text-[#08080A]"
-                      : "text-[#98989F] hover:text-[#FAFAFA]"
+                      : "text-zinc-300 hover:text-zinc-50"
                   }`}
                 >
                   {isEs ? "Compro" : "Buying"}
@@ -1006,11 +997,11 @@ export function MarketplaceBoard({
 
               {/* Item Picker */}
               <div ref={searchRef} className="relative">
-                <label className="mb-1.5 block text-[12px] font-medium text-[#98989F]">
+                <label className="mb-1.5 block text-[12px] font-medium text-zinc-300">
                   {isEs ? "Objeto" : "Item"}
                 </label>
                 {selectedCatalogItem ? (
-                  <div className="flex items-center justify-between gap-3 rounded-xl border border-white/[0.12] bg-white/[0.04] p-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.14] bg-white/[0.04] p-2.5">
                     <div className="flex min-w-0 items-center gap-3">
                       <AlbionItemIcon
                         itemId={buildEnchantedItemId(
@@ -1025,7 +1016,7 @@ export function MarketplaceBoard({
                             : selectedCatalogItem.name_en
                         }
                       />
-                      <span className="truncate text-[13.5px] font-semibold text-[#FAFAFA]">
+                      <span className="truncate text-[13.5px] font-semibold text-zinc-50">
                         {isEs
                           ? selectedCatalogItem.name_es
                           : selectedCatalogItem.name_en}
@@ -1039,7 +1030,7 @@ export function MarketplaceBoard({
                         setDraftEnchant(0);
                         setDraftQuality(1);
                       }}
-                      className="rounded-lg p-1 text-[#8E8E93] hover:text-[#FAFAFA]"
+                      className="rounded-lg p-1 text-zinc-300 hover:text-zinc-50"
                     >
                       <X className="h-4 w-4" />
                     </button>
@@ -1047,7 +1038,7 @@ export function MarketplaceBoard({
                 ) : (
                   <>
                     <div ref={draftInputWrapRef} className="relative">
-                      <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-[#8E8E93]" />
+                      <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
                       <input
                         value={draftSearch}
                         onFocus={() => {
@@ -1059,7 +1050,7 @@ export function MarketplaceBoard({
                           setDraftDropdown(true);
                         }}
                         placeholder={t.searchItemPlaceholder}
-                        className="wl-input w-full rounded-xl py-2 pr-3 pl-9 text-[13.5px]"
+                        className="wl-input w-full rounded-lg py-2 pr-3 pl-9 text-[13.5px]"
                       />
                     </div>
                     {draftDropdownPortal}
@@ -1070,10 +1061,10 @@ export function MarketplaceBoard({
               {/* Enchant, Quality, Qty, City */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div>
-                  <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#98989F]">
+                  <label className="mb-1 flex items-center gap-1 text-[12px] font-medium text-zinc-300">
                     <span>{t.enchantLabel}</span>
                     {!draftSupportsEnchant && (
-                      <Lock className="h-3 w-3 text-[#71717A]" />
+                      <Lock className="h-3 w-3 text-zinc-400" />
                     )}
                   </label>
                   <select
@@ -1083,7 +1074,7 @@ export function MarketplaceBoard({
                     title={
                       !draftSupportsEnchant ? t.enchantLockedNote : undefined
                     }
-                    className="wl-input tabular-nums w-full rounded-xl px-2.5 py-2 text-[13px]"
+                    className="wl-input tabular-nums w-full rounded-lg px-2.5 py-2 text-[13px]"
                   >
                     {draftSupportsEnchant ? (
                       [0, 1, 2, 3, 4].map((lvl) => (
@@ -1098,10 +1089,10 @@ export function MarketplaceBoard({
                 </div>
 
                 <div>
-                  <label className="mb-1 flex items-center gap-1 text-[11.5px] font-medium text-[#98989F]">
+                  <label className="mb-1 flex items-center gap-1 text-[12px] font-medium text-zinc-300">
                     <span>{t.qualityLabel}</span>
                     {!draftSupportsQuality && (
-                      <Lock className="h-3 w-3 text-[#71717A]" />
+                      <Lock className="h-3 w-3 text-zinc-400" />
                     )}
                   </label>
                   <select
@@ -1111,7 +1102,7 @@ export function MarketplaceBoard({
                     title={
                       !draftSupportsQuality ? t.qualityFixedNote : undefined
                     }
-                    className="wl-input w-full rounded-xl px-2.5 py-2 text-[13px]"
+                    className="wl-input w-full rounded-lg px-2.5 py-2 text-[13px]"
                   >
                     {draftSupportsQuality ? (
                       QUALITIES.map((q) => (
@@ -1126,7 +1117,7 @@ export function MarketplaceBoard({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
+                  <label className="mb-1 block text-[12px] font-medium text-zinc-300">
                     {isEs ? "Cantidad" : "Quantity"}
                   </label>
                   <input
@@ -1138,18 +1129,18 @@ export function MarketplaceBoard({
                         Math.max(1, Math.trunc(Number(e.target.value) || 1)),
                       )
                     }
-                    className="wl-input tabular-nums w-full rounded-xl px-2.5 py-2 text-[13px]"
+                    className="wl-input tabular-nums w-full rounded-lg px-2.5 py-2 text-[13px]"
                   />
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
+                  <label className="mb-1 block text-[12px] font-medium text-zinc-300">
                     {isEs ? "Ciudad" : "City"}
                   </label>
                   <select
                     value={draftCity}
                     onChange={(e) => setDraftCity(e.target.value)}
-                    className="wl-input w-full rounded-xl px-2.5 py-2 text-[13px]"
+                    className="wl-input w-full rounded-lg px-2.5 py-2 text-[13px]"
                   >
                     {CITIES.map((city) => (
                       <option key={city} value={city}>
@@ -1162,7 +1153,7 @@ export function MarketplaceBoard({
 
               {/* Price */}
               <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
+                <label className="mb-1 block text-[12px] font-medium text-zinc-300">
                   {isEs ? "Precio (silver)" : "Price (silver)"}
                 </label>
                 <SilverInput
@@ -1171,18 +1162,18 @@ export function MarketplaceBoard({
                   language={language}
                   placeholder={isEs ? "1.500.000" : "1,500,000"}
                   suffixLabel="silver"
-                  suffixClassName="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11px] font-semibold uppercase tracking-wider text-[#98989F]"
-                  className="wl-input tabular-nums w-full rounded-xl py-2.5 pr-16 pl-3.5 text-[15px] font-bold text-[#E2B866]"
+                  suffixClassName="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-medium text-zinc-400"
+                  className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#E2B866]"
                   ariaLabel={isEs ? "Precio (silver)" : "Price (silver)"}
                 />
               </div>
 
-              {/* Real Multiline Description Textarea */}
+              {/* Description */}
               <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[#98989F]">
+                <label className="mb-1 block text-[12px] font-medium text-zinc-300">
                   {isEs
-                    ? "Descripción / Detalles (opcional)"
-                    : "Description / Details (optional)"}
+                    ? "Descripción (opcional)"
+                    : "Description (optional)"}
                 </label>
                 <textarea
                   value={draftDescription}
@@ -1190,10 +1181,10 @@ export function MarketplaceBoard({
                   rows={3}
                   placeholder={
                     isEs
-                      ? "Ej: Precio negociable, entrego en Caerleon o acepto intercambio..."
-                      : "e.g. Negotiable price, meeting in Caerleon or open to item trades..."
+                      ? "Ej: Precio negociable, entrego en Caerleon..."
+                      : "e.g. Negotiable price, meeting in Caerleon..."
                   }
-                  className="wl-input w-full resize-y rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed"
+                  className="wl-input w-full resize-y rounded-lg px-3 py-2 text-[13px] leading-relaxed"
                 />
               </div>
 
@@ -1201,14 +1192,14 @@ export function MarketplaceBoard({
                 <button
                   type="button"
                   onClick={() => setCreateOpen(false)}
-                  className="wl-btn-secondary rounded-xl px-4 py-2 text-[13px]"
+                  className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Cancelar" : "Cancel"}
                 </button>
                 <button
                   type="submit"
                   disabled={!selectedCatalogItem || draftPrice <= 0}
-                  className="wl-btn-primary rounded-xl px-4 py-2 text-[13.5px]"
+                  className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Publicar" : "Publish"}
                 </button>

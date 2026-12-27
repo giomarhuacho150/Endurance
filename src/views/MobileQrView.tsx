@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   Power,
   QrCode,
-  ShieldCheck,
-  Smartphone,
-  Wifi,
 } from "lucide-react";
 import { PageHeader, Panel } from "../components/ui";
 import { subscribeLanQrStatus } from "../lib/session";
@@ -18,6 +17,8 @@ interface MobileQrViewProps {
   language: Language;
   onNotify: (msg: string) => void;
 }
+
+const DEFAULT_LAN_PORT = 47920;
 
 const EMPTY_STATUS: LanQrStatus = {
   running: false,
@@ -33,7 +34,9 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   const isEs = language === "es";
   const [status, setStatus] = useState<LanQrStatus>(EMPTY_STATUS);
   const [busy, setBusy] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedUrl, setCopiedUrl] = useState(false);
+  const [copiedFirewall, setCopiedFirewall] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -66,9 +69,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
         const next = await api.stopLanQr();
         setStatus(next);
         onNotify(
-          isEs
-            ? "Pantalla móvil desactivada."
-            : "Mobile screen stopped.",
+          isEs ? "Pantalla móvil desactivada." : "Mobile screen stopped.",
         );
       } else {
         const next = await api.startLanQr(language);
@@ -90,9 +91,20 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     if (!status.url) return;
     const ok = await copyToClipboard(status.url);
     if (!ok) return;
-    setCopied(true);
+    setCopiedUrl(true);
     onNotify(isEs ? "Enlace copiado." : "Link copied.");
-    setTimeout(() => setCopied(false), 1800);
+    setTimeout(() => setCopiedUrl(false), 1800);
+  }
+
+  const activePort = status.port ?? DEFAULT_LAN_PORT;
+  const linuxFirewallCmd = `sudo ufw allow ${activePort}/tcp`;
+
+  async function handleCopyFirewallCmd() {
+    const ok = await copyToClipboard(linuxFirewallCmd);
+    if (!ok) return;
+    setCopiedFirewall(true);
+    onNotify(isEs ? "Comando copiado." : "Command copied.");
+    setTimeout(() => setCopiedFirewall(false), 1800);
   }
 
   const qrImageSrc = status.qr_svg
@@ -101,29 +113,24 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
 
   const deviceCountLabel = isEs
     ? status.connected_clients === 1
-      ? "1 dispositivo conectado"
-      : `${status.connected_clients} dispositivos conectados`
+      ? "1 conectado"
+      : `${status.connected_clients} conectados`
     : status.connected_clients === 1
-      ? "1 connected device"
-      : `${status.connected_clients} connected devices`;
+      ? "1 connected"
+      : `${status.connected_clients} connected`;
 
   return (
-    <div className="space-y-6 pb-6">
+    <div className="space-y-4 pb-6">
       <PageHeader
         title={isEs ? "Móvil QR" : "Mobile QR"}
-        subtitle={
-          isEs
-            ? "Usa tu móvil o tablet como segunda pantalla en vivo para ver tu sesión y CombatLoot sin salir del juego."
-            : "Use your phone or tablet as a live second screen to view your session and CombatLoot without leaving the game."
-        }
         actions={
           <button
             type="button"
             disabled={busy}
             onClick={() => void handleToggle()}
-            className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-[13.5px] font-semibold transition-all active:scale-[0.98] disabled:opacity-50 ${
+            className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-1.5 text-[13px] font-semibold transition-all active:scale-[0.98] disabled:opacity-50 ${
               status.running
-                ? "border border-[#F87171]/35 bg-[#F87171]/14 text-[#FCA5A5] hover:bg-[#F87171]/22"
+                ? "border border-[#F87171]/40 bg-[#F87171]/14 text-[#FCA5A5] hover:bg-[#F87171]/22"
                 : "wl-btn-primary"
             }`}
           >
@@ -131,8 +138,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             <span>
               {status.running
                 ? isEs
-                  ? "Detener pantalla móvil"
-                  : "Stop mobile screen"
+                  ? "Detener"
+                  : "Stop"
                 : isEs
                   ? "Activar pantalla móvil"
                   : "Start mobile screen"}
@@ -141,220 +148,150 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
         }
       />
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* Left: QR Code Stage */}
-        <Panel className="wl-stagger-1 flex flex-col items-center justify-center p-6 text-center lg:col-span-5">
+      {/* Single Clean QR Card */}
+      <Panel className="mx-auto max-w-[600px] overflow-hidden">
+        {/* Status Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3">
+          <div className="flex items-center gap-2.5">
+            <span
+              className={`h-2 w-2 rounded-full ${
+                status.running ? "bg-emerald-400" : "bg-zinc-500"
+              }`}
+            />
+            <span className="text-[13px] font-semibold text-zinc-100">
+              {status.running
+                ? isEs
+                  ? "Activa en tu red local"
+                  : "Active on local network"
+                : isEs
+                  ? "Desactivada"
+                  : "Off"}
+            </span>
+          </div>
+
+          <div className="tabular-nums flex items-center gap-3 text-[12px] text-zinc-300">
+            <span>
+              {isEs ? "Puerto" : "Port"} {activePort}
+            </span>
+            <span className="text-zinc-500">·</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Eye className="h-3.5 w-3.5 text-zinc-400" />
+              {deviceCountLabel}
+            </span>
+          </div>
+        </div>
+
+        {/* Crisp QR Stage + 1 Short Caption */}
+        <div className="flex flex-col items-center px-5 py-6 text-center">
           {status.running && qrImageSrc ? (
-            <div className="flex flex-col items-center space-y-4">
-              <div className="rounded-2xl border border-white/[0.18] bg-[#FAFAFA] p-3.5 shadow-[0_18px_50px_rgba(0,0,0,0.55)]">
+            <>
+              <div className="rounded-xl border border-white/[0.18] bg-[#FAFAFA] p-3 shadow-[0_14px_40px_rgba(0,0,0,0.5)]">
                 <img
                   src={qrImageSrc}
                   alt={isEs ? "Código QR de Pandora" : "Pandora QR code"}
-                  className="h-56 w-56 select-none"
+                  className="h-52 w-52 select-none"
                   draggable={false}
                 />
               </div>
-
-              <div className="space-y-1">
-                <div className="text-[14px] font-semibold text-[#FAFAFA]">
-                  {isEs
-                    ? "Escanea con la cámara de tu móvil"
-                    : "Scan with your phone camera"}
-                </div>
-                <p className="text-[12px] text-[#98989F]">
-                  {isEs
-                    ? "Se abre al instante en el navegador, sin instalar nada."
-                    : "Opens instantly in your mobile browser, no install needed."}
-                </p>
-              </div>
-            </div>
+              <p className="mt-3.5 text-[13px] text-zinc-200">
+                {isEs
+                  ? "Escanea desde tu móvil en la misma red Wi-Fi (solo lectura)."
+                  : "Scan from your phone on the same Wi-Fi network (read-only)."}
+              </p>
+            </>
           ) : (
-            <div className="flex max-w-xs flex-col items-center space-y-4 py-8">
-              <div className="flex h-20 w-20 items-center justify-center rounded-2xl border border-white/[0.1] bg-white/[0.04] text-[#E2B866]">
-                <QrCode className="h-10 w-10" />
+            <div className="flex flex-col items-center gap-3 py-4">
+              <div className="flex h-14 w-14 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.04] text-zinc-300">
+                <QrCode className="h-7 w-7" />
               </div>
-              <div className="space-y-1.5">
-                <h3 className="text-[16px] font-semibold text-[#FAFAFA]">
-                  {isEs ? "Segunda pantalla apagada" : "Second screen is off"}
-                </h3>
-                <p className="text-[13px] leading-relaxed text-[#98989F]">
-                  {isEs
-                    ? "Actívala para generar un código QR privado y ver tu tiempo, cofres, objetos recogidos y CombatLoot en tu móvil."
-                    : "Turn it on to generate a private QR code and watch your timer, chests, pickups, and CombatLoot on your phone."}
-                </p>
+              <p className="text-[13px] text-zinc-300">
+                {isEs
+                  ? "Activa la pantalla móvil para ver tu sesión y CombatLoot en el navegador de tu teléfono."
+                  : "Start the mobile screen to view your live session and CombatLoot in your phone browser."}
+              </p>
+            </div>
+          )}
+
+          {/* Compact Copyable Link Row when active */}
+          {status.running && status.url && (
+            <div className="mt-4 flex w-full items-center gap-2">
+              <div className="wl-input code-mono flex-1 truncate rounded-lg px-3 py-2 text-left text-[12px] text-zinc-200">
+                {status.url}
               </div>
               <button
                 type="button"
-                disabled={busy}
-                onClick={() => void handleToggle()}
-                className="wl-btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-[13.5px]"
+                onClick={() => void handleCopyUrl()}
+                className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 text-[12.5px]"
               >
-                <Power className="h-4 w-4" />
-                <span>
-                  {isEs ? "Activar ahora" : "Turn on now"}
-                </span>
+                {copiedUrl ? (
+                  <>
+                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                    <span>{isEs ? "Copiado" : "Copied"}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5 text-zinc-300" />
+                    <span>{isEs ? "Copiar" : "Copy"}</span>
+                  </>
+                )}
               </button>
             </div>
           )}
-        </Panel>
-
-        {/* Right: Connection Status, Copyable Link, Wi-Fi & Privacy Info */}
-        <div className="space-y-4 lg:col-span-7">
-          <Panel className="wl-stagger-2 overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-4">
-              <div className="flex items-center gap-2.5">
-                <Smartphone className="h-4 w-4 text-[#E2B866]" />
-                <h3 className="text-[15px] font-semibold text-[#FAFAFA]">
-                  {isEs ? "Estado de conexión" : "Connection status"}
-                </h3>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-2 rounded-full border px-2.5 py-0.5 text-[11.5px] font-semibold ${
-                    status.running
-                      ? "border-emerald-400/30 bg-emerald-400/12 text-[#34D399]"
-                      : "border-white/[0.09] bg-white/[0.04] text-[#98989F]"
-                  }`}
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      status.running ? "bg-emerald-400" : "bg-[#71717A]"
-                    }`}
-                  />
-                  <span>
-                    {status.running
-                      ? isEs
-                        ? "Activa en tu Wi-Fi"
-                        : "Active on Wi-Fi"
-                      : isEs
-                        ? "Desactivada"
-                        : "Off"}
-                  </span>
-                </span>
-
-                <span className="tabular-nums inline-flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-white/[0.04] px-2.5 py-0.5 text-[11.5px] font-semibold text-[#D4D4D8]">
-                  <Eye className="h-3.5 w-3.5 text-[#E2B866]" />
-                  <span>{deviceCountLabel}</span>
-                </span>
-              </div>
-            </div>
-
-            <div className="space-y-4 p-5">
-              {/* Local LAN URL */}
-              <div className="space-y-1.5">
-                <label className="text-[12px] font-medium text-[#98989F]">
-                  {isEs
-                    ? "Enlace privado en tu red local"
-                    : "Private local network link"}
-                </label>
-                <div className="flex items-center gap-2">
-                  <div className="wl-input code-mono flex-1 truncate rounded-xl px-3.5 py-2.5 text-[12.5px] text-[#D4D4D8]">
-                    {status.url ??
-                      (isEs
-                        ? "Activa la pantalla móvil para crear un enlace temporal"
-                        : "Turn on mobile screen to generate a temporary link")}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={!status.url}
-                    onClick={() => void handleCopyUrl()}
-                    className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-[13px]"
-                  >
-                    {copied ? (
-                      <>
-                        <Check className="h-4 w-4 text-[#34D399]" />
-                        <span>{isEs ? "Copiado" : "Copied"}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4" />
-                        <span>{isEs ? "Copiar" : "Copy"}</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-              </div>
-
-              {/* Same Wi-Fi Note & Read-Only Privacy Guarantees */}
-              <div className="grid grid-cols-1 gap-3 border-t border-white/[0.06] pt-4 sm:grid-cols-2">
-                <div className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5">
-                  <Wifi className="mt-0.5 h-4 w-4 shrink-0 text-[#E2B866]" />
-                  <div className="space-y-0.5">
-                    <div className="text-[13px] font-semibold text-[#FAFAFA]">
-                      {isEs ? "Misma red Wi-Fi" : "Same Wi-Fi network"}
-                    </div>
-                    <p className="text-[12px] leading-relaxed text-[#98989F]">
-                      {isEs
-                        ? "Tu móvil y tu PC deben estar conectados a la misma red Wi-Fi o router local."
-                        : "Your phone and PC must be connected to the same local Wi-Fi or router."}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3.5">
-                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-[#34D399]" />
-                  <div className="space-y-0.5">
-                    <div className="text-[13px] font-semibold text-[#FAFAFA]">
-                      {isEs
-                        ? "Privado y de solo lectura"
-                        : "Private & read-only"}
-                    </div>
-                    <p className="text-[12px] leading-relaxed text-[#98989F]">
-                      {isEs
-                        ? "Nunca sale a internet y genera una clave nueva cada vez que lo activas."
-                        : "Stays strictly on your local network with a fresh private key every time you start it."}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Panel>
-
-          {/* What appears on the phone */}
-          <Panel className="wl-stagger-3 p-5">
-            <h4 className="text-[13.5px] font-semibold text-[#FAFAFA]">
-              {isEs
-                ? "Qué verás en tu móvil en tiempo real"
-                : "What updates live on your phone"}
-            </h4>
-            <ul className="mt-2.5 grid grid-cols-1 gap-2 text-[12.5px] text-[#98989F] sm:grid-cols-2">
-              <li className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
-                <span>
-                  {isEs
-                    ? "Estado de conexión, zona y cronómetro"
-                    : "Connection status, zone & timer"}
-                </span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#E2B866]" />
-                <span>
-                  {isEs
-                    ? "Plata estimada, plata/h y cofres"
-                    : "Estimated silver, silver/h & chests"}
-                </span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#38BDF8]" />
-                <span>
-                  {isEs
-                    ? "Objetos recogidos, bolsas, runas y almas"
-                    : "Recent pickups, bags, runes & souls"}
-                </span>
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="h-1.5 w-1.5 rounded-full bg-[#C084FC]" />
-                <span>
-                  {isEs
-                    ? "Grupo, daño, curación y botín de CombatLoot"
-                    : "CombatLoot party, damage, healing & loot"}
-                </span>
-              </li>
-            </ul>
-          </Panel>
         </div>
-      </div>
+
+        {/* Compact Collapsible Firewall Tip */}
+        <div className="border-t border-white/[0.08] bg-white/[0.02]">
+          <button
+            type="button"
+            onClick={() => setHelpOpen((prev) => !prev)}
+            aria-expanded={helpOpen}
+            className="flex w-full items-center justify-between gap-2 px-5 py-2.5 text-left text-[12.5px] font-medium text-zinc-300 transition-colors hover:text-zinc-50"
+          >
+            <span>
+              {isEs ? "¿No carga en el móvil?" : "Not loading on your phone?"}
+            </span>
+            {helpOpen ? (
+              <ChevronUp className="h-4 w-4 text-zinc-400" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-zinc-400" />
+            )}
+          </button>
+
+          {helpOpen && (
+            <div className="space-y-2.5 border-t border-white/[0.07] px-5 py-3.5 text-[12.5px] text-zinc-300">
+              <p className="leading-relaxed">
+                {isEs
+                  ? `Pandora usa el puerto TCP ${activePort} en tu red local. Solo necesitas permitirlo una vez en el firewall:`
+                  : `Pandora uses TCP port ${activePort} on your local network. Allow it once in your firewall:`}
+              </p>
+
+              <div className="flex items-center gap-2">
+                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.1] bg-[#07070B] px-3 py-1.5 text-[12px] text-zinc-100">
+                  {linuxFirewallCmd}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyFirewallCmd()}
+                  className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[12px]"
+                >
+                  {copiedFirewall ? (
+                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-zinc-300" />
+                  )}
+                  <span>{isEs ? "Copiar" : "Copy"}</span>
+                </button>
+              </div>
+
+              <p className="text-[12px] text-zinc-400">
+                {isEs
+                  ? `Windows: permite el acceso en red privada para Pandora (puerto TCP ${activePort}) en el Firewall de Windows.`
+                  : `Windows: allow private network access for Pandora (TCP port ${activePort}) in Windows Firewall.`}
+              </p>
+            </div>
+          )}
+        </div>
+      </Panel>
     </div>
   );
 }

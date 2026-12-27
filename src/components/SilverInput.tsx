@@ -33,7 +33,7 @@ export function SilverInput({
   autoFocus = false,
   className = "",
   suffixLabel,
-  suffixClassName = "pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-semibold uppercase tracking-wider text-[#98989F]",
+  suffixClassName = "pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-medium text-zinc-400",
   onBlur,
   onKeyDown,
   ariaLabel,

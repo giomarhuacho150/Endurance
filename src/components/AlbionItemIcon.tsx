@@ -9,10 +9,15 @@ interface AlbionItemIconProps {
   className?: string;
 }
 
-export function buildAlbionItemIconUrl(itemId: string, quality = 1): string {
+export function buildAlbionItemIconUrl(
+  itemId: string,
+  quality = 1,
+  renderSize = 128,
+): string {
   const cleanId = encodeURIComponent(itemId.trim().toUpperCase());
   const q = Math.min(5, Math.max(1, Math.trunc(quality || 1)));
-  return `https://render.albiononline.com/v1/item/${cleanId}.png?quality=${q}&size=64`;
+  const px = renderSize > 64 ? 128 : 64;
+  return `https://render.albiononline.com/v1/item/${cleanId}.png?quality=${q}&size=${px}`;
 }
 
 export function AlbionItemIcon({
@@ -22,7 +27,8 @@ export function AlbionItemIcon({
   alt,
   className = "",
 }: AlbionItemIconProps) {
-  const src = buildAlbionItemIconUrl(itemId, quality);
+  const renderSize = size >= 44 ? 128 : 64;
+  const src = buildAlbionItemIconUrl(itemId, quality, renderSize);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -36,12 +42,12 @@ export function AlbionItemIcon({
     return (
       <div
         style={{ width: size, height: size }}
-        className={`flex shrink-0 flex-col items-center justify-center rounded-lg border border-white/[0.07] bg-[#17171A] text-[#8E8E93] ${className}`}
+        className={`flex shrink-0 flex-col items-center justify-center rounded-lg border border-white/[0.1] bg-[#17171C] text-zinc-400 ${className}`}
         title={alt ?? itemId}
       >
         <Package className="h-1/2 w-1/2" />
         {tierBadge && size >= 40 && (
-          <span className="tabular-nums mt-0.5 text-[10px] font-semibold leading-none text-[#8E8E93]">
+          <span className="tabular-nums mt-0.5 text-[10px] font-semibold leading-none text-zinc-300">
             {tierBadge}
           </span>
         )}

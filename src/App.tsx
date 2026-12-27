@@ -22,7 +22,6 @@ import { CombatLootView } from "./views/CombatLootView";
 import { HomeView } from "./views/HomeView";
 import { MarketView } from "./views/MarketView";
 import { MobileQrView } from "./views/MobileQrView";
-import { PvpHistoryView } from "./views/PvpHistoryView";
 import { SettingsView } from "./views/SettingsView";
 
 const FALLBACK_CONFIG: AppConfig = {
@@ -386,7 +385,7 @@ export default function App() {
             playerSnapshot={playerSnapshot}
           />
 
-          <main className="relative z-10 flex-1 overflow-y-auto bg-transparent px-6 py-7 lg:px-10">
+          <main className="relative z-10 flex-1 overflow-y-auto bg-transparent px-5 py-5 lg:px-8">
             <div className="mx-auto max-w-[1220px]">
               {activeTab === "home" && (
                 <HomeView
@@ -396,8 +395,6 @@ export default function App() {
                   playerSnapshot={playerSnapshot}
                   syncingPlayer={syncingPlayer}
                   onSyncPlayer={handleSyncPlayer}
-                  onOpenSettings={() => setActiveTab("settings")}
-                  onNotify={notify}
                 />
               )}
               {activeTab === "combatloot" && (
@@ -405,15 +402,8 @@ export default function App() {
                   language={config.language}
                   activeProfile={activeProfile}
                   playerSnapshot={playerSnapshot}
+                  onOpenSettings={() => setActiveTab("settings")}
                   onNotify={notify}
-                />
-              )}
-              {activeTab === "pvp" && (
-                <PvpHistoryView
-                  language={config.language}
-                  playerSnapshot={playerSnapshot}
-                  syncingPlayer={syncingPlayer}
-                  onSyncPlayer={handleSyncPlayer}
                 />
               )}
               {activeTab === "market" && (

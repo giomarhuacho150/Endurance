@@ -25,6 +25,193 @@ export function formatCompactSilver(amount: number, lang?: Language): string {
   return `${sign}${Math.trunc(abs)}`;
 }
 
+const MONTHS_ES = [
+  "Ene",
+  "Feb",
+  "Mar",
+  "Abr",
+  "May",
+  "Jun",
+  "Jul",
+  "Ago",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dic",
+] as const;
+
+const MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+const WEEKDAYS_ES = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"] as const;
+const WEEKDAYS_EN = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+export function parseUtcDate(raw: string | null | undefined): Date | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.startsWith("0001")) return null;
+
+  const dateOnly = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (dateOnly) {
+    const dt = new Date(
+      Date.UTC(Number(dateOnly[1]), Number(dateOnly[2]) - 1, Number(dateOnly[3])),
+    );
+    return Number.isNaN(dt.getTime()) ? null : dt;
+  }
+
+  let normalized = trimmed.replace(" ", "T");
+  if (!/(Z|[+-]\d{2}:?\d{2})$/i.test(normalized)) {
+    normalized += "Z";
+  }
+  const dt = new Date(normalized);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+export function formatExactUtcTooltip(
+  raw: string | null | undefined,
+): string | undefined {
+  const dt = parseUtcDate(raw);
+  if (!dt) return undefined;
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(dt.getUTCDate()).padStart(2, "0");
+  const hh = String(dt.getUTCHours()).padStart(2, "0");
+  const mm = String(dt.getUTCMinutes()).padStart(2, "0");
+  return `${y}-${m}-${d} ${hh}:${mm} UTC`;
+}
+
+export function formatHumanTimestamp(
+  raw: string | null | undefined,
+  lang: Language,
+  nowDate = new Date(),
+): { label: string; exactUtc?: string } {
+  const dt = parseUtcDate(raw);
+  if (!dt) return { label: "—" };
+
+  const exactUtc = formatExactUtcTooltip(raw);
+  const diffMs = nowDate.getTime() - dt.getTime();
+  const diffMins = Math.floor(diffMs / 60_000);
+  const diffHours = Math.floor(diffMs / 3_600_000);
+
+  if (diffMs >= -120_000 && diffMs < 60_000) {
+    return {
+      label: lang === "es" ? "Ahora" : "Just now",
+      exactUtc,
+    };
+  }
+
+  if (diffMins >= 1 && diffMins < 60) {
+    return {
+      label: lang === "es" ? `Hace ${diffMins} min` : `${diffMins}m ago`,
+      exactUtc,
+    };
+  }
+
+  if (diffHours >= 1 && diffHours < 6) {
+    return {
+      label: lang === "es" ? `Hace ${diffHours} h` : `${diffHours}h ago`,
+      exactUtc,
+    };
+  }
+
+  const hh = String(dt.getHours()).padStart(2, "0");
+  const mm = String(dt.getMinutes()).padStart(2, "0");
+  const timePart = `${hh}:${mm}`;
+
+  const todayStart = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  const dtDayStart = new Date(
+    dt.getFullYear(),
+    dt.getMonth(),
+    dt.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((todayStart - dtDayStart) / 86_400_000);
+
+  if (dayDiff === 0) {
+    return {
+      label: lang === "es" ? `Hoy · ${timePart}` : `Today · ${timePart}`,
+      exactUtc,
+    };
+  }
+
+  if (dayDiff === 1) {
+    return {
+      label: lang === "es" ? `Ayer · ${timePart}` : `Yesterday · ${timePart}`,
+      exactUtc,
+    };
+  }
+
+  const months = lang === "es" ? MONTHS_ES : MONTHS_EN;
+  const mon = months[dt.getMonth()];
+  const day = dt.getDate();
+  return {
+    label:
+      lang === "es"
+        ? `${day} ${mon} · ${timePart}`
+        : `${mon} ${day} · ${timePart}`,
+    exactUtc,
+  };
+}
+
+export function formatHumanChartDate(
+  raw: string,
+  lang: Language,
+  variant: "axis" | "tooltip" = "axis",
+  nowDate = new Date(),
+): string {
+  const trimmed = raw.trim();
+  const match = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return trimmed.slice(5, 10);
+
+  const year = Number(match[1]);
+  const monthIdx = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const dt = new Date(year, monthIdx, day);
+  if (Number.isNaN(dt.getTime())) return trimmed.slice(5, 10);
+
+  const months = lang === "es" ? MONTHS_ES : MONTHS_EN;
+  const weekdays = lang === "es" ? WEEKDAYS_ES : WEEKDAYS_EN;
+  const mon = months[dt.getMonth()];
+  const shortDate = lang === "es" ? `${day} ${mon}` : `${mon} ${day}`;
+
+  const todayStart = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate(),
+  ).getTime();
+  const dayDiff = Math.round((todayStart - dt.getTime()) / 86_400_000);
+
+  if (dayDiff === 0) {
+    if (variant === "axis") return lang === "es" ? "Hoy" : "Today";
+    return lang === "es" ? `Hoy · ${shortDate}` : `Today · ${shortDate}`;
+  }
+  if (dayDiff === 1) {
+    if (variant === "axis") return lang === "es" ? "Ayer" : "Yesterday";
+    return lang === "es" ? `Ayer · ${shortDate}` : `Yesterday · ${shortDate}`;
+  }
+
+  if (variant === "tooltip") {
+    const weekday = weekdays[dt.getDay()];
+    return `${weekday}, ${shortDate}`;
+  }
+  return shortDate;
+}
+
 export function formatCompactFame(amount: number): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const abs = Math.abs(safe);
@@ -263,8 +450,7 @@ export const TEXT = {
     homeRelics: "Reliquias",
     homeRecentPickupsTitle: "Recogido recientemente",
     homeHighlightedLootTitle: "Botín destacado",
-    homeHighlightedLootEmpty:
-      "Los objetos recogidos y los drops más valiosos aparecerán aquí al jugar.",
+    homeHighlightedLootEmpty: "Sin drops destacados aún.",
     homeSourceChest: "Cofre",
     homeSourceBag: "Bolsa",
     homeSourcePickup: "Recogido",
@@ -331,6 +517,8 @@ export const TEXT = {
     recentSplits: "Repartos guardados",
 
     // CombatLoot unified
+    combatTabSolo: "Individual",
+    combatTabParty: "Grupo",
     pasteChestBtn: "Pegar Cofre",
     importLootBtn: "Importar Loot",
     splitLootBtn: "Repartir Loot",
@@ -441,8 +629,7 @@ export const TEXT = {
     homeRelics: "Relics",
     homeRecentPickupsTitle: "Recent pickups",
     homeHighlightedLootTitle: "Highlighted loot",
-    homeHighlightedLootEmpty:
-      "Picked-up items and your most valuable chest and bag drops will appear here as you play.",
+    homeHighlightedLootEmpty: "No notable drops yet.",
     homeSourceChest: "Chest",
     homeSourceBag: "Bag",
     homeSourcePickup: "Pickup",
@@ -509,6 +696,8 @@ export const TEXT = {
     recentSplits: "Saved splits",
 
     // CombatLoot unified
+    combatTabSolo: "Individual",
+    combatTabParty: "Party",
     pasteChestBtn: "Paste Chest",
     importLootBtn: "Import Loot",
     splitLootBtn: "Split Loot",

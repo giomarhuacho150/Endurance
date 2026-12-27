@@ -47,6 +47,34 @@ interface BattlesViewProps {
 
 type GuildSortKey = "players" | "kills" | "deaths" | "kd_ratio" | "kill_fame";
 
+const BATTLE_SWITCH_DEBOUNCE_MS = 250;
+const RATE_LIMIT_RETRY_MS = 1500;
+const MAX_SESSION_CACHE_ENTRIES = 120;
+
+const battleDetailSessionCache = new Map<string, BattleDetail>();
+const battleKillsSessionCache = new Map<string, BattleNotableKill[]>();
+
+function cachePut<V>(map: Map<string, V>, key: string, value: V): void {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= MAX_SESSION_CACHE_ENTRIES) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
+function isRateLimitErrorMessage(raw: unknown): boolean {
+  const text = String(raw ?? "").toLowerCase();
+  return (
+    text.includes("muchas consultas") ||
+    text.includes("espera unos segundos") ||
+    text.includes("429") ||
+    text.includes("rate_limit") ||
+    text.includes("too many requests")
+  );
+}
+
 function formatBattleDuration(secs: number, lang: Language): string {
   const safe = Math.max(0, Math.trunc(secs || 0));
   if (safe < 60) return `${safe}s`;
@@ -163,6 +191,12 @@ export function BattlesView({
   const [detail, setDetail] = useState<BattleDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailStatusBanner, setDetailStatusBanner] = useState<{
+    message: string;
+    retrying: boolean;
+    canRetry: boolean;
+  } | null>(null);
+  const [retryNonce, setRetryNonce] = useState(0);
 
   const [notableKills, setNotableKills] = useState<BattleNotableKill[]>([]);
   const [killsLoading, setKillsLoading] = useState(false);
@@ -177,6 +211,10 @@ export function BattlesView({
   const detailSeqRef = useRef(0);
   const killsSeqRef = useRef(0);
   const povLockRef = useRef(false);
+  const detailRef = useRef<BattleDetail | null>(null);
+  detailRef.current = detail;
+  const battlesRef = useRef<BattleSummaryItem[]>([]);
+  battlesRef.current = battles;
 
   // Consume external jump hints (e.g. clicking a guild battle on HomeView)
   useEffect(() => {
@@ -213,14 +251,23 @@ export function BattlesView({
       });
     } catch (err) {
       if (seq !== listSeqRef.current) return;
-      setBattles([]);
-      setListError(String(err));
+      const errText = String(err);
+      if (battlesRef.current.length > 0 && isRateLimitErrorMessage(errText)) {
+        setListWarning(
+          isEs
+            ? "Pausa breve de consultas; mostrando las batallas cargadas."
+            : "Brief rate-limit pause; showing loaded battles.",
+        );
+      } else {
+        setBattles([]);
+        setListError(errText);
+      }
     } finally {
       if (seq === listSeqRef.current) {
         setListLoading(false);
       }
     }
-  }, [server, scope, playerGuildId, query, initialBattleId]);
+  }, [server, scope, playerGuildId, query, initialBattleId, isEs]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -229,56 +276,166 @@ export function BattlesView({
     return () => clearTimeout(timer);
   }, [loadBattles]);
 
-  // Fetch battle detail + top notable kills whenever selection or server changes
+  // Debounced, session-cached battle detail + notable kills fetcher with non-destructive 429 retry
   useEffect(() => {
     if (!selectedBattleId) {
       setDetail(null);
       setDetailError(null);
+      setDetailStatusBanner(null);
       setNotableKills([]);
       setKillsLoading(false);
       setShowAllKills(false);
       return;
     }
+
+    const cacheKey = `${server}:${selectedBattleId}`;
+    const cachedDetail = battleDetailSessionCache.get(cacheKey);
+    const cachedKills = battleKillsSessionCache.get(cacheKey);
+
+    setShowAllKills(false);
+    setDetailError(null);
+    setDetailStatusBanner(null);
+
+    // Instant revisit when both detail and killfeed are already in session cache (zero network calls)
+    if (cachedDetail && cachedKills) {
+      detailSeqRef.current += 1;
+      killsSeqRef.current += 1;
+      setDetail(cachedDetail);
+      setNotableKills(cachedKills);
+      setDetailLoading(false);
+      setKillsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let killsRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
     const seq = ++detailSeqRef.current;
     const kSeq = ++killsSeqRef.current;
-    setDetailLoading(true);
-    setDetailError(null);
-    setKillsLoading(true);
-    setShowAllKills(false);
 
-    api
-      .fetchBattleDetail(server, selectedBattleId)
-      .then((res) => {
-        if (seq !== detailSeqRef.current) return;
-        setDetail(res);
-      })
-      .catch((err) => {
-        if (seq !== detailSeqRef.current) return;
-        setDetail(null);
-        setDetailError(String(err));
-      })
-      .finally(() => {
-        if (seq === detailSeqRef.current) {
-          setDetailLoading(false);
-        }
-      });
-
-    api
-      .fetchBattleNotableKills(server, selectedBattleId)
-      .then((res) => {
-        if (kSeq !== killsSeqRef.current) return;
+    const loadNotableKills = async (allowRetry: boolean) => {
+      if (cancelled || kSeq !== killsSeqRef.current) return;
+      const hit = battleKillsSessionCache.get(cacheKey);
+      if (hit) {
+        setNotableKills(hit);
+        setKillsLoading(false);
+        return;
+      }
+      setKillsLoading(true);
+      try {
+        const res = await api.fetchBattleNotableKills(server, selectedBattleId);
+        if (cancelled || kSeq !== killsSeqRef.current) return;
+        cachePut(battleKillsSessionCache, cacheKey, res.kills);
         setNotableKills(res.kills);
-      })
-      .catch(() => {
-        if (kSeq !== killsSeqRef.current) return;
-        setNotableKills([]);
-      })
-      .finally(() => {
-        if (kSeq === killsSeqRef.current) {
-          setKillsLoading(false);
+        setKillsLoading(false);
+      } catch (err) {
+        if (cancelled || kSeq !== killsSeqRef.current) return;
+        if (allowRetry && isRateLimitErrorMessage(err)) {
+          killsRetryTimer = setTimeout(() => {
+            void loadNotableKills(false);
+          }, RATE_LIMIT_RETRY_MS);
+          return;
         }
-      });
-  }, [server, selectedBattleId]);
+        setNotableKills([]);
+        setKillsLoading(false);
+      }
+    };
+
+    // If detail is cached, render it immediately and debounce only the killfeed fetch
+    if (cachedDetail) {
+      setDetail(cachedDetail);
+      setDetailLoading(false);
+      setKillsLoading(true);
+      debounceTimer = setTimeout(() => {
+        void loadNotableKills(true);
+      }, BATTLE_SWITCH_DEBOUNCE_MS);
+
+      return () => {
+        cancelled = true;
+        if (debounceTimer) clearTimeout(debounceTimer);
+        if (killsRetryTimer) clearTimeout(killsRetryTimer);
+      };
+    }
+
+    setDetailLoading(true);
+
+    const loadDetail = async (allowRetry: boolean) => {
+      if (cancelled || seq !== detailSeqRef.current) return;
+      try {
+        const res = await api.fetchBattleDetail(server, selectedBattleId);
+        if (cancelled || seq !== detailSeqRef.current) return;
+        cachePut(battleDetailSessionCache, cacheKey, res);
+        setDetail(res);
+        setDetailError(null);
+        setDetailStatusBanner(null);
+        setDetailLoading(false);
+
+        const existingKills = battleKillsSessionCache.get(cacheKey);
+        if (existingKills) {
+          setNotableKills(existingKills);
+          setKillsLoading(false);
+        } else {
+          setNotableKills([]);
+          void loadNotableKills(true);
+        }
+      } catch (err) {
+        if (cancelled || seq !== detailSeqRef.current) return;
+        const rateLimited = isRateLimitErrorMessage(err);
+
+        if (rateLimited && allowRetry) {
+          // Never wipe the currently displayed battle; show quiet inline status & single 1.5s retry
+          setDetailStatusBanner({
+            message: isEs
+              ? "Consultas muy seguidas en Albion. Reintentando en un instante..."
+              : "Albion rate limit reached. Retrying in a moment...",
+            retrying: true,
+            canRetry: false,
+          });
+          retryTimer = setTimeout(() => {
+            void loadDetail(false);
+          }, RATE_LIMIT_RETRY_MS);
+          return;
+        }
+
+        setDetailLoading(false);
+        setKillsLoading(false);
+
+        if (detailRef.current) {
+          // Preserve currently visible battle non-destructively instead of blanking the panel
+          setDetailStatusBanner({
+            message: rateLimited
+              ? isEs
+                ? "Demasiadas consultas seguidas. Mostrando la batalla anterior."
+                : "Too many requests in a row. Showing previous battle."
+              : String(err),
+            retrying: false,
+            canRetry: true,
+          });
+        } else {
+          setDetailError(
+            rateLimited
+              ? isEs
+                ? "Muchas consultas seguidas. Espera unos segundos y reintenta."
+                : "Too many requests in a row. Wait a few seconds and retry."
+              : String(err),
+          );
+        }
+      }
+    };
+
+    debounceTimer = setTimeout(() => {
+      void loadDetail(true);
+    }, BATTLE_SWITCH_DEBOUNCE_MS);
+
+    return () => {
+      cancelled = true;
+      if (debounceTimer) clearTimeout(debounceTimer);
+      if (retryTimer) clearTimeout(retryTimer);
+      if (killsRetryTimer) clearTimeout(killsRetryTimer);
+    };
+  }, [server, selectedBattleId, retryNonce, isEs]);
 
   async function handleSearchYoutubePov(target: BattleDetail) {
     if (povLockRef.current || povCooldown) return;
@@ -561,6 +718,33 @@ export function BattlesView({
 
         {/* RIGHT WORKSPACE (flex-1): Prominent Hero + Wide 2-Column Tactical Grid */}
         <div className="min-w-0 flex-1 space-y-6">
+          {/* Quiet non-destructive inline status banner when rate-limited or retrying */}
+          {detailStatusBanner && (
+            <div
+              role="status"
+              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D4B475]/25 bg-[#161619] px-4 py-2.5 text-[12.5px] text-zinc-200"
+            >
+              <div className="flex items-center gap-2.5">
+                {detailStatusBanner.retrying ? (
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#D4B475]" />
+                ) : (
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-[#D4B475]" />
+                )}
+                <span>{detailStatusBanner.message}</span>
+              </div>
+              {detailStatusBanner.canRetry && (
+                <button
+                  type="button"
+                  onClick={() => setRetryNonce((n) => n + 1)}
+                  className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
+                >
+                  <RefreshCw className="h-3 w-3 text-zinc-400" />
+                  <span>{isEs ? "Reintentar" : "Retry"}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {!selectedBattleId ? (
             <Panel className="flex min-h-[380px] flex-col items-center justify-center gap-2 p-8 text-center">
               <Shield className="h-8 w-8 text-zinc-700" />
@@ -575,7 +759,7 @@ export function BattlesView({
                   : "View head-to-head comparison, sortable guild table, MVPs, and notable kills."}
               </p>
             </Panel>
-          ) : detailLoading && (!detail || detail.id !== selectedBattleId) ? (
+          ) : !detail && detailLoading ? (
             <div className="space-y-5">
               <div className="h-44 animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]" />
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
@@ -583,7 +767,7 @@ export function BattlesView({
                 <div className="h-80 animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]" />
               </div>
             </div>
-          ) : detailError ? (
+          ) : !detail && detailError ? (
             <Panel className="space-y-3 p-6">
               <div className="flex items-center gap-2 text-[13.5px] text-zinc-200">
                 <AlertCircle className="h-4 w-4 text-[#D9535F]" />
@@ -591,18 +775,20 @@ export function BattlesView({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  const id = selectedBattleId;
-                  setSelectedBattleId(null);
-                  setTimeout(() => setSelectedBattleId(id), 10);
-                }}
+                onClick={() => setRetryNonce((n) => n + 1)}
                 className="wl-btn-secondary rounded-md px-3 py-1.5 text-[12px]"
               >
                 {isEs ? "Reintentar" : "Retry"}
               </button>
             </Panel>
           ) : detail ? (
-            <>
+            <div
+              className={`space-y-6 transition-opacity duration-150 ${
+                detailLoading && detail.id !== selectedBattleId
+                  ? "opacity-75"
+                  : "opacity-100"
+              }`}
+            >
               {/* PROMINENT BATTLE HERO (Unboxed Clean Top Header + Frente a Frente) */}
               <section className="wl-animate-card border-b border-white/[0.08] pb-6">
                 <div className="flex flex-col justify-between gap-6 xl:flex-row xl:items-end">
@@ -611,6 +797,14 @@ export function BattlesView({
                       <span className="code-mono text-zinc-400">
                         #{detail.id}
                       </span>
+                      {detailLoading && detail.id !== selectedBattleId && (
+                        <span className="inline-flex items-center gap-1.5 rounded border border-white/[0.09] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+                          <RefreshCw className="h-3 w-3 animate-spin text-zinc-400" />
+                          <span>
+                            {isEs ? "Cargando batalla..." : "Loading battle..."}
+                          </span>
+                        </span>
+                      )}
                       <span className="text-zinc-600">·</span>
                       <span
                         title={
@@ -1202,7 +1396,7 @@ export function BattlesView({
                   </Panel>
                 </div>
               </div>
-            </>
+            </div>
           ) : null}
         </div>
       </div>

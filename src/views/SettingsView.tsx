@@ -831,54 +831,42 @@ export function SettingsView({
 
           {/* 5. DONACIONES / MURO DE APOYO (Read-Only) */}
           <section id="settings-donations" className="py-8">
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <div>
-                <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
-                  {isEs ? "Donaciones" : "Donations"}
-                </h3>
-                <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-                  {isEs
-                    ? "Apoyo voluntario de la comunidad dentro del juego."
-                    : "Voluntary community support inside Albion Online."}
-                </p>
-              </div>
-            </div>
+            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+              {isEs ? "Donaciones" : "Donations"}
+            </h3>
 
-            <div className="mt-5 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
-              {/* Clear Non-RMT Voluntary Notice + In-Game Whisper Copy */}
-              <div className="space-y-4 border-b border-white/[0.08] p-6">
-                <div className="space-y-2 text-[13.5px] leading-relaxed text-zinc-300">
-                  <p>
+            <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
+              {/* Crisp 2-Line Voluntary Non-RMT Notice + Prominent In-Game Whisper Copy */}
+              <div className="space-y-4 border-b border-white/[0.08] p-5 sm:p-6">
+                <div className="space-y-1 text-[13.5px] leading-snug">
+                  <p className="text-zinc-200">
                     {isEs
-                      ? "Pandora es completamente gratuita y abierta, sin funciones de pago ni ventajas especiales."
-                      : "Pandora is completely free and open, with no paid features or special perks."}
+                      ? "Pandora es 100% gratuita, sin funciones de pago ni ventajas especiales."
+                      : "Pandora is 100% free, with no paid features or special perks."}
                   </p>
                   <p className="text-zinc-400">
                     {isEs
-                      ? "Para respetar las normas de Albion Online y evitar cualquier malentendido con RMT, el apoyo es estrictamente voluntario, en objetos mediante trato directo dentro del juego y nunca por dinero real."
-                      : "To respect Albion Online rules and avoid any RMT misunderstanding, support is strictly voluntary, via direct in-game item trade only and never for real money."}
+                      ? "Todo apoyo es voluntario y solo mediante trato de objetos dentro del juego, nunca RMT."
+                      : "All support is voluntary and strictly via in-game item trade, never RMT."}
                   </p>
                 </div>
 
                 {/* In-Game Contact + 1-Click Whisper Copy */}
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/20 bg-[#0D0D10] px-4 py-3.5">
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="text-[12px] font-medium text-zinc-500">
-                      {isEs
-                        ? "Trato directo en el juego"
-                        : "Direct in-game trade"}
-                    </div>
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/25 bg-[#0D0D10] px-4 py-3.5">
+                  <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-[15px]">
-                      <span className="font-semibold text-zinc-100">
-                        {supportersData.recipient}
-                      </span>
+                      <code className="code-mono rounded border border-[#D4B475]/25 bg-[#111113] px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
+                        /w {supportersData.recipient}
+                      </code>
                       <span className="text-zinc-600">·</span>
-                      <span className="font-medium text-[#D4B475]">
+                      <span className="text-[13.5px] font-medium text-[#D4B475]">
                         {supportersData.server}
                       </span>
-                      <span className="code-mono hidden rounded border border-white/[0.08] bg-[#111113] px-2 py-0.5 text-[12px] text-zinc-400 sm:inline-block">
-                        /w {supportersData.recipient}
-                      </span>
+                    </div>
+                    <div className="text-[12px] text-zinc-500">
+                      {isEs
+                        ? "Trato directo de objetos dentro del juego"
+                        : "Direct in-game item trade"}
                     </div>
                   </div>
 

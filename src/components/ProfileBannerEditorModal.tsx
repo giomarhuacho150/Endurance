@@ -13,6 +13,12 @@ import {
 import { DEFAULT_PROFILE_BANNER, processBannerFile } from "../lib/avatar";
 import {
   BUILTIN_PROFILE_BANNERS,
+  isBannerDecoded,
+  isBannerFailed,
+  markBannerDecoded,
+  markBannerFailed,
+  preloadBannerGallery,
+  subscribeBannerGalleryState,
   type PlayerShowcasePrefs,
 } from "../lib/profileShowcase";
 import type { Language } from "../types/pandora";
@@ -40,23 +46,68 @@ export function ProfileBannerEditorModal({
   const [twitch, setTwitch] = useState(prefs.twitch);
   const [social, setSocial] = useState(prefs.social);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [brokenBanners, setBrokenBanners] = useState<Record<string, boolean>>(
-    {},
+  const [, setGalleryTick] = useState(0);
+  const [renderedPreview, setRenderedPreview] = useState<string>(
+    prefs.bannerUrl || DEFAULT_PROFILE_BANNER,
   );
 
   useEffect(() => {
     if (!open) return;
+    preloadBannerGallery();
     setBannerUrl(prefs.bannerUrl);
+    setRenderedPreview(prefs.bannerUrl || DEFAULT_PROFILE_BANNER);
     setDiscord(prefs.discord);
     setTwitch(prefs.twitch);
     setSocial(prefs.social);
     setErrorMsg(null);
+    const unsub = subscribeBannerGalleryState(() => {
+      setGalleryTick((n) => n + 1);
+    });
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    return () => {
+      unsub();
+      window.removeEventListener("keydown", onKey);
+    };
   }, [open, prefs, onClose]);
+
+  const previewBanner = bannerUrl || DEFAULT_PROFILE_BANNER;
+
+  useEffect(() => {
+    if (!open) return;
+    if (previewBanner === renderedPreview) return;
+    if (
+      previewBanner.startsWith("data:") ||
+      isBannerDecoded(previewBanner) ||
+      typeof Image === "undefined"
+    ) {
+      setRenderedPreview(previewBanner);
+      return;
+    }
+    let cancelled = false;
+    const img = new Image();
+    img.decoding = "async";
+    const commit = () => {
+      markBannerDecoded(previewBanner);
+      if (!cancelled) setRenderedPreview(previewBanner);
+    };
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(commit).catch(commit);
+      } else {
+        commit();
+      }
+    };
+    img.onerror = () => {
+      if (!cancelled) setRenderedPreview(previewBanner);
+    };
+    img.src = previewBanner;
+    return () => {
+      cancelled = true;
+    };
+  }, [open, previewBanner, renderedPreview]);
 
   if (!open) return null;
 
@@ -84,9 +135,8 @@ export function ProfileBannerEditorModal({
     onClose();
   }
 
-  const previewBanner = bannerUrl || DEFAULT_PROFILE_BANNER;
   const visibleGallery = BUILTIN_PROFILE_BANNERS.filter(
-    (url) => !brokenBanners[url],
+    (url) => !isBannerFailed(url),
   );
 
   return createPortal(
@@ -163,15 +213,20 @@ export function ProfileBannerEditorModal({
                 </div>
               </div>
 
-              <div className="relative h-[138px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B]">
+              <div className="relative h-[146px] w-full overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B]">
                 <img
-                  src={previewBanner}
+                  src={renderedPreview}
                   alt="Banner preview"
-                  className="h-full w-full object-cover object-center"
+                  decoding="async"
+                  className="h-full w-full object-cover object-center brightness-[0.95] transition-opacity duration-150"
                 />
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-r from-[#09090B]/90 via-[#09090B]/45 to-[#09090B]/82"
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      "linear-gradient(180deg, rgba(9,9,11,0.14) 0%, rgba(9,9,11,0.06) 42%, rgba(9,9,11,0.82) 100%)",
+                  }}
                 />
               </div>
             </div>
@@ -194,6 +249,7 @@ export function ProfileBannerEditorModal({
               <div className="grid max-h-[244px] grid-cols-3 gap-2 overflow-y-auto pr-1 sm:grid-cols-4">
                 {visibleGallery.map((url, idx) => {
                   const isSelected = previewBanner === url;
+                  const decoded = isBannerDecoded(url);
                   const label =
                     url === DEFAULT_PROFILE_BANNER
                       ? isEs
@@ -210,7 +266,7 @@ export function ProfileBannerEditorModal({
                         )
                       }
                       title={label}
-                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border bg-[#09090B] transition-all duration-150 ${
+                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border bg-[#111113] transition-all duration-150 ${
                         isSelected
                           ? "border-zinc-100 ring-1 ring-white/50"
                           : "border-white/[0.08] hover:border-white/30"
@@ -219,16 +275,17 @@ export function ProfileBannerEditorModal({
                       <img
                         src={url}
                         alt={label}
-                        loading="lazy"
+                        loading="eager"
                         decoding="async"
-                        onError={() =>
-                          setBrokenBanners((prev) => ({ ...prev, [url]: true }))
-                        }
-                        className="h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-105"
+                        onLoad={() => markBannerDecoded(url)}
+                        onError={() => markBannerFailed(url)}
+                        className={`h-full w-full object-cover object-center transition-[transform,opacity] duration-200 group-hover:scale-105 ${
+                          decoded ? "opacity-100" : "opacity-0"
+                        }`}
                       />
                       <div
                         aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-[#09090B]/65 via-transparent to-transparent"
+                        className="absolute inset-0 bg-gradient-to-t from-[#09090B]/60 via-transparent to-transparent"
                       />
                       {isSelected && (
                         <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-zinc-100 text-zinc-950 shadow">

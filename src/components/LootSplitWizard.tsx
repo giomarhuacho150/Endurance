@@ -39,7 +39,6 @@ import {
   generateFolioId,
   participantRoleLabel,
   type FineDestinationMode,
-  type PenaltyKind,
   type ReceiptMissingPlayer,
   type SplitParticipantInputRow,
   type SplitParticipantPayout,
@@ -270,6 +269,7 @@ export function SplitSummaryCard({
   language: Language;
 }) {
   const isEs = language === "es";
+  const silverUnit = isEs ? "plata" : "silver";
   const displayTitle =
     data.title.trim() || activityLabel(data.activity, language);
   const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
@@ -339,7 +339,9 @@ export function SplitSummaryCard({
             <div className="font-display tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
               {formatSilver(data.gross, language)}
             </div>
-            <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
+            <div className="mt-0.5 text-[10.5px] text-zinc-500">
+              {silverUnit}
+            </div>
           </div>
 
           <div className="px-3.5 py-3">
@@ -373,7 +375,9 @@ export function SplitSummaryCard({
             <div className="font-display tabular-nums mt-1 truncate text-[16px] font-bold text-zinc-100">
               {formatSilver(data.distributable, language)}
             </div>
-            <div className="mt-0.5 text-[10.5px] text-zinc-500">silver</div>
+            <div className="mt-0.5 text-[10.5px] text-zinc-500">
+              {silverUnit}
+            </div>
           </div>
 
           <div className="px-3.5 py-3">
@@ -405,7 +409,7 @@ export function SplitSummaryCard({
                   {isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees"}
                 </span>
                 <span className="tabular-nums font-medium text-[#D9535F]">
-                  -{formatSilver(data.repair, language)} silver
+                  -{formatSilver(data.repair, language)} {silverUnit}
                 </span>
               </div>
             )}
@@ -413,7 +417,7 @@ export function SplitSummaryCard({
               <div className="flex items-center justify-between gap-3 py-2">
                 <span className="text-zinc-400">Caller ({data.callerPct}%)</span>
                 <span className="tabular-nums font-medium text-[#D4B475]">
-                  -{formatSilver(data.callerSilver, language)} silver
+                  -{formatSilver(data.callerSilver, language)} {silverUnit}
                 </span>
               </div>
             )}
@@ -425,7 +429,7 @@ export function SplitSummaryCard({
                   {isEs ? "c/u" : "ea"})
                 </span>
                 <span className="tabular-nums font-medium text-[#D4B475]">
-                  -{formatSilver(data.scoutsTotalSilver, language)} silver
+                  -{formatSilver(data.scoutsTotalSilver, language)} {silverUnit}
                 </span>
               </div>
             )}
@@ -437,7 +441,8 @@ export function SplitSummaryCard({
                     : "Penalties sent to guild bank"}
                 </span>
                 <span className="tabular-nums font-medium text-[#D9535F]">
-                  {formatSilver(data.penaltiesToGuildBank ?? 0, language)} silver
+                  {formatSilver(data.penaltiesToGuildBank ?? 0, language)}{" "}
+                  {silverUnit}
                 </span>
               </div>
             )}
@@ -726,6 +731,7 @@ function buildInitialRoster(names: string[] | undefined): SplitParticipantInputR
     out.push({
       id: `p-${out.length + 1}-${key}`,
       name: clean,
+      included: true,
       role: "member",
       penaltyKind: "none",
       penaltyValue: 0,
@@ -754,6 +760,7 @@ export function LootSplitWizard({
 }: LootSplitWizardProps) {
   const t = TEXT[language];
   const isEs = language === "es";
+  const silverUnit = isEs ? "plata" : "silver";
   const partyCap = ACTIVITY_PARTY_CAP[activity];
 
   const [recordId] = useState<string>(() => createSplitId());
@@ -801,12 +808,27 @@ export function LootSplitWizard({
   const savedSignatureRef = useRef<string | null>(null);
   const inFlightSaveRef = useRef<Promise<void> | null>(null);
 
+  const includedNamedCount = useMemo(
+    () => roster.filter((row) => row.included !== false).length,
+    [roster],
+  );
+  const excludedNamedCount = roster.length - includedNamedCount;
+  const minParticipants = Math.max(1, includedNamedCount);
+  const effectiveTotalParticipants = Math.min(
+    200,
+    Math.max(minParticipants, peopleCount),
+  );
+  const unnamedMembersCount = Math.max(
+    0,
+    effectiveTotalParticipants - includedNamedCount,
+  );
+
   const summary = useMemo(
     () =>
       computeExecutiveSplit({
         chestSilver,
         bankRepair,
-        peopleCount,
+        peopleCount: effectiveTotalParticipants,
         callerPct,
         hasScouts,
         scoutCount,
@@ -815,11 +837,12 @@ export function LootSplitWizard({
         scoutTotalPct,
         roster,
         fineDestination,
+        language,
       }),
     [
       chestSilver,
       bankRepair,
-      peopleCount,
+      effectiveTotalParticipants,
       callerPct,
       hasScouts,
       scoutCount,
@@ -828,6 +851,7 @@ export function LootSplitWizard({
       scoutTotalPct,
       roster,
       fineDestination,
+      language,
     ],
   );
 
@@ -837,21 +861,34 @@ export function LootSplitWizard({
     const clean = newPlayerDraft.trim();
     if (!clean) return;
     setRoster((prev) => {
-      if (prev.some((p) => p.name.toLowerCase() === clean.toLowerCase())) {
+      const existing = prev.find(
+        (p) => p.name.toLowerCase() === clean.toLowerCase(),
+      );
+      if (existing) {
+        if (existing.included === false) {
+          const next = prev.map((p) =>
+            p.id === existing.id ? { ...p, included: true } : p,
+          );
+          const nextIncluded = next.filter((p) => p.included !== false).length;
+          setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
+          return next;
+        }
         return prev;
       }
-      const next = [
+      const next: SplitParticipantInputRow[] = [
         ...prev,
         {
           id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: clean,
-          role: "member" as SplitParticipantRole,
-          penaltyKind: "none" as PenaltyKind,
+          included: true,
+          role: "member",
+          penaltyKind: "none",
           penaltyValue: 0,
           penaltyReason: "",
         },
       ];
-      setPeopleCount(next.length);
+      const nextIncluded = next.filter((p) => p.included !== false).length;
+      setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
       return next;
     });
     setNewPlayerDraft("");
@@ -876,6 +913,7 @@ export function LootSplitWizard({
         additions.push({
           id: `p-${Date.now()}-${additions.length}-${key}`,
           name: tok,
+          included: true,
           role: "member",
           penaltyKind: "none",
           penaltyValue: 0,
@@ -883,11 +921,50 @@ export function LootSplitWizard({
         });
       }
       const next = [...prev, ...additions];
-      if (next.length > 0) setPeopleCount(next.length);
+      const nextIncluded = next.filter((p) => p.included !== false).length;
+      if (nextIncluded > 0) {
+        setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
+      }
       return next;
     });
     setBulkPasteText("");
     setBulkPasteOpen(false);
+  }
+
+  function toggleParticipantIncluded(id: string) {
+    setRoster((prev) => {
+      const target = prev.find((row) => row.id === id);
+      if (!target) return prev;
+      const prevIncludedCount = prev.filter(
+        (row) => row.included !== false,
+      ).length;
+      const nextIncludedVal = target.included === false;
+      const next = prev.map((row) =>
+        row.id === id ? { ...row, included: nextIncludedVal } : row,
+      );
+      const nextIncludedCount = next.filter(
+        (row) => row.included !== false,
+      ).length;
+      setPeopleCount((curr) => {
+        if (nextIncludedVal) {
+          if (prevIncludedCount === 0 && curr <= nextIncludedCount) {
+            return Math.min(200, Math.max(1, nextIncludedCount));
+          }
+          return Math.min(200, Math.max(curr + 1, nextIncludedCount));
+        }
+        return Math.max(1, Math.max(nextIncludedCount, curr - 1));
+      });
+      return next;
+    });
+  }
+
+  function includeAllParticipants() {
+    setRoster((prev) => {
+      const next = prev.map((row) => ({ ...row, included: true }));
+      const nextIncluded = next.length;
+      setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
+      return next;
+    });
   }
 
   function updateParticipant(
@@ -901,8 +978,16 @@ export function LootSplitWizard({
 
   function removeParticipant(id: string) {
     setRoster((prev) => {
+      const prevIncluded = prev.filter((r) => r.included !== false).length;
+      const target = prev.find((r) => r.id === id);
       const next = prev.filter((row) => row.id !== id);
-      if (next.length > 0) setPeopleCount(next.length);
+      const nextIncluded = next.filter((r) => r.included !== false).length;
+      // Only shrink headcount when user was in 1:1 auto-roster mode (no extra unnamed members)
+      if (target && target.included !== false) {
+        setPeopleCount((curr) =>
+          curr === prevIncluded ? Math.max(1, nextIncluded) : curr,
+        );
+      }
       return next;
     });
   }
@@ -1030,8 +1115,12 @@ export function LootSplitWizard({
   const stepProgress = step === 5 ? 4 : step;
   const repairExceedsChest = chestSilver > 0 && bankRepair > chestSilver;
   const hasAnyPenalties = roster.some(
-    (p) => p.penaltyKind !== "none" && p.penaltyValue > 0,
+    (p) =>
+      p.included !== false && p.penaltyKind !== "none" && p.penaltyValue > 0,
   );
+  const includedNamedScoutsCount = roster.filter(
+    (p) => p.included !== false && p.role === "scout",
+  ).length;
   const wideModal = step === 5 || (step === 2 && rosterExpanded);
 
   return (
@@ -1103,7 +1192,7 @@ export function LootSplitWizard({
                   onChange={setChestSilver}
                   language={language}
                   autoFocus
-                  suffixLabel="silver"
+                  suffixLabel={silverUnit}
                   suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold text-zinc-300"
                   className="wl-input font-display tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#D4B475]"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
@@ -1149,7 +1238,7 @@ export function LootSplitWizard({
                       value={bankRepair}
                       onChange={setBankRepair}
                       language={language}
-                      suffixLabel="silver"
+                      suffixLabel={silverUnit}
                       className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-zinc-50"
                       ariaLabel={isEs ? "Reparación del banco" : "Bank repair"}
                     />
@@ -1189,41 +1278,61 @@ export function LootSplitWizard({
                     : "How many people are splitting?"}
                 </h3>
                 {roster.length > 0 && (
-                  <span className="tabular-nums rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 text-[11.5px] font-medium text-zinc-300">
-                    {roster.length}{" "}
-                    {isEs ? "en lista nominal" : "named in roster"}
-                  </span>
+                  <div className="tabular-nums flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                    <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
+                      {includedNamedCount}{" "}
+                      {isEs ? "en lista" : "named"}
+                      {unnamedMembersCount > 0 && (
+                        <span className="text-zinc-400">
+                          {" "}
+                          · +{unnamedMembersCount}{" "}
+                          {isEs ? "estándar" : "standard"}
+                        </span>
+                      )}
+                    </span>
+                    {excludedNamedCount > 0 && (
+                      <span className="rounded border border-white/[0.07] bg-[#0D0D10] px-2 py-0.5 font-medium text-zinc-500">
+                        {excludedNamedCount}{" "}
+                        {isEs
+                          ? excludedNamedCount === 1
+                            ? "excluido"
+                            : "excluidos"
+                          : "excluded"}
+                      </span>
+                    )}
+                  </div>
                 )}
               </div>
 
-              {/* Fast Headcount Stepper (disabled/synced when roster has named players) */}
+              {/* Responsive Headcount Stepper (always interactive, enforces >= includedNamedCount) */}
               <div className="flex items-center justify-center gap-4 py-1">
                 <button
                   type="button"
-                  disabled={roster.length > 0}
-                  onClick={() => setPeopleCount((n) => Math.max(1, n - 1))}
-                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg"
+                  disabled={effectiveTotalParticipants <= minParticipants}
+                  onClick={() =>
+                    setPeopleCount((n) => Math.max(minParticipants, n - 1))
+                  }
+                  aria-label={isEs ? "Quitar participante" : "Decrease count"}
+                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:opacity-35"
                 >
                   <Minus className="h-4 w-4" />
                 </button>
                 <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0D10] px-5 py-1.5">
                   <Users className="h-4 w-4 text-zinc-400" />
-                  {roster.length > 0 ? (
-                    <span className="tabular-nums w-14 text-center text-[24px] font-bold text-zinc-50">
-                      {summary.players}
-                    </span>
-                  ) : (
-                    <NumericDraftInput
-                      value={peopleCount}
-                      onChange={setPeopleCount}
-                      min={1}
-                      max={200}
-                      ariaLabel={
-                        isEs ? "Número de personas" : "Number of participants"
-                      }
-                      className="tabular-nums w-14 bg-transparent text-center text-[24px] font-bold text-zinc-50 outline-none"
-                    />
-                  )}
+                  <NumericDraftInput
+                    value={effectiveTotalParticipants}
+                    onChange={(next) =>
+                      setPeopleCount(
+                        Math.min(200, Math.max(minParticipants, next)),
+                      )
+                    }
+                    min={minParticipants}
+                    max={200}
+                    ariaLabel={
+                      isEs ? "Número de personas" : "Number of participants"
+                    }
+                    className="tabular-nums w-14 bg-transparent text-center text-[24px] font-bold text-zinc-50 outline-none"
+                  />
                   {partyCap !== null && (
                     <span className="tabular-nums text-[14px] font-semibold text-zinc-400">
                       / {partyCap}
@@ -1232,34 +1341,41 @@ export function LootSplitWizard({
                 </div>
                 <button
                   type="button"
-                  disabled={roster.length > 0}
-                  onClick={() => setPeopleCount((n) => Math.min(200, n + 1))}
-                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg"
+                  disabled={effectiveTotalParticipants >= 200}
+                  onClick={() =>
+                    setPeopleCount((n) =>
+                      Math.min(200, Math.max(minParticipants, n) + 1),
+                    )
+                  }
+                  aria-label={isEs ? "Añadir participante" : "Increase count"}
+                  className="wl-btn-secondary flex h-10 w-10 items-center justify-center rounded-lg disabled:opacity-35"
                 >
                   <Plus className="h-4 w-4" />
                 </button>
               </div>
 
-              {roster.length === 0 && (
-                <div className="flex flex-wrap justify-center gap-2">
-                  {[4, 5, 7, 10, 15, 20].map((preset) => (
+              <div className="flex flex-wrap justify-center gap-2">
+                {[4, 5, 7, 10, 15, 20].map((preset) => {
+                  const belowMin = preset < minParticipants;
+                  return (
                     <button
                       key={preset}
                       type="button"
+                      disabled={belowMin}
                       onClick={() => setPeopleCount(preset)}
-                      className={`tabular-nums rounded-lg border px-3.5 py-1 text-[12.5px] font-semibold transition-all ${
-                        peopleCount === preset
+                      className={`tabular-nums rounded-lg border px-3.5 py-1 text-[12.5px] font-semibold transition-all disabled:cursor-not-allowed disabled:opacity-30 ${
+                        effectiveTotalParticipants === preset
                           ? "border-white/30 bg-zinc-50 text-[#08080A]"
                           : "border-white/[0.1] bg-[#161619] text-zinc-200 hover:text-zinc-50"
                       }`}
                     >
                       {preset}
                     </button>
-                  ))}
-                </div>
-              )}
+                  );
+                })}
+              </div>
 
-              {/* Optional Participantes y ajustes Section */}
+              {/* Smart Roster & Individual Adjustments Section */}
               <div className="overflow-hidden rounded-lg border border-white/[0.08] bg-[#0D0D10]">
                 <button
                   type="button"
@@ -1276,11 +1392,11 @@ export function LootSplitWizard({
                     <div className="mt-0.5 text-[11.5px] text-zinc-500">
                       {roster.length > 0
                         ? isEs
-                          ? `${roster.length} jugadores · asigna roles o multas individuales`
-                          : `${roster.length} players · assign roles or individual penalties`
+                          ? `${includedNamedCount} incluidos de ${roster.length} · desmarca a quien no participó o aplica multas`
+                          : `${includedNamedCount} of ${roster.length} included · uncheck anyone chilling or apply fines`
                         : isEs
-                          ? "Añade nombres para generar desglose individual, roles y multas."
-                          : "Add names for individual payout breakdown, roles, and penalties."}
+                          ? "Añade nombres puntuales para roles o multas sin perder el total del grupo."
+                          : "Add specific names for roles or fines while keeping your total party count."}
                     </div>
                   </div>
                   {rosterExpanded ? (
@@ -1292,7 +1408,7 @@ export function LootSplitWizard({
 
                 {rosterExpanded && (
                   <div className="space-y-3 border-t border-white/[0.07] p-4">
-                    {/* Add Player Row + Quick Bulk Paste + Clear */}
+                    {/* Add Player Row + Quick Bulk Paste + Include All / Clear */}
                     <div className="flex flex-wrap items-center gap-2">
                       <div className="flex min-w-[200px] flex-1 items-center gap-1.5">
                         <input
@@ -1331,13 +1447,23 @@ export function LootSplitWizard({
                         <span>{isEs ? "Pegar lista" : "Paste list"}</span>
                       </button>
 
+                      {excludedNamedCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={includeAllParticipants}
+                          className="rounded-md px-2 py-1.5 text-[12px] font-medium text-zinc-300 transition-colors hover:text-white"
+                        >
+                          {isEs ? "Incluir todos" : "Include all"}
+                        </button>
+                      )}
+
                       {roster.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setRoster([])}
                           className="rounded-md px-2 py-1.5 text-[12px] text-zinc-500 transition-colors hover:text-zinc-200"
                         >
-                          {isEs ? "Solo cantidad" : "Headcount only"}
+                          {isEs ? "Limpiar lista" : "Clear list"}
                         </button>
                       )}
                     </div>
@@ -1377,104 +1503,170 @@ export function LootSplitWizard({
                       </div>
                     )}
 
-                    {/* Participant Rows */}
+                    {/* Participant Rows with 1-Click Include/Exclude Toggle */}
                     {roster.length > 0 && (
-                      <div className="max-h-[250px] space-y-2 overflow-y-auto pr-1">
+                      <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
                         {roster.map((row) => {
+                          const isIncluded = row.included !== false;
                           const hasPenalty =
-                            row.penaltyKind !== "none" && row.penaltyValue > 0;
+                            isIncluded &&
+                            row.penaltyKind !== "none" &&
+                            row.penaltyValue > 0;
                           return (
                             <div
                               key={row.id}
-                              className="space-y-2 rounded-lg border border-white/[0.07] bg-[#111113] px-3 py-2.5"
+                              className={`space-y-2 rounded-lg border px-3 py-2.5 transition-opacity ${
+                                isIncluded
+                                  ? "border-white/[0.07] bg-[#111113]"
+                                  : "border-white/[0.04] bg-[#0B0B0E] opacity-60"
+                              }`}
                             >
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="min-w-[120px] flex-1 truncate text-[13px] font-semibold text-zinc-100">
-                                  {row.name}
-                                </span>
-
-                                {/* Role Selector */}
-                                <select
-                                  value={row.role}
-                                  onChange={(e) =>
-                                    updateParticipant(row.id, {
-                                      role: e.target
-                                        .value as SplitParticipantRole,
-                                    })
+                                {/* 1-click Incluido / Excluir toggle */}
+                                <button
+                                  type="button"
+                                  role="checkbox"
+                                  aria-checked={isIncluded}
+                                  aria-label={
+                                    isIncluded
+                                      ? isEs
+                                        ? `Excluir a ${row.name}`
+                                        : `Exclude ${row.name}`
+                                      : isEs
+                                        ? `Incluir a ${row.name}`
+                                        : `Include ${row.name}`
                                   }
-                                  aria-label={isEs ? "Rol" : "Role"}
-                                  className="wl-input rounded-md px-2 py-1 text-[12px]"
+                                  title={
+                                    isIncluded
+                                      ? isEs
+                                        ? "Incluido en el reparto (clic para excluir)"
+                                        : "Included in split (click to exclude)"
+                                      : isEs
+                                        ? "Excluido del reparto (clic para incluir)"
+                                        : "Excluded from split (click to include)"
+                                  }
+                                  onClick={() =>
+                                    toggleParticipantIncluded(row.id)
+                                  }
+                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                                    isIncluded
+                                      ? "border-[#52B788]/50 bg-[#52B788]/15 text-[#52B788]"
+                                      : "border-white/[0.16] bg-[#09090B] text-transparent hover:border-white/[0.32]"
+                                  }`}
                                 >
-                                  <option value="member">
-                                    {isEs ? "Miembro" : "Member"}
-                                  </option>
-                                  <option value="caller">Caller</option>
-                                  <option value="scout">Scout</option>
-                                </select>
+                                  <Check className="h-3.5 w-3.5 stroke-[2.6]" />
+                                </button>
 
-                                {/* Penalty Quick Selector */}
-                                <div className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleParticipantIncluded(row.id)
+                                  }
+                                  className={`min-w-[110px] flex-1 truncate text-left text-[13px] font-semibold transition-colors ${
+                                    isIncluded
+                                      ? "text-zinc-100"
+                                      : "text-zinc-500 line-through"
+                                  }`}
+                                >
+                                  {row.name}
+                                </button>
+
+                                {!isIncluded ? (
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      updateParticipant(row.id, {
-                                        penaltyKind: "none",
-                                        penaltyValue: 0,
-                                        penaltyReason: "",
-                                      })
+                                      toggleParticipantIncluded(row.id)
                                     }
-                                    className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
-                                      row.penaltyKind === "none"
-                                        ? "bg-zinc-200 text-zinc-950"
-                                        : "text-zinc-500 hover:text-zinc-200"
-                                    }`}
+                                    className="rounded border border-white/[0.08] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-zinc-100"
                                   >
-                                    0
+                                    {isEs ? "Excluido · Incluir" : "Excluded · Include"}
                                   </button>
-                                  {PENALTY_PCT_PRESETS.map((pct) => {
-                                    const active =
-                                      row.penaltyKind === "percent" &&
-                                      row.penaltyValue === pct;
-                                    return (
+                                ) : (
+                                  <>
+                                    {/* Role Selector */}
+                                    <select
+                                      value={row.role}
+                                      onChange={(e) =>
+                                        updateParticipant(row.id, {
+                                          role: e.target
+                                            .value as SplitParticipantRole,
+                                        })
+                                      }
+                                      aria-label={isEs ? "Rol" : "Role"}
+                                      className="wl-input rounded-md px-2 py-1 text-[12px]"
+                                    >
+                                      <option value="member">
+                                        {isEs ? "Miembro" : "Member"}
+                                      </option>
+                                      <option value="caller">Caller</option>
+                                      <option value="scout">Scout</option>
+                                    </select>
+
+                                    {/* Penalty Quick Selector */}
+                                    <div className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5 text-[11px]">
                                       <button
-                                        key={pct}
                                         type="button"
                                         onClick={() =>
                                           updateParticipant(row.id, {
-                                            penaltyKind: "percent",
-                                            penaltyValue: pct,
+                                            penaltyKind: "none",
+                                            penaltyValue: 0,
+                                            penaltyReason: "",
                                           })
                                         }
-                                        className={`tabular-nums rounded px-1.5 py-0.5 font-semibold transition-colors ${
-                                          active
+                                        className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                                          row.penaltyKind === "none"
+                                            ? "bg-zinc-200 text-zinc-950"
+                                            : "text-zinc-500 hover:text-zinc-200"
+                                        }`}
+                                      >
+                                        0
+                                      </button>
+                                      {PENALTY_PCT_PRESETS.map((pct) => {
+                                        const active =
+                                          row.penaltyKind === "percent" &&
+                                          row.penaltyValue === pct;
+                                        return (
+                                          <button
+                                            key={pct}
+                                            type="button"
+                                            onClick={() =>
+                                              updateParticipant(row.id, {
+                                                penaltyKind: "percent",
+                                                penaltyValue: pct,
+                                              })
+                                            }
+                                            className={`tabular-nums rounded px-1.5 py-0.5 font-semibold transition-colors ${
+                                              active
+                                                ? "bg-[#D9535F]/20 text-[#D9535F]"
+                                                : "text-zinc-400 hover:text-zinc-100"
+                                            }`}
+                                          >
+                                            -{pct}%
+                                          </button>
+                                        );
+                                      })}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          updateParticipant(row.id, {
+                                            penaltyKind: "fixed",
+                                            penaltyValue:
+                                              row.penaltyKind === "fixed"
+                                                ? row.penaltyValue
+                                                : 100_000,
+                                          })
+                                        }
+                                        className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
+                                          row.penaltyKind === "fixed"
                                             ? "bg-[#D9535F]/20 text-[#D9535F]"
                                             : "text-zinc-400 hover:text-zinc-100"
                                         }`}
                                       >
-                                        -{pct}%
+                                        {isEs ? "Fijo" : "Fixed"}
                                       </button>
-                                    );
-                                  })}
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      updateParticipant(row.id, {
-                                        penaltyKind: "fixed",
-                                        penaltyValue:
-                                          row.penaltyKind === "fixed"
-                                            ? row.penaltyValue
-                                            : 100_000,
-                                      })
-                                    }
-                                    className={`rounded px-1.5 py-0.5 font-medium transition-colors ${
-                                      row.penaltyKind === "fixed"
-                                        ? "bg-[#D9535F]/20 text-[#D9535F]"
-                                        : "text-zinc-400 hover:text-zinc-100"
-                                    }`}
-                                  >
-                                    {isEs ? "Fijo" : "Fixed"}
-                                  </button>
-                                </div>
+                                    </div>
+                                  </>
+                                )}
 
                                 <button
                                   type="button"
@@ -1489,43 +1681,44 @@ export function LootSplitWizard({
                               </div>
 
                               {/* Optional Fixed Silver Amount + Motive Input */}
-                              {(row.penaltyKind === "fixed" || hasPenalty) && (
-                                <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-2">
-                                  {row.penaltyKind === "fixed" && (
-                                    <div className="w-36 shrink-0">
-                                      <SilverInput
-                                        value={row.penaltyValue}
-                                        onChange={(val) =>
-                                          updateParticipant(row.id, {
-                                            penaltyValue: val,
-                                          })
-                                        }
-                                        language={language}
-                                        ariaLabel={
-                                          isEs
-                                            ? "Multa fija en plata"
-                                            : "Fixed fine in silver"
-                                        }
-                                        className="wl-input tabular-nums w-full rounded-md px-2.5 py-1 text-right text-[12px] font-semibold text-[#D9535F]"
-                                      />
-                                    </div>
-                                  )}
-                                  <input
-                                    value={row.penaltyReason}
-                                    onChange={(e) =>
-                                      updateParticipant(row.id, {
-                                        penaltyReason: e.target.value,
-                                      })
-                                    }
-                                    placeholder={
-                                      isEs
-                                        ? "Motivo (ej. Troleo, Muerte evitable, Llegó tarde)"
-                                        : "Reason (e.g. Trolling, Avoidable death, Late)"
-                                    }
-                                    className="wl-input min-w-[180px] flex-1 rounded-md px-2.5 py-1 text-[12px]"
-                                  />
-                                </div>
-                              )}
+                              {isIncluded &&
+                                (row.penaltyKind === "fixed" || hasPenalty) && (
+                                  <div className="flex flex-wrap items-center gap-2 border-t border-white/[0.05] pt-2">
+                                    {row.penaltyKind === "fixed" && (
+                                      <div className="w-36 shrink-0">
+                                        <SilverInput
+                                          value={row.penaltyValue}
+                                          onChange={(val) =>
+                                            updateParticipant(row.id, {
+                                              penaltyValue: val,
+                                            })
+                                          }
+                                          language={language}
+                                          ariaLabel={
+                                            isEs
+                                              ? "Multa fija en plata"
+                                              : "Fixed fine in silver"
+                                          }
+                                          className="wl-input tabular-nums w-full rounded-md px-2.5 py-1 text-right text-[12px] font-semibold text-[#D9535F]"
+                                        />
+                                      </div>
+                                    )}
+                                    <input
+                                      value={row.penaltyReason}
+                                      onChange={(e) =>
+                                        updateParticipant(row.id, {
+                                          penaltyReason: e.target.value,
+                                        })
+                                      }
+                                      placeholder={
+                                        isEs
+                                          ? "Motivo (ej. Troleo, Muerte evitable, Llegó tarde)"
+                                          : "Reason (e.g. Trolling, Avoidable death, Late)"
+                                      }
+                                      className="wl-input min-w-[180px] flex-1 rounded-md px-2.5 py-1 text-[12px]"
+                                    />
+                                  </div>
+                                )}
                             </div>
                           );
                         })}
@@ -1584,7 +1777,9 @@ export function LootSplitWizard({
                 <button
                   type="button"
                   onClick={() => {
-                    setPeopleCount((n) => Math.min(200, Math.max(1, n || 1)));
+                    setPeopleCount((n) =>
+                      Math.min(200, Math.max(minParticipants, n || 1)),
+                    );
                     setStep(3);
                   }}
                   className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
@@ -1662,7 +1857,7 @@ export function LootSplitWizard({
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
                 <span className="tabular-nums font-semibold text-[#D4B475]">
-                  {formatSilver(summary.callerSilver, language)} silver
+                  {formatSilver(summary.callerSilver, language)} {silverUnit}
                 </span>
               </div>
 
@@ -1718,7 +1913,14 @@ export function LootSplitWizard({
 
                 <button
                   type="button"
-                  onClick={() => setHasScouts(true)}
+                  onClick={() => {
+                    if (includedNamedScoutsCount > 0) {
+                      setScoutCount((curr) =>
+                        Math.max(curr, includedNamedScoutsCount),
+                      );
+                    }
+                    setHasScouts(true);
+                  }}
                   className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     hasScouts
                       ? "border-white/25 bg-white/[0.1] text-white"
@@ -1797,7 +1999,7 @@ export function LootSplitWizard({
                       value={scoutFixedPerScout}
                       onChange={setScoutFixedPerScout}
                       language={language}
-                      suffixLabel="silver"
+                      suffixLabel={silverUnit}
                       className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#D4B475]"
                       ariaLabel={
                         isEs ? "Pago fijo por scout" : "Fixed pay per scout"
@@ -1837,7 +2039,8 @@ export function LootSplitWizard({
                           {isEs ? "Cada scout recibe" : "Each scout gets"}
                         </span>
                         <span className="font-semibold text-[#D4B475]">
-                          {formatSilver(summary.perScoutSilver, language)} silver
+                          {formatSilver(summary.perScoutSilver, language)}{" "}
+                          {silverUnit}
                         </span>
                       </div>
                     </div>

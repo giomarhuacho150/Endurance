@@ -370,6 +370,8 @@ export const api = {
       battleId,
     }),
 
+  fetchSupporters: () => invoke<unknown>("cmd_fetch_supporters"),
+
   openExternalUrl: async (url: string): Promise<void> => {
     const clean = url.trim();
     if (!clean.startsWith("https://")) return;

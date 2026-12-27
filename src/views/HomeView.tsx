@@ -6,14 +6,12 @@ import {
   ChevronDown,
   ChevronUp,
   Coins,
-  Eye,
   Image as ImageIcon,
   MessageCircle,
   Pencil,
   RefreshCw,
   Search,
   Shield,
-  ShieldCheck,
   Swords,
   Trophy,
   Tv,
@@ -37,11 +35,15 @@ import {
 } from "../lib/i18n";
 import {
   loadPlayerShowcase,
+  preloadBannerGallery,
   resolveBannerUrl,
   savePlayerShowcase,
   type PlayerShowcasePrefs,
 } from "../lib/profileShowcase";
-import { subscribeLiveSessionUpdates } from "../lib/session";
+import {
+  subscribeListenerStatus,
+  subscribeLiveSessionUpdates,
+} from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import {
   computeTopWeapons,
@@ -246,6 +248,7 @@ export function HomeView({
     loadPlayerShowcase(displayName),
   );
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
+  const [isLiveRunning, setIsLiveRunning] = useState(false);
 
   // Inline Character Switch
   const [editingIdentity, setEditingIdentity] = useState(false);
@@ -333,7 +336,23 @@ export function HomeView({
   useEffect(() => {
     let active = true;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let unlisten = () => {};
+    let unlistenSession = () => {};
+    let unlistenStatus = () => {};
+
+    api
+      .getListenerStatus()
+      .then((st) => {
+        if (active) setIsLiveRunning(st.state === "connected");
+      })
+      .catch(() => {
+        /* ignore outside Tauri */
+      });
+
+    void subscribeListenerStatus((st) => {
+      if (active) setIsLiveRunning(st.state === "connected");
+    }).then((fn) => {
+      unlistenStatus = fn;
+    });
 
     void subscribeLiveSessionUpdates(() => {
       if (!active) return;
@@ -342,13 +361,14 @@ export function HomeView({
         if (active) setFarmingRefreshNonce((n) => n + 1);
       }, 1_500);
     }).then((fn) => {
-      unlisten = fn;
+      unlistenSession = fn;
     });
 
     return () => {
       active = false;
       if (debounceTimer) clearTimeout(debounceTimer);
-      unlisten();
+      unlistenSession();
+      unlistenStatus();
     };
   }, []);
 
@@ -745,44 +765,50 @@ export function HomeView({
       {/* ====================================================================
           COMMANDING FULL-BLEED HERO PROFILE BANNER (fades seamlessly into #09090B)
          ==================================================================== */}
-      <section className="group/hero wl-animate-fade relative -mx-6 -mt-5 min-h-[256px] overflow-hidden sm:min-h-[280px] xl:-mx-8">
+      <section className="group/hero wl-animate-fade relative -mx-5 -mt-5 min-h-[290px] overflow-hidden xl:-mx-7 xl:min-h-[330px]">
         <img
           src={bannerUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.82]"
+          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.95]"
         />
 
-        {/* Smooth full-bleed matte-black fades into #09090B on bottom & edges */}
+        {/* Gentle side framing while preserving ~55-65% artwork clarity across top/center */}
         <div
           aria-hidden="true"
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(92deg, rgba(9,9,11,0.94) 0%, rgba(9,9,11,0.58) 42%, rgba(9,9,11,0.88) 100%)",
+              "linear-gradient(90deg, rgba(9,9,11,0.52) 0%, rgba(9,9,11,0.16) 28%, rgba(9,9,11,0.12) 68%, rgba(9,9,11,0.48) 100%)",
           }}
         />
+        {/* Smooth bottom vignette fading into #09090B behind player identity & trophy stats */}
         <div
           aria-hidden="true"
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(9,9,11,0.28) 0%, rgba(9,9,11,0.08) 36%, rgba(9,9,11,0.78) 78%, #09090B 100%)",
+              "linear-gradient(180deg, rgba(9,9,11,0.14) 0%, rgba(9,9,11,0.04) 38%, rgba(9,9,11,0.52) 68%, rgba(9,9,11,0.92) 89%, #09090B 100%)",
           }}
         />
 
         {/* Hero Content */}
-        <div className="relative z-10 mx-auto flex min-h-[256px] w-full max-w-[1840px] flex-col justify-between gap-6 px-6 pt-5 pb-8 sm:min-h-[280px] xl:px-8">
+        <div className="relative z-10 flex min-h-[290px] w-full flex-col justify-between gap-6 px-5 pt-5 pb-8 xl:min-h-[330px] xl:px-7">
           {/* Top-right quiet ghost banner chip & minimal icon-only refresh */}
           <div className="flex items-center justify-end gap-1.5">
             <button
               type="button"
-              onClick={() => setBannerEditorOpen(true)}
+              onMouseEnter={() => preloadBannerGallery()}
+              onFocus={() => preloadBannerGallery()}
+              onClick={() => {
+                preloadBannerGallery();
+                setBannerEditorOpen(true);
+              }}
               title={isEs ? "Editar portada" : "Edit banner"}
               aria-label={isEs ? "Editar portada" : "Edit banner"}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.08] bg-[#09090B]/55 px-2.5 text-[11.5px] font-medium text-zinc-300 opacity-35 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.18] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#09090B]/60 px-2.5 text-[11.5px] font-medium text-zinc-200 opacity-45 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.2] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100"
             >
-              <ImageIcon className="h-3 w-3 text-zinc-400" />
+              <ImageIcon className="h-3 w-3 text-zinc-300" />
               <span>{isEs ? "Editar portada" : "Edit banner"}</span>
             </button>
 
@@ -792,7 +818,7 @@ export function HomeView({
               onClick={() => void handleQuickRefresh()}
               title={t.homeSyncBtn}
               aria-label={t.homeSyncBtn}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.08] bg-[#09090B]/55 text-zinc-300 opacity-60 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.18] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.1] bg-[#09090B]/60 text-zinc-200 opacity-65 backdrop-blur-sm transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.2] hover:bg-[#161619]/85 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
@@ -800,15 +826,15 @@ export function HomeView({
             </button>
           </div>
 
-          {/* Main Identity Row + Large Unboxed Core Stats */}
+          {/* Main Identity Row + Dominant Unboxed Trophy Stats */}
           <div className="flex flex-col justify-between gap-8 xl:flex-row xl:items-end">
-            {/* Left: Enlarged Avatar + Bold Player Name + Verification Badge + Guild */}
+            {/* Left: Enlarged Official-Frame Avatar + Dominant Player Name + Guild */}
             <div className="flex min-w-0 items-center gap-5 sm:gap-6">
               <button
                 type="button"
                 onClick={onOpenAvatarPicker}
                 title={isEs ? "Cambiar avatar y marco" : "Change avatar & frame"}
-                className="group relative h-[112px] w-[112px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.035] focus:outline-none sm:h-[124px] sm:w-[124px]"
+                className="group relative h-[116px] w-[116px] shrink-0 rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.035] focus:outline-none xl:h-[132px] xl:w-[132px]"
               >
                 <PlayerAvatar
                   src={avatarSrc}
@@ -871,7 +897,7 @@ export function HomeView({
                   </div>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="font-display truncate text-4xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.8)] xl:text-[42px]">
+                    <h1 className="font-display truncate text-3xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.85)] xl:text-4xl">
                       {displayName}
                     </h1>
                     <button
@@ -882,43 +908,25 @@ export function HomeView({
                         setEditingIdentity(true);
                       }}
                       title={t.homeChangePlayer}
-                      className="rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.08] hover:text-zinc-100"
+                      className="rounded-md p-1.5 text-zinc-300/80 transition-colors hover:bg-white/[0.1] hover:text-white"
                     >
                       <Pencil className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="truncate text-[15px] font-medium tracking-tight text-zinc-300">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="truncate text-[15px] font-medium tracking-tight text-zinc-200 drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
                     {guildFullDisplay}
                   </span>
 
-                  {isLinkedOnThisPc ? (
-                    <span
-                      title={
-                        isEs
-                          ? "Personaje verificado automáticamente al detectar Albion en este PC. El progreso privado de farmeo se guarda solo en tu equipo."
-                          : "Character automatically matched via Albion on this PC. Private farming progress is stored strictly locally on this machine."
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md border border-[#52B788]/30 bg-[#52B788]/10 px-2 py-0.5 text-[11px] font-medium text-[#52B788] backdrop-blur-sm"
-                    >
-                      <ShieldCheck className="h-3 w-3 shrink-0 text-[#52B788]" />
-                      <span>
-                        {isEs ? "Vinculado en este PC" : "Linked on this PC"}
+                  {isLiveRunning && (
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-[#52B788] drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
+                      <span className="relative flex h-2 w-2">
+                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#52B788] opacity-65" />
+                        <span className="relative inline-flex h-2 w-2 rounded-full bg-[#52B788]" />
                       </span>
-                    </span>
-                  ) : (
-                    <span
-                      title={
-                        isEs
-                          ? "Perfil en modo consulta. El progreso de farmeo privado solo se registra de forma local cuando juegas con tu personaje en este PC."
-                          : "Lookup-only profile. Private farming logs are recorded strictly locally when playing your character on this PC."
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#09090B]/70 px-2 py-0.5 text-[11px] font-medium text-zinc-400 backdrop-blur-sm"
-                    >
-                      <Eye className="h-3 w-3 shrink-0 text-zinc-500" />
-                      <span>{isEs ? "Solo consulta" : "Lookup only"}</span>
+                      <span>{isEs ? "En vivo" : "Live"}</span>
                     </span>
                   )}
                 </div>
@@ -961,46 +969,46 @@ export function HomeView({
               </div>
             </div>
 
-            {/* Right: Large, Unboxed Typographic Core Stats (Fama PvP, Fama PvE, IP Medio, Ratio) */}
+            {/* Right: Dominant Unboxed Trophy Stats (Fama PvP, Fama PvE, IP Medio, Ratio) */}
             <div className="grid shrink-0 grid-cols-2 gap-x-8 gap-y-5 sm:flex sm:flex-wrap sm:items-end sm:gap-0">
               <div
                 title={formatSilver(killFame, language)}
-                className="sm:pr-7 xl:pr-9"
+                className="sm:pr-7 xl:pr-10"
               >
-                <div className="text-[12px] font-medium text-zinc-400">
+                <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {t.homePvpFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-[#D4B475] drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
                   {formatCompactFame(killFame)}
                 </div>
               </div>
 
               <div
                 title={pveTooltip}
-                className="sm:border-l sm:border-white/[0.12] sm:px-7 xl:px-9"
+                className="sm:border-l sm:border-white/[0.14] sm:px-7 xl:px-10"
               >
-                <div className="text-[12px] font-medium text-zinc-400">
+                <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {t.homePveFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
                   {formatCompactFame(pveFame)}
                 </div>
               </div>
 
-              <div className="sm:border-l sm:border-white/[0.12] sm:px-7 xl:px-9">
-                <div className="text-[12px] font-medium text-zinc-400">
+              <div className="sm:border-l sm:border-white/[0.14] sm:px-7 xl:px-10">
+                <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {isEs ? "IP Medio" : "Avg IP"}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
                   {avgIpDisplay}
                 </div>
               </div>
 
-              <div className="sm:border-l sm:border-white/[0.12] sm:pl-7 xl:pl-9">
-                <div className="text-[12px] font-medium text-zinc-400">
+              <div className="sm:border-l sm:border-white/[0.14] sm:pl-7 xl:pl-10">
+                <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {isEs ? "Ratio" : "Ratio"}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-semibold leading-none tracking-[-0.02em] text-white drop-shadow-[0_2px_12px_rgba(0,0,0,0.75)] xl:text-4xl">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
                   {fameRatio.toFixed(2)}
                 </div>
               </div>
@@ -1050,11 +1058,6 @@ export function HomeView({
             <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
               {formatCompactFame(gatheringFame)}
             </div>
-            <div className="tabular-nums mt-1.5 text-[11.5px] text-zinc-500">
-              {gatheringFame > 0
-                ? formatSilver(gatheringFame, language)
-                : "—"}
-            </div>
           </div>
 
           {/* Crafteo */}
@@ -1067,11 +1070,6 @@ export function HomeView({
             </div>
             <div className="font-display tabular-nums mt-1.5 text-2xl font-semibold leading-none tracking-[-0.02em] text-zinc-100">
               {formatCompactFame(craftingFame)}
-            </div>
-            <div className="tabular-nums mt-1.5 text-[11.5px] text-zinc-500">
-              {craftingFame > 0
-                ? formatSilver(craftingFame, language)
-                : "—"}
             </div>
           </div>
 
@@ -1369,7 +1367,7 @@ export function HomeView({
                           <div
                             title={
                               estGear > 0
-                                ? `${formatSilver(estGear, language)} silver`
+                                ? `${formatSilver(estGear, language)} ${isEs ? "plata" : "silver"}`
                                 : undefined
                             }
                             className="tabular-nums w-20 text-right"

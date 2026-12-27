@@ -1,3 +1,4 @@
+import { api } from "../lib/tauri";
 import type { Language } from "../types/pandora";
 
 export interface SupporterEntry {
@@ -75,13 +76,33 @@ function normalizeSupportersPayload(raw: unknown): SupportersData | null {
 
 /**
  * Silently fetches the maintainer-curated supporters wall once per session
- * (4s timeout) and seamlessly falls back to the bundled offline copy.
+ * via the Rust backend (4s timeout, CSP-safe in packaged .exe/.AppImage builds)
+ * and falls back gracefully to the bundled offline copy when offline or outside Tauri.
  */
 export async function fetchSupportersData(): Promise<SupportersData> {
   if (sessionCache) return sessionCache;
   if (inFlightPromise) return inFlightPromise;
 
   inFlightPromise = (async () => {
+    const isTauriRuntime =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+    if (isTauriRuntime) {
+      try {
+        const payload = await api.fetchSupporters();
+        const parsed = normalizeSupportersPayload(payload);
+        if (parsed) {
+          sessionCache = parsed;
+          return parsed;
+        }
+        return DEFAULT_SUPPORTERS_DATA;
+      } catch {
+        return DEFAULT_SUPPORTERS_DATA;
+      } finally {
+        inFlightPromise = null;
+      }
+    }
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4000);
     try {
@@ -95,11 +116,13 @@ export async function fetchSupportersData(): Promise<SupportersData> {
       }
       const payload: unknown = await response.json();
       const parsed = normalizeSupportersPayload(payload);
-      sessionCache = parsed ?? DEFAULT_SUPPORTERS_DATA;
-      return sessionCache;
+      if (parsed) {
+        sessionCache = parsed;
+        return parsed;
+      }
+      return DEFAULT_SUPPORTERS_DATA;
     } catch {
-      sessionCache = DEFAULT_SUPPORTERS_DATA;
-      return sessionCache;
+      return DEFAULT_SUPPORTERS_DATA;
     } finally {
       clearTimeout(timer);
       inFlightPromise = null;

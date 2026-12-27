@@ -73,6 +73,8 @@ pub struct AppState {
 }
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
+const SUPPORTERS_REMOTE_URL: &str =
+    "https://raw.githubusercontent.com/giomarhuacho150/Pandora/main/supporters.json";
 
 fn region_snapshot_cache_key(server: AlbionServer) -> String {
     format!("player_profile_snapshot_{}", server.as_str())
@@ -1371,6 +1373,31 @@ async fn cmd_fetch_battle_notable_kills(
 }
 
 #[tauri::command]
+async fn cmd_fetch_supporters() -> Result<serde_json::Value, String> {
+    let timeout = std::time::Duration::from_secs(4);
+    let client = reqwest::Client::builder()
+        .user_agent("Pandora-Albion-Companion/1.0")
+        .connect_timeout(timeout)
+        .timeout(timeout)
+        .build()
+        .map_err(|e| format!("client error: {e}"))?;
+
+    let resp = client
+        .get(SUPPORTERS_REMOTE_URL)
+        .send()
+        .await
+        .map_err(|e| format!("request error: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTP {}", resp.status().as_u16()));
+    }
+
+    resp.json::<serde_json::Value>()
+        .await
+        .map_err(|e| format!("parse error: {e}"))
+}
+
+#[tauri::command]
 fn cmd_open_external_url(url: String) -> Result<(), String> {
     let safe_url = validate_external_https_url(&url)?;
     #[cfg(target_os = "linux")]
@@ -1519,6 +1546,7 @@ pub fn run() {
             cmd_fetch_battles,
             cmd_fetch_battle_detail,
             cmd_fetch_battle_notable_kills,
+            cmd_fetch_supporters,
             cmd_open_external_url,
         ])
         .run(tauri::generate_context!())

@@ -1830,7 +1830,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           <span
                             title={
                               cardPrice > 0
-                                ? `${formatSilver(cardPrice, language)} silver${cardCity ? ` · ${cardCity}` : ""}`
+                                ? `${formatSilver(cardPrice, language)} ${isEs ? "plata" : "silver"}${cardCity ? ` · ${cardCity}` : ""}`
                                 : undefined
                             }
                             className={`tabular-nums text-[12px] font-semibold leading-none ${
@@ -1944,7 +1944,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                               onClick={() => selectCatalogItem(item)}
                               title={
                                 displayPrice > 0
-                                  ? `${fullName} · ${formatSilver(displayPrice, language)} silver${displayCity ? ` (${displayCity})` : ""}`
+                                  ? `${fullName} · ${formatSilver(displayPrice, language)} ${isEs ? "plata" : "silver"}${displayCity ? ` (${displayCity})` : ""}`
                                   : fullName
                               }
                               className="wl-animate-card group flex flex-col items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-3 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
@@ -2298,13 +2298,6 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   </div>
 
                   <div className="px-5 py-3">
-                    {allCitiesZero && !loading && !isPriceRateLimited && (
-                      <div className="mb-3 flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3.5 py-2 text-[12.5px] text-zinc-300">
-                        <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                        <span>{t.marketEmptyServer}</span>
-                      </div>
-                    )}
-
                     {nonEmptyWarning && (
                       <div className="mb-3 flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-[12.5px] text-zinc-300">
                         <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
@@ -2316,6 +2309,50 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       <div className="flex items-center justify-center py-10 text-[13px] text-zinc-300">
                         <RefreshCw className="mr-2 h-4 w-4 animate-spin text-zinc-400" />
                         {isEs ? "Consultando precios..." : "Fetching prices..."}
+                      </div>
+                    ) : allCitiesZero && !loading ? (
+                      <div className="flex min-h-[260px] flex-col items-center justify-center gap-4 px-4 py-10 text-center">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
+                          <TrendingUp className="h-5 w-5" />
+                        </div>
+                        <div className="max-w-md space-y-1.5">
+                          <div className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                            {isEs
+                              ? "Sin precios recientes para este objeto"
+                              : "No recent prices for this item"}
+                          </div>
+                          <p className="text-[12.5px] leading-relaxed text-zinc-400">
+                            {isEs
+                              ? `No hay cotizaciones registradas en ninguna ciudad de ${serverLabel(server, language)}. Prueba otro tier o encantamiento, o actualiza para volver a consultar.`
+                              : `No quotes recorded across any city on ${serverLabel(server, language)}. Try another tier or enchantment, or refresh to check again.`}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={loading || !effectiveItemId}
+                          onClick={() => {
+                            void queryFocusedItem(
+                              effectiveItemId,
+                              server,
+                              effectiveQuality,
+                              true,
+                            );
+                            void loadItemHistory(
+                              effectiveItemId,
+                              server,
+                              effectiveQuality,
+                              activeTimeframeMeta.days,
+                              activeTimeframeMeta.timeScale,
+                              true,
+                            );
+                          }}
+                          className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[12.5px]"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 text-zinc-300 ${loading ? "animate-spin" : ""}`}
+                          />
+                          <span>{isEs ? "Actualizar" : "Refresh"}</span>
+                        </button>
                       </div>
                     ) : (
                       <div className="overflow-x-auto">

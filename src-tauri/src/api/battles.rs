@@ -10,9 +10,9 @@ use serde_json::Value;
 use crate::core::config::AlbionServer;
 
 const LIST_CACHE_TTL: Duration = Duration::from_secs(60);
-const DETAIL_CACHE_TTL: Duration = Duration::from_secs(300);
-const RATE_LIMIT_COOLDOWN: Duration = Duration::from_secs(10);
-const MIN_REQUEST_SPACING: Duration = Duration::from_millis(250);
+const DETAIL_CACHE_TTL: Duration = Duration::from_secs(600);
+const RATE_LIMIT_COOLDOWN: Duration = Duration::from_millis(1200);
+const MIN_REQUEST_SPACING: Duration = Duration::from_millis(350);
 const ZVZ_MIN_PLAYERS: usize = 20;
 const BATTLES_USER_AGENT: &str = "Pandora-Albion-Companion/1.0";
 
@@ -174,7 +174,7 @@ struct CachedBattleEvents {
 
 #[derive(Debug, Default)]
 struct RateLimitState {
-    last_request_at: Option<Instant>,
+    next_allowed_at: Option<Instant>,
     cooldown_until: Option<Instant>,
 }
 
@@ -227,11 +227,12 @@ impl BattlesClient {
                 }
                 guard.cooldown_until = None;
             }
-            let wait = guard
-                .last_request_at
-                .and_then(|last| MIN_REQUEST_SPACING.checked_sub(now.saturating_duration_since(last)));
-            guard.last_request_at = Some(now);
-            wait
+            let slot = guard
+                .next_allowed_at
+                .filter(|scheduled| *scheduled > now)
+                .unwrap_or(now);
+            guard.next_allowed_at = Some(slot + MIN_REQUEST_SPACING);
+            slot.checked_duration_since(now)
         };
 
         if let Some(dur) = sleep_dur {
@@ -245,7 +246,9 @@ impl BattlesClient {
             .rate_limit
             .lock()
             .unwrap_or_else(|p| p.into_inner());
-        guard.cooldown_until = Some(Instant::now() + RATE_LIMIT_COOLDOWN);
+        let until = Instant::now() + RATE_LIMIT_COOLDOWN;
+        guard.cooldown_until = Some(until);
+        guard.next_allowed_at = Some(until);
     }
 
     fn read_list_cache(

@@ -105,3 +105,73 @@ export function savePlayerShowcase(
 export function resolveBannerUrl(prefs: PlayerShowcasePrefs): string {
   return prefs.bannerUrl || DEFAULT_PROFILE_BANNER;
 }
+
+const decodedBannerUrls = new Set<string>();
+const failedBannerUrls = new Set<string>();
+const bannerListeners = new Set<() => void>();
+let galleryPreloadStarted = false;
+
+function emitBannerUpdate(): void {
+  for (const listener of bannerListeners) {
+    listener();
+  }
+}
+
+export function isBannerDecoded(url: string): boolean {
+  return decodedBannerUrls.has(url);
+}
+
+export function isBannerFailed(url: string): boolean {
+  return failedBannerUrls.has(url);
+}
+
+export function markBannerDecoded(url: string): void {
+  if (!decodedBannerUrls.has(url)) {
+    decodedBannerUrls.add(url);
+    emitBannerUpdate();
+  }
+}
+
+export function markBannerFailed(url: string): void {
+  if (!failedBannerUrls.has(url)) {
+    failedBannerUrls.add(url);
+    emitBannerUpdate();
+  }
+}
+
+export function subscribeBannerGalleryState(listener: () => void): () => void {
+  bannerListeners.add(listener);
+  return () => {
+    bannerListeners.delete(listener);
+  };
+}
+
+/**
+ * Idempotently preloads and decodes bundled HD profile banner thumbnails so
+ * opening or browsing the banner picker never flashes blank gray tiles.
+ */
+export function preloadBannerGallery(): void {
+  if (galleryPreloadStarted || typeof Image === "undefined") return;
+  galleryPreloadStarted = true;
+
+  for (const url of BUILTIN_PROFILE_BANNERS) {
+    if (decodedBannerUrls.has(url) || failedBannerUrls.has(url)) continue;
+    const img = new Image();
+    img.decoding = "async";
+    const onReady = () => {
+      markBannerDecoded(url);
+    };
+    const onFail = () => {
+      markBannerFailed(url);
+    };
+    img.onload = () => {
+      if (typeof img.decode === "function") {
+        img.decode().then(onReady).catch(onReady);
+      } else {
+        onReady();
+      }
+    };
+    img.onerror = onFail;
+    img.src = url;
+  }
+}

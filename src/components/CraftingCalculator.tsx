@@ -279,41 +279,71 @@ function pickBestMaterialBuyPrice(
 function pickSellPriceForCity(
   comp: ItemMarketComparison | undefined,
   sellCity: string,
-): { price: number; city: string | null; isFallback: boolean } {
-  if (!comp) return { price: 0, city: null, isFallback: false };
+): {
+  price: number;
+  city: string | null;
+  alternativeCity: string | null;
+  alternativePrice: number;
+} {
+  if (!comp) {
+    return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
+  }
   const target = comp.quotes.find(
     (q) => q.city.toLowerCase() === sellCity.toLowerCase(),
   );
   if (sellCity === "Black Market") {
     if (target && target.buy_price_max > 0) {
-      return { price: target.buy_price_max, city: "Black Market", isFallback: false };
+      return {
+        price: target.buy_price_max,
+        city: "Black Market",
+        alternativeCity: null,
+        alternativePrice: 0,
+      };
     }
     if (target && target.sell_price_min > 0) {
-      return { price: target.sell_price_min, city: "Black Market", isFallback: false };
+      return {
+        price: target.sell_price_min,
+        city: "Black Market",
+        alternativeCity: null,
+        alternativePrice: 0,
+      };
     }
   } else if (target) {
     if (target.sell_price_min > 0) {
-      return { price: target.sell_price_min, city: target.city, isFallback: false };
+      return {
+        price: target.sell_price_min,
+        city: target.city,
+        alternativeCity: null,
+        alternativePrice: 0,
+      };
     }
     if (target.buy_price_max > 0) {
-      return { price: target.buy_price_max, city: target.city, isFallback: false };
+      return {
+        price: target.buy_price_max,
+        city: target.city,
+        alternativeCity: null,
+        alternativePrice: 0,
+      };
     }
   }
-  if (comp.cheapest_sell_price > 0) {
+
+  if (comp.cheapest_sell_price > 0 && comp.cheapest_sell_city) {
     return {
-      price: comp.cheapest_sell_price,
-      city: comp.cheapest_sell_city,
-      isFallback: true,
+      price: 0,
+      city: null,
+      alternativeCity: comp.cheapest_sell_city,
+      alternativePrice: comp.cheapest_sell_price,
     };
   }
-  if (comp.black_market_buy_price > 0) {
+  if (sellCity !== "Black Market" && comp.black_market_buy_price > 0) {
     return {
-      price: comp.black_market_buy_price,
-      city: "Black Market",
-      isFallback: true,
+      price: 0,
+      city: null,
+      alternativeCity: "Black Market",
+      alternativePrice: comp.black_market_buy_price,
     };
   }
-  return { price: 0, city: null, isFallback: false };
+  return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
 }
 
 /**
@@ -855,12 +885,25 @@ export function CraftingCalculator({
   }, [recipe, quotesByItemId, craftingCity, materialPriceOverrides]);
 
   const autoSellInfo = useMemo(() => {
-    if (!recipe) return { price: 0, city: null, isFallback: false };
+    if (!recipe) {
+      return {
+        price: 0,
+        city: null,
+        alternativeCity: null,
+        alternativePrice: 0,
+      };
+    }
     return pickSellPriceForCity(quotesByItemId[recipe.item_id], sellCity);
   }, [recipe, quotesByItemId, sellCity]);
 
   const effectiveSellUnitPrice =
     sellPriceOverride !== null ? sellPriceOverride : autoSellInfo.price;
+  const missingSellPrice = effectiveSellUnitPrice <= 0;
+  const alternativeSellCityValid = Boolean(
+    autoSellInfo.alternativeCity &&
+      autoSellInfo.alternativePrice > 0 &&
+      (SELL_CITIES as readonly string[]).includes(autoSellInfo.alternativeCity),
+  );
 
   const parsedRrrOverride = useMemo(() => {
     const trimmed = rrrOverrideStr.trim().replace(",", ".");
@@ -1669,9 +1712,13 @@ export function CraftingCalculator({
               {/* TOP VERDICT CARD: Prominent Animated Rentabilidad Neta (ABOVE Materiales necesarios) */}
               <Panel
                 className={`overflow-hidden transition-colors duration-200 ${
-                  isProfitable
-                    ? "!border-[#52B788]/20"
-                    : "!border-[#D9535F]/25"
+                  missingSellPrice
+                    ? fetchingPrices
+                      ? "border-white/[0.08]"
+                      : "!border-[#D4B475]/25"
+                    : isProfitable
+                      ? "!border-[#52B788]/20"
+                      : "!border-[#D9535F]/25"
                 }`}
               >
                 {/* Verdict Header + Editable Sell Unit Price */}
@@ -1719,51 +1766,122 @@ export function CraftingCalculator({
                   </div>
                 </div>
 
-                {/* Headline Animated Profit / Loss + ROI Band */}
-                <div
-                  className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
-                    isProfitable
-                      ? "bg-[#52B788]/[0.05]"
-                      : "bg-[#D9535F]/[0.06]"
-                  }`}
-                >
-                  <div className="px-5 py-5 sm:col-span-7">
-                    <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
-                      {isProfitable
-                        ? isEs
-                          ? "Ganancia neta"
-                          : "Net profit"
-                        : isEs
-                          ? "Pérdida neta"
-                          : "Net loss"}
+                {/* Headline Profit / Loss + ROI Band (or Calm Neutral/Amber State when Sell Price is 0) */}
+                {missingSellPrice ? (
+                  <div
+                    className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
+                      fetchingPrices ? "bg-[#0D0D10]" : "bg-[#D4B475]/[0.05]"
+                    }`}
+                  >
+                    <div className="space-y-2 px-5 py-5 sm:col-span-8">
+                      {fetchingPrices ? (
+                        <div className="flex items-center gap-2.5 text-[14px] font-medium text-zinc-300">
+                          <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
+                          <span>
+                            {isEs
+                              ? `Consultando precios en ${sellCity}...`
+                              : `Fetching prices in ${sellCity}...`}
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <AlertTriangle className="h-4 w-4 shrink-0 text-[#D4B475]" />
+                            <span className="font-display text-[22px] font-bold leading-tight tracking-tight text-[#D4B475] sm:text-[24px]">
+                              {isEs ? "Sin precio de venta" : "No sell price"}
+                            </span>
+                          </div>
+                          <p className="text-[12.5px] leading-relaxed text-zinc-300">
+                            {isEs
+                              ? `No hay cotización registrada en ${sellCity}. Ingresa un precio manual arriba o cambia de ciudad de venta para calcular la ganancia.`
+                              : `No quote recorded in ${sellCity}. Enter a manual sell price above or switch sell city to calculate profit.`}
+                          </p>
+                          {alternativeSellCityValid &&
+                            autoSellInfo.alternativeCity && (
+                              <div className="pt-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setSellCity(autoSellInfo.alternativeCity!);
+                                    setSellPriceOverride(null);
+                                  }}
+                                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
+                                >
+                                  <span>
+                                    {isEs
+                                      ? `Cambiar a ${autoSellInfo.alternativeCity}`
+                                      : `Switch to ${autoSellInfo.alternativeCity}`}
+                                  </span>
+                                  <span className="tabular-nums font-semibold text-[#D4B475]">
+                                    (
+                                    {formatSilver(
+                                      autoSellInfo.alternativePrice,
+                                      language,
+                                    )}{" "}
+                                    {isEs ? "plata" : "silver"})
+                                  </span>
+                                </button>
+                              </div>
+                            )}
+                        </>
+                      )}
                     </div>
-                    <div
-                      className={`font-display tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
-                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                      }`}
-                    >
-                      {Math.round(animatedNetProfit) > 0 ? "+" : ""}
-                      {formatSilver(Math.round(animatedNetProfit), language)}
-                      <span className="ml-2 font-sans text-[13px] font-medium text-zinc-400">
-                        {isEs ? "plata" : "silver"}
-                      </span>
-                    </div>
-                  </div>
 
-                  <div className="flex flex-col justify-center px-5 py-5 sm:col-span-5">
-                    <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
-                      ROI %
-                    </div>
-                    <div
-                      className={`font-display tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
-                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                      }`}
-                    >
-                      {animatedRoiPct > 0.05 ? "+" : ""}
-                      {animatedRoiPct.toFixed(1)}%
+                    <div className="flex flex-col justify-center px-5 py-5 sm:col-span-4">
+                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
+                        ROI %
+                      </div>
+                      <div className="font-display tabular-nums mt-1.5 text-[30px] font-bold leading-none tracking-tight text-zinc-500">
+                        —
+                      </div>
                     </div>
                   </div>
-                </div>
+                ) : (
+                  <div
+                    className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
+                      isProfitable
+                        ? "bg-[#52B788]/[0.05]"
+                        : "bg-[#D9535F]/[0.06]"
+                    }`}
+                  >
+                    <div className="px-5 py-5 sm:col-span-7">
+                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
+                        {isProfitable
+                          ? isEs
+                            ? "Ganancia neta"
+                            : "Net profit"
+                          : isEs
+                            ? "Pérdida neta"
+                            : "Net loss"}
+                      </div>
+                      <div
+                        className={`font-display tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
+                          isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
+                        }`}
+                      >
+                        {Math.round(animatedNetProfit) > 0 ? "+" : ""}
+                        {formatSilver(Math.round(animatedNetProfit), language)}
+                        <span className="ml-2 font-sans text-[13px] font-medium text-zinc-400">
+                          {isEs ? "plata" : "silver"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col justify-center px-5 py-5 sm:col-span-5">
+                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
+                        ROI %
+                      </div>
+                      <div
+                        className={`font-display tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
+                          isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
+                        }`}
+                      >
+                        {animatedRoiPct > 0.05 ? "+" : ""}
+                        {animatedRoiPct.toFixed(1)}%
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {/* Missing Material Price Guard Banner */}
                 {!fetchingPrices && missingPriceMaterials.length > 0 && (
@@ -1816,42 +1934,64 @@ export function CraftingCalculator({
                         ? "Venta esperada (tras imp.)"
                         : "Expected sell (after tax)"}
                     </div>
-                    <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-[#D4B475]">
-                      {formatSilver(Math.round(animatedNetRevenue), language)}
-                    </div>
-                    <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
-                      −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
-                      (
-                      {(
-                        profitReport.market_tax_pct + profitReport.setup_fee_pct
-                      ).toFixed(1)}
-                      %)
-                      {autoSellInfo.isFallback && sellPriceOverride === null && (
-                        <span className="ml-1 text-zinc-400">
-                          · {autoSellInfo.city}
-                        </span>
-                      )}
-                    </div>
+                    {missingSellPrice ? (
+                      <>
+                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
+                          —
+                        </div>
+                        <div className="mt-0.5 truncate text-[11px] text-zinc-500">
+                          {isEs ? `Sin precio en ${sellCity}` : `No price in ${sellCity}`}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-[#D4B475]">
+                          {formatSilver(Math.round(animatedNetRevenue), language)}
+                        </div>
+                        <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
+                          −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
+                          (
+                          {(
+                            profitReport.market_tax_pct +
+                            profitReport.setup_fee_pct
+                          ).toFixed(1)}
+                          %)
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="px-4 py-3.5">
                     <div className="text-[11.5px] font-medium text-zinc-400">
                       {isEs ? "Por unidad" : "Per unit"}
                     </div>
-                    <div
-                      className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
-                        isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                      }`}
-                    >
-                      {Math.round(animatedProfitPerUnit) > 0 ? "+" : ""}
-                      {formatSilver(
-                        Math.round(animatedProfitPerUnit),
-                        language,
-                      )}
-                    </div>
-                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
-                      {isEs ? "neto por unidad" : "net per unit"}
-                    </div>
+                    {missingSellPrice ? (
+                      <>
+                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
+                          —
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500">
+                          {isEs ? "Sin precio de venta" : "No sell price"}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div
+                          className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
+                            isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
+                          }`}
+                        >
+                          {Math.round(animatedProfitPerUnit) > 0 ? "+" : ""}
+                          {formatSilver(
+                            Math.round(animatedProfitPerUnit),
+                            language,
+                          )}
+                        </div>
+                        <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
+                          {isEs ? "neto por unidad" : "net per unit"}
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="px-4 py-3.5">
@@ -1860,7 +2000,22 @@ export function CraftingCalculator({
                         ? "Plata por punto de foco"
                         : "Silver per focus"}
                     </div>
-                    {profitReport.silver_per_focus !== null ? (
+                    {missingSellPrice ? (
+                      <>
+                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
+                          —
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-500">
+                          {useFocus
+                            ? isEs
+                              ? "Sin precio de venta"
+                              : "No sell price"
+                            : isEs
+                              ? "Activa Foco"
+                              : "Enable Focus"}
+                        </div>
+                      </>
+                    ) : profitReport.silver_per_focus !== null ? (
                       <>
                         <div
                           className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${

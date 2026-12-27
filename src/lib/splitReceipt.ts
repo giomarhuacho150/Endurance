@@ -8,6 +8,7 @@ export type FineDestinationMode = "redistribute" | "guild_bank";
 export interface SplitParticipantInputRow {
   id: string;
   name: string;
+  included?: boolean;
   role: SplitParticipantRole;
   penaltyKind: PenaltyKind;
   penaltyValue: number;
@@ -24,6 +25,8 @@ export interface SplitParticipantPayout {
   penaltyReason: string;
   bonusSilver: number;
   finalPayout: number;
+  isSummaryGroup?: boolean;
+  groupCount?: number;
 }
 
 export interface ReceiptMissingPlayer {
@@ -99,6 +102,9 @@ export interface ExecutiveSplitComputation {
   perScoutSilver: number;
   distributable: number;
   players: number;
+  totalParticipants: number;
+  includedNamedCount: number;
+  unnamedMembersCount: number;
   perPerson: number;
   totalDeductions: number;
   fineDestination: FineDestinationMode;
@@ -109,8 +115,9 @@ export interface ExecutiveSplitComputation {
 }
 
 /**
- * Computes exact headcount or named-roster payouts with roles (Miembro / Caller / Scout),
- * percentage or fixed silver penalties, and penalty destination (redistribute vs guild bank).
+ * Computes exact headcount, auto-roster, or hybrid (total participants + named exceptions)
+ * payouts with roles (Miembro / Caller / Scout), percentage or fixed penalties,
+ * and penalty destination (redistribute vs guild bank).
  */
 export function computeExecutiveSplit(params: {
   chestSilver: number;
@@ -124,7 +131,9 @@ export function computeExecutiveSplit(params: {
   scoutTotalPct: number;
   roster: SplitParticipantInputRow[];
   fineDestination: FineDestinationMode;
+  language?: Language;
 }): ExecutiveSplitComputation {
+  const isEs = (params.language ?? "es") === "es";
   const gross = Math.max(0, Math.trunc(params.chestSilver || 0));
   const repair = Math.min(gross, Math.max(0, Math.trunc(params.bankRepair || 0)));
   const netAfterRepair = Math.max(0, gross - repair);
@@ -134,12 +143,20 @@ export function computeExecutiveSplit(params: {
   const callerSilver = Math.floor((netAfterRepair * callerBps) / 10_000);
   const afterCaller = Math.max(0, netAfterRepair - callerSilver);
 
-  const cleanRoster = params.roster
+  const includedRoster = params.roster
+    .filter((row) => row.included !== false)
     .map((row) => ({ ...row, name: row.name.trim() }))
     .filter((row) => row.name.length > 0);
 
-  const namedScouts = cleanRoster.filter((r) => r.role === "scout");
-  const namedCallers = cleanRoster.filter((r) => r.role === "caller");
+  const includedNamedCount = includedRoster.length;
+  const totalParticipants = Math.min(
+    200,
+    Math.max(1, Math.max(Math.trunc(params.peopleCount || 1), includedNamedCount)),
+  );
+  const unnamedMembersCount = Math.max(0, totalParticipants - includedNamedCount);
+
+  const namedScouts = includedRoster.filter((r) => r.role === "scout");
+  const namedCallers = includedRoster.filter((r) => r.role === "caller");
 
   const activeScouts = params.hasScouts
     ? Math.min(20, Math.max(1, Math.trunc(params.scoutCount || namedScouts.length || 1)))
@@ -166,20 +183,19 @@ export function computeExecutiveSplit(params: {
 
   const distributable = Math.max(0, afterCaller - scoutsTotalSilver);
 
-  // When a roster is provided, determine who splits the main member pool vs dedicated scout pay.
+  // Named scouts receiving dedicated scout pay do not also draw from the main member pool.
   const scoutsUseDedicatedPay = activeScouts > 0 && scoutsTotalSilver > 0;
-  const nonScoutRosterCount = cleanRoster.filter((r) => r.role !== "scout").length;
+  const namedNonScoutCount = includedNamedCount - namedScouts.length;
+  const nonScoutTotalCount = namedNonScoutCount + unnamedMembersCount;
 
   const players =
-    cleanRoster.length > 0
-      ? scoutsUseDedicatedPay && nonScoutRosterCount > 0
-        ? nonScoutRosterCount
-        : cleanRoster.length
-      : Math.min(200, Math.max(1, Math.trunc(params.peopleCount || 1)));
+    scoutsUseDedicatedPay && nonScoutTotalCount > 0
+      ? nonScoutTotalCount
+      : totalParticipants;
 
   const perPerson = players > 0 ? Math.floor(distributable / players) : 0;
 
-  if (cleanRoster.length === 0) {
+  if (includedNamedCount === 0) {
     return {
       gross,
       repair,
@@ -191,6 +207,9 @@ export function computeExecutiveSplit(params: {
       perScoutSilver,
       distributable,
       players,
+      totalParticipants,
+      includedNamedCount: 0,
+      unnamedMembersCount: totalParticipants,
       perPerson,
       totalDeductions: repair + callerSilver + scoutsTotalSilver,
       fineDestination: params.fineDestination,
@@ -211,7 +230,7 @@ export function computeExecutiveSplit(params: {
       : 0;
 
   let callerIdxSeen = 0;
-  const preliminary = cleanRoster.map((row) => {
+  const preliminary: SplitParticipantPayout[] = includedRoster.map((row) => {
     let basePayout = perPerson;
     if (row.role === "scout" && scoutsUseDedicatedPay) {
       basePayout = perScoutSilver;
@@ -255,29 +274,59 @@ export function computeExecutiveSplit(params: {
 
   let penaltiesToGuildBank = 0;
   let penaltiesRedistributed = 0;
+  let unnamedBonusEach = 0;
 
   if (totalPenaltiesSilver > 0) {
     if (params.fineDestination === "redistribute") {
-      const eligibleIndices = preliminary
+      const eligibleNamedIndices = preliminary
         .map((p, idx) => (p.penaltySilver === 0 ? idx : -1))
         .filter((idx) => idx >= 0);
+      const totalEligible = eligibleNamedIndices.length + unnamedMembersCount;
 
-      if (eligibleIndices.length > 0) {
-        const bonusEach = Math.floor(totalPenaltiesSilver / eligibleIndices.length);
-        let remainder = totalPenaltiesSilver - bonusEach * eligibleIndices.length;
-        for (const idx of eligibleIndices) {
-          const extra = remainder > 0 ? 1 : 0;
-          if (remainder > 0) remainder -= 1;
+      if (totalEligible > 0) {
+        const bonusEach = Math.floor(totalPenaltiesSilver / totalEligible);
+        let remainder = totalPenaltiesSilver - bonusEach * totalEligible;
+        for (const idx of eligibleNamedIndices) {
+          const extra = unnamedMembersCount === 0 && remainder > 0 ? 1 : 0;
+          if (extra > 0) remainder -= 1;
           preliminary[idx].bonusSilver = bonusEach + extra;
           preliminary[idx].finalPayout += bonusEach + extra;
         }
-        penaltiesRedistributed = totalPenaltiesSilver;
+        if (unnamedMembersCount > 0) {
+          unnamedBonusEach = bonusEach;
+        }
+        penaltiesRedistributed =
+          preliminary.reduce((sum, p) => sum + p.bonusSilver, 0) +
+          unnamedBonusEach * unnamedMembersCount;
       } else {
         penaltiesToGuildBank = totalPenaltiesSilver;
       }
     } else {
       penaltiesToGuildBank = totalPenaltiesSilver;
     }
+  }
+
+  if (unnamedMembersCount > 0) {
+    preliminary.push({
+      name:
+        unnamedMembersCount === 1
+          ? isEs
+            ? "1 miembro estándar"
+            : "1 standard member"
+          : isEs
+            ? `Resto del grupo (×${unnamedMembersCount} · c/u)`
+            : `Other members (×${unnamedMembersCount} · ea)`,
+      role: "member",
+      basePayout: perPerson,
+      penaltySilver: 0,
+      penaltyKind: "none",
+      penaltyValue: 0,
+      penaltyReason: "",
+      bonusSilver: unnamedBonusEach,
+      finalPayout: perPerson + unnamedBonusEach,
+      isSummaryGroup: true,
+      groupCount: unnamedMembersCount,
+    });
   }
 
   return {
@@ -291,6 +340,9 @@ export function computeExecutiveSplit(params: {
     perScoutSilver,
     distributable,
     players,
+    totalParticipants,
+    includedNamedCount,
+    unnamedMembersCount,
     perPerson,
     totalDeductions:
       repair + callerSilver + scoutsTotalSilver + penaltiesToGuildBank,
@@ -353,12 +405,13 @@ export function formatReceiptDiscordText(
     data.scoutsTotalSilver +
     (data.penaltiesToGuildBank ?? 0);
 
+  const silverUnit = isEs ? "plata" : "silver";
   const divider = "----------------------------------------------------------------";
   const labelW = 22;
   const valW = 16;
 
   const row = (label: string, amountText: string, extra = "") =>
-    `${padRight(label, labelW)}: ${padLeft(amountText, valW)} silver${extra ? `  ${extra}` : ""}`;
+    `${padRight(label, labelW)}: ${padLeft(amountText, valW)} ${silverUnit}${extra ? `  ${extra}` : ""}`;
 
   const lines: string[] = [];
   lines.push(
@@ -477,7 +530,7 @@ export function formatReceiptDiscordText(
             ? "Destino de multas: Redistribuido entre el resto"
             : "Fine destination: Redistributed to party";
       lines.push(
-        `${destLabel} (${formatSilver(data.totalPenaltiesSilver ?? 0, language)} silver)`,
+        `${destLabel} (${formatSilver(data.totalPenaltiesSilver ?? 0, language)} ${silverUnit})`,
       );
     }
   }
@@ -587,6 +640,7 @@ export function renderReceiptToCanvas(
     data.scoutsTotalSilver +
     (data.penaltiesToGuildBank ?? 0);
 
+  const silverUnit = isEs ? "plata" : "silver";
   interface DeductionLine {
     label: string;
     value: string;
@@ -596,28 +650,28 @@ export function renderReceiptToCanvas(
   if (data.repair > 0) {
     deductionLines.push({
       label: isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees",
-      value: `-${formatSilver(data.repair, language)} silver`,
+      value: `-${formatSilver(data.repair, language)} ${silverUnit}`,
       tone: "rose",
     });
   }
   if (data.callerSilver > 0) {
     deductionLines.push({
       label: `Caller (${data.callerPct}%)`,
-      value: `-${formatSilver(data.callerSilver, language)} silver`,
+      value: `-${formatSilver(data.callerSilver, language)} ${silverUnit}`,
       tone: "amber",
     });
   }
   if (data.activeScouts > 0 && data.scoutsTotalSilver > 0) {
     deductionLines.push({
       label: `Scouts (${data.activeScouts} · ${formatSilver(data.perScoutSilver, language)} ${isEs ? "c/u" : "ea"})`,
-      value: `-${formatSilver(data.scoutsTotalSilver, language)} silver`,
+      value: `-${formatSilver(data.scoutsTotalSilver, language)} ${silverUnit}`,
       tone: "amber",
     });
   }
   if ((data.penaltiesToGuildBank ?? 0) > 0) {
     deductionLines.push({
       label: isEs ? "Multas retenidas al banco del gremio" : "Penalties to guild bank",
-      value: `${formatSilver(data.penaltiesToGuildBank ?? 0, language)} silver`,
+      value: `${formatSilver(data.penaltiesToGuildBank ?? 0, language)} ${silverUnit}`,
       tone: "rose",
     });
   }
@@ -767,7 +821,7 @@ export function renderReceiptToCanvas(
     {
       label: isEs ? "Cofre bruto" : "Gross chest",
       value: formatSilver(data.gross, language),
-      sub: "silver",
+      sub: silverUnit,
       color: "#F4F4F5",
     },
     {
@@ -789,7 +843,7 @@ export function renderReceiptToCanvas(
     {
       label: isEs ? "Neto repartible" : "Net distributable",
       value: formatSilver(data.distributable, language),
-      sub: "silver",
+      sub: silverUnit,
       color: "#E4E4E7",
     },
     {

@@ -1264,8 +1264,8 @@ export function CombatLootView({
                     : "border-white/[0.08] bg-[#111113] hover:border-white/[0.15]"
                 }`}
               >
-                <div className="flex items-center gap-3.5">
-                  <ChestIcon rarity={rarity.key} size={50} alt={label} />
+                <div className="flex items-center gap-4">
+                  <ChestIcon rarity={rarity.key} size={62} alt={label} />
 
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
@@ -1963,13 +1963,35 @@ export function CombatLootView({
         )}
 
         {playerRows.length === 0 ? (
-          <InlineEmptyState
-            message={
-              isEs
-                ? "Pega un cofre (Ctrl+V) para revisar el botín del grupo."
-                : "Paste a chest log (Ctrl+V) to review party loot."
-            }
-          />
+          <div className="flex min-h-[290px] flex-col items-center justify-center gap-4 px-6 py-12 text-center">
+            <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
+              <ClipboardPaste className="h-5 w-5" />
+            </div>
+            <div className="max-w-md space-y-1.5">
+              <div className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
+                {isEs
+                  ? "Aún no hay jugadores registrados en esta sesión"
+                  : "No players recorded in this session yet"}
+              </div>
+              <p className="text-[13px] leading-relaxed text-zinc-400">
+                {isEs
+                  ? "Pega el registro del cofre del gremio o juega con la detección en vivo para auditar entregas y precargar el reparto."
+                  : "Paste your guild chest log or play with live detection to audit deposits and preload the loot split."}
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickPasteChest()}
+              className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+            >
+              <ClipboardPaste className="h-4 w-4" />
+              <span>{t.pasteChestBtn}</span>
+              <kbd className="rounded bg-black/10 px-1.5 py-0.5 text-[10.5px] font-bold">
+                Ctrl+V
+              </kbd>
+            </button>
+          </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-[13px]">

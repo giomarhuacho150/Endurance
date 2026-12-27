@@ -1,4 +1,9 @@
-import { useRef, type ComponentType, type DragEvent, type ReactNode } from "react";
+import {
+  useRef,
+  type ComponentType,
+  type DragEvent,
+  type ReactNode,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -24,13 +29,13 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.09] pb-3.5">
+    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08] pb-3">
       <div className="min-w-0">
-        <h2 className="text-[21px] font-bold leading-tight tracking-tight text-zinc-50">
+        <h2 className="text-[20px] font-semibold leading-tight tracking-tight text-zinc-100">
           {title}
         </h2>
         {subtitle && (
-          <p className="mt-0.5 text-[13px] leading-snug text-zinc-300">
+          <p className="mt-1 text-[13px] leading-snug text-zinc-400">
             {subtitle}
           </p>
         )}
@@ -62,19 +67,17 @@ export function SubTabBar<T extends string>({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.09]">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
       <div className="flex flex-wrap items-center gap-1" role="tablist">
         {tabs.map((tab) => {
           const active = tab.id === activeTab;
           const Icon = tab.icon;
           const badgeCls =
             tab.badgeTone === "rose"
-              ? "bg-[#F87171]/15 text-[#FCA5A5] border-[#F87171]/30"
+              ? "bg-rose-500/15 text-rose-300 border-rose-400/25"
               : tab.badgeTone === "emerald"
-                ? "bg-[#34D399]/15 text-[#6EE7B7] border-[#34D399]/30"
-                : tab.badgeTone === "gold"
-                  ? "bg-[#E2B866]/15 text-[#F0CE86] border-[#E2B866]/30"
-                  : "bg-white/[0.07] text-zinc-300 border-white/[0.12]";
+                ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/25"
+                : "bg-white/[0.06] text-zinc-300 border-white/[0.09]";
           return (
             <button
               key={tab.id}
@@ -82,29 +85,31 @@ export function SubTabBar<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onChange(tab.id)}
-              className={`group relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13.5px] font-medium transition-colors ${
-                active ? "text-zinc-50" : "text-zinc-400 hover:text-zinc-100"
+              className={`group relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13.5px] transition-colors ${
+                active
+                  ? "font-semibold text-white"
+                  : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
               }`}
             >
               {Icon && (
                 <Icon
-                  className={`h-4 w-4 transition-colors ${
+                  className={`h-3.5 w-3.5 transition-colors ${
                     active
-                      ? "text-zinc-50"
-                      : "text-zinc-400 group-hover:text-zinc-100"
+                      ? "text-zinc-100"
+                      : "text-zinc-500 group-hover:text-zinc-300"
                   }`}
                 />
               )}
               <span>{tab.label}</span>
               {tab.badge !== undefined && tab.badge !== "" && (
                 <span
-                  className={`tabular-nums rounded border px-1.5 py-0.5 text-[11px] font-semibold leading-none ${badgeCls}`}
+                  className={`tabular-nums rounded border px-1.5 py-0.5 text-[11px] font-medium leading-none ${badgeCls}`}
                 >
                   {tab.badge}
                 </span>
               )}
               {active && (
-                <span className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-zinc-50" />
+                <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-zinc-100" />
               )}
             </button>
           );
@@ -127,7 +132,7 @@ export function Panel({
   const preset = getCardTintPreset(tint);
   return (
     <section
-      className={`wl-animate-card relative rounded-xl border bg-[#0C0C10]/80 shadow-[0_10px_30px_rgba(0,0,0,0.34),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-xl transition-colors duration-200 ${preset.panelBorderClass} ${className}`}
+      className={`wl-animate-card relative rounded-lg border bg-[#121721] shadow-[0_8px_24px_rgba(0,0,0,0.28)] transition-colors duration-150 ${preset.panelBorderClass} ${className}`}
     >
       {preset.topGlowBackground && (
         <div
@@ -135,7 +140,7 @@ export function Panel({
           className="pointer-events-none absolute inset-0 overflow-hidden rounded-[inherit]"
         >
           <div
-            className="absolute inset-x-0 top-0 h-28"
+            className="absolute inset-x-0 top-0 h-20"
             style={{ background: preset.topGlowBackground }}
           />
         </div>
@@ -171,7 +176,7 @@ export function MetricBand({
 
   return (
     <section
-      className={`wl-animate-card overflow-hidden rounded-xl border border-white/[0.1] border-t-white/[0.16] bg-[#0C0C10]/80 shadow-[0_10px_30px_rgba(0,0,0,0.32),inset_0_1px_0_rgba(255,255,255,0.04)] backdrop-blur-xl ${className}`}
+      className={`wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#121721] shadow-[0_8px_24px_rgba(0,0,0,0.28)] ${className}`}
     >
       <div
         className={`grid divide-y divide-white/[0.07] sm:divide-y-0 ${gridCols}`}
@@ -179,29 +184,29 @@ export function MetricBand({
         {items.map((item, idx) => {
           const valueColor =
             item.tone === "gold"
-              ? "text-[#E2B866]"
+              ? "text-amber-300"
               : item.tone === "emerald"
-                ? "text-[#34D399]"
+                ? "text-emerald-400"
                 : item.tone === "rose"
-                  ? "text-[#F87171]"
-                  : "text-zinc-50";
+                  ? "text-rose-400"
+                  : "text-zinc-100";
 
           return (
             <div
               key={`${item.label}-${idx}`}
               className="px-4 py-3.5 transition-colors hover:bg-white/[0.02]"
             >
-              <div className="truncate text-[12px] font-medium text-zinc-300">
+              <div className="truncate text-[12px] font-medium text-zinc-400">
                 {item.label}
               </div>
               <div
                 title={item.title}
-                className={`tabular-nums mt-1 truncate text-[22px] font-semibold leading-snug tracking-tight ${valueColor}`}
+                className={`tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
               >
                 {item.value}
               </div>
               {item.sub && (
-                <div className="tabular-nums mt-0.5 truncate text-[12px] text-zinc-400">
+                <div className="tabular-nums mt-0.5 truncate text-[12px] text-zinc-500">
                   {item.sub}
                 </div>
               )}
@@ -227,25 +232,25 @@ export function KpiCard({
 }) {
   const valueColor =
     tone === "gold"
-      ? "text-[#E2B866]"
+      ? "text-amber-300"
       : tone === "emerald"
-        ? "text-[#34D399]"
+        ? "text-emerald-400"
         : tone === "rose"
-          ? "text-[#F87171]"
-          : "text-zinc-50";
+          ? "text-rose-400"
+          : "text-zinc-100";
 
   return (
-    <div className="wl-animate-card rounded-xl border border-white/[0.1] border-t-white/[0.16] bg-[#0C0C10]/80 px-4 py-3.5 shadow-[0_8px_24px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-colors hover:border-white/[0.16]">
-      <div className="truncate text-[12px] font-medium text-zinc-300">
+    <div className="wl-animate-card rounded-lg border border-white/[0.08] bg-[#121721] px-4 py-3.5 transition-colors hover:border-white/[0.14]">
+      <div className="truncate text-[12px] font-medium text-zinc-400">
         {label}
       </div>
       <div
-        className={`tabular-nums mt-1 truncate text-[22px] font-semibold leading-snug tracking-tight ${valueColor}`}
+        className={`tabular-nums mt-1 truncate text-[22px] font-bold leading-snug tracking-tight ${valueColor}`}
       >
         {value}
       </div>
       {sub && (
-        <div className="tabular-nums mt-0.5 truncate text-[12px] text-zinc-400">
+        <div className="tabular-nums mt-0.5 truncate text-[12px] text-zinc-500">
           {sub}
         </div>
       )}
@@ -264,7 +269,7 @@ export function InlineEmptyState({
 }) {
   return (
     <div
-      className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[13px] text-zinc-300 ${className}`}
+      className={`flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[13px] text-zinc-400 ${className}`}
     >
       <span>{message}</span>
       {action && <div className="shrink-0">{action}</div>}
@@ -287,10 +292,10 @@ export function CustomizeToggleButton({
       type="button"
       onClick={onToggle}
       aria-pressed={active}
-      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+      className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
         active
-          ? "border-[#E2B866]/45 bg-[#E2B866]/14 text-[#F3D28B]"
-          : "border-white/[0.12] bg-[#14141A]/80 text-zinc-200 hover:border-white/[0.22] hover:text-zinc-50"
+          ? "border-white/25 bg-zinc-100 text-zinc-950"
+          : "border-white/[0.08] bg-white/[0.06] text-zinc-200 hover:bg-white/[0.11] hover:text-white"
       }`}
     >
       {active ? (
@@ -299,13 +304,7 @@ export function CustomizeToggleButton({
         <SlidersHorizontal className="h-3.5 w-3.5 text-zinc-400" />
       )}
       <span>
-        {active
-          ? isEs
-            ? "Listo"
-            : "Done"
-          : isEs
-            ? "Personalizar"
-            : "Customize"}
+        {active ? (isEs ? "Listo" : "Done") : isEs ? "Ordenar" : "Layout"}
       </span>
     </button>
   );
@@ -324,13 +323,13 @@ export function CustomizeBanner({
 }) {
   const isEs = language === "es";
   return (
-    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/[0.12] bg-[#101016]/88 px-4 py-2.5 text-[12.5px] text-zinc-200 backdrop-blur-xl">
+    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-[#181F2C] px-4 py-2.5 text-[12.5px] text-zinc-200">
       <div className="flex items-center gap-2">
         <GripVertical className="h-4 w-4 shrink-0 text-zinc-400" />
         <span>
           {isEs
-            ? "Arrastra o usa las flechas para ordenar las tarjetas y elige un tono."
-            : "Drag or use arrows to reorder cards and pick an accent tint."}
+            ? "Arrastra o usa las flechas para ordenar los módulos y elige un acento."
+            : "Drag or use arrows to reorder modules and pick an accent."}
         </span>
       </div>
       <div className="flex items-center gap-2">
@@ -338,15 +337,15 @@ export function CustomizeBanner({
           type="button"
           disabled={!canReset}
           onClick={onReset}
-          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[12px]"
+          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
         >
           <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-          <span>{isEs ? "Restaurar diseño" : "Reset layout"}</span>
+          <span>{isEs ? "Restaurar" : "Reset"}</span>
         </button>
         <button
           type="button"
           onClick={onDone}
-          className="rounded-lg border border-white/[0.16] bg-white/[0.08] px-3 py-1 text-[12px] font-semibold text-zinc-50 transition-colors hover:bg-white/[0.14]"
+          className="wl-btn-primary rounded-md px-3 py-1 text-[12px]"
         >
           {isEs ? "Listo" : "Done"}
         </button>
@@ -372,6 +371,7 @@ export function CustomizableCard({
   onDragOver,
   onDrop,
   onDragEnd,
+  wrapperClassName = "",
   className = "",
   children,
 }: {
@@ -391,6 +391,7 @@ export function CustomizableCard({
   onDragOver: (cardId: string) => void;
   onDrop: (cardId: string) => void;
   onDragEnd: () => void;
+  wrapperClassName?: string;
   className?: string;
   children: ReactNode;
 }) {
@@ -443,17 +444,17 @@ export function CustomizableCard({
         allowDragRef.current = false;
         onDragEnd();
       }}
-      className={`transition-all duration-150 ${
+      className={`transition-all duration-150 ${wrapperClassName} ${
         isDragging ? "scale-[0.99] opacity-55" : ""
       } ${
         isDragOver
-          ? "rounded-xl ring-2 ring-[#E2B866]/65 ring-offset-2 ring-offset-[#050506]"
+          ? "rounded-lg ring-1 ring-white/35 ring-offset-2 ring-offset-[#0B0E14]"
           : ""
       }`}
     >
       <Panel tint={tint} className={className}>
         {customizing && (
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.09] bg-white/[0.03] px-4 py-2">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#181F2C] px-4 py-2">
             <div className="flex items-center gap-2">
               <span
                 data-drag-handle="true"
@@ -464,7 +465,7 @@ export function CustomizableCard({
                   allowDragRef.current = false;
                 }}
                 title={isEs ? "Arrastra para mover" : "Drag to reorder"}
-                className="inline-flex cursor-grab items-center gap-1.5 rounded-md px-1 py-0.5 text-zinc-200 transition-colors hover:bg-white/[0.06] active:cursor-grabbing"
+                className="inline-flex cursor-grab items-center gap-1.5 rounded px-1 py-0.5 text-zinc-200 transition-colors hover:bg-white/[0.06] active:cursor-grabbing"
               >
                 <GripVertical className="h-4 w-4 text-zinc-400" />
                 <span className="text-[12.5px] font-semibold">{title}</span>
@@ -477,7 +478,7 @@ export function CustomizableCard({
                   onClick={onMoveUp}
                   title={isEs ? "Subir" : "Move up"}
                   aria-label={isEs ? `Subir ${title}` : `Move ${title} up`}
-                  className="rounded-md border border-white/[0.12] bg-[#14141A] p-1 text-zinc-200 transition-colors hover:border-white/[0.24] hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="rounded border border-white/[0.09] bg-white/[0.05] p-1 text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <ArrowUp className="h-3.5 w-3.5" />
                 </button>
@@ -487,7 +488,7 @@ export function CustomizableCard({
                   onClick={onMoveDown}
                   title={isEs ? "Bajar" : "Move down"}
                   aria-label={isEs ? `Bajar ${title}` : `Move ${title} down`}
-                  className="rounded-md border border-white/[0.12] bg-[#14141A] p-1 text-zinc-200 transition-colors hover:border-white/[0.24] hover:text-zinc-50 disabled:cursor-not-allowed disabled:opacity-35"
+                  className="rounded border border-white/[0.09] bg-white/[0.05] p-1 text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
                 >
                   <ArrowDown className="h-3.5 w-3.5" />
                 </button>
@@ -515,15 +516,15 @@ export function CustomizableCard({
                       title={label}
                       aria-label={label}
                       onClick={() => onChangeTint(option.id)}
-                      className={`flex h-5 w-5 items-center justify-center rounded-full border transition-transform ${
+                      className={`flex h-4 w-4 items-center justify-center rounded border transition-transform ${
                         selected
-                          ? "scale-110 border-white ring-2 ring-white/30"
+                          ? "scale-110 border-white ring-1 ring-white/40"
                           : "border-white/20 opacity-80 hover:scale-110 hover:opacity-100"
                       }`}
                       style={{ backgroundColor: option.swatch }}
                     >
                       {selected && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#08080A]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-[#0B0E14]" />
                       )}
                     </button>
                   );

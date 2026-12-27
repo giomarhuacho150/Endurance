@@ -11,12 +11,13 @@ import {
   SlidersHorizontal,
   Trash2,
 } from "lucide-react";
-import { AlbionItemIcon } from "../components/AlbionItemIcon";
+import { AvatarPickerModal } from "../components/AvatarPickerModal";
+import { PlayerAvatar } from "../components/PlayerAvatar";
 import { PageHeader, Panel } from "../components/ui";
 import {
   normalizeAvatarKey,
-  playerInitials,
   processAvatarFile,
+  resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
 } from "../lib/avatar";
 import { formatSilver, TEXT } from "../lib/i18n";
@@ -62,10 +63,10 @@ export function SettingsView({
 
   const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
   const currentAvatar = resolvePlayerAvatar(config, currentPlayerName);
-  const currentWeapon =
-    playerSnapshot?.latest_equipment.MainHand?.Type ??
-    config.player_main_weapon ??
-    null;
+  const hasCustomAvatar = Boolean(
+    resolveCustomPlayerAvatar(config, currentPlayerName),
+  );
+  const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
 
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
@@ -265,18 +266,34 @@ export function SettingsView({
     }
   }
 
-  async function handleRemoveAvatar() {
+  async function handleSelectAvatarValue(avatarValue: string | null) {
     const key = normalizeAvatarKey(currentPlayerName);
     const nextAvatars = { ...(config.player_avatars ?? {}) };
     if (key) {
-      delete nextAvatars[key];
+      if (avatarValue) {
+        nextAvatars[key] = avatarValue;
+      } else {
+        delete nextAvatars[key];
+      }
     }
     await onSaveConfig({
       ...config,
-      player_avatar: null,
+      player_avatar: avatarValue,
       player_avatars: nextAvatars,
     });
-    onNotify(isEs ? "Avatar eliminado." : "Avatar removed.");
+    onNotify(
+      avatarValue
+        ? isEs
+          ? "Avatar actualizado."
+          : "Avatar updated."
+        : isEs
+          ? "Retrato restaurado."
+          : "Portrait reset.",
+    );
+  }
+
+  async function handleRemoveAvatar() {
+    await handleSelectAvatarValue(null);
   }
 
   const connState =
@@ -310,9 +327,9 @@ export function SettingsView({
             }
           : {
               label: isEs ? "Esperando a Albion" : "Waiting for Albion",
-              dotCls: "bg-[#E2B866]",
+              dotCls: "bg-sky-400",
               pulse: true,
-              titleCls: "text-[#F0CE86]",
+              titleCls: "text-sky-300",
             };
 
   return (
@@ -323,8 +340,8 @@ export function SettingsView({
       <Panel className="overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-4 p-5">
           <div className="flex min-w-0 items-center gap-3.5">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.04]">
-              <Radio className="h-5 w-5 text-[#E2B866]" />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04]">
+              <Radio className="h-5 w-5 text-zinc-300" />
             </div>
 
             <div className="min-w-0">
@@ -416,7 +433,7 @@ export function SettingsView({
             </p>
             {diagnostic?.command_hint && (
               <div className="flex items-center gap-2">
-                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.1] bg-[#07070B] px-3 py-2 text-[12px] text-zinc-100">
+                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-2 text-[12px] text-zinc-100">
                   {diagnostic.command_hint}
                 </code>
                 <button
@@ -449,36 +466,25 @@ export function SettingsView({
           {/* Character Avatar Row */}
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
             <div className="flex items-center gap-3.5">
-              <div className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-white/[0.14] bg-[#14141A]">
-                {currentAvatar ? (
-                  <img
-                    src={currentAvatar}
-                    alt={currentPlayerName ?? "Player"}
-                    className="h-full w-full object-cover"
-                  />
-                ) : currentWeapon ? (
-                  <AlbionItemIcon
-                    itemId={currentWeapon}
-                    size={48}
-                    className="!rounded-none !border-0 !bg-transparent"
-                  />
-                ) : (
-                  <span className="flex h-full w-full items-center justify-center text-[15px] font-bold text-zinc-50">
-                    {playerInitials(currentPlayerName)}
-                  </span>
-                )}
-              </div>
+              <PlayerAvatar
+                src={currentAvatar}
+                playerName={currentPlayerName}
+                size={48}
+                className="rounded-lg border border-white/[0.12]"
+              />
               <div className="min-w-0">
-                <div className="truncate text-[14.5px] font-semibold text-zinc-50">
+                <div className="truncate text-[14.5px] font-semibold text-zinc-100">
                   {currentPlayerName ?? (isEs ? "Personaje" : "Character")}
                 </div>
                 <div className="text-[12px] text-zinc-400">
-                  {isEs ? "Avatar del perfil" : "Profile avatar"}
+                  {isEs
+                    ? "Retrato oficial o imagen propia"
+                    : "Official portrait or custom photo"}
                 </div>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <input
                 ref={fileInputRef}
                 type="file"
@@ -488,24 +494,43 @@ export function SettingsView({
               />
               <button
                 type="button"
+                onClick={() => setAvatarPickerOpen(true)}
+                className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
+              >
+                <span>{isEs ? "Elegir avatar" : "Choose avatar"}</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
                 className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[13px]"
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>{isEs ? "Subir imagen" : "Upload photo"}</span>
               </button>
-              {currentAvatar && (
+              {hasCustomAvatar && (
                 <button
                   type="button"
                   onClick={() => void handleRemoveAvatar()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#F87171]/35 bg-[#F87171]/12 px-3 py-1.5 text-[13px] font-medium text-[#FCA5A5] transition-colors hover:bg-[#F87171]/22"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-rose-400/30 bg-rose-500/12 px-3 py-1.5 text-[13px] font-medium text-rose-300 transition-colors hover:bg-rose-500/20"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  <span>{isEs ? "Quitar" : "Remove"}</span>
+                  <span>{isEs ? "Restaurar" : "Reset"}</span>
                 </button>
               )}
             </div>
           </div>
+
+          {currentPlayerName && (
+            <AvatarPickerModal
+              open={avatarPickerOpen}
+              language={language}
+              playerName={currentPlayerName}
+              currentAvatar={currentAvatar}
+              hasCustomSelection={hasCustomAvatar}
+              onSelectAvatar={handleSelectAvatarValue}
+              onClose={() => setAvatarPickerOpen(false)}
+            />
+          )}
 
           {/* Language Row */}
           <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
@@ -513,14 +538,14 @@ export function SettingsView({
               {t.settingsLanguageTitle}
             </div>
 
-            <div className="flex rounded-lg border border-white/[0.1] bg-[#0B0B0F]/85 p-1">
+            <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-1">
               <button
                 type="button"
                 onClick={() => onChangeLanguage("es")}
                 className={`rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
                   language === "es"
-                    ? "bg-zinc-50 text-[#08080A]"
-                    : "text-zinc-300 hover:text-zinc-50"
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
                 Español
@@ -530,8 +555,8 @@ export function SettingsView({
                 onClick={() => onChangeLanguage("en")}
                 className={`rounded-md px-3.5 py-1.5 text-[13px] font-semibold transition-colors ${
                   language === "en"
-                    ? "bg-zinc-50 text-[#08080A]"
-                    : "text-zinc-300 hover:text-zinc-50"
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
                 English
@@ -668,8 +693,8 @@ export function SettingsView({
                   }
                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
                     debugLogEnabled
-                      ? "border-[#E2B866]/50 bg-[#E2B866]"
-                      : "border-white/[0.14] bg-white/[0.1]"
+                      ? "border-emerald-400/40 bg-emerald-400/85"
+                      : "border-white/[0.12] bg-white/[0.1]"
                   }`}
                 >
                   <span

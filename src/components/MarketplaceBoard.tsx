@@ -12,7 +12,6 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
-  Info,
   Lock,
   MapPin,
   MessageSquare,
@@ -567,15 +566,10 @@ export function MarketplaceBoard({
         }
       />
 
-      <p className="flex items-center gap-1.5 text-[12px] text-zinc-400">
-        <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-        <span>{t.marketplaceLocalNote}</span>
-      </p>
-
       {/* Filter Bar */}
       <Panel className="p-3.5 sm:px-4">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#0B0B0F]/80 p-0.5">
+          <div className="inline-flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-0.5">
             {(
               [
                 [
@@ -601,11 +595,11 @@ export function MarketplaceBoard({
                 className={`tabular-nums rounded-md px-2.5 py-1 text-[12.5px] font-semibold transition-colors ${
                   kindFilter === key
                     ? key === "sell"
-                      ? "bg-[#34D399] text-[#08080A]"
+                      ? "bg-emerald-500/20 text-emerald-300"
                       : key === "buy"
-                        ? "bg-[#E2B866] text-[#08080A]"
-                        : "bg-zinc-50 text-[#08080A]"
-                    : "text-zinc-300 hover:text-zinc-50"
+                        ? "bg-sky-500/20 text-sky-300"
+                        : "bg-zinc-100 text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
                 {label}
@@ -706,8 +700,8 @@ export function MarketplaceBoard({
                           <span
                             className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
                               isSell
-                                ? "border-[#34D399]/35 bg-[#34D399]/12 text-[#6EE7B7]"
-                                : "border-[#E2B866]/35 bg-[#E2B866]/12 text-[#F0CE86]"
+                                ? "border-emerald-400/25 bg-emerald-500/12 text-emerald-300"
+                                : "border-sky-400/25 bg-sky-500/12 text-sky-300"
                             }`}
                           >
                             {isSell
@@ -748,7 +742,7 @@ export function MarketplaceBoard({
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <div className="tabular-nums text-[18px] font-bold text-[#E2B866]">
+                      <div className="tabular-nums text-[18px] font-bold text-amber-300">
                         {formatSilver(listing.price_silver, language)}
                       </div>
                       <div className="text-[11.5px] font-medium text-zinc-400">
@@ -784,7 +778,7 @@ export function MarketplaceBoard({
                           : "text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
                       }`}
                     >
-                      <MessageSquare className="h-3.5 w-3.5 text-[#E2B866]" />
+                      <MessageSquare className="h-3.5 w-3.5 text-zinc-400" />
                       <span className="tabular-nums">
                         {isEs ? "Ofertas" : "Offers"}
                         {commentCount > 0 ? ` (${commentCount})` : ""}
@@ -851,7 +845,7 @@ export function MarketplaceBoard({
                                 </span>
                                 {cmt.offer_silver !== null &&
                                   cmt.offer_silver > 0 && (
-                                    <span className="tabular-nums rounded border border-[#E2B866]/35 bg-[#E2B866]/14 px-2 py-0.5 text-[11px] font-semibold text-[#F0CE86]">
+                                    <span className="tabular-nums rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-amber-300">
                                       {formatSilver(cmt.offer_silver, language)}{" "}
                                       silver
                                     </span>
@@ -901,7 +895,7 @@ export function MarketplaceBoard({
                             }
                             suffixLabel="silver"
                             suffixClassName="pointer-events-none absolute top-1/2 right-2.5 -translate-y-1/2 text-[10.5px] font-medium text-zinc-400"
-                            className="wl-input tabular-nums w-full rounded-lg py-1.5 pr-12 pl-2.5 text-[12.5px] font-semibold text-[#E2B866]"
+                            className="wl-input tabular-nums w-full rounded-lg py-1.5 pr-12 pl-2.5 text-[12.5px] font-semibold text-amber-300"
                             ariaLabel={
                               isEs ? "Oferta en silver" : "Offer in silver"
                             }
@@ -948,10 +942,10 @@ export function MarketplaceBoard({
           className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
         >
           <div className="wl-modal-surface wl-animate-card w-full max-w-[540px] overflow-hidden rounded-xl">
-            <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
-                <Tag className="h-4 w-4 text-[#E2B866]" />
-                <span className="text-[14.5px] font-semibold text-zinc-50">
+                <Tag className="h-4 w-4 text-zinc-400" />
+                <span className="text-[14.5px] font-semibold text-zinc-100">
                   {isEs ? "Nuevo anuncio" : "New listing"} ·{" "}
                   {serverLabel(server, language)}
                 </span>
@@ -959,7 +953,7 @@ export function MarketplaceBoard({
               <button
                 type="button"
                 onClick={() => setCreateOpen(false)}
-                className="rounded-lg p-1 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -970,14 +964,14 @@ export function MarketplaceBoard({
               className="space-y-4 p-5"
             >
               {/* Sell / Buy Toggle */}
-              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#0B0B0F]/80 p-1">
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.08] bg-[#0B0E14] p-1">
                 <button
                   type="button"
                   onClick={() => setDraftKind("sell")}
                   className={`rounded-md py-1.5 text-[13px] font-semibold transition-colors ${
                     draftKind === "sell"
-                      ? "bg-[#34D399] text-[#08080A]"
-                      : "text-zinc-300 hover:text-zinc-50"
+                      ? "bg-emerald-500/20 text-emerald-300"
+                      : "text-zinc-400 hover:text-zinc-100"
                   }`}
                 >
                   {isEs ? "Vendo" : "Selling"}
@@ -987,8 +981,8 @@ export function MarketplaceBoard({
                   onClick={() => setDraftKind("buy")}
                   className={`rounded-md py-1.5 text-[13px] font-semibold transition-colors ${
                     draftKind === "buy"
-                      ? "bg-[#E2B866] text-[#08080A]"
-                      : "text-zinc-300 hover:text-zinc-50"
+                      ? "bg-sky-500/20 text-sky-300"
+                      : "text-zinc-400 hover:text-zinc-100"
                   }`}
                 >
                   {isEs ? "Compro" : "Buying"}
@@ -1163,7 +1157,7 @@ export function MarketplaceBoard({
                   placeholder={isEs ? "1.500.000" : "1,500,000"}
                   suffixLabel="silver"
                   suffixClassName="pointer-events-none absolute top-1/2 right-3.5 -translate-y-1/2 text-[11.5px] font-medium text-zinc-400"
-                  className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#E2B866]"
+                  className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-amber-300"
                   ariaLabel={isEs ? "Precio (silver)" : "Price (silver)"}
                 />
               </div>

@@ -239,11 +239,6 @@ export function CombatsView({
                       className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[#17171A]"
                     >
                       <div className="flex min-w-0 items-center gap-3">
-                        <span
-                          className={`h-8 w-[2px] shrink-0 rounded-full ${
-                            isKill ? "bg-[#34D399]" : "bg-[#F87171]"
-                          }`}
-                        />
                         <AlbionItemIcon
                           itemId={combat.player_weapon ?? ""}
                           quality={combat.player_weapon_quality}
@@ -253,8 +248,8 @@ export function CombatsView({
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-2">
                             <span
-                              className={`text-[11px] font-semibold uppercase tracking-wide ${
-                                isKill ? "text-[#34D399]" : "text-[#F87171]"
+                              className={`text-[11.5px] font-semibold ${
+                                isKill ? "text-emerald-400" : "text-rose-400"
                               }`}
                             >
                               {isKill

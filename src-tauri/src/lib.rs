@@ -22,6 +22,7 @@ use crate::api::killboard::{
     enrich_snapshot_gear_values, GuildSearchHit, KillboardClient, PlayerProfileSnapshot,
     PlayerSearchHit, RegearFetchResponse, RegearFilterCriteria,
 };
+use crate::api::news::{validate_external_https_url, AlbionNewsClient, AlbionNewsResponse};
 use crate::capture::source::{NetworkAdapterInfo, PermissionDiagnostic};
 use crate::capture::tracker::{
     CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
@@ -51,6 +52,7 @@ pub struct AppState {
     pub aodp: AodpClient,
     pub catalog: Arc<ItemCatalog>,
     pub killboard: KillboardClient,
+    pub news: AlbionNewsClient,
     pub capture: Arc<CaptureManager>,
     pub lan_qr: LanQrManager,
 }
@@ -1143,6 +1145,35 @@ fn cmd_stop_lan_qr(state: State<'_, AppState>) -> LanQrStatus {
     state.lan_qr.stop()
 }
 
+#[tauri::command]
+async fn cmd_fetch_albion_news(
+    state: State<'_, AppState>,
+    force_refresh: Option<bool>,
+    limit: Option<usize>,
+) -> Result<AlbionNewsResponse, String> {
+    Ok(state
+        .news
+        .fetch_news(force_refresh.unwrap_or(false), limit.unwrap_or(6))
+        .await)
+}
+
+#[tauri::command]
+fn cmd_open_external_url(url: String) -> Result<(), String> {
+    let safe_url = validate_external_https_url(&url)?;
+    #[cfg(target_os = "linux")]
+    let spawn_res = std::process::Command::new("xdg-open").arg(&safe_url).spawn();
+    #[cfg(target_os = "macos")]
+    let spawn_res = std::process::Command::new("open").arg(&safe_url).spawn();
+    #[cfg(target_os = "windows")]
+    let spawn_res = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", &safe_url])
+        .spawn();
+
+    spawn_res
+        .map(|_| ())
+        .map_err(|e| format!("No se pudo abrir el navegador ({})", e))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1192,6 +1223,7 @@ pub fn run() {
                 aodp: AodpClient::new(),
                 catalog,
                 killboard: KillboardClient::new(),
+                news: AlbionNewsClient::new(),
                 capture,
                 lan_qr,
             });
@@ -1250,6 +1282,8 @@ pub fn run() {
             cmd_get_lan_qr_status,
             cmd_start_lan_qr,
             cmd_stop_lan_qr,
+            cmd_fetch_albion_news,
+            cmd_open_external_url,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Pandora application");

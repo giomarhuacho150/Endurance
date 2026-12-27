@@ -14,7 +14,7 @@ import {
   Wrench,
   X,
 } from "lucide-react";
-import { PandoraShieldMark } from "./Sidebar";
+import { PandoraShieldMark } from "./TopNav";
 import { SilverInput } from "./SilverInput";
 import {
   ACTIVITY_PARTY_CAP,
@@ -103,29 +103,19 @@ export function SplitSummaryCard({
   const displayTitle = data.title.trim() || activityLabel(data.activity, language);
 
   return (
-    <div className="relative overflow-hidden rounded-xl border border-[#E2B866]/30 bg-gradient-to-b from-[#121216] via-[#0B0B0E] to-[#08080A] p-5 shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
-      {/* Warm gold top accent glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-24"
-        style={{
-          background:
-            "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.14), transparent 72%)",
-        }}
-      />
-
+    <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#121721] p-5 shadow-[0_16px_44px_rgba(0,0,0,0.55)]">
       {/* Card Header */}
-      <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.09] pb-3.5">
+      <div className="relative flex items-start justify-between gap-3 border-b border-white/[0.08] pb-3.5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded border border-[#E2B866]/35 bg-[#E2B866]/14 px-2 py-0.5 text-[11px] font-semibold text-[#F0CE86]">
+            <span className="rounded border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
               {activityLabel(data.activity, language)}
             </span>
-            <span className="tabular-nums text-[12px] font-medium text-zinc-300">
+            <span className="tabular-nums text-[12px] font-medium text-zinc-400">
               {data.utcStamp}
             </span>
           </div>
-          <h4 className="mt-1.5 truncate text-[17px] font-bold tracking-tight text-zinc-50">
+          <h4 className="mt-1.5 truncate text-[17px] font-bold tracking-tight text-zinc-100">
             {displayTitle}
           </h4>
         </div>
@@ -139,14 +129,14 @@ export function SplitSummaryCard({
 
       {/* Hero Payout per Person */}
       <div className="relative py-5 text-center">
-        <div className="text-[12px] font-medium text-zinc-300">
+        <div className="text-[12px] font-medium text-zinc-400">
           {isEs ? "Pago por persona" : "Payout per person"}
         </div>
-        <div className="tabular-nums mt-1 text-[36px] font-bold leading-none tracking-tight text-[#E2B866] sm:text-[40px]">
+        <div className="tabular-nums mt-1 text-[36px] font-bold leading-none tracking-tight text-amber-300 sm:text-[40px]">
           {formatSilver(data.perPerson, language)}
         </div>
-        <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.11] bg-white/[0.05] px-3 py-1 text-[12px] font-medium text-zinc-100">
-          <Users className="h-3.5 w-3.5 text-[#E2B866]" />
+        <div className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.05] px-3 py-1 text-[12px] font-medium text-zinc-200">
+          <Users className="h-3.5 w-3.5 text-zinc-400" />
           <span className="tabular-nums">
             {data.partyCap !== null
               ? `${data.players}/${data.partyCap}`
@@ -200,7 +190,7 @@ export function SplitSummaryCard({
               <div className="text-[11.5px] font-medium text-zinc-300">
                 Caller ({data.callerPct}%)
               </div>
-              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
+              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-amber-300">
                 {formatSilver(data.callerSilver, language)}
               </div>
             </div>
@@ -211,7 +201,7 @@ export function SplitSummaryCard({
               <div className="text-[11.5px] font-medium text-zinc-300">
                 Scouts ({data.activeScouts})
               </div>
-              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#E2B866]">
+              <div className="tabular-nums mt-0.5 text-[14.5px] font-semibold text-amber-300">
                 {formatSilver(data.perScoutSilver, language)}{" "}
                 <span className="text-[11.5px] font-normal text-zinc-300">
                   {isEs ? "c/u" : "ea"}
@@ -393,30 +383,30 @@ export function LootSplitWizard({
     const header = formatSplitDiscordHeader(contentTitle, activity, language);
     const lines: string[] = [];
     lines.push(header);
-    lines.push(`🕒 ${utcStamp}`);
+    lines.push(utcStamp);
     lines.push("");
     const partyDisplay =
       partyCap !== null ? `${summary.players}/${partyCap}` : `${summary.players}`;
     lines.push(
       isEs
-        ? `💰 **Pago por persona (${partyDisplay}):** **${formatSilver(summary.perPerson, language)} silver**`
-        : `💰 **Payout per person (${partyDisplay}):** **${formatSilver(summary.perPerson, language)} silver**`,
+        ? `**Pago por persona (${partyDisplay}):** **${formatSilver(summary.perPerson, language)} silver**`
+        : `**Payout per person (${partyDisplay}):** **${formatSilver(summary.perPerson, language)} silver**`,
     );
     lines.push(
       isEs
-        ? `📦 Cofre neto: ${formatSilver(summary.netAfterRepair, language)} silver${summary.repair > 0 ? ` (tras −${formatSilver(summary.repair, language)} reparación)` : ""}`
-        : `📦 Net chest: ${formatSilver(summary.netAfterRepair, language)} silver${summary.repair > 0 ? ` (after −${formatSilver(summary.repair, language)} repair)` : ""}`,
+        ? `- Cofre neto: ${formatSilver(summary.netAfterRepair, language)} silver${summary.repair > 0 ? ` (tras −${formatSilver(summary.repair, language)} reparación)` : ""}`
+        : `- Net chest: ${formatSilver(summary.netAfterRepair, language)} silver${summary.repair > 0 ? ` (after −${formatSilver(summary.repair, language)} repair)` : ""}`,
     );
     if (summary.callerSilver > 0) {
       lines.push(
-        `🎙️ Caller (${summary.callerPct}%): ${formatSilver(summary.callerSilver, language)} silver`,
+        `- Caller (${summary.callerPct}%): ${formatSilver(summary.callerSilver, language)} silver`,
       );
     }
     if (summary.activeScouts > 0 && summary.scoutsTotalSilver > 0) {
       lines.push(
         isEs
-          ? `👁️ Scouts (${summary.activeScouts}): ${formatSilver(summary.perScoutSilver, language)} c/u (${formatSilver(summary.scoutsTotalSilver, language)} total)`
-          : `👁️ Scouts (${summary.activeScouts}): ${formatSilver(summary.perScoutSilver, language)} each (${formatSilver(summary.scoutsTotalSilver, language)} total)`,
+          ? `- Scouts (${summary.activeScouts}): ${formatSilver(summary.perScoutSilver, language)} c/u (${formatSilver(summary.scoutsTotalSilver, language)} total)`
+          : `- Scouts (${summary.activeScouts}): ${formatSilver(summary.perScoutSilver, language)} each (${formatSilver(summary.scoutsTotalSilver, language)} total)`,
       );
     }
     if (missingPlayers.length > 0) {
@@ -426,8 +416,8 @@ export function LootSplitWizard({
       lines.push("");
       lines.push(
         isEs
-          ? `⚠️ Faltan por devolver: ${list}`
-          : `⚠️ Missing returns: ${list}`,
+          ? `Faltan por devolver: ${list}`
+          : `Missing returns: ${list}`,
       );
     }
     return lines.join("\n");
@@ -556,14 +546,14 @@ export function LootSplitWizard({
     >
       <div className="wl-modal-surface wl-animate-card relative w-full max-w-[540px] overflow-hidden rounded-xl">
         {/* Top Bar */}
-        <div className="flex items-center justify-between border-b border-white/[0.09] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <Coins className="h-4 w-4 text-[#E2B866]" />
-            <span className="text-[14px] font-semibold text-zinc-50">
+            <Coins className="h-4 w-4 text-zinc-400" />
+            <span className="text-[14px] font-semibold text-zinc-100">
               {t.splitLootBtn}
             </span>
             {step < 5 && (
-              <span className="tabular-nums rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
+              <span className="tabular-nums rounded border border-white/[0.09] bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
                 {step}/4
               </span>
             )}
@@ -572,7 +562,7 @@ export function LootSplitWizard({
             type="button"
             onClick={onClose}
             aria-label={isEs ? "Cerrar" : "Close"}
-            className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
+            className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -585,7 +575,7 @@ export function LootSplitWizard({
               <div
                 key={idx}
                 className={`h-1 rounded-full transition-colors duration-200 ${
-                  idx <= stepProgress ? "bg-[#E2B866]" : "bg-white/[0.08]"
+                  idx <= stepProgress ? "bg-zinc-100" : "bg-white/[0.08]"
                 }`}
               />
             ))}
@@ -611,13 +601,13 @@ export function LootSplitWizard({
                   autoFocus
                   suffixLabel="silver"
                   suffixClassName="pointer-events-none absolute top-1/2 right-4 -translate-y-1/2 text-[12px] font-semibold text-zinc-300"
-                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-[#E2B866]"
+                  className="wl-input tabular-nums w-full rounded-lg py-3 pr-20 pl-4 text-[22px] font-bold text-amber-300"
                   ariaLabel={isEs ? "Plata en el cofre" : "Silver in chest"}
                 />
               </div>
 
               {/* Optional Bank Repair */}
-              <div className="rounded-lg border border-white/[0.1] bg-[#111116]/85 p-3">
+              <div className="rounded-lg border border-white/[0.08] bg-[#0E131C] p-3">
                 {!showRepairInput && bankRepair === 0 ? (
                   <button
                     type="button"
@@ -636,7 +626,7 @@ export function LootSplitWizard({
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between">
                       <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-zinc-100">
-                        <Wrench className="h-3.5 w-3.5 text-[#E2B866]" />
+                        <Wrench className="h-3.5 w-3.5 text-zinc-400" />
                         {isEs ? "Reparación del banco" : "Bank repair"}
                       </label>
                       <button
@@ -661,7 +651,7 @@ export function LootSplitWizard({
                     />
 
                     {repairExceedsChest && (
-                      <p className="text-[12px] text-amber-300">
+                      <p className="text-[12px] text-rose-300">
                         {isEs
                           ? "La reparación supera el cofre; el cofre neto quedará en 0."
                           : "Repair exceeds the chest value; net chest will be 0."}
@@ -702,8 +692,8 @@ export function LootSplitWizard({
                 >
                   <Minus className="h-5 w-5" />
                 </button>
-                <div className="flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#111116] px-5 py-2">
-                  <Users className="h-5 w-5 text-[#E2B866]" />
+                <div className="flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0E131C] px-5 py-2">
+                  <Users className="h-5 w-5 text-zinc-400" />
                   <input
                     type="number"
                     min={1}
@@ -734,7 +724,7 @@ export function LootSplitWizard({
               {partyCap !== null && (
                 <div className="text-center text-[12px] text-zinc-300">
                   {peopleCount > partyCap ? (
-                    <span className="text-amber-300">
+                    <span className="text-rose-300">
                       {isEs
                         ? `Supera la capacidad estándar de ${activityLabel(activity, language)} (${partyCap}).`
                         : `Exceeds standard ${activityLabel(activity, language)} cap (${partyCap}).`}
@@ -809,8 +799,8 @@ export function LootSplitWizard({
                       }}
                       className={`tabular-nums rounded-lg border py-3 text-[15px] font-bold transition-all active:scale-[0.97] ${
                         selected
-                          ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A] shadow-md"
-                          : "border-white/[0.1] bg-[#16161C] text-zinc-100 hover:border-white/[0.22]"
+                          ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
+                          : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:border-white/[0.18]"
                       }`}
                     >
                       {pct}%
@@ -822,8 +812,8 @@ export function LootSplitWizard({
                   onClick={() => setCallerManualMode(true)}
                   className={`rounded-lg border py-3 text-[13px] font-semibold transition-all active:scale-[0.97] ${
                     callerManualMode
-                      ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A] shadow-md"
-                      : "border-white/[0.1] bg-[#16161C] text-zinc-200 hover:border-white/[0.22] hover:text-zinc-50"
+                      ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
+                      : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:border-white/[0.18] hover:text-white"
                   }`}
                 >
                   {isEs ? "Manual" : "Custom"}
@@ -850,11 +840,11 @@ export function LootSplitWizard({
                 </div>
               )}
 
-              <div className="flex items-center justify-between rounded-lg border border-white/[0.1] bg-[#111116]/85 px-4 py-2.5 text-[13px]">
+              <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0E131C] px-4 py-2.5 text-[13px]">
                 <span className="text-zinc-300">
                   {isEs ? "Parte para caller" : "Caller share"}
                 </span>
-                <span className="tabular-nums font-semibold text-[#E2B866]">
+                <span className="tabular-nums font-semibold text-amber-300">
                   {formatSilver(summary.callerSilver, language)} silver
                 </span>
               </div>
@@ -911,15 +901,15 @@ export function LootSplitWizard({
                   onClick={() => setHasScouts(true)}
                   className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
                     hasScouts
-                      ? "border-[#E2B866]/50 bg-[#E2B866]/14 text-zinc-50"
-                      : "border-white/[0.1] bg-[#111116] text-zinc-300 hover:border-white/[0.18] hover:text-zinc-50"
+                      ? "border-white/25 bg-white/[0.1] text-white"
+                      : "border-white/[0.08] bg-[#0E131C] text-zinc-300 hover:border-white/[0.16] hover:text-white"
                   }`}
                 >
                   <div className="flex items-center justify-center gap-1.5 text-[15px] font-bold">
-                    <Eye className="h-4 w-4 text-[#E2B866]" />
+                    <Eye className="h-4 w-4 text-zinc-300" />
                     <span>{isEs ? "Sí" : "Yes"}</span>
                   </div>
-                  <div className="mt-0.5 text-[12px] text-zinc-300">
+                  <div className="mt-0.5 text-[12px] text-zinc-400">
                     {isEs ? "Indicar pago" : "Set payout"}
                   </div>
                 </button>
@@ -992,7 +982,7 @@ export function LootSplitWizard({
                       onChange={setScoutFixedPerScout}
                       language={language}
                       suffixLabel="silver"
-                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#E2B866]"
+                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-amber-300"
                       ariaLabel={
                         isEs ? "Pago fijo por scout" : "Fixed pay per scout"
                       }
@@ -1007,8 +997,8 @@ export function LootSplitWizard({
                             onClick={() => setScoutTotalPct(pct)}
                             className={`tabular-nums rounded-md border py-2 text-[13px] font-semibold ${
                               scoutTotalPct === pct
-                                ? "border-[#E2B866]/50 bg-zinc-50 text-[#08080A]"
-                                : "border-white/[0.1] bg-[#17171D] text-zinc-200 hover:text-zinc-50"
+                                ? "border-white/25 bg-zinc-100 text-zinc-950"
+                                : "border-white/[0.08] bg-[#181F2C] text-zinc-200 hover:text-white"
                             }`}
                           >
                             {pct}%
@@ -1034,7 +1024,7 @@ export function LootSplitWizard({
                         <span>
                           {isEs ? "Cada scout recibe" : "Each scout gets"}
                         </span>
-                        <span className="font-semibold text-[#E2B866]">
+                        <span className="font-semibold text-amber-300">
                           {formatSilver(summary.perScoutSilver, language)} silver
                         </span>
                       </div>

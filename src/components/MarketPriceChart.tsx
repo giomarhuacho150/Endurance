@@ -315,7 +315,7 @@ export function MarketPriceChart({
           )}
 
           {loading && points.length > 0 && (
-            <RefreshCw className="h-3.5 w-3.5 animate-spin text-[#E2B866]" />
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-400" />
           )}
         </div>
 
@@ -338,7 +338,7 @@ export function MarketPriceChart({
             </select>
           )}
 
-          <div className="flex rounded-lg border border-white/[0.1] bg-[#0B0B0F]/85 p-0.5">
+          <div className="flex rounded-lg border border-white/[0.08] bg-[#0B0E14] p-0.5">
             {([7, 30] as const).map((d) => (
               <button
                 key={d}
@@ -346,8 +346,8 @@ export function MarketPriceChart({
                 onClick={() => onChangeDays(d)}
                 className={`tabular-nums rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
                   days === d
-                    ? "bg-zinc-50 text-[#08080A]"
-                    : "text-zinc-300 hover:text-zinc-50"
+                    ? "bg-zinc-100 text-zinc-950"
+                    : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
                 {d}D
@@ -384,10 +384,14 @@ export function MarketPriceChart({
               aria-label={isEs ? "Gráfico de historial de precios" : "Price history chart"}
             >
               <defs>
+                <linearGradient id={`line-${uid}`} x1="0" y1="0" x2="1" y2="0">
+                  <stop offset="0%" stopColor="#38BDF8" />
+                  <stop offset="100%" stopColor="#34D399" />
+                </linearGradient>
                 <linearGradient id={`area-${uid}`} x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#E2B866" stopOpacity="0.28" />
-                  <stop offset="68%" stopColor="#E2B866" stopOpacity="0.06" />
-                  <stop offset="100%" stopColor="#E2B866" stopOpacity="0" />
+                  <stop offset="0%" stopColor="#38BDF8" stopOpacity="0.24" />
+                  <stop offset="65%" stopColor="#34D399" stopOpacity="0.06" />
+                  <stop offset="100%" stopColor="#34D399" stopOpacity="0" />
                 </linearGradient>
                 <filter
                   id={`glow-${uid}`}
@@ -400,8 +404,8 @@ export function MarketPriceChart({
                     dx="0"
                     dy="2"
                     stdDeviation="3"
-                    floodColor="#E2B866"
-                    floodOpacity="0.32"
+                    floodColor="#38BDF8"
+                    floodOpacity="0.26"
                   />
                 </filter>
               </defs>
@@ -455,8 +459,8 @@ export function MarketPriceChart({
                     rx={2}
                     fill={
                       active
-                        ? "rgba(226,184,102,0.34)"
-                        : "rgba(226,184,102,0.12)"
+                        ? "rgba(56,189,248,0.34)"
+                        : "rgba(56,189,248,0.12)"
                     }
                   />
                 );
@@ -474,7 +478,7 @@ export function MarketPriceChart({
                   y1={geometry.plotPts[0].y}
                   x2={chartWidth - MARGIN.right}
                   y2={geometry.plotPts[0].y}
-                  stroke="#E2B866"
+                  stroke="#38BDF8"
                   strokeOpacity="0.45"
                   strokeDasharray="4 4"
                 />
@@ -485,7 +489,7 @@ export function MarketPriceChart({
                 <path
                   d={geometry.linePath}
                   fill="none"
-                  stroke="#E2B866"
+                  stroke={`url(#line-${uid})`}
                   strokeWidth="2.3"
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -501,8 +505,8 @@ export function MarketPriceChart({
                     cx={pt.x}
                     cy={pt.y}
                     r={hoverIdx === idx ? 4.5 : 2.6}
-                    fill={hoverIdx === idx ? "#FDE68A" : "#E2B866"}
-                    stroke="#0C0C10"
+                    fill={hoverIdx === idx ? "#7DD3FC" : "#38BDF8"}
+                    stroke="#121721"
                     strokeWidth="1.5"
                   />
                 ))}
@@ -523,22 +527,22 @@ export function MarketPriceChart({
                     y1={activePoint.y}
                     x2={chartWidth - MARGIN.right}
                     y2={activePoint.y}
-                    stroke="rgba(226,184,102,0.18)"
+                    stroke="rgba(56,189,248,0.22)"
                     strokeDasharray="2 4"
                   />
                   <circle
                     cx={activePoint.x}
                     cy={activePoint.y}
                     r={10}
-                    fill="#E2B866"
-                    fillOpacity="0.2"
+                    fill="#38BDF8"
+                    fillOpacity="0.18"
                   />
                   <circle
                     cx={activePoint.x}
                     cy={activePoint.y}
                     r={4.5}
-                    fill="#FDE68A"
-                    stroke="#0A0A0E"
+                    fill="#34D399"
+                    stroke="#0B0E14"
                     strokeWidth="2"
                   />
                 </g>
@@ -579,7 +583,7 @@ export function MarketPriceChart({
                     : Math.min(chartWidth - 186, activePoint.x + 14),
                   top: Math.max(8, Math.min(CHART_HEIGHT - 104, activePoint.y - 44)),
                 }}
-                className="pointer-events-none absolute z-20 w-[172px] rounded-xl border border-white/[0.15] bg-[#101016]/95 px-3 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-xl"
+                className="pointer-events-none absolute z-20 w-[172px] rounded-xl border border-white/[0.12] bg-[#121721]/96 px-3 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-xl"
               >
                 <div className="text-[11.5px] font-semibold text-zinc-100">
                   {formatHumanChartDate(
@@ -591,7 +595,7 @@ export function MarketPriceChart({
                 <div className="mt-0.5 truncate text-[10.5px] text-zinc-400">
                   {seriesLabel}
                 </div>
-                <div className="tabular-nums mt-2 text-[15px] font-bold leading-none text-[#E2B866]">
+                <div className="tabular-nums mt-2 text-[15px] font-bold leading-none text-amber-300">
                   {formatSilver(activePoint.point.avg_price, language)}
                   <span className="ml-1 text-[10.5px] font-medium text-zinc-400">
                     {isEs ? "plata" : "silver"}
@@ -625,7 +629,7 @@ export function MarketPriceChart({
 
             {loading ? (
               <div className="relative z-10 flex items-center gap-2 text-[13px] text-zinc-300">
-                <RefreshCw className="h-4 w-4 animate-spin text-[#E2B866]" />
+                <RefreshCw className="h-4 w-4 animate-spin text-sky-400" />
                 <span>
                   {isEs ? "Cargando histórico..." : "Loading price history..."}
                 </span>
@@ -642,7 +646,7 @@ export function MarketPriceChart({
                   onClick={onLoadHistory}
                   className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px]"
                 >
-                  <TrendingUp className="h-3.5 w-3.5 text-[#E2B866]" />
+                  <TrendingUp className="h-3.5 w-3.5 text-sky-400" />
                   <span>{isEs ? "Cargar gráfico" : "Load chart"}</span>
                 </button>
               </div>
@@ -662,7 +666,7 @@ export function MarketPriceChart({
                   onClick={onLoadHistory}
                   className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px]"
                 >
-                  <RefreshCw className="h-3.5 w-3.5 text-[#E2B866]" />
+                  <RefreshCw className="h-3.5 w-3.5 text-sky-400" />
                   <span>{isEs ? "Reintentar" : "Retry"}</span>
                 </button>
               </div>

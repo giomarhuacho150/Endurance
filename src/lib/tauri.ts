@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   ActivityProfile,
   AddMarketplaceCommentPayload,
+  AlbionNewsResponse,
   AlbionServer,
   AppConfig,
   AuditExportResponse,
@@ -237,6 +238,22 @@ export const api = {
     invoke<LanQrStatus>("cmd_start_lan_qr", { language: language ?? null }),
 
   stopLanQr: () => invoke<LanQrStatus>("cmd_stop_lan_qr"),
+
+  fetchAlbionNews: (forceRefresh = false, limit = 6) =>
+    invoke<AlbionNewsResponse>("cmd_fetch_albion_news", {
+      forceRefresh,
+      limit,
+    }),
+
+  openExternalUrl: async (url: string): Promise<void> => {
+    const clean = url.trim();
+    if (!clean.startsWith("https://")) return;
+    try {
+      await invoke<void>("cmd_open_external_url", { url: clean });
+    } catch {
+      window.open(clean, "_blank", "noopener,noreferrer");
+    }
+  },
 };
 
 export function downloadTextFile(

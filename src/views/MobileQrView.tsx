@@ -266,7 +266,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               </p>
 
               <div className="flex items-center gap-2">
-                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.1] bg-[#07070B] px-3 py-1.5 text-[12px] text-zinc-100">
+                <code className="code-mono flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-1.5 text-[12px] text-zinc-100">
                   {linuxFirewallCmd}
                 </code>
                 <button

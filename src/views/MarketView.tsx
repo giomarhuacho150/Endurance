@@ -117,15 +117,15 @@ function enchantBadgeTone(enchant: number): string {
 function qualityBadgeTone(quality: number): string {
   switch (quality) {
     case 5:
-      return "border-[#E2B866]/40 bg-[#E2B866]/14 text-[#F0CE86]";
+      return "border-amber-400/30 bg-amber-400/12 text-amber-200";
     case 4:
-      return "border-sky-400/35 bg-sky-400/12 text-sky-300";
+      return "border-sky-400/30 bg-sky-400/12 text-sky-300";
     case 3:
-      return "border-amber-500/35 bg-amber-500/12 text-amber-300";
+      return "border-violet-400/30 bg-violet-400/12 text-violet-300";
     case 2:
       return "border-emerald-400/30 bg-emerald-400/10 text-emerald-300";
     default:
-      return "border-white/[0.12] bg-white/[0.05] text-zinc-300";
+      return "border-white/[0.1] bg-white/[0.05] text-zinc-300";
   }
 }
 
@@ -861,8 +861,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     onClick={() => selectCatalogItem(item)}
                     className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
                       active
-                        ? "bg-[#1B1B22] text-zinc-50"
-                        : "text-zinc-100 hover:bg-[#17171D]"
+                        ? "bg-[#181F2C] text-zinc-50"
+                        : "text-zinc-200 hover:bg-white/[0.05]"
                     }`}
                   >
                     <AlbionItemIcon
@@ -886,7 +886,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       )}
                     </div>
                     {item.tier > 0 && (
-                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#08080C] px-1.5 py-0.5 text-[11px] font-semibold text-zinc-100">
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#0B0E14] px-1.5 py-0.5 text-[11px] font-semibold text-zinc-200">
                         T{item.tier}
                       </span>
                     )}
@@ -1026,8 +1026,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   key={item.itemId}
                   className={`inline-flex items-center gap-1.5 rounded-lg border py-0.5 pr-1.5 pl-1 text-[12px] font-medium transition-colors ${
                     isFocused
-                      ? "border-[#E2B866]/45 bg-[#E2B866]/12 text-zinc-50"
-                      : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
+                      ? "border-white/25 bg-white/[0.1] text-white"
+                      : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:text-white"
                   }`}
                 >
                   <button
@@ -1067,21 +1067,15 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         <div className="space-y-4">
           {/* Unified Hero Item Card */}
           <Panel className="overflow-hidden">
-            <div
-              className="relative flex flex-wrap items-center justify-between gap-4 p-5"
-              style={{
-                background:
-                  "radial-gradient(ellipse 64% 85% at 14% 0%, rgba(226, 184, 102, 0.1), transparent 72%)",
-              }}
-            >
+            <div className="relative flex flex-wrap items-center justify-between gap-4 p-5">
               <div className="flex min-w-0 items-center gap-4">
-                <div className="relative flex h-[76px] w-[76px] shrink-0 items-center justify-center rounded-2xl border border-white/[0.15] border-t-white/[0.25] bg-[#0B0B10] p-1 shadow-[0_12px_30px_rgba(0,0,0,0.52)]">
+                <div className="relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#0B0E14] p-1">
                   <AlbionItemIcon
                     itemId={effectiveItemId || activeItem?.item_id || ""}
                     quality={effectiveQuality > 0 ? effectiveQuality : 1}
-                    size={68}
+                    size={64}
                     alt={activeDisplayName}
-                    className="!rounded-xl !border-0 !bg-transparent"
+                    className="!rounded-md !border-0 !bg-transparent"
                   />
                 </div>
 
@@ -1142,8 +1136,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
               <div className="flex flex-wrap items-center gap-2">
                 {isPriceRateLimited && (
-                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-amber-400/30 bg-amber-400/12 px-2.5 py-1.5 text-[12px] font-medium text-amber-200">
-                    <Clock className="h-3.5 w-3.5 text-[#E2B866]" />
+                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1.5 text-[12px] font-medium text-zinc-300">
+                    <Clock className="h-3.5 w-3.5 text-zinc-400" />
                     <span>
                       {t.rateLimitedPill}
                       {cooldownRemaining > 0 ? ` (${cooldownRemaining}s)` : ""}
@@ -1156,7 +1150,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   onClick={togglePinCurrent}
                   className={`wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] ${
                     isCurrentPinned
-                      ? "!border-[#E2B866]/45 !bg-[#E2B866]/14 !text-[#F3D28B]"
+                      ? "!border-white/25 !bg-white/[0.12] !text-white"
                       : ""
                   }`}
                 >
@@ -1212,7 +1206,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                 <div className="text-[12px] font-medium text-zinc-400">
                   {t.cheapestSell}
                 </div>
-                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-[#E2B866]">
+                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
                   {activeItem && activeItem.cheapest_sell_price > 0
                     ? formatSilver(activeItem.cheapest_sell_price, language)
                     : "—"}
@@ -1237,7 +1231,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                 <div className="text-[12px] font-medium text-zinc-400">
                   {t.bestBuyOrder}
                 </div>
-                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-[#E2B866]">
+                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
                   {activeItem && activeItem.highest_buy_price > 0
                     ? formatSilver(activeItem.highest_buy_price, language)
                     : "—"}
@@ -1262,7 +1256,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                 <div className="text-[12px] font-medium text-zinc-400">
                   {t.blackMarket}
                 </div>
-                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-[#E2B866]">
+                <div className="tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight text-amber-300">
                   {activeItem && activeItem.black_market_buy_price > 0
                     ? formatSilver(activeItem.black_market_buy_price, language)
                     : "—"}
@@ -1320,8 +1314,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     {isEs ? "Cotizaciones por ciudad" : "Quotes by city"}
                   </h3>
                   {loading && (
-                    <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200">
-                      <RefreshCw className="h-3 w-3 animate-spin text-[#E2B866]" />
+                    <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200">
+                      <RefreshCw className="h-3 w-3 animate-spin text-sky-400" />
                       <span>{isEs ? "Actualizando..." : "Updating..."}</span>
                     </span>
                   )}
@@ -1333,22 +1327,22 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
               <div className="px-5 py-3">
                 {allCitiesZero && !loading && !isPriceRateLimited && (
-                  <div className="mb-3 flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-[12.5px] text-zinc-200">
-                    <Info className="h-3.5 w-3.5 shrink-0 text-[#E2B866]" />
+                  <div className="mb-3 flex items-center gap-2 rounded-lg border border-white/[0.08] bg-white/[0.04] px-3.5 py-2 text-[12.5px] text-zinc-300">
+                    <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                     <span>{t.marketEmptyServer}</span>
                   </div>
                 )}
 
                 {nonEmptyWarning && (
-                  <div className="mb-3 flex items-center gap-2 rounded-lg border border-amber-400/25 bg-amber-400/10 px-3.5 py-2 text-[12.5px] text-amber-200">
-                    <Info className="h-3.5 w-3.5 shrink-0 text-[#E2B866]" />
+                  <div className="mb-3 flex items-center gap-2 rounded-lg border border-white/[0.1] bg-white/[0.04] px-3.5 py-2 text-[12.5px] text-zinc-300">
+                    <Info className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                     <span>{nonEmptyWarning}</span>
                   </div>
                 )}
 
                 {!activeItem ? (
                   <div className="flex items-center justify-center py-10 text-[13px] text-zinc-300">
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin text-[#E2B866]" />
+                    <RefreshCw className="mr-2 h-4 w-4 animate-spin text-sky-400" />
                     {isEs ? "Consultando precios..." : "Fetching prices..."}
                   </div>
                 ) : (
@@ -1411,7 +1405,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                       isBestSell
                                         ? "bg-emerald-400"
                                         : isBM && q.buy_price_max > 0
-                                          ? "bg-[#E2B866]"
+                                          ? "bg-sky-400"
                                           : hasPrice
                                             ? "bg-zinc-500"
                                             : "bg-zinc-700"
@@ -1457,7 +1451,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                               <td
                                 className={`tabular-nums py-2.5 pr-3 text-right ${
                                   isBM && q.buy_price_max > 0
-                                    ? "font-bold text-[#E2B866]"
+                                    ? "font-bold text-amber-300"
                                     : hasPrice
                                       ? "font-medium text-zinc-100"
                                       : "text-zinc-600"

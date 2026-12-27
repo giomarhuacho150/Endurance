@@ -110,7 +110,23 @@ pub struct AppConfig {
 /// Upper bound for the stored avatar data URL (the UI downsizes to 160px first).
 pub const MAX_AVATAR_DATA_URL_LEN: usize = 1_500_000;
 
+fn is_builtin_albion_avatar(avatar: &str) -> bool {
+    let Some(rest) = avatar.strip_prefix("/assets/avatars/avatar-") else {
+        return false;
+    };
+    let Some(num_str) = rest.strip_suffix(".png") else {
+        return false;
+    };
+    if num_str.len() != 2 || !num_str.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    matches!(num_str.parse::<u8>(), Ok(1..=18))
+}
+
 fn validate_avatar_data_url(avatar: &str) -> Result<(), String> {
+    if is_builtin_albion_avatar(avatar) {
+        return Ok(());
+    }
     let allowed = [
         "data:image/png;base64,",
         "data:image/jpeg;base64,",
@@ -333,6 +349,32 @@ mod tests {
         .sanitized()
         .unwrap();
         assert_eq!(blank.player_name, None);
+
+        let builtin = AppConfig {
+            player_name: Some("Kaelen".to_string()),
+            player_avatar: Some("/assets/avatars/avatar-07.png".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized()
+        .unwrap();
+        assert_eq!(
+            builtin.player_avatar.as_deref(),
+            Some("/assets/avatars/avatar-07.png")
+        );
+
+        let invalid_builtin = AppConfig {
+            player_avatar: Some("/assets/avatars/avatar-99.png".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized();
+        assert!(invalid_builtin.is_err());
+
+        let traversal = AppConfig {
+            player_avatar: Some("/assets/avatars/../server-americas.jpg".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized();
+        assert!(traversal.is_err());
     }
 
     #[test]

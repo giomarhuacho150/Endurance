@@ -735,3 +735,22 @@ export interface LanQrStatus {
   connected_clients: number;
   error: string | null;
 }
+
+export interface AlbionNewsItem {
+  id: string;
+  title: string;
+  url: string;
+  published_at_utc: string;
+  summary: string;
+  image_url: string | null;
+  category: string;
+  source: string;
+}
+
+export interface AlbionNewsResponse {
+  items: AlbionNewsItem[];
+  cached: boolean;
+  is_fallback: boolean;
+  fetched_at_utc: string;
+  source_label: string;
+}

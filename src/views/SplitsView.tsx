@@ -443,7 +443,7 @@ export function SplitsView({
                   onChange={(e) =>
                     setTotalLootSilver(Number(e.target.value) || 0)
                   }
-                  className="wl-input tabular-nums w-full rounded-lg px-3 py-2 text-[14px] font-semibold text-[#E2B866]"
+                  className="wl-input tabular-nums w-full rounded-lg px-3 py-2 text-[14px] font-semibold text-amber-300"
                 />
               </div>
 
@@ -467,12 +467,12 @@ export function SplitsView({
             <div className="rounded-lg border border-white/[0.07] bg-[#08080A] p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
-                  <span className="text-[12px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                  <span className="text-[12px] font-semibold text-zinc-400">
                     {t.priorExpenses}
                   </span>
-                  <span className="tabular-nums text-[12px] text-[#8E8E93]">
+                  <span className="tabular-nums text-[12px] text-zinc-400">
                     {language === "es" ? "Neto tras gastos:" : "After expenses:"}{" "}
-                    <strong className="text-[#E2B866]">
+                    <strong className="text-amber-300">
                       {formatSilver(netBeforeTaxPreview, language)}
                     </strong>
                   </span>
@@ -703,7 +703,7 @@ export function SplitsView({
 
             <div className="overflow-x-auto rounded-lg border border-white/[0.07]">
               <table className="w-full text-left text-[13px]">
-                <thead className="bg-[#17171A] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                <thead className="bg-[#181F2C] text-[12px] font-medium text-zinc-400">
                   <tr>
                     <th className="px-3 py-2.5">
                       {language === "es" ? "Jugador" : "Player"}
@@ -1168,7 +1168,7 @@ export function SplitsView({
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                    <tr className="border-b border-white/[0.08] text-[12px] font-medium text-zinc-400">
                       <th className="py-2.5 pr-4">
                         {language === "es" ? "Jugador" : "Player"}
                       </th>
@@ -1228,7 +1228,7 @@ export function SplitsView({
                             ? `-${formatSilver(p.fines_applied_silver, language)}`
                             : "—"}
                         </td>
-                        <td className="tabular-nums py-2.5 text-right font-semibold text-[#E2B866]">
+                        <td className="tabular-nums py-2.5 text-right font-semibold text-amber-300">
                           {formatSilver(p.net_payout_silver, language)}
                         </td>
                       </tr>
@@ -1261,7 +1261,7 @@ export function SplitsView({
                         </div>
                         <div className="tabular-nums mt-0.5 text-[12px] text-[#8E8E93]">
                           {rec.created_at.slice(0, 16).replace("T", " ")} UTC ·{" "}
-                          <span className="font-semibold text-[#E2B866]">
+                          <span className="font-semibold text-amber-300">
                             {formatSilver(
                               rec.net_distributable_silver,
                               language,

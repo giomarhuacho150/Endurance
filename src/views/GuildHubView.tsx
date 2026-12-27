@@ -434,7 +434,7 @@ export function GuildHubView({
                     },
                   })
                 }
-                className="wl-input tabular-nums w-full rounded-lg px-3 py-2 text-[13px] text-[#E2B866]"
+                className="wl-input tabular-nums w-full rounded-lg px-3 py-2 text-[13px] text-amber-300"
               />
             </div>
             <div>

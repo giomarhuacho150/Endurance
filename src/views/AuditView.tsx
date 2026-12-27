@@ -754,7 +754,7 @@ export function AuditView({
                         ? String(computedDepositedSilver)
                         : "0"
                     }
-                    className="wl-input tabular-nums w-44 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-[#E2B866]"
+                    className="wl-input tabular-nums w-44 rounded-lg px-3 py-1.5 text-[13.5px] font-semibold text-amber-300"
                   />
                 </div>
 
@@ -872,7 +872,7 @@ export function AuditView({
               <div className="mt-2 overflow-x-auto">
                 <table className="w-full text-left text-[13px]">
                   <thead>
-                    <tr className="border-b border-white/[0.07] text-[11px] font-semibold uppercase tracking-wider text-[#8E8E93]">
+                    <tr className="border-b border-white/[0.08] text-[12px] font-medium text-zinc-400">
                       <th className="py-2.5 pr-4">
                         {language === "es" ? "Jugador" : "Player"}
                       </th>

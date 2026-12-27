@@ -1,241 +1,313 @@
-import { useEffect, useState } from "react";
-import { AlertCircle, ArrowRight, RefreshCw, User } from "lucide-react";
-import { PandoraShieldMark } from "./Sidebar";
-import { Panel } from "./ui";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertCircle,
+  ArrowRight,
+  Globe,
+  Plus,
+  RefreshCw,
+  User,
+  X,
+} from "lucide-react";
+import { PlayerAvatar } from "./PlayerAvatar";
+import { serverArtworkPath } from "./ServerSelectorModal";
+import { PandoraShieldMark } from "./TopNav";
+import { resolvePlayerAvatar } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
-import type { AlbionServer, Language } from "../types/pandora";
-
-interface SavedRegionEntry {
-  server: AlbionServer;
-  playerName: string;
-}
+import type { SavedPlayerProfile } from "../lib/savedProfiles";
+import type { AlbionServer, AppConfig, Language } from "../types/pandora";
 
 interface WelcomeGateProps {
   language: Language;
-  initialServer: AlbionServer;
-  initialNick?: string | null;
+  config: AppConfig;
+  activeServer: AlbionServer;
+  savedProfiles: SavedPlayerProfile[];
   verifying: boolean;
-  savedRegions?: SavedRegionEntry[];
-  onSelectSavedRegion?: (server: AlbionServer) => void;
-  onChangeLanguage: (lang: Language) => void;
-  onVerifyPlayer: (
+  onOpenServerSelector: () => void;
+  onEnterSavedProfile: (profile: SavedPlayerProfile) => Promise<void> | void;
+  onVerifyNewPlayer: (
     server: AlbionServer,
     nick: string,
   ) => Promise<{ ok: boolean; error?: string }>;
+  onRemoveSavedProfile: (profile: SavedPlayerProfile) => void;
 }
-
-const SERVERS: AlbionServer[] = ["americas", "europe", "asia"];
 
 export function WelcomeGate({
   language,
-  initialServer,
-  initialNick,
+  config,
+  activeServer,
+  savedProfiles,
   verifying,
-  savedRegions = [],
-  onSelectSavedRegion,
-  onChangeLanguage,
-  onVerifyPlayer,
+  onOpenServerSelector,
+  onEnterSavedProfile,
+  onVerifyNewPlayer,
+  onRemoveSavedProfile,
 }: WelcomeGateProps) {
   const t = TEXT[language];
-  const [nick, setNick] = useState(initialNick ?? "");
-  const [server, setServer] = useState<AlbionServer>(initialServer);
+  const isEs = language === "es";
+
+  const [addingAccount, setAddingAccount] = useState(
+    () => savedProfiles.length === 0,
+  );
+  const [nick, setNick] = useState("");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    setServer(initialServer);
-    setNick(initialNick ?? "");
+    if (savedProfiles.length === 0) {
+      setAddingAccount(true);
+    }
+  }, [savedProfiles.length]);
+
+  useEffect(() => {
     setErrorMsg(null);
-  }, [initialServer, initialNick]);
+  }, [activeServer]);
 
-  const otherSavedRegions = savedRegions.filter(
-    (entry) => entry.server !== server,
-  );
+  const orderedProfiles = useMemo(() => {
+    return [...savedProfiles].sort((a, b) => {
+      const aActive = a.server === activeServer ? 1 : 0;
+      const bActive = b.server === activeServer ? 1 : 0;
+      if (aActive !== bActive) return bActive - aActive;
+      return b.lastUsedAtMs - a.lastUsedAtMs;
+    });
+  }, [savedProfiles, activeServer]);
 
-  async function handleSubmit(e: React.FormEvent) {
+  async function handleSubmitAddAccount(e: React.FormEvent) {
     e.preventDefault();
     const clean = nick.trim();
     if (!clean || verifying) return;
     setErrorMsg(null);
 
-    const res = await onVerifyPlayer(server, clean);
+    const res = await onVerifyNewPlayer(activeServer, clean);
     if (!res.ok) {
       setErrorMsg(
         res.error ||
-          (language === "es"
-            ? `No encontramos a "${clean}" en ${serverLabel(server, language)}. Revisa el nombre o cambia de región.`
-            : `We couldn't find "${clean}" in ${serverLabel(server, language)}. Check the name or switch region.`),
+          (isEs
+            ? `No encontramos a "${clean}" en ${serverLabel(activeServer, language)}.`
+            : `We couldn't find "${clean}" on ${serverLabel(activeServer, language)}.`),
       );
+    } else {
+      setNick("");
+      setAddingAccount(false);
     }
   }
 
+  const activeArtwork = serverArtworkPath(activeServer);
+
   return (
-    <div className="relative z-10 flex min-h-screen w-full items-center justify-center px-5 py-8">
-      <Panel className="relative w-full max-w-[448px] overflow-hidden border-white/[0.13] border-t-white/[0.2] bg-[#0C0C10]/84 p-6 shadow-[0_24px_72px_rgba(0,0,0,0.62)] backdrop-blur-xl sm:p-7">
-        {/* Subtle warm gold top halo */}
+    <div className="relative z-10 flex min-h-screen w-full flex-col overflow-y-auto bg-[#0B0E14]">
+      {/* Subtle Atmospheric Backdrop */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      >
+        <img
+          src={activeArtwork}
+          alt=""
+          className="h-full w-full scale-105 object-cover object-center opacity-[0.14] blur-[3px] saturate-[0.75] transition-all duration-700"
+        />
         <div
-          aria-hidden="true"
-          className="pointer-events-none absolute inset-x-0 top-0 h-36"
+          className="absolute inset-0"
           style={{
             background:
-              "radial-gradient(ellipse 80% 70% at 50% 0%, rgba(226, 184, 102, 0.1), transparent 72%)",
+              "radial-gradient(ellipse 75% 65% at 50% 42%, rgba(18, 23, 33, 0.52) 0%, rgba(11, 14, 20, 0.94) 72%, rgba(11, 14, 20, 0.99) 100%)",
           }}
         />
+      </div>
 
-        {/* Language switch */}
-        <div className="relative mb-2 flex justify-end">
-          <div className="inline-flex rounded-lg border border-white/[0.1] bg-[#08080C]/80 p-0.5 text-[11.5px] font-semibold">
-            {(["es", "en"] as const).map((lang) => (
-              <button
-                key={lang}
-                type="button"
-                onClick={() => onChangeLanguage(lang)}
-                className={`rounded-md px-2.5 py-1 uppercase transition-colors ${
-                  language === lang
-                    ? "bg-zinc-50 text-[#08080A]"
-                    : "text-zinc-400 hover:text-zinc-100"
-                }`}
-              >
-                {lang}
-              </button>
-            ))}
-          </div>
+      {/* Ultra-Minimal Top Header: Logo Left, Server Switcher Right */}
+      <header className="relative z-20 flex w-full items-center justify-between px-6 py-5 sm:px-10">
+        <div className="flex items-center gap-3">
+          <PandoraShieldMark size={36} />
+          <span className="text-[18px] font-semibold tracking-tight text-zinc-100">
+            Pandora
+          </span>
         </div>
 
-        <form
-          onSubmit={(e) => void handleSubmit(e)}
-          className="relative flex flex-col items-center space-y-5"
+        <button
+          type="button"
+          onClick={onOpenServerSelector}
+          className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-[13px]"
         >
-          {/* Brand emblem & welcome copy */}
-          <div className="flex flex-col items-center text-center">
-            <div className="relative mb-3.5">
-              <div className="absolute -inset-2.5 rounded-2xl bg-[#E2B866]/14 blur-xl" />
-              <div className="relative">
-                <PandoraShieldMark size={68} />
-              </div>
-            </div>
-            <h1 className="text-[26px] font-semibold tracking-tight text-zinc-50">
-              Pandora
-            </h1>
-            <p className="mt-1 max-w-[320px] text-[13px] leading-relaxed text-zinc-300">
-              {t.welcomeSubtitle}
-            </p>
-          </div>
+          <Globe className="h-4 w-4 text-zinc-400" />
+          <span>{isEs ? "Cambiar de servidor" : "Change server"}</span>
+          <span className="h-3.5 w-[1px] bg-white/[0.12]" />
+          <span className="font-semibold text-white">
+            {serverLabel(activeServer, language)}
+          </span>
+        </button>
+      </header>
 
-          {/* Character input & Region selector */}
-          <div className="w-full space-y-3.5">
-            <div className="relative">
-              <User className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-zinc-400" />
-              <input
-                value={nick}
-                onChange={(e) => {
-                  setNick(e.target.value);
-                  if (errorMsg) setErrorMsg(null);
-                }}
-                placeholder={t.homeNickPlaceholder}
-                autoFocus
-                autoComplete="off"
-                spellCheck={false}
-                disabled={verifying}
-                className="wl-input w-full rounded-lg py-3 pr-4 pl-10 text-[14.5px] font-medium"
-              />
-            </div>
+      {/* Center Profile Selector */}
+      <main className="relative z-10 flex flex-1 flex-col items-center justify-center px-6 py-8">
+        <div className="wl-animate-gate flex w-full max-w-[1040px] flex-col items-center">
+          <h1 className="text-center text-[32px] font-bold tracking-tight text-zinc-100 sm:text-[40px]">
+            {isEs ? "¿Quién juega hoy?" : "Who's playing today?"}
+          </h1>
 
-            <div className="space-y-1.5">
-              <div className="px-0.5 text-[12px] font-medium text-zinc-300">
-                {t.welcomeRegionLabel}
-              </div>
-              <div
-                role="radiogroup"
-                aria-label={t.welcomeRegionLabel}
-                className="grid grid-cols-3 gap-1.5 rounded-lg border border-white/[0.1] bg-[#08080C]/85 p-1"
-              >
-                {SERVERS.map((srv) => {
-                  const selected = server === srv;
-                  return (
-                    <button
-                      key={srv}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      disabled={verifying}
-                      onClick={() => {
-                        setServer(srv);
-                        if (errorMsg) setErrorMsg(null);
-                      }}
-                      className={`rounded-md py-2 text-[13px] font-semibold transition-all duration-150 active:scale-[0.97] ${
-                        selected
-                          ? "bg-zinc-50 text-[#08080A] shadow-sm"
-                          : "text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
-                      }`}
-                    >
-                      {serverLabel(srv, language)}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+          {/* Larger, Crisp Profile Cards (172px-180px) */}
+          <div className="mt-10 flex flex-wrap items-start justify-center gap-7 sm:gap-8">
+            {orderedProfiles.map((profile) => {
+              const avatarSrc = resolvePlayerAvatar(config, profile.playerName);
 
-            {errorMsg && (
-              <div
-                role="alert"
-                className="wl-animate-fade flex items-start gap-2.5 rounded-lg border border-[#F87171]/35 bg-[#F87171]/12 px-3.5 py-2.5 text-[13px] leading-snug text-[#FCA5A5]"
-              >
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#F87171]" />
-                <span>{errorMsg}</span>
-              </div>
-            )}
-          </div>
-
-          {/* Primary Enter Button */}
-          <button
-            type="submit"
-            disabled={verifying || !nick.trim()}
-            className="wl-btn-primary group inline-flex w-full items-center justify-center gap-2 rounded-lg px-5 py-3 text-[14.5px]"
-          >
-            {verifying ? (
-              <>
-                <RefreshCw className="h-4 w-4 animate-spin" />
-                <span>{t.welcomeCheckingBtn}</span>
-              </>
-            ) : (
-              <>
-                <span>{t.homeStartBtn}</span>
-                <ArrowRight className="h-4 w-4 transition-transform duration-150 group-hover:translate-x-0.5" />
-              </>
-            )}
-          </button>
-
-          {/* Quick jump back to already-linked regions when switching to an unlinked server */}
-          {otherSavedRegions.length > 0 && onSelectSavedRegion && (
-            <div className="w-full space-y-2 border-t border-white/[0.08] pt-3.5">
-              <div className="text-center text-[12px] font-medium text-zinc-400">
-                {language === "es"
-                  ? "Regiones vinculadas"
-                  : "Linked regions"}
-              </div>
-              <div className="flex flex-wrap justify-center gap-2">
-                {otherSavedRegions.map((entry) => (
+              return (
+                <div
+                  key={profile.key}
+                  className="group/tile relative flex w-[172px] flex-col items-center sm:w-[180px]"
+                >
                   <button
-                    key={entry.server}
                     type="button"
                     disabled={verifying}
-                    onClick={() => onSelectSavedRegion(entry.server)}
-                    className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12px]"
+                    onClick={() => void onEnterSavedProfile(profile)}
+                    className="group relative h-[172px] w-[172px] overflow-hidden rounded-xl border border-white/[0.1] bg-[#121721] shadow-[0_14px_36px_rgba(0,0,0,0.55)] transition-all duration-200 ease-out hover:scale-[1.03] hover:border-white/35 focus:outline-none disabled:opacity-60 sm:h-[180px] sm:w-[180px]"
                   >
-                    <span className="font-semibold text-zinc-50">
-                      {entry.playerName}
-                    </span>
-                    <span className="text-zinc-400">·</span>
-                    <span className="text-[#E2B866]">
-                      {serverLabel(entry.server, language)}
-                    </span>
+                    <PlayerAvatar
+                      src={avatarSrc}
+                      playerName={profile.playerName}
+                      className="h-full w-full"
+                    />
                   </button>
-                ))}
+
+                  {/* Player Name & Guild */}
+                  <div className="mt-3.5 flex w-full flex-col items-center text-center">
+                    <div className="flex max-w-full items-center justify-center gap-1">
+                      <span className="truncate text-[15.5px] font-semibold text-zinc-100 transition-colors group-hover/tile:text-white">
+                        {profile.playerName}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => onRemoveSavedProfile(profile)}
+                        title={isEs ? "Quitar cuenta" : "Remove profile"}
+                        aria-label={
+                          isEs
+                            ? `Quitar ${profile.playerName}`
+                            : `Remove ${profile.playerName}`
+                        }
+                        className="rounded p-0.5 text-zinc-500 opacity-0 transition-all hover:bg-white/[0.08] hover:text-rose-300 group-hover/tile:opacity-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                    {profile.guildName && (
+                      <div className="mt-0.5 w-full truncate text-[12px] text-zinc-400">
+                        {profile.allianceName
+                          ? `[${profile.allianceName}] ${profile.guildName}`
+                          : profile.guildName}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* + Añadir cuenta Tile */}
+            <div className="flex w-[172px] flex-col items-center sm:w-[180px]">
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={() => {
+                  setErrorMsg(null);
+                  setAddingAccount((prev) => !prev);
+                }}
+                className={`group flex h-[172px] w-[172px] flex-col items-center justify-center rounded-xl border border-dashed bg-[#121721]/75 transition-all duration-200 hover:scale-[1.03] hover:border-white/30 hover:bg-[#181F2C]/90 sm:h-[180px] sm:w-[180px] ${
+                  addingAccount
+                    ? "border-white/35 bg-[#181F2C]/95"
+                    : "border-white/[0.14]"
+                }`}
+              >
+                <span className="flex h-12 w-12 items-center justify-center rounded-lg border border-white/[0.1] bg-white/[0.05] text-zinc-300 transition-colors group-hover:border-white/25 group-hover:text-white">
+                  <Plus className="h-6 w-6" />
+                </span>
+              </button>
+              <div className="mt-3.5 text-center text-[15px] font-medium text-zinc-400">
+                {isEs ? "Añadir cuenta" : "Add account"}
               </div>
             </div>
+          </div>
+
+          {/* Add Account Verification Panel */}
+          {addingAccount && (
+            <form
+              onSubmit={(e) => void handleSubmitAddAccount(e)}
+              className="wl-animate-card mt-9 w-full max-w-[460px] rounded-xl border border-white/[0.09] bg-[#121721] p-5 shadow-[0_20px_54px_rgba(0,0,0,0.65)]"
+            >
+              <div className="mb-3.5 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-[14px] font-semibold text-zinc-100">
+                    {isEs ? "Vincular personaje" : "Link character"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenServerSelector}
+                    className="rounded-md border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-zinc-300 transition-colors hover:bg-white/[0.1] hover:text-white"
+                  >
+                    {serverLabel(activeServer, language)}
+                  </button>
+                </div>
+
+                {orderedProfiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAddingAccount(false);
+                      setErrorMsg(null);
+                    }}
+                    aria-label={isEs ? "Cerrar" : "Close"}
+                    className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2.5 sm:flex-row">
+                <div className="relative flex-1">
+                  <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+                  <input
+                    value={nick}
+                    onChange={(e) => {
+                      setNick(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    placeholder={t.homeNickPlaceholder}
+                    autoFocus
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={verifying}
+                    className="wl-input w-full rounded-lg py-2.5 pr-3.5 pl-9 text-[14px] font-medium"
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={verifying || !nick.trim()}
+                  className="wl-btn-primary inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-[13.5px]"
+                >
+                  {verifying ? (
+                    <>
+                      <RefreshCw className="h-4 w-4 animate-spin" />
+                      <span>{isEs ? "Buscando" : "Checking"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>{t.homeStartBtn}</span>
+                      <ArrowRight className="h-4 w-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {errorMsg && (
+                <div
+                  role="alert"
+                  className="wl-animate-fade mt-3 flex items-start gap-2 rounded-lg border border-rose-400/30 bg-rose-500/10 px-3 py-2 text-[12.5px] text-rose-300"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+                  <span>{errorMsg}</span>
+                </div>
+              )}
+            </form>
           )}
-        </form>
-      </Panel>
+        </div>
+      </main>
     </div>
   );
 }

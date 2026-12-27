@@ -246,7 +246,13 @@ impl CaptureManager {
             loop {
                 tokio::time::sleep(Duration::from_secs(2)).await;
                 let Some(manager) = weak.upgrade() else { break };
-                if refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await {
+                let upgraded = {
+                    let now_ms = Utc::now().timestamp_millis();
+                    let mut guard = manager.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.upgrade_unresolved_numeric_items(&manager.catalog, &manager.db, now_ms)
+                };
+                let repriced = refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
+                if upgraded || repriced {
                     manager.emit_all();
                 }
             }
@@ -908,19 +914,17 @@ async fn refresh_loot_prices(
     db: &Database,
     aodp: &AodpClient,
 ) -> bool {
+    let now_ms = Utc::now().timestamp_millis();
     let (server, keys) = {
         let mut guard = tracker.lock().unwrap_or_else(|e| e.into_inner());
-        (
-            guard.server(),
-            guard.due_prices(Utc::now().timestamp_millis()),
-        )
+        (guard.server(), guard.due_prices(now_ms))
     };
     if keys.is_empty() {
         return false;
     }
     let ids: Vec<_> = keys.iter().map(|(id, _)| id.clone()).collect();
     // Even on HTTP errors another concurrent market request may have populated SQLite.
-    let _ = aodp
+    let fetch_res = aodp
         .fetch_catalog_slice_prices(
             db,
             server,
@@ -929,6 +933,11 @@ async fn refresh_loot_prices(
             false,
         )
         .await;
+    let retry_delay_ms = match &fetch_res {
+        Ok(resp) if resp.rate_limited => (resp.cooldown_secs.max(3) as i64) * 1_000,
+        Err(_) => 5_000,
+        Ok(_) => 60_000,
+    };
     let mut changed = false;
     for (id, quality) in keys {
         let unit = aodp.resolve_unit_price(db, server, &id, quality);
@@ -937,6 +946,15 @@ async fn refresh_loot_prices(
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .apply_price(server, (id, quality), unit);
+        } else {
+            tracker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .reschedule_pending_price(
+                    server,
+                    (id, quality),
+                    now_ms.saturating_add(retry_delay_ms),
+                );
         }
     }
     changed

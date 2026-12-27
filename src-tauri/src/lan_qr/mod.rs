@@ -563,6 +563,7 @@ mod tests {
                 connected: true,
                 in_party: true,
                 party_member_count: 2,
+                party_total_loot_silver: 0,
                 zone_name: Some("Oakcopse".to_string()),
                 party_members: vec![
                     LiveCombatPlayer {
@@ -572,6 +573,7 @@ mod tests {
                         weapon_id: Some("T8_2H_CLEAVER_HELL".to_string()),
                         damage: 12_500,
                         healing: 400,
+                        estimated_silver: 0,
                         looted_items: vec![],
                     },
                     LiveCombatPlayer {
@@ -581,9 +583,11 @@ mod tests {
                         weapon_id: None,
                         damage: 0,
                         healing: 300,
+                        estimated_silver: 0,
                         looted_items: vec![],
                     },
                 ],
+                party_loot_feed: vec![],
                 updated_at_ms: 1_750_000_120_000,
             },
             listener_status: ListenerStatusPayload {

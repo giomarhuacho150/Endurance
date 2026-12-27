@@ -551,6 +551,9 @@ impl ItemCatalog {
         if let Some((sigil_en, sigil_es)) = royal_sigil_display_names(&upper) {
             return (sigil_en.to_string(), sigil_es.to_string());
         }
+        if let Some(trash_names) = trash_display_names(&upper) {
+            return trash_names;
+        }
         let guard = self
             .inner
             .read()
@@ -919,6 +922,28 @@ pub fn royal_sigil_display_names(item_id: &str) -> Option<(&'static str, &'stati
             Some(("Elder's Royal Sigil", "Sello real del anciano"))
         }
         _ => None,
+    }
+}
+
+/// Resolves localized `(EN, ES)` display names for Albion trash items (`TRASH`, `T1_TRASH..T8_TRASH`, `*_TRASH`)
+/// so live loot feeds render clean Spanish labels (`Basura T3`, etc.) instead of raw humanized `T3 Trash`.
+pub fn trash_display_names(item_id: &str) -> Option<(String, String)> {
+    let upper = item_id.trim().to_ascii_uppercase();
+    if upper.is_empty() {
+        return None;
+    }
+    let (tier, rest) = split_tier_and_rest(&upper);
+    let is_trash = upper == "TRASH"
+        || upper.ends_with("_TRASH")
+        || rest == "TRASH"
+        || rest.starts_with("TRASH_");
+    if !is_trash {
+        return None;
+    }
+    if tier > 0 {
+        Some((format!("T{tier} Trash"), format!("Basura T{tier}")))
+    } else {
+        Some(("Trash".to_string(), "Basura".to_string()))
     }
 }
 

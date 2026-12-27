@@ -140,6 +140,9 @@
   "party_updates": {
     "order_events": [233],
     "leader_events": [235],
+    "loot_setting_events": [236],
+    "silver_events": [237],
+    "player_updated_events": [238],
     "make_leader_ops": [231],
     "leave_ops": [229]
   },

@@ -839,6 +839,23 @@ export interface LiveLootedItem {
   timestamp_utc: string;
 }
 
+export interface PartyLootFeedItem {
+  id: string;
+  item_id: string;
+  item_name: string;
+  name_es: string;
+  name_en: string;
+  tier: number;
+  enchantment: number;
+  quality: number;
+  player_name: string;
+  quantity: number;
+  unit_price: number;
+  total_price: number;
+  timestamp: string;
+  picked_at_ms: number;
+}
+
 export interface LiveCombatPlayer {
   player_id: string | null;
   is_leader: boolean;
@@ -846,6 +863,7 @@ export interface LiveCombatPlayer {
   weapon_id: string | null;
   damage: number;
   healing: number;
+  estimated_silver?: number;
   looted_items: LiveLootedItem[];
 }
 
@@ -853,8 +871,10 @@ export interface CombatLootLiveUpdate {
   connected: boolean;
   in_party: boolean;
   party_member_count: number;
+  party_total_loot_silver?: number;
   zone_name: string | null;
   party_members: LiveCombatPlayer[];
+  party_loot_feed?: PartyLootFeedItem[];
   updated_at_ms: number;
 }
 

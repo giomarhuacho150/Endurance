@@ -108,8 +108,26 @@ impl Default for UpdateFameMapping {
 pub struct PartyUpdatesMapping {
     pub order_events: Vec<i32>,
     pub leader_events: Vec<i32>,
+    #[serde(default = "default_party_loot_setting_events")]
+    pub loot_setting_events: Vec<i32>,
+    #[serde(default = "default_party_silver_events")]
+    pub silver_events: Vec<i32>,
+    #[serde(default = "default_party_player_updated_events")]
+    pub player_updated_events: Vec<i32>,
     pub make_leader_ops: Vec<i32>,
     pub leave_ops: Vec<i32>,
+}
+
+fn default_party_loot_setting_events() -> Vec<i32> {
+    vec![236]
+}
+
+fn default_party_silver_events() -> Vec<i32> {
+    vec![237]
+}
+
+fn default_party_player_updated_events() -> Vec<i32> {
+    vec![238]
 }
 
 impl Default for PartyUpdatesMapping {
@@ -117,6 +135,9 @@ impl Default for PartyUpdatesMapping {
         Self {
             order_events: vec![233],
             leader_events: vec![235],
+            loot_setting_events: default_party_loot_setting_events(),
+            silver_events: default_party_silver_events(),
+            player_updated_events: default_party_player_updated_events(),
             make_leader_ops: vec![231],
             leave_ops: vec![229],
         }

@@ -85,11 +85,11 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
             lines.push("---------------------------------------------".to_string());
             for p in &result.payouts {
                 let tag = if p.is_fixed_pay {
-                    format!("[{} | FIJO]", p.role)
+                    format!("[{} | FIJO]", p.role.as_str())
                 } else {
                     format!(
                         "[{} | {:.2}x | {}m]",
-                        p.role,
+                        p.role.as_str(),
                         f64::from(p.weight_bps) / 10_000.0,
                         p.minutes_played
                     )
@@ -100,6 +100,13 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                     tag,
                     format_silver(p.net_payout_silver, lang)
                 );
+                if p.role_bonus_silver > 0 {
+                    line.push_str(&format!(
+                        "  ({} +{})",
+                        p.role.as_str(),
+                        format_silver(p.role_bonus_silver, lang)
+                    ));
+                }
                 if p.fines_applied_silver > 0 {
                     line.push_str(&format!(
                         "  (multa -{})",
@@ -174,11 +181,11 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
             lines.push("---------------------------------------------".to_string());
             for p in &result.payouts {
                 let tag = if p.is_fixed_pay {
-                    format!("[{} | FIXED]", p.role)
+                    format!("[{} | FIXED]", p.role.as_str())
                 } else {
                     format!(
                         "[{} | {:.2}x | {}m]",
-                        p.role,
+                        p.role.as_str(),
                         f64::from(p.weight_bps) / 10_000.0,
                         p.minutes_played
                     )
@@ -189,6 +196,13 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                     tag,
                     format_silver(p.net_payout_silver, lang)
                 );
+                if p.role_bonus_silver > 0 {
+                    line.push_str(&format!(
+                        "  ({} +{})",
+                        p.role.as_str(),
+                        format_silver(p.role_bonus_silver, lang)
+                    ));
+                }
                 if p.fines_applied_silver > 0 {
                     line.push_str(&format!(
                         "  (fine -{})",
@@ -308,6 +322,7 @@ pub fn export_split_csv(result: &SplitResult) -> Result<String, ExportError> {
         "weight_bps",
         "minutes_played",
         "base_payout_silver",
+        "role_bonus_silver",
         "fine_bonus_silver",
         "fines_applied_silver",
         "unpaid_fine_debt_silver",
@@ -323,6 +338,7 @@ pub fn export_split_csv(result: &SplitResult) -> Result<String, ExportError> {
             &p.weight_bps.to_string(),
             &p.minutes_played.to_string(),
             &p.base_payout_silver.to_string(),
+            &p.role_bonus_silver.to_string(),
             &p.fine_bonus_silver.to_string(),
             &p.fines_applied_silver.to_string(),
             &p.unpaid_fine_debt_silver.to_string(),
@@ -392,8 +408,8 @@ mod tests {
     use super::*;
     use crate::core::guild_profile::ActivityProfile;
     use crate::economy::split_engine::{
-        calculate_split, ParticipantPayMode, SplitInput, SplitParticipantInput, TaxBase,
-        ValuationMode,
+        calculate_split, ParticipantPayMode, ParticipantRole, RepairsOrder, SplitInput,
+        SplitParticipantInput, ValuationMode,
     };
 
     #[test]
@@ -407,11 +423,13 @@ mod tests {
             },
             expenses: vec![],
             guild_tax_bps: 1000,
-            tax_base: TaxBase::AfterExpenses,
+            repairs_order: RepairsOrder::BeforeTax,
+            caller_bonus: Default::default(),
+            scout_bonus: Default::default(),
             fine_destination: FineDestination::GuildFund,
             participants: vec![SplitParticipantInput {
                 player_name: "Alice".to_string(),
-                role: "Tank".to_string(),
+                role: ParticipantRole::Member,
                 pay_mode: ParticipantPayMode::WeightedShare {
                     weight_bps: 10_000,
                     minutes_played: 60,
@@ -428,7 +446,7 @@ mod tests {
 
         let csv = export_split_csv(&result).expect("csv");
         assert!(csv.contains("player_name,role,pay_type"));
-        assert!(csv.contains("Alice,Tank,weighted"));
+        assert!(csv.contains("Alice,member,weighted"));
 
         let json = export_split_json(&result).expect("json");
         assert!(json.contains("\"effective_gross_silver\": 8000000"));

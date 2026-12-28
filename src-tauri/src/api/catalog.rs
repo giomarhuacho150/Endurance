@@ -934,7 +934,7 @@ pub fn trash_display_names(item_id: &str) -> Option<(String, String)> {
     }
     let (tier, rest) = split_tier_and_rest(&upper);
     let is_trash = upper == "TRASH"
-        || upper.ends_with("_TRASH")
+        || rest.ends_with("_TRASH")
         || rest == "TRASH"
         || rest.starts_with("TRASH_");
     if !is_trash {

@@ -12,7 +12,6 @@ import {
   Eye,
   History,
   MapPin,
-  RotateCcw,
   ShieldAlert,
   Skull,
   Trash2,
@@ -21,7 +20,10 @@ import {
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import { CombatLootSession } from "../components/CombatLootSession";
+import {
+  CombatLootSession,
+  EndSessionButton,
+} from "../components/CombatLootSession";
 import {
   LootSplitWizard,
   pingRecordToCardData,
@@ -39,7 +41,6 @@ import {
 } from "../lib/i18n";
 import { formatReceiptDiscordText } from "../lib/splitReceipt";
 import {
-  createIdleLiveSession,
   hasLiveSessionActivity,
   loadLiveSession,
   normalizeLiveSession,
@@ -287,16 +288,12 @@ export function CombatLootView({
     };
   }, [subTab, session.status, session.startedAt]);
 
-  async function handleResetSoloSession() {
-    try {
-      const snap = await api.resetLiveSession();
-      setSession(normalizeLiveSession(snap.session));
-      setListenerStatus(snap.listener_status);
-      setLiveCombatLoot(snap.combat_loot);
-    } catch {
-      setSession(createIdleLiveSession());
-    }
-    onNotify(isEs ? "Sesión reiniciada." : "Session reset.");
+  function handleSessionEnded(
+    snap: Awaited<ReturnType<typeof api.resetLiveSession>>,
+  ) {
+    setSession(normalizeLiveSession(snap.session));
+    setListenerStatus(snap.listener_status);
+    setLiveCombatLoot(snap.combat_loot);
   }
 
   const isSessionActive =
@@ -427,22 +424,25 @@ export function CombatLootView({
   // Photon membership is authoritative. A pasted chest may contain former
   // members or other guild players and must never change this roster.
   const partyRows = useMemo(() => {
-    if (!liveCombatLoot?.in_party || liveCombatLoot.party_member_count < 2)
-      return [];
+    if (!liveCombatLoot?.in_party) return [];
     return liveCombatLoot.party_members.map((member) => ({
       member,
       quantity: member.looted_items.reduce(
         (sum, item) => sum + item.quantity,
         0,
       ),
-      silver: member.looted_items.reduce(
-        (sum, item) => sum + item.quantity * item.estimated_unit_value,
-        0,
-      ),
+      silver:
+        member.estimated_silver ??
+        member.looted_items.reduce(
+          (sum, item) => sum + item.quantity * item.estimated_unit_value,
+          0,
+        ),
     }));
   }, [liveCombatLoot]);
   const partyCount = partyRows.length;
-  const partySilver = partyRows.reduce((sum, row) => sum + row.silver, 0);
+  const partySilver =
+    liveCombatLoot?.party_total_loot_silver ??
+    partyRows.reduce((sum, row) => sum + row.silver, 0);
 
   const liveLootEvents = useMemo<ExternalLootEvent[]>(() => {
     if (!partyRows.length) return [];
@@ -696,16 +696,6 @@ export function CombatLootView({
     setResolutions([]);
     setAuditReport(null);
     setRowFilter("all");
-    void api
-      .resetLiveSession()
-      .then((snap) => {
-        setSession(normalizeLiveSession(snap.session));
-        setListenerStatus(snap.listener_status);
-        setLiveCombatLoot(snap.combat_loot);
-      })
-      .catch(() => {
-        setLiveCombatLoot(null);
-      });
   }
 
   async function handleResolveItem(item: AuditItemRecord) {
@@ -1096,14 +1086,13 @@ export function CombatLootView({
         )}
 
         {showSoloReset && sessionHasData && (
-          <button
-            type="button"
-            onClick={() => void handleResetSoloSession()}
-            className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[12px]"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-zinc-400" />
-            <span>{t.homeResetSession}</span>
-          </button>
+          <EndSessionButton
+            session={session}
+            elapsedMs={effectiveElapsedMs}
+            language={language}
+            onEnded={handleSessionEnded}
+            onNotify={onNotify}
+          />
         )}
       </div>
     );
@@ -1425,14 +1414,17 @@ export function CombatLootView({
             )}
 
             {(playerRows.length > 0 || partyCount > 0) && (
-              <button
-                type="button"
-                onClick={handleClearContent}
-                title={isEs ? "Limpiar sesión" : "Clear session"}
-                className="wl-btn-secondary rounded-lg p-2 text-zinc-300 hover:text-zinc-50"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-              </button>
+              <EndSessionButton
+                session={session}
+                elapsedMs={effectiveElapsedMs}
+                language={language}
+                clearAudit
+                onNotify={onNotify}
+                onEnded={(snap) => {
+                  handleSessionEnded(snap);
+                  handleClearContent();
+                }}
+              />
             )}
           </div>
         </div>
@@ -1824,12 +1816,12 @@ export function CombatLootView({
               const extraParts: string[] = [];
               if (ping.caller_silver > 0) {
                 extraParts.push(
-                  `Caller ${ping.caller_pct}% (${formatCompactSilver(ping.caller_silver, language)})`,
+                  `Caller ${ping.caller_pct ? ping.caller_pct + "%" : ""} (${formatCompactSilver(ping.caller_silver, language)})`,
                 );
               }
               if (ping.scout_count > 0 && ping.scouts_total_silver > 0) {
                 extraParts.push(
-                  `${ping.scout_count} ${ping.scout_count === 1 ? "scout" : "scouts"} (${formatCompactSilver(ping.per_scout_silver, language)} ${isEs ? "c/u" : "ea"})`,
+                  `${ping.scout_count} ${ping.scout_count === 1 ? "scout" : "scouts"} (${formatCompactSilver(ping.scouts_total_silver, language)} total)`,
                 );
               }
 
@@ -1939,13 +1931,16 @@ export function CombatLootView({
                         {isEs ? "Cofre neto" : "Net chest"}
                       </div>
                       <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-100">
-                        {formatCompactSilver(ping.net_chest_silver, language)}
+                        {formatCompactSilver(
+                          ping.distributable_silver,
+                          language,
+                        )}
                       </div>
                     </div>
 
                     <div className="pl-3 text-right">
                       <div className="text-[11px] font-medium text-zinc-500">
-                        {isEs ? "Por persona" : "Per person"}
+                        {isEs ? "Pago base" : "Base pay"}
                       </div>
                       <div
                         title={formatSilver(ping.per_person_silver, language)}
@@ -2189,9 +2184,6 @@ export function CombatLootView({
             split.names.length || defaultPartySizeForActivity(activity)
           }
           initialParticipantNames={split.names}
-          defaultScoutFixedPay={
-            activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000
-          }
           missingPlayers={split.missing}
           onClose={() => setSplit(null)}
           onNotify={onNotify}

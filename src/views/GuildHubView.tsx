@@ -59,7 +59,7 @@ export function GuildHubView({
     const taxPct = ((draft?.economy.default_guild_tax_bps ?? 1000) / 100).toFixed(1);
     const tabPct = ((draft?.economy.tab_discount_bps ?? 2000) / 100).toFixed(0);
     const scoutPay = formatSilver(
-      draft?.economy.default_scout_fixed_pay ?? 1_500_000,
+      draft?.economy.default_scout_fixed_pay ?? 0,
       language,
     );
     const minIp = draft?.regear.min_item_power ?? 1300;

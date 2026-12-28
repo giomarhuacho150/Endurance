@@ -8,7 +8,6 @@ import {
   MessageCircle,
   Monitor,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -17,6 +16,7 @@ import {
   PandoraInfoDialog,
   type PandoraInfoDialogKind,
 } from "../components/AppFooter";
+import { EndSessionButton } from "../components/CombatLootSession";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { PandoraShieldMark } from "../components/TopNav";
 import {
@@ -235,19 +235,6 @@ export function SettingsView({
         capture_adapter: next.adapterId,
         capture_debug_log: next.debugLogEnabled,
       });
-    } catch (err) {
-      onNotify(String(err));
-    } finally {
-      setCaptureBusy(false);
-    }
-  }
-
-  async function handleResetSession() {
-    setCaptureBusy(true);
-    try {
-      const snap = await api.resetLiveSession();
-      setListenerStatus(snap.listener_status);
-      onNotify(isEs ? "Sesión reiniciada." : "Session reset.");
     } catch (err) {
       onNotify(String(err));
     } finally {
@@ -676,7 +663,7 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-0.5">
                   <div className="text-[15px] font-medium text-zinc-100">
-                    {t.homeResetSession}
+                    {isEs ? "Terminar sesión" : "End session"}
                   </div>
                   <div className="text-[13.5px] text-zinc-400">
                     {isEs
@@ -684,15 +671,14 @@ export function SettingsView({
                       : "Clears timer, chests, and accumulated loot for the current session."}
                   </div>
                 </div>
-                <button
-                  type="button"
+                <EndSessionButton
+                  language={language}
                   disabled={captureBusy}
-                  onClick={() => void handleResetSession()}
-                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                >
-                  <RotateCcw className="h-4 w-4 text-zinc-400" />
-                  <span>{t.homeResetSession}</span>
-                </button>
+                  onNotify={onNotify}
+                  onEnded={(snapshot) =>
+                    setListenerStatus(snapshot.listener_status)
+                  }
+                />
               </div>
             </div>
           </section>

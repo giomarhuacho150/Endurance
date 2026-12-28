@@ -130,38 +130,24 @@ impl Protocol16Value {
         }
     }
 
-    /// Concise shape summary for opt-in diagnostic calibration logs.
-    pub fn debug_summary(&self) -> String {
+    /// Diagnostic metadata only. Never log parameter values or array contents.
+    pub fn debug_summary(&self) -> &'static str {
         match self {
-            Self::Null => "Null".to_string(),
-            Self::Bool(b) => format!("Bool({b})"),
-            Self::Byte(v) => format!("Byte({v})"),
-            Self::Short(v) => format!("Short({v})"),
-            Self::Int(v) => format!("Int({v})"),
-            Self::Long(v) => format!("Long({v})"),
-            Self::Float(v) => format!("Float({v:.2})"),
-            Self::Double(v) => format!("Double({v:.2})"),
-            Self::String(s) => {
-                let clipped: String = s.chars().take(48).collect();
-                format!("Str({clipped:?})")
-            }
-            Self::ByteArray(b) => format!("Bytes[{}]", b.len()),
-            Self::IntArray(arr) => {
-                let preview: Vec<String> = arr.iter().take(6).map(ToString::to_string).collect();
-                format!("IntArr[{}]({})", arr.len(), preview.join(","))
-            }
-            Self::StringArray(arr) => {
-                let preview: Vec<String> = arr.iter().take(6).map(|s| format!("{s:?}")).collect();
-                format!("StrArr[{}]({})", arr.len(), preview.join(","))
-            }
-            Self::Array(arr) => {
-                let preview: Vec<String> = arr.iter().take(4).map(Self::debug_summary).collect();
-                format!("Arr[{}]({})", arr.len(), preview.join(", "))
-            }
-            Self::Dictionary(pairs) => format!("Dict[{}]", pairs.len()),
-            Self::Custom { type_code, data } => {
-                format!("Custom(0x{type_code:02X}, len={})", data.len())
-            }
+            Self::Null => "Null",
+            Self::Bool(_) => "Bool",
+            Self::Byte(_) => "Byte",
+            Self::Short(_) => "Short",
+            Self::Int(_) => "Int",
+            Self::Long(_) => "Long",
+            Self::Float(_) => "Float",
+            Self::Double(_) => "Double",
+            Self::String(_) => "String",
+            Self::ByteArray(_) => "Bytes",
+            Self::IntArray(_) => "IntArray",
+            Self::StringArray(_) => "StringArray",
+            Self::Array(_) => "Array",
+            Self::Dictionary(_) => "Dictionary",
+            Self::Custom { .. } => "Custom",
         }
     }
 }

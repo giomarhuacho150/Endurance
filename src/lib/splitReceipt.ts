@@ -1,14 +1,18 @@
 import { activityLabel, formatSilver, serverLabel } from "./i18n";
-import type { ActivityProfile, AlbionServer, Language } from "../types/pandora";
+import type {
+  ActivityProfile,
+  AlbionServer,
+  Language,
+  SplitParticipantRole,
+} from "../types/pandora";
 
-export type SplitParticipantRole = "member" | "caller" | "scout";
+export type { SplitParticipantRole } from "../types/pandora";
 export type PenaltyKind = "none" | "percent" | "fixed";
 export type FineDestinationMode = "redistribute" | "guild_bank";
 
 export interface SplitParticipantInputRow {
   id: string;
   name: string;
-  included?: boolean;
   role: SplitParticipantRole;
   penaltyKind: PenaltyKind;
   penaltyValue: number;
@@ -23,6 +27,7 @@ export interface SplitParticipantPayout {
   penaltyKind: PenaltyKind;
   penaltyValue: number;
   penaltyReason: string;
+  roleBonusSilver?: number;
   bonusSilver: number;
   finalPayout: number;
   isSummaryGroup?: boolean;
@@ -41,6 +46,11 @@ export interface SplitReceiptData {
   title: string;
   activity: ActivityProfile;
   utcStamp: string;
+  totalDeductions?: number;
+  guildTax?: number;
+  uncoveredExpenses?: number;
+  repairsOrder?: "before_tax" | "after_tax";
+  scoutPct?: number;
   gross: number;
   repair: number;
   netAfterRepair: number;
@@ -82,6 +92,8 @@ export function participantRoleLabel(
   language: Language,
 ): string {
   switch (role) {
+    case "excluded":
+      return language === "es" ? "Excluido" : "Excluded";
     case "caller":
       return "Caller";
     case "scout":
@@ -91,293 +103,99 @@ export function participantRoleLabel(
   }
 }
 
-export interface ExecutiveSplitComputation {
-  gross: number;
-  repair: number;
-  netAfterRepair: number;
-  callerPct: number;
-  callerSilver: number;
-  activeScouts: number;
-  scoutsTotalSilver: number;
-  perScoutSilver: number;
-  distributable: number;
-  players: number;
-  totalParticipants: number;
-  includedNamedCount: number;
-  unnamedMembersCount: number;
-  perPerson: number;
-  totalDeductions: number;
-  fineDestination: FineDestinationMode;
-  totalPenaltiesSilver: number;
-  penaltiesToGuildBank: number;
-  penaltiesRedistributed: number;
-  participants: SplitParticipantPayout[];
+// Only legacy receipts treated reserved role pools as deductions.
+export function receiptDeductions(data: SplitReceiptData): number {
+  return (
+    data.totalDeductions ??
+    data.repair +
+      data.callerSilver +
+      data.scoutsTotalSilver +
+      (data.penaltiesToGuildBank ?? 0)
+  );
 }
 
-/**
- * Computes exact headcount, auto-roster, or hybrid (total participants + named exceptions)
- * payouts with roles (Miembro / Caller / Scout), percentage or fixed penalties,
- * and penalty destination (redistribute vs guild bank).
- */
-export function computeExecutiveSplit(params: {
-  chestSilver: number;
-  bankRepair: number;
-  peopleCount: number;
-  callerPct: number;
-  hasScouts: boolean;
-  scoutCount: number;
-  scoutPayKind: "fixed" | "percent";
-  scoutFixedPerScout: number;
-  scoutTotalPct: number;
-  roster: SplitParticipantInputRow[];
-  fineDestination: FineDestinationMode;
-  language?: Language;
-}): ExecutiveSplitComputation {
-  const isEs = (params.language ?? "es") === "es";
-  const gross = Math.max(0, Math.trunc(params.chestSilver || 0));
-  const repair = Math.min(gross, Math.max(0, Math.trunc(params.bankRepair || 0)));
-  const netAfterRepair = Math.max(0, gross - repair);
-
-  const safeCallerPct = Math.min(50, Math.max(0, Number(params.callerPct) || 0));
-  const callerBps = Math.round(safeCallerPct * 100);
-  const callerSilver = Math.floor((netAfterRepair * callerBps) / 10_000);
-  const afterCaller = Math.max(0, netAfterRepair - callerSilver);
-
-  const includedRoster = params.roster
-    .filter((row) => row.included !== false)
-    .map((row) => ({ ...row, name: row.name.trim() }))
-    .filter((row) => row.name.length > 0);
-
-  const includedNamedCount = includedRoster.length;
-  const totalParticipants = Math.min(
-    200,
-    Math.max(1, Math.max(Math.trunc(params.peopleCount || 1), includedNamedCount)),
-  );
-  const unnamedMembersCount = Math.max(0, totalParticipants - includedNamedCount);
-
-  const namedScouts = includedRoster.filter((r) => r.role === "scout");
-  const namedCallers = includedRoster.filter((r) => r.role === "caller");
-
-  const activeScouts = params.hasScouts
-    ? Math.min(20, Math.max(1, Math.trunc(params.scoutCount || namedScouts.length || 1)))
-    : 0;
-
-  let scoutsTotalSilver = 0;
-  let perScoutSilver = 0;
-  if (activeScouts > 0) {
-    if (params.scoutPayKind === "fixed") {
-      const rawTotal =
-        Math.max(0, Math.trunc(params.scoutFixedPerScout || 0)) * activeScouts;
-      scoutsTotalSilver = Math.min(afterCaller, rawTotal);
-      perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
-    } else {
-      const safeScoutPct = Math.min(50, Math.max(0, Number(params.scoutTotalPct) || 0));
-      const scoutBps = Math.round(safeScoutPct * 100);
-      scoutsTotalSilver = Math.min(
-        afterCaller,
-        Math.floor((afterCaller * scoutBps) / 10_000),
-      );
-      perScoutSilver = Math.floor(scoutsTotalSilver / activeScouts);
-    }
-  }
-
-  const distributable = Math.max(0, afterCaller - scoutsTotalSilver);
-
-  // Named scouts receiving dedicated scout pay do not also draw from the main member pool.
-  const scoutsUseDedicatedPay = activeScouts > 0 && scoutsTotalSilver > 0;
-  const namedNonScoutCount = includedNamedCount - namedScouts.length;
-  const nonScoutTotalCount = namedNonScoutCount + unnamedMembersCount;
-
-  const players =
-    scoutsUseDedicatedPay && nonScoutTotalCount > 0
-      ? nonScoutTotalCount
-      : totalParticipants;
-
-  const perPerson = players > 0 ? Math.floor(distributable / players) : 0;
-
-  if (includedNamedCount === 0) {
-    return {
-      gross,
-      repair,
-      netAfterRepair,
-      callerPct: safeCallerPct,
-      callerSilver,
-      activeScouts,
-      scoutsTotalSilver,
-      perScoutSilver,
-      distributable,
-      players,
-      totalParticipants,
-      includedNamedCount: 0,
-      unnamedMembersCount: totalParticipants,
-      perPerson,
-      totalDeductions: repair + callerSilver + scoutsTotalSilver,
-      fineDestination: params.fineDestination,
-      totalPenaltiesSilver: 0,
-      penaltiesToGuildBank: 0,
-      penaltiesRedistributed: 0,
-      participants: [],
-    };
-  }
-
-  const callerBonusEach =
-    callerSilver > 0 && namedCallers.length > 0
-      ? Math.floor(callerSilver / namedCallers.length)
-      : 0;
-  const callerBonusRemainder =
-    callerSilver > 0 && namedCallers.length > 0
-      ? callerSilver - callerBonusEach * namedCallers.length
-      : 0;
-
-  let callerIdxSeen = 0;
-  const preliminary: SplitParticipantPayout[] = includedRoster.map((row) => {
-    let basePayout = perPerson;
-    if (row.role === "scout" && scoutsUseDedicatedPay) {
-      basePayout = perScoutSilver;
-    } else if (row.role === "caller" && callerBonusEach > 0) {
-      const extra = callerIdxSeen === 0 ? callerBonusRemainder : 0;
-      callerIdxSeen += 1;
-      basePayout = perPerson + callerBonusEach + extra;
-    }
-
-    let penaltySilver = 0;
-    if (row.penaltyKind === "percent") {
-      const pct = Math.min(100, Math.max(0, Number(row.penaltyValue) || 0));
-      penaltySilver = Math.min(
-        basePayout,
-        Math.floor((basePayout * Math.round(pct * 100)) / 10_000),
-      );
-    } else if (row.penaltyKind === "fixed") {
-      penaltySilver = Math.min(
-        basePayout,
-        Math.max(0, Math.trunc(row.penaltyValue || 0)),
-      );
-    }
-
-    return {
-      name: row.name,
-      role: row.role,
-      basePayout,
-      penaltySilver,
-      penaltyKind: penaltySilver > 0 ? row.penaltyKind : ("none" as PenaltyKind),
-      penaltyValue: penaltySilver > 0 ? row.penaltyValue : 0,
-      penaltyReason: row.penaltyReason.trim(),
-      bonusSilver: 0,
-      finalPayout: Math.max(0, basePayout - penaltySilver),
-    };
-  });
-
-  const totalPenaltiesSilver = preliminary.reduce(
-    (sum, p) => sum + p.penaltySilver,
-    0,
-  );
-
-  let penaltiesToGuildBank = 0;
-  let penaltiesRedistributed = 0;
-  let unnamedBonusEach = 0;
-
-  if (totalPenaltiesSilver > 0) {
-    if (params.fineDestination === "redistribute") {
-      const eligibleNamedIndices = preliminary
-        .map((p, idx) => (p.penaltySilver === 0 ? idx : -1))
-        .filter((idx) => idx >= 0);
-      const totalEligible = eligibleNamedIndices.length + unnamedMembersCount;
-
-      if (totalEligible > 0) {
-        const bonusEach = Math.floor(totalPenaltiesSilver / totalEligible);
-        let remainder = totalPenaltiesSilver - bonusEach * totalEligible;
-        for (const idx of eligibleNamedIndices) {
-          const extra = unnamedMembersCount === 0 && remainder > 0 ? 1 : 0;
-          if (extra > 0) remainder -= 1;
-          preliminary[idx].bonusSilver = bonusEach + extra;
-          preliminary[idx].finalPayout += bonusEach + extra;
-        }
-        if (unnamedMembersCount > 0) {
-          unnamedBonusEach = bonusEach;
-        }
-        penaltiesRedistributed =
-          preliminary.reduce((sum, p) => sum + p.bonusSilver, 0) +
-          unnamedBonusEach * unnamedMembersCount;
-      } else {
-        penaltiesToGuildBank = totalPenaltiesSilver;
-      }
-    } else {
-      penaltiesToGuildBank = totalPenaltiesSilver;
-    }
-  }
-
-  if (unnamedMembersCount > 0) {
-    preliminary.push({
-      name:
-        unnamedMembersCount === 1
-          ? isEs
-            ? "1 miembro estándar"
-            : "1 standard member"
-          : isEs
-            ? `Resto del grupo (×${unnamedMembersCount} · c/u)`
-            : `Other members (×${unnamedMembersCount} · ea)`,
-      role: "member",
-      basePayout: perPerson,
-      penaltySilver: 0,
-      penaltyKind: "none",
-      penaltyValue: 0,
-      penaltyReason: "",
-      bonusSilver: unnamedBonusEach,
-      finalPayout: perPerson + unnamedBonusEach,
-      isSummaryGroup: true,
-      groupCount: unnamedMembersCount,
+export function receiptLines(data: SplitReceiptData, language: Language) {
+  const es = language === "es";
+  const lines: {
+    label: string;
+    value: string;
+    tone: "amber" | "rose" | "muted";
+  }[] = [];
+  const amount = (v: number) =>
+    formatSilver(v, language) + (es ? " plata" : " silver");
+  if (data.repair)
+    lines.push({
+      label: es ? "Reparaciones" : "Repairs",
+      value: "-" + amount(data.repair),
+      tone: "rose",
     });
-  }
-
-  return {
-    gross,
-    repair,
-    netAfterRepair,
-    callerPct: safeCallerPct,
-    callerSilver,
-    activeScouts,
-    scoutsTotalSilver,
-    perScoutSilver,
-    distributable,
-    players,
-    totalParticipants,
-    includedNamedCount,
-    unnamedMembersCount,
-    perPerson,
-    totalDeductions:
-      repair + callerSilver + scoutsTotalSilver + penaltiesToGuildBank,
-    fineDestination: params.fineDestination,
-    totalPenaltiesSilver,
-    penaltiesToGuildBank,
-    penaltiesRedistributed,
-    participants: preliminary,
-  };
+  if (data.guildTax)
+    lines.splice(data.repairsOrder === "after_tax" ? 0 : lines.length, 0, {
+      label: es ? "Impuesto del gremio" : "Guild tax",
+      value: "-" + amount(data.guildTax),
+      tone: "rose",
+    });
+  if (data.penaltiesToGuildBank)
+    lines.push({
+      label: es ? "Multas al banco" : "Fines to guild bank",
+      value: "-" + amount(data.penaltiesToGuildBank),
+      tone: "rose",
+    });
+  if (data.uncoveredExpenses)
+    lines.push({
+      label: es ? "Reparaciones sin cubrir" : "Uncovered repairs",
+      value: amount(data.uncoveredExpenses),
+      tone: "muted",
+    });
+  const sign = data.totalDeductions === undefined ? "-" : "+";
+  if (data.callerSilver)
+    lines.push({
+      label: "Caller" + (data.callerPct ? " (" + data.callerPct + "%)" : ""),
+      value: sign + amount(data.callerSilver),
+      tone: "amber",
+    });
+  if (data.scoutsTotalSilver)
+    lines.push({
+      label:
+        "Scouts ×" +
+        data.activeScouts +
+        (data.scoutPct ? " (" + data.scoutPct + "%)" : ""),
+      value: sign + amount(data.scoutsTotalSilver),
+      tone: "amber",
+    });
+  return lines;
 }
 
 export function formatParticipantAdjustment(
   p: SplitParticipantPayout,
   language: Language,
 ): string {
-  const isEs = language === "es";
-  if (p.penaltySilver > 0) {
-    const amountPart =
-      p.penaltyKind === "percent"
-        ? `-${p.penaltyValue}% (-${formatSilver(p.penaltySilver, language)})`
-        : `-${formatSilver(p.penaltySilver, language)}`;
-    return p.penaltyReason ? `${amountPart} · ${p.penaltyReason}` : amountPart;
+  const parts: string[] = [];
+  if (p.roleBonusSilver)
+    parts.push("+" + formatSilver(p.roleBonusSilver, language));
+  if (p.penaltySilver) {
+    parts.push(
+      "-" +
+        formatSilver(p.penaltySilver, language) +
+        (p.penaltyKind === "percent" ? " (" + p.penaltyValue + "%)" : ""),
+    );
+    if (p.penaltyReason) parts.push(p.penaltyReason);
   }
-  if (p.bonusSilver > 0) {
-    return `+${formatSilver(p.bonusSilver, language)} ${isEs ? "(redist.)" : "(redist.)"}`;
-  }
-  return "—";
+  if (p.bonusSilver)
+    parts.push("+" + formatSilver(p.bonusSilver, language) + " (redist.)");
+  return parts.join(" · ") || "—";
 }
 
 function padRight(label: string, width: number): string {
-  return label.length >= width ? label : label + " ".repeat(width - label.length);
+  return label.length >= width
+    ? label
+    : label + " ".repeat(width - label.length);
 }
 
 function padLeft(value: string, width: number): string {
-  return value.length >= width ? value : " ".repeat(width - value.length) + value;
+  return value.length >= width
+    ? value
+    : " ".repeat(width - value.length) + value;
 }
 
 function clipStr(value: string, maxLen: number): string {
@@ -396,17 +214,15 @@ export function formatReceiptDiscordText(
   const isEs = language === "es";
   const actLabel = activityLabel(data.activity, language);
   const displayTitle = data.title.trim() || actLabel;
-  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const folio =
+    data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
   const srvLabel = data.server ? serverLabel(data.server, language) : null;
   const participants = data.participants ?? [];
-  const totalDeductions =
-    data.repair +
-    data.callerSilver +
-    data.scoutsTotalSilver +
-    (data.penaltiesToGuildBank ?? 0);
+  const totalDeductions = receiptDeductions(data);
 
   const silverUnit = isEs ? "plata" : "silver";
-  const divider = "----------------------------------------------------------------";
+  const divider =
+    "----------------------------------------------------------------";
   const labelW = 22;
   const valW = 16;
 
@@ -424,47 +240,23 @@ export function formatReceiptDiscordText(
     `${padRight(isEs ? "Actividad" : "Activity", labelW)}: ${displayTitle} (${actLabel})`,
   );
   if (srvLabel) {
-    lines.push(`${padRight(isEs ? "Servidor" : "Server", labelW)}: ${srvLabel}`);
+    lines.push(
+      `${padRight(isEs ? "Servidor" : "Server", labelW)}: ${srvLabel}`,
+    );
   }
   lines.push(
     `${padRight(isEs ? "Fecha UTC" : "UTC Date", labelW)}: ${data.utcStamp}   Folio: ${folio}`,
   );
   lines.push(divider);
   lines.push(
-    row(isEs ? "Cofre bruto" : "Gross chest", formatSilver(data.gross, language)),
+    row(
+      isEs ? "Cofre bruto" : "Gross chest",
+      formatSilver(data.gross, language),
+    ),
   );
-  if (data.repair > 0) {
+  for (const line of receiptLines(data, language)) {
     lines.push(
-      row(
-        isEs ? "Reparaciones / banco" : "Repairs / bank",
-        `-${formatSilver(data.repair, language)}`,
-      ),
-    );
-  }
-  if (data.callerSilver > 0) {
-    lines.push(
-      row(
-        `Caller (${data.callerPct}%)`,
-        `-${formatSilver(data.callerSilver, language)}`,
-      ),
-    );
-  }
-  if (data.activeScouts > 0 && data.scoutsTotalSilver > 0) {
-    const eachLabel = isEs ? "c/u" : "ea";
-    lines.push(
-      row(
-        `Scouts (${data.activeScouts})`,
-        `-${formatSilver(data.scoutsTotalSilver, language)}`,
-        `(${formatSilver(data.perScoutSilver, language)} ${eachLabel})`,
-      ),
-    );
-  }
-  if ((data.penaltiesToGuildBank ?? 0) > 0) {
-    lines.push(
-      row(
-        isEs ? "Multas al banco" : "Fines to guild bank",
-        `${formatSilver(data.penaltiesToGuildBank ?? 0, language)}`,
-      ),
+      padRight(line.label, labelW) + "  " + padLeft(line.value, valW + 7),
     );
   }
   if (totalDeductions > 0) {
@@ -500,9 +292,7 @@ export function formatReceiptDiscordText(
   if (participants.length > 0) {
     lines.push(divider);
     lines.push(
-      isEs
-        ? "DESGLOSE INDIVIDUAL DE PAGOS"
-        : "INDIVIDUAL PAYOUT BREAKDOWN",
+      isEs ? "DESGLOSE INDIVIDUAL DE PAGOS" : "INDIVIDUAL PAYOUT BREAKDOWN",
     );
     const nameW = 18;
     const roleW = 8;
@@ -631,51 +421,14 @@ export function renderReceiptToCanvas(
   const isEs = language === "es";
   const actLabel = activityLabel(data.activity, language);
   const displayTitle = data.title.trim() || actLabel;
-  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const folio =
+    data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
   const srvLabel = data.server ? serverLabel(data.server, language) : null;
   const participants = data.participants ?? [];
-  const totalDeductions =
-    data.repair +
-    data.callerSilver +
-    data.scoutsTotalSilver +
-    (data.penaltiesToGuildBank ?? 0);
+  const totalDeductions = receiptDeductions(data);
 
   const silverUnit = isEs ? "plata" : "silver";
-  interface DeductionLine {
-    label: string;
-    value: string;
-    tone: "muted" | "amber" | "rose";
-  }
-  const deductionLines: DeductionLine[] = [];
-  if (data.repair > 0) {
-    deductionLines.push({
-      label: isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees",
-      value: `-${formatSilver(data.repair, language)} ${silverUnit}`,
-      tone: "rose",
-    });
-  }
-  if (data.callerSilver > 0) {
-    deductionLines.push({
-      label: `Caller (${data.callerPct}%)`,
-      value: `-${formatSilver(data.callerSilver, language)} ${silverUnit}`,
-      tone: "amber",
-    });
-  }
-  if (data.activeScouts > 0 && data.scoutsTotalSilver > 0) {
-    deductionLines.push({
-      label: `Scouts (${data.activeScouts} · ${formatSilver(data.perScoutSilver, language)} ${isEs ? "c/u" : "ea"})`,
-      value: `-${formatSilver(data.scoutsTotalSilver, language)} ${silverUnit}`,
-      tone: "amber",
-    });
-  }
-  if ((data.penaltiesToGuildBank ?? 0) > 0) {
-    deductionLines.push({
-      label: isEs ? "Multas retenidas al banco del gremio" : "Penalties to guild bank",
-      value: `${formatSilver(data.penaltiesToGuildBank ?? 0, language)} ${silverUnit}`,
-      tone: "rose",
-    });
-  }
-
+  const deductionLines = receiptLines(data, language);
   const logicalWidth = participants.length > 0 ? 820 : 720;
   const outerPad = 24;
   const cardPad = 28;
@@ -768,8 +521,7 @@ export function renderReceiptToCanvas(
   ctx.fillText(metaParts.join("  ·  "), innerX + 44, y + 48);
 
   // Right Folio Pill
-  ctx.font =
-    "600 12px 'Inter', ui-monospace, SFMono-Regular, Menlo, monospace";
+  ctx.font = "600 12px 'Inter', ui-monospace, SFMono-Regular, Menlo, monospace";
   const folioW = ctx.measureText(folio).width + 20;
   drawRoundedRect(ctx, innerX + innerW - folioW, y + 4, folioW, 26, 6);
   ctx.fillStyle = "#161619";
@@ -787,7 +539,9 @@ export function renderReceiptToCanvas(
   ctx.textAlign = "right";
   ctx.textBaseline = "top";
   const partyDisplay =
-    data.partyCap !== null ? `${data.players}/${data.partyCap}` : `${data.players}`;
+    data.partyCap !== null
+      ? `${data.players}/${data.partyCap}`
+      : `${data.players}`;
   ctx.fillText(
     `${partyDisplay} ${
       data.players === 1
@@ -833,8 +587,8 @@ export function renderReceiptToCanvas(
       sub:
         totalDeductions > 0
           ? isEs
-            ? "gastos / roles / multas"
-            : "fees / roles / fines"
+            ? "gastos / impuesto / multas"
+            : "fees / tax / fines"
           : isEs
             ? "sin deducciones"
             : "none",
@@ -879,8 +633,7 @@ export function renderReceiptToCanvas(
     ctx.fillText(m.label, colX + 16, y + 14);
 
     ctx.fillStyle = m.color;
-    ctx.font =
-      "700 19px 'Inter', system-ui, -apple-system, sans-serif";
+    ctx.font = "700 19px 'Inter', system-ui, -apple-system, sans-serif";
     ctx.fillText(truncateText(ctx, m.value, colW - 28), colX + 16, y + 34);
 
     ctx.fillStyle = "#71717A";
@@ -890,7 +643,7 @@ export function renderReceiptToCanvas(
 
   y += metricStripH;
 
-  // DEDUCTIONS BREAKDOWN (only when deductions exist)
+  // Deductions and bonuses (only when deductions exist)
   if (deductionLines.length > 0) {
     y += 18;
     ctx.textAlign = "left";
@@ -898,7 +651,7 @@ export function renderReceiptToCanvas(
     ctx.fillStyle = "#A1A1AA";
     ctx.font = "600 11px 'Inter', system-ui, -apple-system, sans-serif";
     ctx.fillText(
-      isEs ? "DETALLE DE DEDUCCIONES" : "DEDUCTIONS BREAKDOWN",
+      isEs ? "Deducciones y bonos" : "Deductions and bonuses",
       innerX,
       y,
     );
@@ -927,8 +680,7 @@ export function renderReceiptToCanvas(
           : line.tone === "amber"
             ? "#D4B475"
             : "#D4D4D8";
-      ctx.font =
-        "600 12.5px 'Inter', system-ui, -apple-system, sans-serif";
+      ctx.font = "600 12.5px 'Inter', system-ui, -apple-system, sans-serif";
       ctx.fillText(line.value, innerX + innerW - 2, midY);
     });
 
@@ -973,7 +725,7 @@ export function renderReceiptToCanvas(
     ctx.stroke();
 
     const colNameX = innerX + 14;
-    const colRoleX = innerX + Math.round(innerW * 0.30);
+    const colRoleX = innerX + Math.round(innerW * 0.3);
     const colAdjX = innerX + Math.round(innerW * 0.44);
     const colPayRightX = innerX + innerW - 14;
 
@@ -985,7 +737,11 @@ export function renderReceiptToCanvas(
     ctx.textAlign = "left";
     ctx.fillText(isEs ? "Jugador" : "Player", colNameX, thMidY);
     ctx.fillText(isEs ? "Rol" : "Role", colRoleX, thMidY);
-    ctx.fillText(isEs ? "Ajuste / Motivo" : "Adjustment / Reason", colAdjX, thMidY);
+    ctx.fillText(
+      isEs ? "Ajuste / Motivo" : "Adjustment / Reason",
+      colAdjX,
+      thMidY,
+    );
     ctx.textAlign = "right";
     ctx.fillText(isEs ? "Pago final" : "Final payout", colPayRightX, thMidY);
 
@@ -1045,8 +801,7 @@ export function renderReceiptToCanvas(
       // Final payout
       ctx.textAlign = "right";
       ctx.fillStyle = p.finalPayout === 0 ? "#71717A" : "#F4F4F5";
-      ctx.font =
-        "600 13px 'Inter', system-ui, -apple-system, sans-serif";
+      ctx.font = "600 13px 'Inter', system-ui, -apple-system, sans-serif";
       ctx.fillText(
         `${formatSilver(p.finalPayout, language)}`,
         colPayRightX,
@@ -1081,11 +836,7 @@ export function renderReceiptToCanvas(
       .join("  ·  ");
     ctx.fillStyle = "#E4A3A9";
     ctx.font = "500 12px 'Inter', system-ui, -apple-system, sans-serif";
-    ctx.fillText(
-      truncateText(ctx, listText, innerW - 28),
-      innerX + 14,
-      y + 31,
-    );
+    ctx.fillText(truncateText(ctx, listText, innerW - 28), innerX + 14, y + 31);
 
     y += missingH;
   }

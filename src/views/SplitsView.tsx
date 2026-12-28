@@ -33,8 +33,9 @@ import type {
   SplitExpense,
   SplitInput,
   SplitParticipantInput,
+  SplitParticipantRole,
   SplitTransferPayload,
-  TaxBase,
+  RepairsOrder,
 } from "../types/pandora";
 
 interface SplitsViewProps {
@@ -57,16 +58,12 @@ const ACTIVITIES: ActivityProfile[] = [
   "zvz",
 ];
 
-const ROLES = ["Shotcaller", "Tank", "Healer", "Support", "DPS", "Scout"];
+const ROLES: SplitParticipantRole[] = ["member", "caller", "scout", "excluded"];
 
 const ROLE_ICON_ITEM: Record<string, string> = {
-  Shotcaller: "T8_2H_MACE_MORGANA",
-  Caller: "T8_2H_MACE_MORGANA",
-  Tank: "T8_MAIN_MACE_HELL",
-  Healer: "T8_2H_HOLYSTAFF_HELL",
-  Support: "T8_2H_ENIGMATICORB_MORGANA",
-  DPS: "T8_2H_CLEAVER_HELL",
-  Scout: "T8_SHOES_LEATHER_SET3",
+  caller: "T8_2H_MACE_MORGANA",
+  member: "T8_2H_CLEAVER_HELL",
+  scout: "T8_SHOES_LEATHER_SET3",
 };
 
 export function SplitsView({
@@ -94,31 +91,30 @@ export function SplitsView({
   const [guildTaxPct, setGuildTaxPct] = useState<number>(
     (activeProfile?.economy.default_guild_tax_bps ?? 1000) / 100,
   );
-  const [taxBase, setTaxBase] = useState<TaxBase>("after_expenses");
+  const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
   const [fineDestination, setFineDestination] = useState<FineDestination>(
     activeProfile?.economy.default_fine_destination ?? "guild_fund",
   );
   const [expenses, setExpenses] = useState<SplitExpense[]>([
     {
       label: language === "es" ? "Reparación del banco" : "Bank repair",
-      amount_silver: 1_500_000,
+      amount_silver: 0,
       reimburse_to: null,
     },
   ]);
   const [participants, setParticipants] = useState<SplitParticipantInput[]>([
     {
       player_name: "ScoutEye",
-      role: "Scout",
+      role: "scout",
       pay_mode: {
         kind: "fixed_pay",
-        amount_silver:
-          activeProfile?.economy.default_scout_fixed_pay ?? 1_500_000,
+        amount_silver: 0,
       },
       fines: [],
     },
     {
       player_name: "TankIron",
-      role: "Tank",
+      role: "member",
       pay_mode: {
         kind: "weighted_share",
         weight_bps: 10_000,
@@ -128,7 +124,7 @@ export function SplitsView({
     },
     {
       player_name: "HealLuna",
-      role: "Healer",
+      role: "member",
       pay_mode: {
         kind: "weighted_share",
         weight_bps: 10_000,
@@ -138,7 +134,7 @@ export function SplitsView({
     },
     {
       player_name: "DpsZed",
-      role: "DPS",
+      role: "member",
       pay_mode: {
         kind: "weighted_share",
         weight_bps: 10_000,
@@ -183,7 +179,7 @@ export function SplitsView({
         10_000,
         Math.max(0, Math.round(guildTaxPct * 100)),
       ),
-      tax_base: taxBase,
+      repairs_order: repairsOrder,
       fine_destination: fineDestination,
       participants: participants.filter((p) => p.player_name.trim().length > 0),
     };
@@ -195,7 +191,7 @@ export function SplitsView({
     tabDiscountPct,
     expenses,
     guildTaxPct,
-    taxBase,
+    repairsOrder,
     fineDestination,
     participants,
   ]);
@@ -270,7 +266,7 @@ export function SplitsView({
           if (!existingNames.has(pl.player_name.toLowerCase())) {
             additions.push({
               player_name: pl.player_name,
-              role: "DPS",
+              role: "member",
               pay_mode: {
                 kind: "weighted_share",
                 weight_bps: 10_000,
@@ -609,16 +605,14 @@ export function SplitsView({
                       {t.taxBaseLabel}
                     </label>
                     <select
-                      value={taxBase}
-                      onChange={(e) => setTaxBase(e.target.value as TaxBase)}
+                      value={repairsOrder}
+                      onChange={(e) =>
+                        setRepairsOrder(e.target.value as RepairsOrder)
+                      }
                       className="wl-input w-full rounded-lg px-3 py-2 text-[13px]"
                     >
-                      <option value="after_expenses">
-                        {t.taxAfterExpenses}
-                      </option>
-                      <option value="effective_gross">
-                        {t.taxEffectiveGross}
-                      </option>
+                      <option value="before_tax">{t.taxAfterExpenses}</option>
+                      <option value="after_tax">{t.taxEffectiveGross}</option>
                     </select>
                   </div>
 
@@ -661,12 +655,10 @@ export function SplitsView({
                       ...prev,
                       {
                         player_name: `Scout-${prev.length + 1}`,
-                        role: "Scout",
+                        role: "scout",
                         pay_mode: {
                           kind: "fixed_pay",
-                          amount_silver:
-                            activeProfile?.economy.default_scout_fixed_pay ??
-                            1_500_000,
+                          amount_silver: 0,
                         },
                         fines: [],
                       },
@@ -683,7 +675,7 @@ export function SplitsView({
                       ...prev,
                       {
                         player_name: `Player-${prev.length + 1}`,
-                        role: "DPS",
+                        role: "member",
                         pay_mode: {
                           kind: "weighted_share",
                           weight_bps: 10_000,
@@ -765,7 +757,11 @@ export function SplitsView({
                               setParticipants((prev) =>
                                 prev.map((item, i) =>
                                   i === idx
-                                    ? { ...item, role: e.target.value }
+                                    ? {
+                                        ...item,
+                                        role: e.target
+                                          .value as SplitParticipantRole,
+                                      }
                                     : item,
                                 ),
                               )
@@ -793,7 +789,7 @@ export function SplitsView({
                                           kind === "fixed_pay"
                                             ? {
                                                 kind: "fixed_pay",
-                                                amount_silver: 1_500_000,
+                                                amount_silver: 0,
                                               }
                                             : {
                                                 kind: "weighted_share",

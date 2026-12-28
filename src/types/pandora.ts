@@ -318,7 +318,10 @@ export type ValuationMode =
       closed_silver: number;
     };
 
-export type TaxBase = "after_expenses" | "effective_gross";
+export type RepairsOrder = "before_tax" | "after_tax";
+export type RoleBonus =
+  | { kind: "percent"; bps: number }
+  | { kind: "fixed"; amount_silver: number };
 
 export interface SplitExpense {
   label: string;
@@ -338,13 +341,16 @@ export type ParticipantPayMode =
     };
 
 export interface ParticipantFine {
+  percent_bps?: number;
   reason: string;
   amount_silver: number;
 }
 
+export type SplitParticipantRole = "member" | "caller" | "scout" | "excluded";
+
 export interface SplitParticipantInput {
   player_name: string;
-  role: string;
+  role: SplitParticipantRole;
   pay_mode: ParticipantPayMode;
   fines: ParticipantFine[];
 }
@@ -355,19 +361,22 @@ export interface SplitInput {
   valuation: ValuationMode;
   expenses: SplitExpense[];
   guild_tax_bps: number;
-  tax_base: TaxBase;
+  repairs_order: RepairsOrder;
+  caller_bonus?: RoleBonus;
+  scout_bonus?: RoleBonus;
   fine_destination: FineDestination;
   participants: SplitParticipantInput[];
 }
 
 export interface ParticipantPayout {
   player_name: string;
-  role: string;
+  role: SplitParticipantRole;
   is_fixed_pay: boolean;
   weight_bps: number;
   minutes_played: number;
   share_ratio_bps: number;
   base_payout_silver: number;
+  role_bonus_silver: number;
   fine_bonus_silver: number;
   fines_applied_silver: number;
   unpaid_fine_debt_silver: number;
@@ -385,6 +394,14 @@ export interface SplitResult {
   expenses_total_silver: number;
   guild_tax_bps: number;
   guild_tax_silver: number;
+  uncovered_expenses_silver: number;
+  caller_bonus_silver: number;
+  scout_bonus_silver: number;
+  net_after_expenses_silver: number;
+  total_deductions_silver: number;
+  scout_count: number;
+  per_scout_bonus_silver: number;
+  base_per_person_silver: number;
   fixed_pay_total_silver: number;
   weighted_pool_silver: number;
   fines_collected_silver: number;
@@ -1100,6 +1117,15 @@ export interface CraftingMaterialInput {
 }
 
 export interface CraftingProfitInput {
+  total_fce: number;
+  island: boolean;
+  comparison_prices: number[];
+  journal: {
+    tier: number;
+    fame_per_craft: number;
+    empty_price: number;
+    filled_price: number;
+  } | null;
   crafts: number;
   amount_crafted: number;
   item_value: number;
@@ -1132,6 +1158,16 @@ export interface CraftingMaterialBreakdown {
 }
 
 export interface CraftingProfitReport {
+  focus_per_craft: number;
+  break_even_sell_price: number;
+  journal_fame_threshold: number;
+  journal_yield: number;
+  journal_remaining_fame: number;
+  journal_profit: number;
+  comparison_profits: number[];
+  ho_generalist_pct: number;
+  ho_specialist_pct: number;
+  ho_quality_pct: number;
   crafts: number;
   total_output_units: number;
   city_bonus_active: boolean;
@@ -1147,9 +1183,9 @@ export interface CraftingProfitReport {
   setup_fee_pct: number;
   tax_and_setup_silver: number;
   net_revenue_silver: number;
-  net_profit_silver: number;
-  profit_per_unit_silver: number;
-  roi_pct: number;
+  net_profit: number;
+  net_profit_per_item: number;
+  roi_percent: number;
   total_focus_used: number;
   focus_profit_gain_silver: number;
   silver_per_focus: number | null;

@@ -583,7 +583,7 @@ pub struct SessionTracker {
 
     // Context windows for attributing looted items to recently opened chests/bags
     last_opened_chest: Option<(ChestRarity, i64)>,
-    last_opened_bag_ms: Option<i64>,
+    last_opened_bag: Option<(String, i64)>,
 
     // Live session metrics
     started_at_ms: Option<i64>,
@@ -645,7 +645,7 @@ impl SessionTracker {
             in_dungeon: false,
             dungeon_chest_opened_in_zone: false,
             last_opened_chest: None,
-            last_opened_bag_ms: None,
+            last_opened_bag: None,
             started_at_ms: None,
             last_activity_ms: None,
             dungeons_completed: 0,
@@ -810,6 +810,11 @@ impl SessionTracker {
             self.spawned_items.clear();
             self.verified_loot_items.clear();
             self.own_corpse_item_ids.clear();
+            self.known_bags.clear();
+            self.known_chests.clear();
+            self.recent_bag_sources.clear();
+            self.last_opened_bag = None;
+            self.last_opened_chest = None;
             self.party_id = None;
             self.inferred_in_party = false;
             self.has_authoritative_party_roster = false;
@@ -844,11 +849,14 @@ impl SessionTracker {
         self.recent_silver.clear();
         self.silver_fraction = 0;
         self.recent_bag_sources.clear();
+        for bag in self.known_bags.values_mut() {
+            bag.opened = false;
+        }
         self.pending_batch = None;
         self.attached_loot = None;
         self.dungeon_chest_opened_in_zone = false;
         self.last_opened_chest = None;
-        self.last_opened_bag_ms = None;
+        self.last_opened_bag = None;
         self.party_loot_feed.clear();
 
         // Keep current party roster names/weapons, but reset their damage, healing, and looted items.
@@ -1559,7 +1567,8 @@ impl SessionTracker {
             self.own_corpse_item_ids.clear();
             self.spawned_items.clear();
             self.last_opened_chest = None;
-            self.last_opened_bag_ms = None;
+            self.last_opened_bag = None;
+            self.recent_bag_sources.clear();
             if self.entity_weapons.len() > 512 {
                 let local_key = self
                     .local_player_name
@@ -2122,6 +2131,7 @@ impl SessionTracker {
             (LootSource::Chest, Some(rarity), None)
         } else if let Some((rarity, _)) = self
             .last_opened_chest
+            .filter(|_| looted_from.trim().is_empty())
             .filter(|&(_, ts)| now_ms.saturating_sub(ts) <= CHEST_LOOT_CONTEXT_MS)
         {
             (LootSource::Chest, Some(rarity), None)
@@ -2241,7 +2251,10 @@ impl SessionTracker {
                 }
             }
             self.last_opened_chest = None;
-            self.last_opened_bag_ms = Some(now_ms);
+            self.last_opened_bag = self
+                .known_bags
+                .get(&container_id)
+                .map(|bag| (bag.source_name.to_ascii_lowercase(), now_ms));
             (LootSource::Bag, None)
         };
 
@@ -2396,6 +2409,7 @@ impl SessionTracker {
             .is_some_and(|(old, new)| old != new)
         {
             previous.clear();
+            self.party_loot_feed.clear();
         }
         self.party_id = party_id;
         let mut seen = HashSet::new();
@@ -2432,7 +2446,19 @@ impl SessionTracker {
         }
         self.has_authoritative_party_roster = self.party_members.len() >= 2;
         self.inferred_in_party = self.party_members.len() >= 2;
-        self.local_party_placeholder_key = None;
+        // Preserve unverified local batch pickups until Join supplies the real name.
+        if let Some(key) = self.local_party_placeholder_key.as_ref() {
+            if self.inferred_in_party && !self.party_members.contains_key(key) {
+                if let Some(mut pending) = previous.remove(key) {
+                    pending.order = self.party_members.len();
+                    self.party_members.insert(key.clone(), pending);
+                } else {
+                    self.local_party_placeholder_key = None;
+                }
+            } else {
+                self.local_party_placeholder_key = None;
+            }
+        }
         if self.inferred_in_party {
             if let Some(verified_local) = self.local_player_name.clone() {
                 self.ensure_party_member(&verified_local);
@@ -2550,16 +2576,17 @@ impl SessionTracker {
 
         // Mid-party startup: PartyChangedOrder (233) carries the packed GUID list of every
         // member in the active party (plus optional member names).
-        if !self.is_in_party() {
+        if !self.has_authoritative_party_roster {
             let mut guids = Vec::new();
             let mut seen = HashSet::new();
             for idx in 0..200 {
                 let Some(g) = party_guid_at(list, idx) else {
                     break;
                 };
-                if g != [0; 16] && seen.insert(g) {
-                    guids.push(g);
+                if g == [0; 16] || !seen.insert(g) {
+                    return;
                 }
+                guids.push(g);
             }
             if guids.len() >= 2 {
                 self.inferred_in_party = true;
@@ -2568,7 +2595,7 @@ impl SessionTracker {
                 }
                 self.ensure_local_party_member();
                 if let Some(names) = first_string_list(params, &[2, 9, 5]) {
-                    for (idx, raw_name) in names.iter().enumerate() {
+                    for (idx, raw_name) in names.iter().take(guids.len()).enumerate() {
                         let clean = raw_name.trim();
                         if !is_plausible_character_name(clean) {
                             continue;
@@ -2623,16 +2650,30 @@ impl SessionTracker {
     ) {
         // Events 236 (PartyLootSettingChangedPlayer) and 238 (PartyPlayerUpdated) only fire
         // for confirmed party members, never for random solo bystanders.
+        if !self.matches_party(params, 0) {
+            return;
+        }
+        let member_guid = first_guid(params, &[1, 0]).filter(|&g| g != [0; 16]);
+        let name = first_str(params, &[2, 1]).filter(|s| is_plausible_character_name(s));
+        if member_guid.is_none() && name.is_none() {
+            return;
+        }
         let mut changed = false;
         if !self.is_in_party() {
             self.inferred_in_party = true;
             self.ensure_local_party_member();
             changed = true;
         }
-        let member_guid = first_guid(params, &[1, 0]).filter(|&g| g != [0; 16]);
-        if let Some(name) = first_str(params, &[2, 1]).filter(|s| is_plausible_character_name(s)) {
+        if let Some(name) = name {
             let clean = name.trim();
             let key = clean.to_ascii_lowercase();
+            if member_guid.is_some_and(|guid| {
+                self.party_members
+                    .iter()
+                    .any(|(other, m)| other != &key && m.guid == Some(guid))
+            }) {
+                return;
+            }
             let already = self.party_members.contains_key(&key);
             let member = self.ensure_party_member(clean);
             if member_guid.is_some() && member.guid != member_guid {
@@ -2797,7 +2838,7 @@ impl SessionTracker {
         let mut selected_ids: HashSet<String> = HashSet::new();
         let mut due_keys = Vec::new();
         for (key, pending) in &mut self.pending_prices {
-            if pending.retry_at_ms > now_ms {
+            if key.0.starts_with("ITEM_") || pending.retry_at_ms > now_ms {
                 continue;
             }
             if !selected_ids.contains(&key.0) && selected_ids.len() >= 32 {
@@ -2832,131 +2873,94 @@ impl SessionTracker {
         db: &Database,
         now_ms: i64,
     ) -> bool {
-        let mut resolved_map: HashMap<String, (String, String, String, u8, u8)> = HashMap::new();
-        let collect_candidate =
-            |raw_id: &str,
-             map: &mut HashMap<String, (String, String, String, u8, u8)>| {
-                if map.contains_key(raw_id) {
-                    return;
-                }
-                let Some(idx_str) = raw_id.strip_prefix("ITEM_") else {
-                    return;
-                };
-                let Ok(idx) = idx_str.parse::<i32>() else {
-                    return;
-                };
-                let Some(unique_name) = catalog.resolve_by_numeric_id(idx) else {
-                    return;
-                };
-                let clean = sanitize_market_item_id(&unique_name);
-                if clean.is_empty() || clean.starts_with("ITEM_") {
-                    return;
-                }
-                let (name_en, name_es) = catalog.resolve_display_names(&clean);
-                let tier = parse_tier_from_item_id(&clean);
-                let ench = parse_enchantment_from_item_id(&clean);
-                map.insert(raw_id.to_string(), (clean, name_en, name_es, tier, ench));
-            };
-
-        for item in &self.recent_pickups {
-            collect_candidate(&item.item_id, &mut resolved_map);
-        }
-        for item in &self.highlighted_loot {
-            collect_candidate(&item.item_id, &mut resolved_map);
-        }
-        for member in self.party_members.values() {
-            for item in &member.looted_items {
-                collect_candidate(&item.item_id, &mut resolved_map);
-            }
-        }
-        for entry in &self.party_loot_feed {
-            collect_candidate(&entry.item_id, &mut resolved_map);
-        }
-
-        if resolved_map.is_empty() {
+        // Pending stacks outlive the bounded feed and recent-pickup lists. Migrate
+        // their keys first, then use the same pricing path as an ordinary late quote.
+        let resolved: Vec<_> = self
+            .pending_prices
+            .keys()
+            .filter_map(|key| {
+                let index = key.0.strip_prefix("ITEM_")?.parse().ok()?;
+                let id = sanitize_market_item_id(&catalog.resolve_by_numeric_id(index)?);
+                (!id.is_empty() && !id.starts_with("ITEM_")).then(|| (key.clone(), id))
+            })
+            .collect();
+        if resolved.is_empty() {
             return false;
         }
-
-        for item in &mut self.recent_pickups {
-            if let Some((clean, en, es, _, _)) = resolved_map.get(&item.item_id) {
-                let norm_q = normalize_loot_quality(clean, item.quality);
-                item.item_id = clean.clone();
-                item.name_en = en.clone();
-                item.name_es = es.clone();
-                item.quality = norm_q;
-                let price_key = (clean.clone(), norm_q);
-                let unit = db.estimate_item_silver(self.server, clean, norm_q);
-                if unit > 0 {
-                    let gained = unit.saturating_mul(item.quantity);
-                    item.estimated_silver = gained;
-                    self.session_unit_prices.insert(price_key.clone(), (unit, now_ms));
-                    *self.session_priced_quantities.entry(price_key).or_insert(0) += item.quantity;
-                    self.estimated_silver = self.estimated_silver.saturating_add(gained);
-                    self.pending_farming.estimated_silver =
-                        self.pending_farming.estimated_silver.saturating_add(gained);
-                } else if is_aodp_priceable_item_id(clean) {
-                    let pending = self.pending_prices.entry(price_key).or_default();
-                    pending.largest_stack = pending.largest_stack.max(item.quantity);
-                    pending.local_stacks.push(item.clone());
+        let mut keys = HashSet::new();
+        for (old, id) in resolved {
+            let Some(mut pending) = self.pending_prices.remove(&old) else {
+                continue;
+            };
+            let quality = normalize_loot_quality(&id, old.1);
+            let (en, es) = catalog.resolve_display_names(&id);
+            let enchantment = parse_enchantment_from_item_id(&id);
+            for item in self
+                .recent_pickups
+                .iter_mut()
+                .chain(self.highlighted_loot.iter_mut())
+                .chain(pending.local_stacks.iter_mut())
+            {
+                if item.item_id == old.0 && item.quality == old.1 {
+                    item.item_id.clone_from(&id);
+                    item.name_en.clone_from(&en);
+                    item.name_es.clone_from(&es);
+                    item.quality = quality;
                 }
             }
-        }
-
-        for item in &mut self.highlighted_loot {
-            if let Some((clean, en, es, _, _)) = resolved_map.get(&item.item_id) {
-                let norm_q = normalize_loot_quality(clean, item.quality);
-                item.item_id = clean.clone();
-                item.name_en = en.clone();
-                item.name_es = es.clone();
-                item.quality = norm_q;
-                let unit = db.estimate_item_silver(self.server, clean, norm_q);
-                if unit > 0 {
-                    item.estimated_silver = unit.saturating_mul(item.quantity);
-                }
-            }
-        }
-        self.rank_highlights();
-
-        for member in self.party_members.values_mut() {
-            for item in &mut member.looted_items {
-                if let Some((clean, en, es, _, ench)) = resolved_map.get(&item.item_id) {
-                    let norm_q = normalize_loot_quality(clean, item.quality);
-                    item.item_id = clean.clone();
-                    item.name_en = en.clone();
-                    item.name_es = es.clone();
-                    item.enchantment = *ench;
-                    item.quality = norm_q;
-                    let unit = db.estimate_item_silver(self.server, clean, norm_q);
-                    if unit > 0 {
-                        item.estimated_unit_value = unit;
-                    } else if is_aodp_priceable_item_id(clean) {
-                        self.pending_prices
-                            .entry((clean.clone(), norm_q))
-                            .or_default();
+            for member in self.party_members.values_mut() {
+                for item in &mut member.looted_items {
+                    if item.item_id == old.0 && item.quality == old.1 {
+                        item.item_id.clone_from(&id);
+                        item.name_en.clone_from(&en);
+                        item.name_es.clone_from(&es);
+                        item.enchantment = enchantment;
+                        item.quality = quality;
                     }
                 }
             }
-        }
-
-        for entry in &mut self.party_loot_feed {
-            if let Some((clean, en, es, tier, ench)) = resolved_map.get(&entry.item_id) {
-                let norm_q = normalize_loot_quality(clean, entry.quality);
-                entry.item_id = clean.clone();
-                entry.item_name = es.clone();
-                entry.name_en = en.clone();
-                entry.name_es = es.clone();
-                entry.tier = *tier;
-                entry.enchantment = *ench;
-                entry.quality = norm_q;
-                let unit = db.estimate_item_silver(self.server, clean, norm_q);
-                if unit > 0 {
-                    entry.unit_price = unit;
-                    entry.total_price = unit.saturating_mul(entry.quantity);
+            for entry in &mut self.party_loot_feed {
+                if entry.item_id == old.0 && entry.quality == old.1 {
+                    entry.item_id.clone_from(&id);
+                    entry.item_name.clone_from(&es);
+                    entry.name_en.clone_from(&en);
+                    entry.name_es.clone_from(&es);
+                    entry.tier = parse_tier_from_item_id(&id);
+                    entry.enchantment = enchantment;
+                    entry.quality = quality;
                 }
             }
+            for stack in &pending.local_stacks {
+                self.count_artifact_currency(&id, stack.quantity as u64);
+            }
+            if is_aodp_priceable_item_id(&id) {
+                let key = (id, quality);
+                keys.insert(key.clone());
+                let target = self.pending_prices.entry(key).or_default();
+                target.largest_stack = target.largest_stack.max(pending.largest_stack);
+                target.local_stacks.append(&mut pending.local_stacks);
+                target.retry_at_ms = 0;
+            }
         }
-
+        for key in keys {
+            let unit = self
+                .lookup_session_unit_price(&key, now_ms)
+                .unwrap_or_else(|| db.estimate_item_silver(self.server, &key.0, key.1));
+            if unit > 0 {
+                self.apply_price(self.server, key, unit);
+            }
+        }
         true
+    }
+
+    fn count_artifact_currency(&mut self, id: &str, quantity: u64) {
+        let count = match classify_artifact_relic(id) {
+            Some(ArtifactRelicKind::Rune) => &mut self.loot_bags.runes,
+            Some(ArtifactRelicKind::Soul) => &mut self.loot_bags.souls,
+            Some(ArtifactRelicKind::Relic) => &mut self.loot_bags.relics,
+            None => return,
+        };
+        *count = count.saturating_add(quantity);
     }
 
     fn lookup_session_unit_price(&self, key: &(String, u8), now_ms: i64) -> Option<i64> {
@@ -3128,9 +3132,11 @@ impl SessionTracker {
         // (deduplicated against recent AttachItemContainer openings and rapid multi-item clicks).
         if actor == Actor::Local {
             if let Some(bag_key) = pending_bag_key {
-                let attached_bag_active = self
-                    .last_opened_bag_ms
-                    .is_some_and(|ts| now_ms.saturating_sub(ts) <= BAG_LOOT_CONTEXT_MS);
+                let attached_bag_active =
+                    self.last_opened_bag.as_ref().is_some_and(|(source, ts)| {
+                        (bag_key == "__anon_bag__" || *source == bag_key)
+                            && now_ms.saturating_sub(*ts) <= BAG_LOOT_CONTEXT_MS
+                    });
                 let same_bag_burst = self
                     .recent_bag_sources
                     .get(&bag_key)
@@ -3150,9 +3156,11 @@ impl SessionTracker {
         let (name_en, name_es) = catalog.resolve_display_names(&clean_item_id);
         let normalized_quality = normalize_loot_quality(&clean_item_id, quality);
         let price_key = (clean_item_id.clone(), normalized_quality);
-        let unit_silver = if let Some(cached_unit) =
-            self.lookup_session_unit_price(&price_key, now_ms)
+        let unit_silver = if clean_item_id.starts_with("ITEM_")
+            || trash_display_names(&clean_item_id).is_some()
         {
+            0
+        } else if let Some(cached_unit) = self.lookup_session_unit_price(&price_key, now_ms) {
             cached_unit
         } else {
             let fresh = db.estimate_item_silver(self.server, &clean_item_id, normalized_quality);
@@ -3182,7 +3190,7 @@ impl SessionTracker {
                 flags.session_changed = true;
                 flags.combat_loot_changed = true;
             }
-        } else if is_aodp_priceable_item_id(&clean_item_id) {
+        } else if clean_item_id.starts_with("ITEM_") || is_aodp_priceable_item_id(&clean_item_id) {
             self.pending_prices.entry(price_key.clone()).or_default();
         }
 
@@ -3193,18 +3201,7 @@ impl SessionTracker {
                 self.loot_bags.items_count =
                     self.loot_bags.items_count.saturating_add(quantity as u64);
             }
-            match classify_artifact_relic(&clean_item_id) {
-                Some(ArtifactRelicKind::Rune) => {
-                    self.loot_bags.runes = self.loot_bags.runes.saturating_add(quantity as u64);
-                }
-                Some(ArtifactRelicKind::Soul) => {
-                    self.loot_bags.souls = self.loot_bags.souls.saturating_add(quantity as u64);
-                }
-                Some(ArtifactRelicKind::Relic) => {
-                    self.loot_bags.relics = self.loot_bags.relics.saturating_add(quantity as u64);
-                }
-                None => {}
-            }
+            self.count_artifact_currency(&clean_item_id, quantity as u64);
 
             let entry = LiveLootHighlight {
                 id: format!("live-{}-{}", self.next_highlight_seq, clean_item_id),
@@ -3415,15 +3412,16 @@ pub enum ArtifactRelicKind {
 pub fn classify_artifact_relic(item_id: &str) -> Option<ArtifactRelicKind> {
     let upper = item_id.trim().to_ascii_uppercase();
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
-    let has_token = |token: &str| base.split('_').any(|part| part == token);
-    if has_token("RUNE") {
-        Some(ArtifactRelicKind::Rune)
-    } else if has_token("SOUL") {
-        Some(ArtifactRelicKind::Soul)
-    } else if has_token("RELIC") {
-        Some(ArtifactRelicKind::Relic)
+    let currency = if parse_tier_from_item_id(base) > 0 {
+        &base[3..]
     } else {
-        None
+        base
+    };
+    match currency {
+        "RUNE" => Some(ArtifactRelicKind::Rune),
+        "SOUL" => Some(ArtifactRelicKind::Soul),
+        "RELIC" => Some(ArtifactRelicKind::Relic),
+        _ => None,
     }
 }
 
@@ -3476,7 +3474,7 @@ pub fn format_debug_log_line(
             albion_code,
             parameters,
         } => {
-            if ignored_event_codes.contains(albion_code) {
+            if *albion_code == 3 || ignored_event_codes.contains(albion_code) {
                 return None;
             }
             ("Event", *event_code, *albion_code, parameters)

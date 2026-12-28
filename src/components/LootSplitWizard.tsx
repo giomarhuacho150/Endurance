@@ -10,10 +10,8 @@ import {
   Coins,
   Copy,
   Download,
-  Eye,
   Image as ImageIcon,
   Minus,
-  Percent,
   Plus,
   Trash2,
   UserPlus,
@@ -31,7 +29,8 @@ import {
   TEXT,
 } from "../lib/i18n";
 import {
-  computeExecutiveSplit,
+  receiptLines,
+  receiptDeductions,
   copyReceiptImage,
   downloadReceiptPng,
   formatParticipantAdjustment,
@@ -52,6 +51,8 @@ import type {
   Language,
   PingSplitRecord,
   SavePingSplitPayload,
+  RepairsOrder,
+  RoleBonus,
 } from "../types/pandora";
 
 export type MissingPlayerAlert = ReceiptMissingPlayer;
@@ -59,6 +60,11 @@ export type SplitCardData = SplitReceiptData;
 
 interface ExtendedSplitMetadataV2 {
   version: 2;
+  totalDeductions?: number;
+  guildTax?: number;
+  uncoveredExpenses?: number;
+  repairsOrder?: RepairsOrder;
+  scoutPct?: number;
   folioId?: string;
   server?: AlbionServer;
   missingPlayers: MissingPlayerAlert[];
@@ -91,7 +97,13 @@ function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
         : [];
       return {
         version: 2,
-        folioId: typeof parsed.folioId === "string" ? parsed.folioId : undefined,
+        scoutPct: parsed.scoutPct,
+        repairsOrder: parsed.repairsOrder,
+        uncoveredExpenses: parsed.uncoveredExpenses,
+        guildTax: parsed.guildTax,
+        totalDeductions: parsed.totalDeductions,
+        folioId:
+          typeof parsed.folioId === "string" ? parsed.folioId : undefined,
         server: parsed.server as AlbionServer | undefined,
         missingPlayers,
         fineDestination:
@@ -135,6 +147,11 @@ export function pingRecordToCardData(record: PingSplitRecord): SplitCardData {
     title: record.title,
     activity: record.activity_type,
     utcStamp: record.utc_stamp,
+    totalDeductions: v2?.totalDeductions,
+    guildTax: v2?.guildTax,
+    uncoveredExpenses: v2?.uncoveredExpenses,
+    repairsOrder: v2?.repairsOrder,
+    scoutPct: v2?.scoutPct,
     gross: record.gross_silver,
     repair: record.bank_repair_silver,
     netAfterRepair: record.net_chest_silver,
@@ -272,16 +289,16 @@ export function SplitSummaryCard({
   const silverUnit = isEs ? "plata" : "silver";
   const displayTitle =
     data.title.trim() || activityLabel(data.activity, language);
-  const folio = data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
+  const folio =
+    data.folioId || generateFolioId(`${data.title}-${data.utcStamp}`);
   const srvLabel = data.server ? serverLabel(data.server, language) : null;
   const partyDisplay =
-    data.partyCap !== null ? `${data.players}/${data.partyCap}` : `${data.players}`;
+    data.partyCap !== null
+      ? `${data.players}/${data.partyCap}`
+      : `${data.players}`;
   const participants = data.participants ?? [];
-  const totalDeductions =
-    data.repair +
-    data.callerSilver +
-    data.scoutsTotalSilver +
-    (data.penaltiesToGuildBank ?? 0);
+  const totalDeductions = receiptDeductions(data);
+  const ledger = receiptLines(data, language);
 
   return (
     <div className="relative overflow-hidden rounded-xl border border-white/[0.1] bg-[#111113] shadow-[0_18px_48px_rgba(0,0,0,0.62)]">
@@ -360,8 +377,8 @@ export function SplitSummaryCard({
             <div className="mt-0.5 truncate text-[10.5px] text-zinc-500">
               {totalDeductions > 0
                 ? isEs
-                  ? "gastos / roles / multas"
-                  : "fees / roles / fines"
+                  ? "gastos / impuesto / multas"
+                  : "fees / tax / fines"
                 : isEs
                   ? "sin deducciones"
                   : "none"}
@@ -400,53 +417,22 @@ export function SplitSummaryCard({
           </div>
         </div>
 
-        {/* Deductions Ledger Lines (when any deductions exist) */}
-        {totalDeductions > 0 && (
-          <div className="divide-y divide-white/[0.06] rounded-lg border border-white/[0.07] bg-[#0D0D10] px-3.5 text-[12.5px]">
-            {data.repair > 0 && (
-              <div className="flex items-center justify-between gap-3 py-2">
-                <span className="text-zinc-400">
-                  {isEs ? "Reparaciones / gastos del banco" : "Bank repairs / fees"}
-                </span>
-                <span className="tabular-nums font-medium text-[#D9535F]">
-                  -{formatSilver(data.repair, language)} {silverUnit}
-                </span>
+        {ledger.length > 0 && (
+          <dl className="divide-y divide-white/[0.06] text-[12.5px]">
+            {ledger.map(({ label, value, tone }) => (
+              <div
+                key={label}
+                className="flex items-center justify-between gap-3 py-2"
+              >
+                <dt className="text-zinc-400">{label}</dt>
+                <dd
+                  className={`tabular-nums font-medium ${tone === "amber" ? "text-[#D4B475]" : "text-[#D9535F]"}`}
+                >
+                  {value}
+                </dd>
               </div>
-            )}
-            {data.callerSilver > 0 && (
-              <div className="flex items-center justify-between gap-3 py-2">
-                <span className="text-zinc-400">Caller ({data.callerPct}%)</span>
-                <span className="tabular-nums font-medium text-[#D4B475]">
-                  -{formatSilver(data.callerSilver, language)} {silverUnit}
-                </span>
-              </div>
-            )}
-            {data.activeScouts > 0 && data.scoutsTotalSilver > 0 && (
-              <div className="flex items-center justify-between gap-3 py-2">
-                <span className="text-zinc-400">
-                  Scouts ({data.activeScouts} ·{" "}
-                  {formatSilver(data.perScoutSilver, language)}{" "}
-                  {isEs ? "c/u" : "ea"})
-                </span>
-                <span className="tabular-nums font-medium text-[#D4B475]">
-                  -{formatSilver(data.scoutsTotalSilver, language)} {silverUnit}
-                </span>
-              </div>
-            )}
-            {(data.penaltiesToGuildBank ?? 0) > 0 && (
-              <div className="flex items-center justify-between gap-3 py-2">
-                <span className="text-zinc-400">
-                  {isEs
-                    ? "Multas enviadas al banco del gremio"
-                    : "Penalties sent to guild bank"}
-                </span>
-                <span className="tabular-nums font-medium text-[#D9535F]">
-                  {formatSilver(data.penaltiesToGuildBank ?? 0, language)}{" "}
-                  {silverUnit}
-                </span>
-              </div>
-            )}
-          </div>
+            ))}
+          </dl>
         )}
 
         {/* Individual Payouts Breakdown Table (when participants exist) */}
@@ -479,6 +465,9 @@ export function SplitSummaryCard({
                       {isEs ? "Jugador" : "Player"}
                     </th>
                     <th className="px-2.5 py-2">{isEs ? "Rol" : "Role"}</th>
+                    {data.totalDeductions !== undefined && (
+                      <th className="px-2.5 py-2 text-right">Base</th>
+                    )}
                     <th className="px-2.5 py-2">
                       {isEs ? "Ajuste / Motivo" : "Adjustment / Reason"}
                     </th>
@@ -509,13 +498,18 @@ export function SplitSummaryCard({
                             {participantRoleLabel(p.role, language)}
                           </span>
                         </td>
+                        {data.totalDeductions !== undefined && (
+                          <td className="px-2.5 py-2 text-right tabular-nums">
+                            {formatSilver(p.basePayout, language)}
+                          </td>
+                        )}
                         <td
                           className={`px-2.5 py-2 text-[12px] ${
                             p.penaltySilver > 0
                               ? "text-[#D9535F]"
-                              : p.bonusSilver > 0
+                              : p.bonusSilver > 0 || p.roleBonusSilver
                                 ? "text-[#52B788]"
-                                : "text-zinc-600"
+                                : "text-zinc-500"
                           }`}
                         >
                           {adjText}
@@ -544,7 +538,9 @@ export function SplitSummaryCard({
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9535F]" />
             <div className="min-w-0 leading-snug">
               <span className="font-semibold text-[#D9535F]">
-                {isEs ? "Faltan objetos por devolver:" : "Pending item returns:"}{" "}
+                {isEs
+                  ? "Faltan objetos por devolver:"
+                  : "Pending item returns:"}{" "}
               </span>
               <span>
                 {data.missingPlayers
@@ -676,9 +672,7 @@ export function ReceiptExportActions({
         ) : (
           <Copy className="h-3.5 w-3.5" />
         )}
-        <span>
-          {isEs ? "Copiar texto para Discord" : "Copy Discord text"}
-        </span>
+        <span>{isEs ? "Copiar texto para Discord" : "Copy Discord text"}</span>
       </button>
     </div>
   );
@@ -693,7 +687,6 @@ interface LootSplitWizardProps {
   initialChestSilver: number;
   initialParticipants: number;
   initialParticipantNames?: string[];
-  defaultScoutFixedPay: number;
   missingPlayers: MissingPlayerAlert[];
   onClose: () => void;
   onNotify: (msg: string) => void;
@@ -701,7 +694,6 @@ interface LootSplitWizardProps {
 }
 
 type WizardStep = 1 | 2 | 3 | 4 | 5;
-type ScoutPayKind = "fixed" | "percent";
 
 function formatUtcStamp(date: Date): string {
   const yyyy = date.getUTCFullYear();
@@ -713,13 +705,18 @@ function formatUtcStamp(date: Date): string {
 }
 
 function createSplitId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
     return crypto.randomUUID();
   }
   return `ping-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-function buildInitialRoster(names: string[] | undefined): SplitParticipantInputRow[] {
+function buildInitialRoster(
+  names: string[] | undefined,
+): SplitParticipantInputRow[] {
   if (!names || names.length === 0) return [];
   const seen = new Set<string>();
   const out: SplitParticipantInputRow[] = [];
@@ -731,7 +728,6 @@ function buildInitialRoster(names: string[] | undefined): SplitParticipantInputR
     out.push({
       id: `p-${out.length + 1}-${key}`,
       name: clean,
-      included: true,
       role: "member",
       penaltyKind: "none",
       penaltyValue: 0,
@@ -752,7 +748,6 @@ export function LootSplitWizard({
   initialChestSilver,
   initialParticipants,
   initialParticipantNames,
-  defaultScoutFixedPay,
   missingPlayers,
   onClose,
   onNotify,
@@ -785,22 +780,22 @@ export function LootSplitWizard({
     useState<FineDestinationMode>("redistribute");
 
   const [peopleCount, setPeopleCount] = useState<number>(
-    Math.max(
-      1,
-      initialParticipantNames?.length || initialParticipants || partyCap || 10,
-    ),
+    Math.max(1, roster.length || initialParticipants || partyCap || 10),
   );
 
-  const [callerPct, setCallerPct] = useState<number>(0);
-  const [callerManualMode, setCallerManualMode] = useState(false);
-
-  const [hasScouts, setHasScouts] = useState<boolean>(false);
-  const [scoutCount, setScoutCount] = useState<number>(1);
-  const [scoutPayKind, setScoutPayKind] = useState<ScoutPayKind>("fixed");
-  const [scoutFixedPerScout, setScoutFixedPerScout] = useState<number>(
-    Math.max(0, Math.trunc(defaultScoutFixedPay || 1_500_000)),
-  );
-  const [scoutTotalPct, setScoutTotalPct] = useState<number>(10);
+  const [callerBonus, setCallerBonus] = useState<RoleBonus>({
+    kind: "percent",
+    bps: 0,
+  });
+  const [scoutBonus, setScoutBonus] = useState<RoleBonus>({
+    kind: "fixed",
+    amount_silver: 0,
+  });
+  const [guildTaxPct, setGuildTaxPct] = useState(0);
+  const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
+  const [cardData, setCardData] = useState<SplitCardData | null>(null);
+  const [calculating, setCalculating] = useState(false);
+  const [splitError, setSplitError] = useState("");
 
   const [utcStamp] = useState<string>(() => formatUtcStamp(new Date()));
   const [saving, setSaving] = useState(false);
@@ -809,11 +804,11 @@ export function LootSplitWizard({
   const inFlightSaveRef = useRef<Promise<void> | null>(null);
 
   const includedNamedCount = useMemo(
-    () => roster.filter((row) => row.included !== false).length,
+    () => roster.filter((row) => row.role !== "excluded").length,
     [roster],
   );
   const excludedNamedCount = roster.length - includedNamedCount;
-  const minParticipants = Math.max(1, includedNamedCount);
+  const minParticipants = roster.length ? includedNamedCount : 1;
   const effectiveTotalParticipants = Math.min(
     200,
     Math.max(minParticipants, peopleCount),
@@ -821,38 +816,6 @@ export function LootSplitWizard({
   const unnamedMembersCount = Math.max(
     0,
     effectiveTotalParticipants - includedNamedCount,
-  );
-
-  const summary = useMemo(
-    () =>
-      computeExecutiveSplit({
-        chestSilver,
-        bankRepair,
-        peopleCount: effectiveTotalParticipants,
-        callerPct,
-        hasScouts,
-        scoutCount,
-        scoutPayKind,
-        scoutFixedPerScout,
-        scoutTotalPct,
-        roster,
-        fineDestination,
-        language,
-      }),
-    [
-      chestSilver,
-      bankRepair,
-      effectiveTotalParticipants,
-      callerPct,
-      hasScouts,
-      scoutCount,
-      scoutPayKind,
-      scoutFixedPerScout,
-      scoutTotalPct,
-      roster,
-      fineDestination,
-      language,
-    ],
   );
 
   if (!open) return null;
@@ -865,11 +828,11 @@ export function LootSplitWizard({
         (p) => p.name.toLowerCase() === clean.toLowerCase(),
       );
       if (existing) {
-        if (existing.included === false) {
+        if (existing.role === "excluded") {
           const next = prev.map((p) =>
-            p.id === existing.id ? { ...p, included: true } : p,
+            p.id === existing.id ? { ...p, role: "member" as const } : p,
           );
-          const nextIncluded = next.filter((p) => p.included !== false).length;
+          const nextIncluded = next.filter((p) => p.role !== "excluded").length;
           setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
           return next;
         }
@@ -880,14 +843,13 @@ export function LootSplitWizard({
         {
           id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: clean,
-          included: true,
           role: "member",
           penaltyKind: "none",
           penaltyValue: 0,
           penaltyReason: "",
         },
       ];
-      const nextIncluded = next.filter((p) => p.included !== false).length;
+      const nextIncluded = next.filter((p) => p.role !== "excluded").length;
       setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
       return next;
     });
@@ -913,7 +875,6 @@ export function LootSplitWizard({
         additions.push({
           id: `p-${Date.now()}-${additions.length}-${key}`,
           name: tok,
-          included: true,
           role: "member",
           penaltyKind: "none",
           penaltyValue: 0,
@@ -921,7 +882,7 @@ export function LootSplitWizard({
         });
       }
       const next = [...prev, ...additions];
-      const nextIncluded = next.filter((p) => p.included !== false).length;
+      const nextIncluded = next.filter((p) => p.role !== "excluded").length;
       if (nextIncluded > 0) {
         setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
       }
@@ -932,39 +893,27 @@ export function LootSplitWizard({
   }
 
   function toggleParticipantIncluded(id: string) {
-    setRoster((prev) => {
-      const target = prev.find((row) => row.id === id);
-      if (!target) return prev;
-      const prevIncludedCount = prev.filter(
-        (row) => row.included !== false,
-      ).length;
-      const nextIncludedVal = target.included === false;
-      const next = prev.map((row) =>
-        row.id === id ? { ...row, included: nextIncludedVal } : row,
-      );
-      const nextIncludedCount = next.filter(
-        (row) => row.included !== false,
-      ).length;
-      setPeopleCount((curr) => {
-        if (nextIncludedVal) {
-          if (prevIncludedCount === 0 && curr <= nextIncludedCount) {
-            return Math.min(200, Math.max(1, nextIncludedCount));
-          }
-          return Math.min(200, Math.max(curr + 1, nextIncludedCount));
-        }
-        return Math.max(1, Math.max(nextIncludedCount, curr - 1));
-      });
-      return next;
-    });
+    const target = roster.find((row) => row.id === id);
+    if (!target) return;
+    const include = target.role === "excluded";
+    updateParticipant(id, { role: include ? "member" : "excluded" });
+    setPeopleCount(
+      Math.min(
+        200,
+        Math.max(0, effectiveTotalParticipants + (include ? 1 : -1)),
+      ),
+    );
   }
 
   function includeAllParticipants() {
-    setRoster((prev) => {
-      const next = prev.map((row) => ({ ...row, included: true }));
-      const nextIncluded = next.length;
-      setPeopleCount((curr) => Math.min(200, Math.max(curr, nextIncluded)));
-      return next;
-    });
+    setRoster(
+      roster.map((row) =>
+        row.role === "excluded" ? { ...row, role: "member" } : row,
+      ),
+    );
+    setPeopleCount(
+      Math.min(200, effectiveTotalParticipants + excludedNamedCount),
+    );
   }
 
   function updateParticipant(
@@ -978,12 +927,12 @@ export function LootSplitWizard({
 
   function removeParticipant(id: string) {
     setRoster((prev) => {
-      const prevIncluded = prev.filter((r) => r.included !== false).length;
+      const prevIncluded = prev.filter((r) => r.role !== "excluded").length;
       const target = prev.find((r) => r.id === id);
       const next = prev.filter((row) => row.id !== id);
-      const nextIncluded = next.filter((r) => r.included !== false).length;
+      const nextIncluded = next.filter((r) => r.role !== "excluded").length;
       // Only shrink headcount when user was in 1:1 auto-roster mode (no extra unnamed members)
-      if (target && target.included !== false) {
+      if (target && target.role !== "excluded") {
         setPeopleCount((curr) =>
           curr === prevIncluded ? Math.max(1, nextIncluded) : curr,
         );
@@ -992,35 +941,135 @@ export function LootSplitWizard({
     });
   }
 
-  const cardData: SplitCardData = {
-    folioId,
-    server,
-    title: contentTitle.trim() || activityLabel(activity, language),
-    activity,
-    utcStamp,
-    gross: summary.gross,
-    repair: summary.repair,
-    netAfterRepair: summary.netAfterRepair,
-    players: summary.players,
-    partyCap,
-    callerPct: summary.callerPct,
-    callerSilver: summary.callerSilver,
-    activeScouts: summary.activeScouts,
-    scoutsTotalSilver: summary.scoutsTotalSilver,
-    perScoutSilver: summary.perScoutSilver,
-    distributable: summary.distributable,
-    perPerson: summary.perPerson,
-    missingPlayers,
-    fineDestination: summary.fineDestination,
-    totalPenaltiesSilver: summary.totalPenaltiesSilver,
-    penaltiesToGuildBank: summary.penaltiesToGuildBank,
-    penaltiesRedistributed: summary.penaltiesRedistributed,
-    participants: summary.participants,
-  };
+  async function showReceipt() {
+    const rows: SplitParticipantInputRow[] = [...roster];
+    for (let i = 1; i <= unnamedMembersCount; i++) {
+      rows.push({
+        id: "anonymous-" + i,
+        name: (isEs ? "Miembro " : "Member ") + i,
+        role: "member",
+        penaltyKind: "none",
+        penaltyValue: 0,
+        penaltyReason: "",
+      });
+    }
+    savedSignatureRef.current = null;
+    setCalculating(true);
+    setSplitError("");
+    try {
+      const { result } = await api.calculateSplit(
+        {
+          session_title: contentTitle,
+          activity,
+          valuation: {
+            mode: "manual_closed_price",
+            closed_silver: chestSilver,
+          },
+          expenses: [
+            { label: "Repairs", amount_silver: bankRepair, reimburse_to: null },
+          ],
+          repairs_order: repairsOrder,
+          guild_tax_bps: Math.round(guildTaxPct * 100),
+          caller_bonus: callerBonus,
+          scout_bonus: scoutBonus,
+          fine_destination:
+            fineDestination === "guild_bank"
+              ? "guild_fund"
+              : "redistribute_to_party",
+          participants: rows.map((row) => ({
+            player_name: row.name,
+            role: row.role,
+            pay_mode: {
+              kind: "weighted_share",
+              weight_bps: 10_000,
+              minutes_played: 1,
+            },
+            fines:
+              row.penaltyKind === "none"
+                ? []
+                : [
+                    {
+                      reason: row.penaltyReason,
+                      amount_silver:
+                        row.penaltyKind === "fixed" ? row.penaltyValue : 0,
+                      percent_bps:
+                        row.penaltyKind === "percent"
+                          ? Math.round(row.penaltyValue * 100)
+                          : 0,
+                    },
+                  ],
+          })),
+        },
+        language,
+        false,
+      );
+      setCardData({
+        folioId,
+        server,
+        title: contentTitle.trim() || activityLabel(activity, language),
+        activity,
+        utcStamp,
+        partyCap,
+        missingPlayers,
+        repairsOrder,
+        gross: result.effective_gross_silver,
+        repair: result.expenses_total_silver,
+        guildTax: result.guild_tax_silver,
+        uncoveredExpenses: result.uncovered_expenses_silver,
+        totalDeductions: result.total_deductions_silver,
+        netAfterRepair: result.net_after_expenses_silver,
+        players: effectiveTotalParticipants,
+        callerPct: callerBonus.kind === "percent" ? callerBonus.bps / 100 : 0,
+        callerSilver: result.caller_bonus_silver,
+        scoutPct: scoutBonus.kind === "percent" ? scoutBonus.bps / 100 : 0,
+        activeScouts: result.scout_count,
+        scoutsTotalSilver: result.scout_bonus_silver,
+        perScoutSilver: result.per_scout_bonus_silver,
+        distributable: result.total_players_payout_silver,
+        perPerson: result.base_per_person_silver,
+        fineDestination:
+          result.fine_destination === "guild_fund"
+            ? "guild_bank"
+            : "redistribute",
+        totalPenaltiesSilver: result.fines_collected_silver,
+        penaltiesToGuildBank: result.fines_to_guild_silver,
+        penaltiesRedistributed: result.fines_redistributed_silver,
+        participants: result.payouts.map((p, i) => ({
+          name: p.player_name,
+          role: p.role,
+          basePayout: p.base_payout_silver,
+          roleBonusSilver: p.role_bonus_silver,
+          penaltySilver: p.fines_applied_silver,
+          penaltyKind: rows[i].penaltyKind,
+          penaltyValue: rows[i].penaltyValue,
+          penaltyReason: rows[i].penaltyReason,
+          bonusSilver: p.fine_bonus_silver,
+          finalPayout: p.net_payout_silver,
+        })),
+      });
+      setStep(5);
+    } catch (error) {
+      setSplitError(
+        isEs
+          ? String(error)
+          : "Cannot calculate the split. Check the available silver and role bonuses.",
+      );
+    } finally {
+      setCalculating(false);
+    }
+  }
 
-  function buildSavePayload(discordMarkdown: string): SavePingSplitPayload {
+  function buildSavePayload(
+    summary: SplitCardData,
+    discordMarkdown: string,
+  ): SavePingSplitPayload {
     const metadataEnvelope: ExtendedSplitMetadataV2 = {
       version: 2,
+      guildTax: summary.guildTax,
+      uncoveredExpenses: summary.uncoveredExpenses,
+      repairsOrder: summary.repairsOrder,
+      scoutPct: summary.scoutPct,
+      totalDeductions: summary.totalDeductions,
       folioId,
       server,
       missingPlayers,
@@ -1054,10 +1103,10 @@ export function LootSplitWizard({
   }
 
   async function persistSplitOnce(): Promise<void> {
-    if (summary.gross <= 0) return;
+    if (!cardData || cardData.gross <= 0) return;
 
     const discordMarkdown = formatReceiptDiscordText(cardData, language);
-    const payload = buildSavePayload(discordMarkdown);
+    const payload = buildSavePayload(cardData, discordMarkdown);
     const signature = JSON.stringify(payload);
 
     if (savedSignatureRef.current === signature) {
@@ -1075,28 +1124,7 @@ export function LootSplitWizard({
         savedSignatureRef.current = signature;
         onSplitSaved?.(saved);
       } catch {
-        savedSignatureRef.current = signature;
-        onSplitSaved?.({
-          id: recordId,
-          title: payload.title,
-          activity_type: payload.activity_type,
-          utc_stamp: payload.utc_stamp,
-          gross_silver: payload.gross_silver,
-          bank_repair_silver: payload.bank_repair_silver,
-          net_chest_silver: payload.net_chest_silver,
-          participants_count: payload.participants_count,
-          party_cap: payload.party_cap,
-          caller_pct: payload.caller_pct,
-          caller_silver: payload.caller_silver,
-          scout_count: payload.scout_count,
-          scouts_total_silver: payload.scouts_total_silver,
-          per_scout_silver: payload.per_scout_silver,
-          distributable_silver: payload.distributable_silver,
-          per_person_silver: payload.per_person_silver,
-          missing_players_json: payload.missing_players_json,
-          discord_markdown: payload.discord_markdown,
-          created_at: new Date().toISOString(),
-        });
+        onNotify(isEs ? "No se pudo guardar el reparto." : "Could not save this split.");
       } finally {
         setSaving(false);
         inFlightSaveRef.current = null;
@@ -1109,18 +1137,19 @@ export function LootSplitWizard({
 
   async function handleDone() {
     await persistSplitOnce();
-    onClose();
+    if (savedSignatureRef.current) onClose();
   }
 
   const stepProgress = step === 5 ? 4 : step;
   const repairExceedsChest = chestSilver > 0 && bankRepair > chestSilver;
   const hasAnyPenalties = roster.some(
     (p) =>
-      p.included !== false && p.penaltyKind !== "none" && p.penaltyValue > 0,
+      p.role !== "excluded" && p.penaltyKind !== "none" && p.penaltyValue > 0,
   );
-  const includedNamedScoutsCount = roster.filter(
-    (p) => p.included !== false && p.role === "scout",
-  ).length;
+  const role = step === 3 ? "caller" : "scout";
+  const marked = roster.filter((p) => p.role === role);
+  const bonus = step === 3 ? callerBonus : scoutBonus;
+  const setBonus = step === 3 ? setCallerBonus : setScoutBonus;
   const wideModal = step === 5 || (step === 2 && rosterExpanded);
 
   return (
@@ -1254,6 +1283,34 @@ export function LootSplitWizard({
                 )}
               </div>
 
+              <label className="flex items-center justify-between gap-3 text-[13px]">
+                {isEs ? "Impuesto del gremio (%)" : "Guild tax (%)"}
+                <NumericDraftInput
+                  value={guildTaxPct}
+                  onChange={setGuildTaxPct}
+                  min={0}
+                  max={100}
+                  allowDecimal
+                  className="wl-input w-24 rounded-md px-3 py-2 tabular-nums"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-3 text-[13px]">
+                {isEs ? "Reparaciones" : "Repairs"}
+                <select
+                  value={repairsOrder}
+                  onChange={(e) =>
+                    setRepairsOrder(e.target.value as RepairsOrder)
+                  }
+                  className="wl-input rounded-md px-3 py-2"
+                >
+                  <option value="before_tax">
+                    {isEs ? "Antes del impuesto" : "Before tax"}
+                  </option>
+                  <option value="after_tax">
+                    {isEs ? "Después del impuesto" : "After tax"}
+                  </option>
+                </select>
+              </label>
               <div className="flex justify-end pt-1">
                 <button
                   type="button"
@@ -1280,8 +1337,7 @@ export function LootSplitWizard({
                 {roster.length > 0 && (
                   <div className="tabular-nums flex flex-wrap items-center gap-1.5 text-[11.5px]">
                     <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
-                      {includedNamedCount}{" "}
-                      {isEs ? "en lista" : "named"}
+                      {includedNamedCount} {isEs ? "en lista" : "named"}
                       {unnamedMembersCount > 0 && (
                         <span className="text-zinc-400">
                           {" "}
@@ -1432,9 +1488,7 @@ export function LootSplitWizard({
                           className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
                         >
                           <UserPlus className="h-3.5 w-3.5 text-zinc-400" />
-                          <span>
-                            {isEs ? "Añadir jugador" : "Add player"}
-                          </span>
+                          <span>{isEs ? "Añadir jugador" : "Add player"}</span>
                         </button>
                       </div>
 
@@ -1507,7 +1561,7 @@ export function LootSplitWizard({
                     {roster.length > 0 && (
                       <div className="max-h-[260px] space-y-2 overflow-y-auto pr-1">
                         {roster.map((row) => {
-                          const isIncluded = row.included !== false;
+                          const isIncluded = row.role !== "excluded";
                           const hasPenalty =
                             isIncluded &&
                             row.penaltyKind !== "none" &&
@@ -1579,7 +1633,9 @@ export function LootSplitWizard({
                                     }
                                     className="rounded border border-white/[0.08] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-400 transition-colors hover:border-white/[0.18] hover:text-zinc-100"
                                   >
-                                    {isEs ? "Excluido · Incluir" : "Excluded · Include"}
+                                    {isEs
+                                      ? "Excluido · Incluir"
+                                      : "Excluded · Include"}
                                   </button>
                                 ) : (
                                   <>
@@ -1776,6 +1832,9 @@ export function LootSplitWizard({
                 </button>
                 <button
                   type="button"
+                  disabled={
+                    !effectiveTotalParticipants || includedNamedCount > 200
+                  }
                   onClick={() => {
                     setPeopleCount((n) =>
                       Math.min(200, Math.max(minParticipants, n || 1)),
@@ -1791,294 +1850,116 @@ export function LootSplitWizard({
             </div>
           )}
 
-          {/* STEP 3: Caller / Organizer Cut % */}
-          {step === 3 && (
-            <div className="space-y-4">
+          {(step === 3 || step === 4) && (
+            <div className="space-y-4" key={role}>
               <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
-                {isEs
-                  ? "¿Qué % te quedas tú / caller?"
-                  : "What % do you / the caller keep?"}
+                {isEs ? "Bono de " : "Bonus · "}
+                {participantRoleLabel(role, language)}
               </h3>
-
-              <div className="grid grid-cols-4 gap-2">
-                {[0, 5, 10].map((pct) => {
-                  const selected = !callerManualMode && callerPct === pct;
-                  return (
-                    <button
-                      key={pct}
-                      type="button"
-                      onClick={() => {
-                        setCallerManualMode(false);
-                        setCallerPct(pct);
-                      }}
-                      className={`tabular-nums rounded-lg border py-3 text-[15px] font-bold transition-all active:scale-[0.97] ${
-                        selected
-                          ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
-                          : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:border-white/[0.18]"
-                      }`}
-                    >
-                      {pct}%
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setCallerManualMode(true)}
-                  className={`rounded-lg border py-3 text-[13px] font-semibold transition-all active:scale-[0.97] ${
-                    callerManualMode
-                      ? "border-white/25 bg-zinc-100 text-zinc-950 shadow-md"
-                      : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:border-white/[0.18] hover:text-white"
-                  }`}
+              {marked.length ? (
+                <fieldset
+                  disabled={calculating}
+                  className="space-y-3 text-[13px]"
                 >
-                  {isEs ? "Manual" : "Custom"}
-                </button>
-              </div>
-
-              {callerManualMode && (
-                <div className="relative">
-                  <NumericDraftInput
-                    value={callerPct}
-                    onChange={setCallerPct}
-                    min={0}
-                    max={50}
-                    allowDecimal
-                    autoFocus
-                    ariaLabel={
-                      isEs ? "Porcentaje del caller" : "Caller percentage"
+                  <p>{marked.map((p) => p.name).join(", ")}</p>
+                  <select
+                    className="wl-input w-full rounded-md px-3 py-2"
+                    value={bonus.kind}
+                    aria-label={isEs ? "Tipo de bono" : "Bonus type"}
+                    onChange={(e) =>
+                      setBonus(
+                        e.target.value === "fixed"
+                          ? { kind: "fixed", amount_silver: 0 }
+                          : { kind: "percent", bps: 0 },
+                      )
                     }
-                    className="wl-input tabular-nums w-full rounded-lg py-2.5 pr-10 pl-4 text-[17px] font-bold text-zinc-50"
-                  />
-                  <Percent className="pointer-events-none absolute top-1/2 right-3.5 h-4 w-4 -translate-y-1/2 text-zinc-300" />
-                </div>
-              )}
-
-              <div className="flex items-center justify-between rounded-lg border border-white/[0.08] bg-[#0D0D10] px-4 py-2.5 text-[13px]">
-                <span className="text-zinc-300">
-                  {isEs ? "Parte para caller" : "Caller share"}
-                </span>
-                <span className="tabular-nums font-semibold text-[#D4B475]">
-                  {formatSilver(summary.callerSilver, language)} {silverUnit}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between pt-2">
-                <button
-                  type="button"
-                  onClick={() => setStep(2)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>{isEs ? "Atrás" : "Back"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCallerPct((p) => Math.min(50, Math.max(0, p || 0)));
-                    setStep(4);
-                  }}
-                  className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                >
-                  <span>{isEs ? "Siguiente" : "Next"}</span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* STEP 4: Scouts? */}
-          {step === 4 && (
-            <div className="space-y-4">
-              <h3 className="text-[17px] font-semibold tracking-tight text-zinc-50">
-                {isEs ? "¿Hubo scouts?" : "Were there any scouts?"}
-              </h3>
-
-              <div className="grid grid-cols-2 gap-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHasScouts(false);
-                    setStep(5);
-                  }}
-                  className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
-                    !hasScouts
-                      ? "border-white/[0.18] bg-[#161619] text-zinc-50 hover:bg-white/[0.1]"
-                      : "border-white/[0.1] bg-[#111113] text-zinc-300 hover:text-zinc-50"
-                  }`}
-                >
-                  <div className="text-[15px] font-bold">No</div>
-                  <div className="mt-0.5 text-[12px] text-zinc-400">
-                    {isEs ? "Ir al comprobante" : "Go to receipt"}
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (includedNamedScoutsCount > 0) {
-                      setScoutCount((curr) =>
-                        Math.max(curr, includedNamedScoutsCount),
-                      );
-                    }
-                    setHasScouts(true);
-                  }}
-                  className={`rounded-lg border px-4 py-3.5 text-center transition-all active:scale-[0.98] ${
-                    hasScouts
-                      ? "border-white/25 bg-white/[0.1] text-white"
-                      : "border-white/[0.08] bg-[#0D0D10] text-zinc-300 hover:border-white/[0.16] hover:text-white"
-                  }`}
-                >
-                  <div className="flex items-center justify-center gap-1.5 text-[15px] font-bold">
-                    <Eye className="h-4 w-4 text-zinc-300" />
-                    <span>{isEs ? "Sí" : "Yes"}</span>
-                  </div>
-                  <div className="mt-0.5 text-[12px] text-zinc-400">
-                    {isEs ? "Indicar pago" : "Set payout"}
-                  </div>
-                </button>
-              </div>
-
-              {hasScouts && (
-                <div className="wl-animate-fade space-y-3.5 rounded-lg border border-white/[0.1] bg-[#0D0D10] p-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="text-[13px] font-medium text-zinc-100">
-                      {isEs ? "¿Cuántos scouts?" : "How many scouts?"}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      {[1, 2, 3].map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => setScoutCount(n)}
-                          className={`tabular-nums h-8 w-9 rounded-md text-[13px] font-semibold transition-colors ${
-                            scoutCount === n
-                              ? "bg-zinc-50 text-[#08080A]"
-                              : "border border-white/[0.1] bg-[#161619] text-zinc-200 hover:text-zinc-50"
-                          }`}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                      <NumericDraftInput
-                        value={scoutCount}
-                        onChange={setScoutCount}
-                        min={1}
-                        max={20}
-                        ariaLabel={isEs ? "Cantidad de scouts" : "Scout count"}
-                        className="wl-input tabular-nums h-8 w-14 rounded-md px-2 text-center text-[13px] font-semibold"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-white/[0.1] bg-[#09090B] p-1">
-                    <button
-                      type="button"
-                      onClick={() => setScoutPayKind("fixed")}
-                      className={`rounded-md py-1.5 text-[12.5px] font-semibold transition-colors ${
-                        scoutPayKind === "fixed"
-                          ? "bg-zinc-50 text-[#08080A]"
-                          : "text-zinc-300 hover:text-zinc-50"
-                      }`}
-                    >
-                      {isEs ? "Pago fijo c/u" : "Fixed each"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setScoutPayKind("percent")}
-                      className={`rounded-md py-1.5 text-[12.5px] font-semibold transition-colors ${
-                        scoutPayKind === "percent"
-                          ? "bg-zinc-50 text-[#08080A]"
-                          : "text-zinc-300 hover:text-zinc-50"
-                      }`}
-                    >
-                      {isEs ? "Porcentaje total" : "Total %"}
-                    </button>
-                  </div>
-
-                  {scoutPayKind === "fixed" ? (
-                    <SilverInput
-                      value={scoutFixedPerScout}
-                      onChange={setScoutFixedPerScout}
-                      language={language}
-                      suffixLabel={silverUnit}
-                      className="wl-input tabular-nums w-full rounded-lg py-2 pr-16 pl-3.5 text-[15px] font-bold text-[#D4B475]"
-                      ariaLabel={
-                        isEs ? "Pago fijo por scout" : "Fixed pay per scout"
+                  >
+                    <option value="percent">
+                      {isEs
+                        ? "Porcentaje total del neto"
+                        : "Total percentage of net"}
+                    </option>
+                    <option value="fixed">
+                      {isEs ? "Pago fijo c/u" : "Fixed pay each"}
+                    </option>
+                  </select>
+                  {bonus.kind === "percent" ? (
+                    <NumericDraftInput
+                      value={bonus.bps / 100}
+                      min={0}
+                      max={100}
+                      allowDecimal
+                      ariaLabel={isEs ? "Porcentaje total" : "Total percentage"}
+                      onChange={(pct) =>
+                        setBonus({
+                          kind: "percent",
+                          bps: Math.round(pct * 100),
+                        })
                       }
+                      className="wl-input w-full rounded-md px-3 py-2 tabular-nums"
                     />
                   ) : (
-                    <div className="space-y-2">
-                      <div className="grid grid-cols-4 gap-1.5">
-                        {[5, 10, 15].map((pct) => (
-                          <button
-                            key={pct}
-                            type="button"
-                            onClick={() => setScoutTotalPct(pct)}
-                            className={`tabular-nums rounded-md border py-2 text-[13px] font-semibold ${
-                              scoutTotalPct === pct
-                                ? "border-white/25 bg-zinc-100 text-zinc-950"
-                                : "border-white/[0.08] bg-[#161619] text-zinc-200 hover:text-white"
-                            }`}
-                          >
-                            {pct}%
-                          </button>
-                        ))}
-                        <NumericDraftInput
-                          value={scoutTotalPct}
-                          onChange={setScoutTotalPct}
-                          min={0}
-                          max={50}
-                          allowDecimal
-                          ariaLabel={
-                            isEs ? "Porcentaje total scouts" : "Total scout %"
-                          }
-                          className="wl-input tabular-nums rounded-md px-2 py-2 text-center text-[13px] font-semibold"
-                        />
-                      </div>
-                      <div className="tabular-nums flex items-center justify-between text-[12px] text-zinc-300">
-                        <span>
-                          {isEs ? "Cada scout recibe" : "Each scout gets"}
-                        </span>
-                        <span className="font-semibold text-[#D4B475]">
-                          {formatSilver(summary.perScoutSilver, language)}{" "}
-                          {silverUnit}
-                        </span>
-                      </div>
-                    </div>
+                    <SilverInput
+                      language={language}
+                      value={bonus.amount_silver}
+                      suffixLabel={silverUnit}
+                      ariaLabel={isEs ? "Pago fijo c/u" : "Fixed pay each"}
+                      onChange={(amount_silver) =>
+                        setBonus({ kind: "fixed", amount_silver })
+                      }
+                      className="wl-input w-full rounded-md px-3 py-2 tabular-nums"
+                    />
                   )}
-                </div>
+                  <p className="text-zinc-400">
+                    {isEs
+                      ? "El bono se suma al pago base. Los porcentajes se calculan sobre el neto tras reparaciones e impuesto y se dividen entre los jugadores del rol."
+                      : "Bonuses are added to base pay. Percentages use the net after repairs and tax and are shared among players in this role."}
+                  </p>
+                </fieldset>
+              ) : (
+                <p className="text-[13px] text-zinc-400">
+                  {isEs
+                    ? "Sin jugadores marcados. Puedes asignar el rol en el paso 2."
+                    : "No players marked. Assign this role in step 2."}
+                </p>
               )}
-
-              <div className="flex items-center justify-between pt-2">
+              {splitError && (
+                <p role="alert" className="text-[13px] text-[#D9535F]">
+                  {splitError}
+                </p>
+              )}
+              <div className="flex items-center justify-between gap-3">
                 <button
                   type="button"
-                  onClick={() => setStep(3)}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-[13px]"
+                  disabled={calculating}
+                  onClick={() => {
+                    setSplitError("");
+                    setStep(step === 3 ? 2 : 3);
+                  }}
+                  className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
                 >
-                  <ArrowLeft className="h-4 w-4" />
-                  <span>{isEs ? "Atrás" : "Back"}</span>
+                  {isEs ? "Atrás" : "Back"}
                 </button>
-                {hasScouts && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setScoutCount((n) => Math.min(20, Math.max(1, n || 1)));
-                      setScoutTotalPct((p) => Math.min(50, Math.max(0, p || 0)));
-                      setStep(5);
-                    }}
-                    className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                  >
-                    <span>
-                      {isEs ? "Ver comprobante" : "View receipt"}
-                    </span>
-                    <ArrowRight className="h-4 w-4" />
-                  </button>
-                )}
+                <button
+                  type="button"
+                  disabled={calculating}
+                  onClick={() => (step === 3 ? setStep(4) : void showReceipt())}
+                  className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
+                >
+                  {step === 3
+                    ? isEs
+                      ? "Siguiente"
+                      : "Next"
+                    : isEs
+                      ? "Ver comprobante"
+                      : "View receipt"}
+                </button>
               </div>
             </div>
           )}
 
           {/* STEP 5: Executive Guild Settlement Sheet */}
-          {step === 5 && (
+          {step === 5 && cardData && (
             <div className="space-y-4">
               <SplitSummaryCard data={cardData} language={language} />
 

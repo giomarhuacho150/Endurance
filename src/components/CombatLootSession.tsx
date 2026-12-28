@@ -1,12 +1,15 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Clock, MapPin, PackageOpen, Swords } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { ChestIcon } from "./ChestIcon";
 import { FameIcon } from "./icons/FameIcon";
 import { SilverIcon } from "./icons/SilverIcon";
+import { api } from "../lib/tauri";
 import { formatSilver } from "../lib/i18n";
 import {
   computeHourlyRate,
+  normalizeLiveSession,
+  saveLiveSession,
   formatDurationHms,
   type LiveSessionState,
 } from "../lib/session";
@@ -83,7 +86,16 @@ export function CombatLootSession({
     <div className="flex min-h-0 flex-1 flex-col">
       <dl className="grid shrink-0 grid-cols-2 gap-y-4 divide-white/[0.08] border-b border-white/[0.08] py-4 md:grid-cols-[0.88fr_1.08fr_0.96fr_1.22fr] md:divide-x xl:py-5">
         {metrics.map(
-          ({ label, icon, value, detail, rate, combat, zone, playerFallback }) => (
+          ({
+            label,
+            icon,
+            value,
+            detail,
+            rate,
+            combat,
+            zone,
+            playerFallback,
+          }) => (
             <div
               key={label}
               className="min-w-0 px-4 first:pl-1 last:pr-0 xl:px-7"
@@ -300,5 +312,141 @@ export function CombatLootSession({
         </dl>
       </div>
     </div>
+  );
+}
+
+type SessionSnapshot = Awaited<ReturnType<typeof api.resetLiveSession>>;
+
+export function EndSessionButton({
+  session,
+  elapsedMs,
+  language,
+  disabled,
+  clearAudit,
+  onEnded,
+  onNotify,
+}: {
+  session?: LiveSessionState;
+  elapsedMs?: number;
+  language: Language;
+  disabled?: boolean;
+  clearAudit?: boolean;
+  onEnded: (snapshot: SessionSnapshot) => void;
+  onNotify: (message: string) => void;
+}) {
+  const es = language === "es";
+  const titleId = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [snapshot, setSnapshot] = useState<LiveSessionState | null>(null);
+  const [busy, setBusy] = useState(false);
+  const summary = session ?? snapshot;
+  const label = es ? "Terminar sesión" : "End session";
+
+  async function openConfirmation() {
+    if (!session) {
+      setBusy(true);
+      try {
+        setSnapshot(normalizeLiveSession(await api.getLiveSessionState()));
+      } catch {
+        onNotify(
+          es ? "No se pudo leer la sesión." : "Could not load the session.",
+        );
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    dialog.current?.showModal();
+  }
+
+  async function confirm() {
+    if (busy || !summary) return;
+    setBusy(true);
+    try {
+      const result = await api.resetLiveSession();
+      saveLiveSession(normalizeLiveSession(result.session));
+      onEnded(result);
+      dialog.current?.close();
+      onNotify(es ? "Sesión terminada." : "Session ended.");
+    } catch {
+      dialog.current?.close();
+      onNotify(
+        es ? "No se pudo terminar la sesión." : "Could not end the session.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={disabled || busy}
+        onClick={() => void openConfirmation()}
+        className="wl-btn-secondary rounded-md px-3 py-1.5 text-[12px]"
+      >
+        {label}
+      </button>
+      <dialog
+        ref={dialog}
+        aria-labelledby={titleId}
+        onCancel={(event) => {
+          if (busy) event.preventDefault();
+        }}
+        className="m-auto w-[min(420px,92vw)] rounded-xl border border-white/[0.08] bg-[#111113] p-5 text-zinc-100 backdrop:bg-black/75"
+      >
+        <h2 id={titleId} className="text-lg font-semibold tracking-tight">
+          {es ? "¿Terminar sesión?" : "End session?"}
+        </h2>
+        <p className="mt-2 text-[13px] text-zinc-400">
+          {es
+            ? "Se pondrán a cero los contadores individuales y del grupo. La detección seguirá como está."
+            : "Personal and party counters will reset. Detection settings will stay the same."}
+          {clearAudit &&
+            (es
+              ? " También se borrarán los datos del cofre y las notas."
+              : " Chest data and notes will also be cleared.")}
+        </p>
+        {summary && (
+          <dl className="my-4 divide-y divide-white/[0.08] text-[13px] tabular-nums">
+            {[
+              [
+                es ? "Duración" : "Elapsed time",
+                formatDurationHms(elapsedMs ?? summary.elapsedMs),
+              ],
+              [
+                es ? "Plata estimada" : "Estimated silver",
+                formatSilver(summary.estimatedSilver, language),
+              ],
+              [es ? "Fama" : "Fame", formatSilver(summary.totalFame, language)],
+            ].map(([name, value]) => (
+              <div key={name} className="flex justify-between gap-4 py-2">
+                <dt className="text-zinc-400">{name}</dt>
+                <dd className="font-medium">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="flex justify-end gap-2 text-[13px]">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+            className="wl-btn-secondary rounded-md px-3 py-2"
+          >
+            {es ? "Cancelar" : "Cancel"}
+          </button>
+          <button
+            type="button"
+            disabled={busy || !summary}
+            onClick={() => void confirm()}
+            className="wl-btn-primary rounded-md px-3 py-2"
+          >
+            {label}
+          </button>
+        </div>
+      </dialog>
+    </>
   );
 }

@@ -33,6 +33,7 @@ pub enum ActivityProfile {
     Ganking,
     Tracking,
     StaticDungeon,
+    #[serde(rename = "zvz", alias = "zv_z")]
     ZvZ,
 }
 
@@ -102,7 +103,7 @@ impl ActivityPreset {
                 activity,
                 guild_tax_bps: 1000,
                 tab_discount_bps: 2000,
-                default_scout_fixed_pay: 1_500_000,
+                default_scout_fixed_pay: 0,
                 caller_weight_bps: 12_000,
                 fine_destination: FineDestination::GuildFund,
             },
@@ -110,7 +111,7 @@ impl ActivityPreset {
                 activity,
                 guild_tax_bps: 1000,
                 tab_discount_bps: 2000,
-                default_scout_fixed_pay: 1_000_000,
+                default_scout_fixed_pay: 0,
                 caller_weight_bps: 11_000,
                 fine_destination: FineDestination::GuildFund,
             },
@@ -134,7 +135,7 @@ impl ActivityPreset {
                 activity,
                 guild_tax_bps: 1000,
                 tab_discount_bps: 2000,
-                default_scout_fixed_pay: 500_000,
+                default_scout_fixed_pay: 0,
                 caller_weight_bps: 10_000,
                 fine_destination: FineDestination::GuildFund,
             },
@@ -174,7 +175,7 @@ impl Default for GuildEconomyRules {
             default_activity: ActivityProfile::WorldBoss,
             default_guild_tax_bps: 1000,
             tab_discount_bps: 2000,
-            default_scout_fixed_pay: 1_500_000,
+            default_scout_fixed_pay: 0,
             default_fine_destination: FineDestination::GuildFund,
             presets: ActivityPreset::all_defaults(),
         }

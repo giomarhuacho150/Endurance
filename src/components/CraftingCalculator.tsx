@@ -233,43 +233,11 @@ function saveCraftingPrefs(prefs: CraftingPrefs): void {
   }
 }
 
-function hideoutPowerGeneralistBonus(powerLevel: number): number {
-  const lv = Math.min(9, Math.max(1, Math.trunc(powerLevel)));
-  return ((lv - 1) * 26) / 8;
-}
-
-function hideoutPowerSpecialistBonus(powerLevel: number): number {
-  const lv = Math.min(9, Math.max(1, Math.trunc(powerLevel)));
-  return ((lv - 1) * 30) / 8;
-}
-
-function hideoutZoneQualityBonus(zoneQuality: number): number {
-  const q = Math.min(6, Math.max(1, Math.trunc(zoneQuality)));
-  const table = [1, 6, 11, 16, 21, 26];
-  return table[q - 1] ?? 1;
-}
-
-function rrrPctFromBonus(bonusPct: number): number {
-  const clamped = Math.max(0, bonusPct);
-  return clamped > 0 ? (clamped / (100 + clamped)) * 100 : 0;
-}
-
-function defaultFocusEstimateForRecipe(recipe: CraftingRecipe): number {
-  if (recipe.base_focus_cost > 0) return recipe.base_focus_cost;
-  const baseByTier: Record<number, number> = {
-    4: 145,
-    5: 254,
-    6: 444,
-    7: 777,
-    8: 1360,
-  };
-  const base = baseByTier[recipe.tier] ?? 145;
-  return Math.round(base * Math.pow(1.75, Math.min(4, Math.max(0, recipe.enchantment))));
-}
-
 function formatBonusPct(val: number): string {
   const rounded = Math.round(val * 100) / 100;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, "");
+  return Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(2).replace(/0$/, "");
 }
 
 interface RecentCraftItem {
@@ -301,7 +269,11 @@ function searchMatchGroup(
   );
   const idNorm = normalizeSearchText(item.item_id);
 
-  if (primary === normQuery || secondary === normQuery || idNorm === normQuery) {
+  if (
+    primary === normQuery ||
+    secondary === normQuery ||
+    idNorm === normQuery
+  ) {
     return 0;
   }
   if (
@@ -376,185 +348,6 @@ function saveRecentCrafts(items: RecentCraftItem[]): void {
   }
 }
 
-function computeLocalCraftingProfit(params: {
-  recipe: CraftingRecipe;
-  crafts: number;
-  craftingCity: string;
-  hoPowerLevel: number;
-  hoZoneQuality: number;
-  hoBiome: string;
-  dailyBonusPct: number;
-  useFocus: boolean;
-  focusPerCraftOverride: number | null;
-  rrrOverridePct: number | null;
-  stationFeePer100: number;
-  sellUnitPrice: number;
-  premiumTax: boolean;
-  includeSetupFee: boolean;
-  materialUnitPrices: Record<string, number>;
-}): CraftingProfitReport {
-  const crafts = Math.max(1, Math.trunc(params.crafts) || 1);
-  const amountCrafted = Math.max(1, params.recipe.amount_crafted || 1);
-  const totalOutputUnits = crafts * amountCrafted;
-
-  const hasReturnableMaterials = params.recipe.materials.some(
-    (m) => m.returnable,
-  );
-
-  const cityTrimmed = params.craftingCity.trim();
-  const isHideout =
-    cityTrimmed.toLowerCase() === HIDEOUT_LOCATION_ID.toLowerCase();
-  const dailyBonus = Number.isFinite(params.dailyBonusPct)
-    ? Math.min(50, Math.max(0, Math.round(params.dailyBonusPct)))
-    : 0;
-
-  let cityBonusActive = false;
-  let bonusWithoutFocus = 0;
-
-  if (isHideout) {
-    const generalist = hideoutPowerGeneralistBonus(params.hoPowerLevel);
-    cityBonusActive = Boolean(
-      params.recipe.bonus_city &&
-        params.recipe.bonus_city.toLowerCase() ===
-          params.hoBiome.trim().toLowerCase(),
-    );
-    const specialist = cityBonusActive
-      ? hideoutPowerSpecialistBonus(params.hoPowerLevel) +
-        hideoutZoneQualityBonus(params.hoZoneQuality)
-      : 0;
-    bonusWithoutFocus = generalist + specialist + dailyBonus;
-  } else {
-    const isRoyalOrHub = CRAFTING_CITIES.some(
-      (c) => c.toLowerCase() === cityTrimmed.toLowerCase(),
-    );
-    const baseBonus = isRoyalOrHub ? 18 : 0;
-    cityBonusActive = Boolean(
-      params.recipe.bonus_city &&
-        params.recipe.bonus_city.toLowerCase() === cityTrimmed.toLowerCase(),
-    );
-    const specialtyBonus = cityBonusActive ? params.recipe.bonus_pct : 0;
-    bonusWithoutFocus = baseBonus + specialtyBonus + dailyBonus;
-  }
-
-  const focusBonus = params.useFocus && hasReturnableMaterials ? 59 : 0;
-  const totalProductionBonusPct = hasReturnableMaterials
-    ? bonusWithoutFocus + focusBonus
-    : 0;
-
-  const autoRrrPct = hasReturnableMaterials
-    ? rrrPctFromBonus(totalProductionBonusPct)
-    : 0;
-  const effectiveRrrPct = !hasReturnableMaterials
-    ? 0
-    : params.rrrOverridePct !== null && Number.isFinite(params.rrrOverridePct)
-      ? Math.min(80, Math.max(0, params.rrrOverridePct))
-      : autoRrrPct;
-  const rrrRatio = effectiveRrrPct / 100;
-
-  let materialsCostSilver = 0;
-  const materials = params.recipe.materials.map((mat) => {
-    const rawTotalQty = mat.quantity * crafts;
-    const effectiveQty = mat.returnable
-      ? rawTotalQty * (1 - rrrRatio)
-      : rawTotalQty;
-    const unitPrice = Math.max(
-      0,
-      Math.round(params.materialUnitPrices[mat.item_id] ?? 0),
-    );
-    const subtotal = Math.round(effectiveQty * unitPrice);
-    materialsCostSilver += subtotal;
-    return {
-      item_id: mat.item_id,
-      raw_total_qty: rawTotalQty,
-      effective_qty: effectiveQty,
-      returnable: mat.returnable,
-      unit_price_silver: unitPrice,
-      subtotal_silver: subtotal,
-    };
-  });
-
-  const feePer100 = Number.isFinite(params.stationFeePer100)
-    ? Math.min(9999, Math.max(0, params.stationFeePer100))
-    : 0;
-  const stationFeeSilver = Math.round(
-    params.recipe.item_value * 0.1125 * (feePer100 / 100) * crafts,
-  );
-  const recipeSilverTotal = Math.max(0, params.recipe.silver_cost) * crafts;
-  const totalCostSilver =
-    materialsCostSilver + stationFeeSilver + recipeSilverTotal;
-
-  const sellUnit = Math.max(0, Math.round(params.sellUnitPrice));
-  const grossRevenueSilver = sellUnit * totalOutputUnits;
-  const marketTaxPct = params.premiumTax ? 4.0 : 8.0;
-  const setupFeePct = params.includeSetupFee ? 2.5 : 0.0;
-  const taxAndSetupSilver = Math.round(
-    grossRevenueSilver * ((marketTaxPct + setupFeePct) / 100),
-  );
-  const netRevenueSilver = grossRevenueSilver - taxAndSetupSilver;
-
-  const netProfitSilver = netRevenueSilver - totalCostSilver;
-  const profitPerUnitSilver = Math.round(netProfitSilver / totalOutputUnits);
-  const roiPct =
-    totalCostSilver > 0 ? (netProfitSilver / totalCostSilver) * 100 : 0;
-
-  const defaultFocus = defaultFocusEstimateForRecipe(params.recipe);
-  const focusPerCraft =
-    params.focusPerCraftOverride !== null &&
-    Number.isFinite(params.focusPerCraftOverride)
-      ? Math.max(0, Math.round(params.focusPerCraftOverride))
-      : defaultFocus;
-  const totalFocusUsed =
-    params.useFocus && hasReturnableMaterials ? focusPerCraft * crafts : 0;
-
-  let focusProfitGainSilver = 0;
-  if (params.useFocus && hasReturnableMaterials) {
-    const rrrNoFocusRatio = rrrPctFromBonus(bonusWithoutFocus) / 100;
-    let materialsCostNoFocus = 0;
-    for (const mat of params.recipe.materials) {
-      const rawTotalQty = mat.quantity * crafts;
-      const effQtyNoFocus = mat.returnable
-        ? rawTotalQty * (1 - rrrNoFocusRatio)
-        : rawTotalQty;
-      const unitPrice = Math.max(
-        0,
-        Math.round(params.materialUnitPrices[mat.item_id] ?? 0),
-      );
-      materialsCostNoFocus += Math.round(effQtyNoFocus * unitPrice);
-    }
-    focusProfitGainSilver = materialsCostNoFocus - materialsCostSilver;
-  }
-
-  const silverPerFocus =
-    params.useFocus && hasReturnableMaterials && totalFocusUsed > 0
-      ? focusProfitGainSilver / totalFocusUsed
-      : null;
-
-  return {
-    crafts,
-    total_output_units: totalOutputUnits,
-    city_bonus_active: cityBonusActive,
-    has_returnable_materials: hasReturnableMaterials,
-    total_production_bonus_pct: totalProductionBonusPct,
-    effective_rrr_pct: effectiveRrrPct,
-    materials_cost_silver: materialsCostSilver,
-    station_fee_silver: stationFeeSilver,
-    recipe_silver_total: recipeSilverTotal,
-    total_cost_silver: totalCostSilver,
-    gross_revenue_silver: grossRevenueSilver,
-    market_tax_pct: marketTaxPct,
-    setup_fee_pct: setupFeePct,
-    tax_and_setup_silver: taxAndSetupSilver,
-    net_revenue_silver: netRevenueSilver,
-    net_profit_silver: netProfitSilver,
-    profit_per_unit_silver: profitPerUnitSilver,
-    roi_pct: roiPct,
-    total_focus_used: totalFocusUsed,
-    focus_profit_gain_silver: focusProfitGainSilver,
-    silver_per_focus: silverPerFocus,
-    materials,
-  };
-}
-
 function pickBestMaterialBuyPrice(
   comp: ItemMarketComparison | undefined,
   preferredCity: string,
@@ -580,6 +373,7 @@ function pickBestMaterialBuyPrice(
 function pickSellPriceForCity(
   comp: ItemMarketComparison | undefined,
   sellCity: string,
+  sellOrder: boolean,
 ): {
   price: number;
   city: string | null;
@@ -592,57 +386,23 @@ function pickSellPriceForCity(
   const target = comp.quotes.find(
     (q) => q.city.toLowerCase() === sellCity.toLowerCase(),
   );
-  if (sellCity === "Black Market") {
-    if (target && target.buy_price_max > 0) {
-      return {
-        price: target.buy_price_max,
-        city: "Black Market",
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-    if (target && target.sell_price_min > 0) {
-      return {
-        price: target.sell_price_min,
-        city: "Black Market",
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-  } else if (target) {
-    if (target.sell_price_min > 0) {
-      return {
-        price: target.sell_price_min,
-        city: target.city,
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-    if (target.buy_price_max > 0) {
-      return {
-        price: target.buy_price_max,
-        city: target.city,
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-  }
-
-  if (comp.cheapest_sell_price > 0 && comp.cheapest_sell_city) {
+  const price = sellOrder ? target?.sell_price_min : target?.buy_price_max;
+  if (price && price > 0) {
     return {
-      price: 0,
-      city: null,
-      alternativeCity: comp.cheapest_sell_city,
-      alternativePrice: comp.cheapest_sell_price,
+      price,
+      city: sellCity,
+      alternativeCity: null,
+      alternativePrice: 0,
     };
   }
-  if (sellCity !== "Black Market" && comp.black_market_buy_price > 0) {
-    return {
-      price: 0,
-      city: null,
-      alternativeCity: "Black Market",
-      alternativePrice: comp.black_market_buy_price,
-    };
+  const alternativeCity = sellOrder
+    ? comp.cheapest_sell_city
+    : comp.highest_buy_city;
+  const alternativePrice = sellOrder
+    ? comp.cheapest_sell_price
+    : comp.highest_buy_price;
+  if (alternativeCity && alternativeCity !== sellCity && alternativePrice > 0) {
+    return { price: 0, city: null, alternativeCity, alternativePrice };
   }
   return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
 }
@@ -713,9 +473,7 @@ export function CraftingCalculator({
   const [highlightIdx, setHighlightIdx] = useState(0);
 
   const [selectedBaseId, setSelectedBaseId] = useState<string>(
-    initialItem?.baseId
-      ? stripEnchantmentFromItemId(initialItem.baseId)
-      : "",
+    initialItem?.baseId ? stripEnchantmentFromItemId(initialItem.baseId) : "",
   );
   const [selectedNameEs, setSelectedNameEs] = useState<string>(
     initialItem?.nameEs ?? "",
@@ -753,6 +511,12 @@ export function CraftingCalculator({
       ? ""
       : String(initialPrefs.dailyBonusPct),
   );
+  const [island, setIsland] = useState(false);
+  const [totalFce, setTotalFce] = useState(0);
+  const [journalTier, setJournalTier] = useState(0);
+  const [journalFame, setJournalFame] = useState(0);
+  const [emptyPrice, setEmptyPrice] = useState(0);
+  const [filledPrice, setFilledPrice] = useState(0);
   const [useFocus, setUseFocus] = useState<boolean>(false);
   const [focusOverrideStr, setFocusOverrideStr] = useState<string | null>(null);
   const [rrrOverrideStr, setRrrOverrideStr] = useState<string | null>(null);
@@ -966,6 +730,16 @@ export function CraftingCalculator({
     [selectedBaseId, effectiveEnchantment, maxEnchant],
   );
 
+  useEffect(() => {
+    setFocusOverrideStr(null);
+    setRrrOverrideStr(null);
+    setJournalTier(0);
+    setJournalFame(0);
+    setEmptyPrice(0);
+    setFilledPrice(0);
+    setTotalFce(0);
+  }, [targetItemId]);
+
   // Fetch recipe from Rust whenever target item or enchantment changes
   useEffect(() => {
     if (!selectedBaseId) {
@@ -1119,29 +893,25 @@ export function CraftingCalculator({
     return () => clearTimeout(timer);
   }, [cooldownRemaining]);
 
-  const selectCatalogItem = useCallback(
-    (item: CatalogItem) => {
-      const cleanBase = stripEnchantmentFromItemId(item.item_id);
-      const parsedEnch = parseEnchantmentFromItemId(item.item_id);
-      const enchOk =
-        item.supports_enchantment !== false &&
-        itemSupportsEnchantment(cleanBase);
-      const cleanEs = item.name_es.replace(/\s+\.[1-4]$/, "");
-      const cleanEn = item.name_en.replace(/\s+\.[1-4]$/, "");
-      const nextEnch = enchOk ? parsedEnch : 0;
-      setSelectedBaseId(cleanBase);
-      setSelectedNameEs(cleanEs);
-      setSelectedNameEn(cleanEn);
-      setEnchantment(nextEnch);
-      setSellPriceOverride(null);
-      setMaterialPriceOverrides({});
-      setRrrOverrideStr(null);
-      setFocusOverrideStr(null);
-      setSearchQuery("");
-      setDropdownOpen(false);
-    },
-    [],
-  );
+  const selectCatalogItem = useCallback((item: CatalogItem) => {
+    const cleanBase = stripEnchantmentFromItemId(item.item_id);
+    const parsedEnch = parseEnchantmentFromItemId(item.item_id);
+    const enchOk =
+      item.supports_enchantment !== false && itemSupportsEnchantment(cleanBase);
+    const cleanEs = item.name_es.replace(/\s+\.[1-4]$/, "");
+    const cleanEn = item.name_en.replace(/\s+\.[1-4]$/, "");
+    const nextEnch = enchOk ? parsedEnch : 0;
+    setSelectedBaseId(cleanBase);
+    setSelectedNameEs(cleanEs);
+    setSelectedNameEn(cleanEn);
+    setEnchantment(nextEnch);
+    setSellPriceOverride(null);
+    setMaterialPriceOverrides({});
+    setRrrOverrideStr(null);
+    setFocusOverrideStr(null);
+    setSearchQuery("");
+    setDropdownOpen(false);
+  }, []);
 
   async function handleTierSwitch(nextTier: number) {
     const candidate = replaceItemTier(selectedBaseId, nextTier);
@@ -1164,9 +934,7 @@ export function CraftingCalculator({
     setSelectedBaseId(item.baseId);
     setSelectedNameEs(item.nameEs);
     setSelectedNameEn(item.nameEn);
-    setEnchantment(
-      itemSupportsEnchantment(item.baseId) ? item.enchantment : 0,
-    );
+    setEnchantment(itemSupportsEnchantment(item.baseId) ? item.enchantment : 0);
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
     setRrrOverrideStr(null);
@@ -1241,7 +1009,12 @@ export function CraftingCalculator({
       hints[mat.item_id] = override !== undefined ? null : auto.city;
     }
     return { prices, hints };
-  }, [recipe, quotesByItemId, materialBuyReferenceCity, materialPriceOverrides]);
+  }, [
+    recipe,
+    quotesByItemId,
+    materialBuyReferenceCity,
+    materialPriceOverrides,
+  ]);
 
   const autoSellInfo = useMemo(() => {
     if (!recipe) {
@@ -1252,16 +1025,20 @@ export function CraftingCalculator({
         alternativePrice: 0,
       };
     }
-    return pickSellPriceForCity(quotesByItemId[recipe.item_id], sellCity);
-  }, [recipe, quotesByItemId, sellCity]);
+    return pickSellPriceForCity(
+      quotesByItemId[recipe.item_id],
+      sellCity,
+      includeSetupFee,
+    );
+  }, [recipe, quotesByItemId, sellCity, includeSetupFee]);
 
   const effectiveSellUnitPrice =
     sellPriceOverride !== null ? sellPriceOverride : autoSellInfo.price;
   const missingSellPrice = effectiveSellUnitPrice <= 0;
   const alternativeSellCityValid = Boolean(
     autoSellInfo.alternativeCity &&
-      autoSellInfo.alternativePrice > 0 &&
-      (SELL_CITIES as readonly string[]).includes(autoSellInfo.alternativeCity),
+    autoSellInfo.alternativePrice > 0 &&
+    (SELL_CITIES as readonly string[]).includes(autoSellInfo.alternativeCity),
   );
 
   const parsedRrrOverride = useMemo(() => {
@@ -1280,93 +1057,134 @@ export function CraftingCalculator({
     return Number.isFinite(n) ? n : null;
   }, [focusOverrideStr]);
 
-  const profitReport = useMemo(() => {
-    if (!recipe) return null;
-    return computeLocalCraftingProfit({
-      recipe,
-      crafts: craftsQty,
-      craftingCity,
-      hoPowerLevel,
-      hoZoneQuality,
-      hoBiome,
-      dailyBonusPct,
-      useFocus,
-      focusPerCraftOverride: parsedFocusOverride,
-      rrrOverridePct: parsedRrrOverride,
-      stationFeePer100,
-      sellUnitPrice: effectiveSellUnitPrice,
-      premiumTax,
-      includeSetupFee,
-      materialUnitPrices: resolvedMaterialsPricing.prices,
-    });
+  const cityQuotes = useMemo(() => {
+    if (!recipe) return [];
+    return SELL_CITIES.map((city) => ({
+      city,
+      unitPrice: pickSellPriceForCity(
+        quotesByItemId[recipe.item_id],
+        city,
+        includeSetupFee,
+      ).price,
+    })).filter((quote) => quote.unitPrice > 0);
+  }, [recipe, quotesByItemId, includeSetupFee]);
+
+  const [calculation, setCalculation] = useState<{
+    recipe: CraftingRecipe;
+    report: CraftingProfitReport;
+    quotes: typeof cityQuotes;
+  } | null>(null);
+  const [calculationFailed, setCalculationFailed] = useState(false);
+  useEffect(() => {
+    if (!recipe) return;
+    let active = true;
+    setCalculationFailed(false);
+    void api
+      .calculateCraftingProfit({
+        crafts: craftsQty,
+        amount_crafted: recipe.amount_crafted,
+        item_value: recipe.item_value,
+        base_focus_cost: recipe.base_focus_cost,
+        total_fce: totalFce,
+        focus_per_craft_override:
+          parsedFocusOverride === null
+            ? null
+            : Math.max(0, Math.min(50000, Math.round(parsedFocusOverride))),
+        recipe_silver_cost: recipe.silver_cost,
+        crafting_city: craftingCity,
+        island: island && craftingCity !== HIDEOUT_LOCATION_ID,
+        bonus_city: recipe.bonus_city,
+        bonus_pct: recipe.bonus_pct,
+        ho_power_level: hoPowerLevel,
+        ho_zone_quality: hoZoneQuality,
+        ho_biome: hoBiome,
+        daily_bonus_pct: dailyBonusPct,
+        use_focus: useFocus,
+        rrr_override_pct: parsedRrrOverride,
+        station_fee_per_100: stationFeePer100,
+        sell_unit_price_silver: effectiveSellUnitPrice,
+        premium_tax: premiumTax,
+        include_setup_fee: includeSetupFee,
+        materials: recipe.materials.map(
+          ({ item_id, quantity, returnable }) => ({
+            item_id,
+            quantity,
+            returnable,
+            unit_price_silver: resolvedMaterialsPricing.prices[item_id] ?? 0,
+          }),
+        ),
+        journal: journalTier
+          ? {
+              tier: journalTier,
+              fame_per_craft: journalFame,
+              empty_price: emptyPrice,
+              filled_price: filledPrice,
+            }
+          : null,
+        comparison_prices: cityQuotes.map((quote) => quote.unitPrice),
+      })
+      .then((report) => {
+        if (active) setCalculation({ recipe, report, quotes: cityQuotes });
+      })
+      .catch(() => {
+        if (!active) return;
+        setCalculation(null);
+        setCalculationFailed(true);
+      });
+    return () => {
+      active = false;
+    };
   }, [
     recipe,
     craftsQty,
+    totalFce,
+    parsedFocusOverride,
     craftingCity,
+    island,
     hoPowerLevel,
     hoZoneQuality,
     hoBiome,
     dailyBonusPct,
     useFocus,
-    parsedFocusOverride,
     parsedRrrOverride,
     stationFeePer100,
     effectiveSellUnitPrice,
     premiumTax,
     includeSetupFee,
-    resolvedMaterialsPricing.prices,
+    resolvedMaterialsPricing,
+    journalTier,
+    journalFame,
+    emptyPrice,
+    filledPrice,
+    cityQuotes,
   ]);
 
+  const profitReport =
+    calculation?.recipe === recipe ? calculation.report : null;
   const sellCityComparisons = useMemo(() => {
-    if (!recipe || !profitReport) return [];
-    const comp = quotesByItemId[recipe.item_id];
-    if (!comp) return [];
-    const totalTaxRatio =
-      (profitReport.market_tax_pct + profitReport.setup_fee_pct) / 100;
-    const rows: {
-      city: string;
-      unitPrice: number;
-      netProfit: number;
-    }[] = [];
-    for (const city of SELL_CITIES) {
-      const picked = pickSellPriceForCity(comp, city);
-      if (picked.price <= 0) continue;
-      const gross = picked.price * profitReport.total_output_units;
-      const tax = Math.round(gross * totalTaxRatio);
-      const netProfit = gross - tax - profitReport.total_cost_silver;
-      rows.push({
-        city,
-        unitPrice: picked.price,
-        netProfit,
-      });
-    }
-    rows.sort((a, b) => b.netProfit - a.netProfit);
-    return rows;
-  }, [recipe, profitReport, quotesByItemId]);
+    if (!calculation || !profitReport) return [];
+    return calculation.quotes
+      .map((quote, i) => ({
+        ...quote,
+        netProfit: profitReport.comparison_profits[i],
+      }))
+      .sort((a, b) => b.netProfit - a.netProfit);
+  }, [profitReport, calculation]);
 
   const bestSellComparisonCity = sellCityComparisons[0]?.city ?? null;
   const isHideoutMode = craftingCity === HIDEOUT_LOCATION_ID;
   const hasReturnableMaterials = profitReport?.has_returnable_materials ?? true;
-  const defaultFocusEstimate = recipe
-    ? defaultFocusEstimateForRecipe(recipe)
-    : 0;
-  const hoBiomeMatchesRecipe = Boolean(
-    recipe?.bonus_city &&
-      recipe.bonus_city.toLowerCase() === hoBiome.toLowerCase(),
-  );
+  const defaultFocusEstimate = profitReport?.focus_per_craft ?? 0;
+  const hoBiomeMatchesRecipe = isHideoutMode && profitReport?.city_bonus_active;
   const recipeHasHoBiome = Boolean(
     recipe?.bonus_city &&
-      HO_BIOMES.some(
-        (b) => b.city.toLowerCase() === recipe.bonus_city!.toLowerCase(),
-      ),
+    HO_BIOMES.some(
+      (b) => b.city.toLowerCase() === recipe.bonus_city!.toLowerCase(),
+    ),
   );
-  const hoGeneralistPct = hideoutPowerGeneralistBonus(hoPowerLevel);
-  const hoSpecialistPowerPct = hoBiomeMatchesRecipe
-    ? hideoutPowerSpecialistBonus(hoPowerLevel)
-    : 0;
-  const hoQualityPct = hoBiomeMatchesRecipe
-    ? hideoutZoneQualityBonus(hoZoneQuality)
-    : 0;
+  const hoGeneralistPct = profitReport?.ho_generalist_pct ?? 0;
+  const hoSpecialistPowerPct = profitReport?.ho_specialist_pct ?? 0;
+  const hoQualityPct = profitReport?.ho_quality_pct ?? 0;
 
   const displayTitle = useMemo(() => {
     const base = isEs ? selectedNameEs : selectedNameEn;
@@ -1453,7 +1271,7 @@ export function CraftingCalculator({
         )
       : null;
 
-  const isProfitable = (profitReport?.net_profit_silver ?? 0) >= 0;
+  const isProfitable = (profitReport?.net_profit ?? 0) >= 0;
 
   const missingPriceMaterials = useMemo(() => {
     if (!recipe || !profitReport) return [];
@@ -1462,12 +1280,10 @@ export function CraftingCalculator({
     );
   }, [recipe, profitReport]);
 
-  const animatedNetProfit = useAnimatedNumber(
-    profitReport?.net_profit_silver ?? 0,
-  );
-  const animatedRoiPct = useAnimatedNumber(profitReport?.roi_pct ?? 0);
+  const animatedNetProfit = useAnimatedNumber(profitReport?.net_profit ?? 0);
+  const animatedRoiPct = useAnimatedNumber(profitReport?.roi_percent ?? 0);
   const animatedProfitPerUnit = useAnimatedNumber(
-    profitReport?.profit_per_unit_silver ?? 0,
+    profitReport?.net_profit_per_item ?? 0,
   );
   const animatedTotalCost = useAnimatedNumber(
     profitReport?.total_cost_silver ?? 0,
@@ -1555,11 +1371,7 @@ export function CraftingCalculator({
                         onClick={() => handleSelectRecent(item)}
                         className="inline-flex items-center gap-2 pr-1 text-left"
                       >
-                        <AlbionItemIcon
-                          itemId={iconId}
-                          size={22}
-                          alt={label}
-                        />
+                        <AlbionItemIcon itemId={iconId} size={22} alt={label} />
                         <span>{label}</span>
                         {item.enchantment > 0 && (
                           <span className="tabular-nums text-[11px] text-zinc-400">
@@ -1570,7 +1382,9 @@ export function CraftingCalculator({
                       <button
                         type="button"
                         onClick={() => removeRecentCraft(item.baseId)}
-                        aria-label={isEs ? `Quitar ${label}` : `Remove ${label}`}
+                        aria-label={
+                          isEs ? `Quitar ${label}` : `Remove ${label}`
+                        }
                         className="rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-100"
                       >
                         <X className="h-3 w-3" />
@@ -1810,9 +1624,11 @@ export function CraftingCalculator({
                       }
                     }}
                     className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                      (isHideoutMode
-                        ? hoBiomeMatchesRecipe
-                        : craftingCity === recipe.bonus_city)
+                      (
+                        isHideoutMode
+                          ? hoBiomeMatchesRecipe
+                          : craftingCity === recipe.bonus_city
+                      )
                         ? "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475]"
                         : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-[#D4B475]/30 hover:text-[#D4B475]"
                     }`}
@@ -1871,6 +1687,18 @@ export function CraftingCalculator({
                 </button>
               </div>
             </div>
+
+            {!isHideoutMode && (
+              <label className="flex items-center gap-2 text-[12px] text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={island}
+                  onChange={(e) => setIsland(e.target.checked)}
+                />
+                {isEs ? "Isla de " : "Island of "}
+                {craftingCity}
+              </label>
+            )}
 
             {/* Compact Outlands Hideout Controls (Power 1-9, Zone Quality Q1-Q6, Biome) */}
             {isHideoutMode && (
@@ -2037,7 +1865,10 @@ export function CraftingCalculator({
                       if (customDailyBonusStr.trim() === "") return;
                       const parsed = Math.min(
                         50,
-                        Math.max(0, Math.round(Number(customDailyBonusStr) || 0)),
+                        Math.max(
+                          0,
+                          Math.round(Number(customDailyBonusStr) || 0),
+                        ),
                       );
                       setDailyBonusPct(parsed);
                       if (parsed === 0 || parsed === 10 || parsed === 20) {
@@ -2099,7 +1930,7 @@ export function CraftingCalculator({
                     htmlFor="focus-per-item-input"
                     className="text-[11.5px] font-medium text-zinc-400"
                   >
-                    {isEs ? "Foco / ítem" : "Focus / item"}
+                    {isEs ? "Foco / crafteo" : "Focus / craft"}
                   </label>
                   <input
                     id="focus-per-item-input"
@@ -2130,6 +1961,29 @@ export function CraftingCalculator({
                 </div>
               )}
             </div>
+
+            {useFocus && hasReturnableMaterials && (
+              <label className="flex items-center justify-between gap-2 text-[12px] text-zinc-400">
+                {isEs
+                  ? "Eficiencia de foco total (FCE)"
+                  : "Total focus cost efficiency (FCE)"}
+                <input
+                  type="number"
+                  min={0}
+                  value={totalFce}
+                  onChange={(e) => {
+                    setTotalFce(
+                      Math.max(
+                        0,
+                        Math.min(1_000_000, Math.trunc(Number(e.target.value))),
+                      ),
+                    );
+                    setFocusOverrideStr(null);
+                  }}
+                  className="wl-input w-24 rounded-md px-2 py-1 text-right tabular-nums"
+                />
+              </label>
+            )}
 
             {recipe && !hasReturnableMaterials && (
               <div className="flex items-start gap-2 rounded-lg border border-white/[0.08] bg-[#0D0D10] px-3 py-2 text-[11.5px] leading-snug text-zinc-400">
@@ -2181,7 +2035,9 @@ export function CraftingCalculator({
                       isEs ? "Tasa de retorno (RRR %)" : "Return rate (RRR %)"
                     }
                     className={`wl-input tabular-nums w-full rounded-lg py-1.5 pr-7 pl-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                      rrrOverrideStr !== null ? "border-white/30 text-white" : ""
+                      rrrOverrideStr !== null
+                        ? "border-white/30 text-white"
+                        : ""
                     }`}
                   />
                   <span className="pointer-events-none absolute top-2 right-2.5 text-[12px] text-zinc-500">
@@ -2208,6 +2064,74 @@ export function CraftingCalculator({
                 />
               </div>
             </div>
+          </div>
+
+          <div className="space-y-3 border-t border-white/[0.07] pt-3.5 text-[12px] text-zinc-400">
+            <label className="flex items-center justify-between gap-3">
+              {isEs ? "Diario de trabajador" : "Laborer journal"}
+              <select
+                value={journalTier}
+                onChange={(e) => {
+                  setJournalTier(Number(e.target.value));
+                  setEmptyPrice(0);
+                  setFilledPrice(0);
+                }}
+                className="wl-input rounded-md px-3 py-1.5 tabular-nums"
+              >
+                <option value={0}>{isEs ? "Sin diario" : "No journal"}</option>
+                {TIERS.map((tier) => (
+                  <option key={tier} value={tier}>
+                    T{tier}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {journalTier > 0 && (
+              <>
+                <label className="flex items-center justify-between gap-3">
+                  {isEs
+                    ? "Fama para el diario por crafteo"
+                    : "Journal fame per craft"}
+                  <input
+                    type="number"
+                    value={journalFame}
+                    min={0}
+                    onChange={(e) =>
+                      setJournalFame(
+                        Math.max(
+                          0,
+                          Math.min(
+                            1_000_000_000,
+                            Math.trunc(Number(e.target.value)),
+                          ),
+                        ),
+                      )
+                    }
+                    className="wl-input w-28 rounded-md px-2 py-1.5 tabular-nums"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-3">
+                  <label>
+                    {isEs ? "Precio vacío" : "Empty price"}
+                    <SilverInput
+                      language={language}
+                      value={emptyPrice}
+                      onChange={setEmptyPrice}
+                      className="wl-input mt-1 w-full rounded-md px-2 py-1.5 tabular-nums"
+                    />
+                  </label>
+                  <label>
+                    {isEs ? "Precio lleno" : "Filled price"}
+                    <SilverInput
+                      language={language}
+                      value={filledPrice}
+                      onChange={setFilledPrice}
+                      className="wl-input mt-1 w-full rounded-md px-2 py-1.5 tabular-nums"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </div>
 
           {/* 6. Sell City & Market Tax */}
@@ -2258,17 +2182,22 @@ export function CraftingCalculator({
                 </button>
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-zinc-300 select-none">
-                <input
-                  type="checkbox"
-                  checked={includeSetupFee}
-                  onChange={(e) => setIncludeSetupFee(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/20 bg-[#09090B] accent-zinc-200"
-                />
-                <span>
-                  {isEs ? "+2.5% orden venta" : "+2.5% setup fee"}
-                </span>
-              </label>
+              <select
+                aria-label={isEs ? "Tipo de venta" : "Sale type"}
+                value={includeSetupFee ? "order" : "instant"}
+                onChange={(e) => {
+                  setIncludeSetupFee(e.target.value === "order");
+                  setSellPriceOverride(null);
+                }}
+                className="wl-input rounded-md px-2 py-1.5 text-[12px] tabular-nums"
+              >
+                <option value="order">
+                  {isEs ? "Orden de venta +2,5%" : "Sell order +2.5%"}
+                </option>
+                <option value="instant">
+                  {isEs ? "Venta instantánea" : "Instant sale"}
+                </option>
+              </select>
             </div>
           </div>
         </Panel>
@@ -2344,9 +2273,7 @@ export function CraftingCalculator({
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${fetchingPrices ? "animate-spin" : ""}`}
                   />
-                  <span>
-                    {isEs ? "Actualizar precios" : "Refresh prices"}
-                  </span>
+                  <span>{isEs ? "Actualizar precios" : "Refresh prices"}</span>
                 </button>
               </div>
             </div>
@@ -2356,8 +2283,20 @@ export function CraftingCalculator({
             <Panel className="flex items-center justify-center gap-2.5 py-14 text-[13px] text-zinc-400">
               <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
               <span>
-                {isEs ? "Cargando receta oficial..." : "Loading official recipe..."}
+                {isEs
+                  ? "Cargando receta oficial..."
+                  : "Loading official recipe..."}
               </span>
+            </Panel>
+          ) : recipe && !profitReport ? (
+            <Panel className="p-5 text-[13px] text-zinc-400">
+              {calculationFailed
+                ? isEs
+                  ? "No se pudo calcular la ganancia."
+                  : "Could not calculate profit."
+                : isEs
+                  ? "Calculando…"
+                  : "Calculating…"}
             </Panel>
           ) : !recipe || !profitReport ? (
             <Panel className="space-y-3 p-6">
@@ -2570,6 +2509,30 @@ export function CraftingCalculator({
                   </div>
                 )}
 
+                <div className="flex flex-wrap justify-between gap-2 border-t border-white/[0.08] px-5 py-3 text-[12px] text-zinc-300 tabular-nums">
+                  <span>
+                    {isEs
+                      ? "Precio de equilibrio por unidad"
+                      : "Break-even unit price"}{" "}
+                    ·{" "}
+                    {formatSilver(profitReport.break_even_sell_price, language)}
+                  </span>
+                  {profitReport.journal_fame_threshold > 0 && (
+                    <span>
+                      {isEs ? "Diarios llenos" : "Filled journals"} ·{" "}
+                      {profitReport.journal_yield}
+                      {" · "}
+                      {profitReport.journal_remaining_fame}/
+                      {profitReport.journal_fame_threshold}{" "}
+                      {isEs ? "fama" : "fame"}
+                      {" · "}
+                      {profitReport.journal_profit > 0 ? "+" : ""}
+                      {formatSilver(profitReport.journal_profit, language)}{" "}
+                      {isEs ? "plata" : "silver"}
+                    </span>
+                  )}
+                </div>
+
                 {/* Clickable Sell-City Quick Comparison Strip */}
                 {(sellCityComparisons.length >= 2 ||
                   (missingSellPrice && sellCityComparisons.length >= 1)) && (
@@ -2688,16 +2651,25 @@ export function CraftingCalculator({
                           —
                         </div>
                         <div className="mt-0.5 truncate text-[11px] text-zinc-500">
-                          {isEs ? `Sin precio en ${sellCity}` : `No price in ${sellCity}`}
+                          {isEs
+                            ? `Sin precio en ${sellCity}`
+                            : `No price in ${sellCity}`}
                         </div>
                       </>
                     ) : (
                       <>
                         <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-[#D4B475]">
-                          {formatSilver(Math.round(animatedNetRevenue), language)}
+                          {formatSilver(
+                            Math.round(animatedNetRevenue),
+                            language,
+                          )}
                         </div>
                         <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
-                          −{formatSilver(profitReport.tax_and_setup_silver, language)}{" "}
+                          −
+                          {formatSilver(
+                            profitReport.tax_and_setup_silver,
+                            language,
+                          )}{" "}
                           (
                           {(
                             profitReport.market_tax_pct +
@@ -2744,9 +2716,7 @@ export function CraftingCalculator({
 
                   <div className="px-4 py-3.5">
                     <div className="text-[11.5px] font-medium text-zinc-400">
-                      {isEs
-                        ? "Plata por punto de foco"
-                        : "Silver per focus"}
+                      {isEs ? "Plata por punto de foco" : "Silver per focus"}
                     </div>
                     {!profitReport.has_returnable_materials ? (
                       <>
@@ -2788,7 +2758,10 @@ export function CraftingCalculator({
                           )}
                         </div>
                         <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
-                          {formatSilver(profitReport.total_focus_used, language)}{" "}
+                          {formatSilver(
+                            profitReport.total_focus_used,
+                            language,
+                          )}{" "}
                           {isEs ? "foco total" : "total focus"}
                         </div>
                       </>
@@ -2899,7 +2872,9 @@ export function CraftingCalculator({
                                     )}
                                     {isMissingPrice && (
                                       <span className="rounded border border-[#D4B475]/35 bg-[#D4B475]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#D4B475]">
-                                        {isEs ? "Falta precio" : "Missing price"}
+                                        {isEs
+                                          ? "Falta precio"
+                                          : "Missing price"}
                                       </span>
                                     )}
                                     {cityHint && (
@@ -2924,7 +2899,11 @@ export function CraftingCalculator({
 
                             <td className="px-2 py-2.5 text-right">
                               <SilverInput
-                                value={row.unit_price_silver}
+                                value={
+                                  resolvedMaterialsPricing.prices[
+                                    mat.item_id
+                                  ] ?? 0
+                                }
                                 onChange={(next) => {
                                   setMaterialPriceOverrides((prev) => ({
                                     ...prev,

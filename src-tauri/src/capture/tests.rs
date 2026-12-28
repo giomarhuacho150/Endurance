@@ -708,7 +708,12 @@ fn external_photon_events_json_override_and_debug_logger_filtering_work() {
     let log_line =
         format_debug_log_line(&msgs[0], &loaded.ignored_debug_event_codes, 50_000).expect("log");
     assert!(log_line.contains("code=777"));
-    assert!(log_line.contains("T1_ROCK"));
+    assert!(log_line.contains("4:String"));
+    assert!(!log_line.contains("T1_ROCK"));
+    assert!(!format_debug_log_line(&local_join(), &[], 50_000)
+        .unwrap()
+        .contains("giomarhuacho"));
+    assert!(format_debug_log_line(&move_msg, &[], 50_000).is_none());
 
     let _ = std::fs::remove_dir_all(&tmp_dir);
 }
@@ -2263,6 +2268,18 @@ fn take_all_from_real_mob_bag_and_loot_chest_records_cleanly_without_duplicates(
     tracker.process_message(&local_join(), 1_000, &catalog, &db);
 
     let backpack = ByteArray(vec![1; 16]);
+    tracker.process_message(
+        &event(
+            230,
+            [(
+                9,
+                Protocol16Value::StringArray(vec!["giomarhuacho".into(), "Luna".into()]),
+            )],
+        ),
+        1_001,
+        &catalog,
+        &db,
+    );
     let mob_bag_guid = ByteArray(vec![2; 16]);
     let chest_guid = ByteArray(vec![3; 16]);
 
@@ -2406,6 +2423,15 @@ fn take_all_from_real_mob_bag_and_loot_chest_records_cleanly_without_duplicates(
     assert_eq!(session.recent_pickups.len(), 3);
     // 5*120 + 2*480 + 1_250_000 = 1_251_560
     assert_eq!(session.estimated_silver, 1_251_560);
+    let party = tracker.build_combat_loot_update(12_000);
+    assert_eq!(party.party_loot_feed.len(), 3);
+    assert_eq!(party.party_members[0].player_name, "giomarhuacho");
+    assert_eq!(
+        party.party_members[0].estimated_silver,
+        session.estimated_silver
+    );
+    assert_eq!(party.party_members[1].estimated_silver, 0);
+    assert_eq!(party.party_total_loot_silver, session.estimated_silver);
     assert_eq!(session.recent_pickups[0].item_id, "T8_2H_CLEAVER_HELL");
     assert_eq!(session.recent_pickups[0].source, LootSource::Chest);
     assert_eq!(session.recent_pickups[0].chest_rarity, Some(ChestRarity::Gold));
@@ -2532,4 +2558,232 @@ fn initial_hideout_login_displays_escondite_and_first_exit_updates_to_avalanche_
         tracker_b.build_combat_loot_update(2_100).zone_name.as_deref(),
         Some("Avalanche Ravine")
     );
+}
+
+fn world_drop(name: &str, source: &str, item: Protocol16Value, qty: i32) -> PhotonMessage {
+    use Protocol16Value::{Int, String};
+    event(
+        278,
+        [
+            (1, String(source.into())),
+            (2, String(name.into())),
+            (4, item),
+            (5, Int(qty)),
+            (6, Int(4)),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn world_boss_async_quotes_reconcile_every_member_and_feed_without_solo_leaks() {
+    use Protocol16Value::{Int, String, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let server = AlbionServer::Americas;
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), server);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    let names: Vec<_> = (1..=13).map(|i| format!("Ally{i}")).collect();
+    let mut roster = names.clone();
+    roster.push("giomarhuacho".into());
+    tracker.process_message(
+        &event(230, [(0, Int(7)), (9, StringArray(roster))]),
+        1,
+        &catalog,
+        &db,
+    );
+    let treasure = "T4_TREASURE_MINERAL_RELIC";
+    let artifact = "T8_ARTEFACT_2H_CLEAVER_HELL";
+    for name in &names {
+        for item in [String(treasure.into()), Int(99999)] {
+            tracker.process_message(&world_drop(name, "Boss", item, 2), 2, &catalog, &db);
+        }
+    }
+    let late_catalog = ItemCatalog::with_item_indices(
+        vec![],
+        HashMap::from([(99999, artifact.into())]),
+        CatalogSource::Live,
+    );
+    assert!(tracker.upgrade_unresolved_numeric_items(&late_catalog, &db, 3));
+    let due = tracker.due_prices(4);
+    assert_eq!(due.len(), 2);
+    assert!(due.contains(&(artifact.into(), 1)));
+    assert!(due.contains(&(treasure.into(), 1)));
+    tracker.reschedule_pending_price(server, (treasure.into(), 1), 100);
+    assert!(tracker.due_prices(99).is_empty());
+    assert_eq!(tracker.due_prices(100), vec![(treasure.into(), 1)]);
+    db.upsert_cached_prices(&[(treasure, 350), (artifact, 12_345)].map(|(id, price)| {
+        PriceCacheEntry {
+            server,
+            item_id: id.into(),
+            quality: 1,
+            city: "Lymhurst".into(),
+            sell_price_min: price,
+            sell_price_min_date: "2026-12-27T18:45:00".into(),
+            buy_price_max: 0,
+            buy_price_max_date: Default::default(),
+            fetched_at: chrono::Utc::now().timestamp(),
+        }
+    }))
+    .unwrap();
+    let tracker = std::sync::Mutex::new(tracker);
+    let client = crate::api::aodp::AodpClient::new();
+    assert!(super::refresh_loot_prices(&tracker, &db, &client).await);
+    assert!(!super::refresh_loot_prices(&tracker, &db, &client).await);
+    let mut tracker = tracker.into_inner().unwrap();
+    let group = tracker.build_combat_loot_update(101);
+    assert_eq!(
+        group.party_total_loot_silver,
+        group
+            .party_members
+            .iter()
+            .map(|m| m.estimated_silver)
+            .sum::<i64>()
+    );
+    assert_eq!(
+        group.party_total_loot_silver,
+        group
+            .party_loot_feed
+            .iter()
+            .map(|e| e.total_price)
+            .sum::<i64>()
+    );
+    assert_eq!(group.party_total_loot_silver, 13 * 2 * (350 + 12_345));
+    assert!(group.party_members[..13]
+        .iter()
+        .all(|m| m.estimated_silver == 25_390));
+    assert_eq!(tracker.build_live_session_payload(102).estimated_silver, 0);
+    tracker.process_message(
+        &event(
+            230,
+            [
+                (0, Int(8)),
+                (9, StringArray(vec!["giomarhuacho".into(), "Ally1".into()])),
+            ],
+        ),
+        103,
+        &catalog,
+        &db,
+    );
+    let next = tracker.build_combat_loot_update(104);
+    assert_eq!(next.party_total_loot_silver, 0);
+    assert!(next.party_loot_feed.is_empty());
+}
+
+#[test]
+fn mid_party_silver_then_order_and_member_updates_do_not_admit_bystanders() {
+    use Protocol16Value::{ByteArray, Int, String, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let stranger = world_drop("Stranger", "Boss", Int(366), 1);
+    for msg in [
+        local_join(),
+        event(29, [(0, Int(77)), (1, String("Stranger".into()))]),
+        event(238, []),
+        stranger.clone(),
+    ] {
+        tracker.process_message(&msg, 1, &catalog, &db);
+    }
+    assert!(!tracker.is_in_party());
+    tracker.process_message(&event(237, [(1, Int(10000))]), 2, &catalog, &db);
+    assert!(tracker.is_in_party());
+    tracker.process_message(
+        &event(
+            233,
+            [
+                (0, Int(42)),
+                (1, ByteArray([[1; 16], [2; 16]].concat())),
+                (
+                    2,
+                    StringArray(vec![
+                        "giomarhuacho".into(),
+                        "Ally".into(),
+                        "Stranger".into(),
+                    ]),
+                ),
+            ],
+        ),
+        3,
+        &catalog,
+        &db,
+    );
+    for (code, id, name) in [(236, 42, "Moon"), (238, 42, "Sun"), (238, 43, "Stranger")] {
+        tracker.process_message(
+            &event(code, [(0, Int(id)), (2, String(name.into()))]),
+            4,
+            &catalog,
+            &db,
+        );
+    }
+    for name in ["Ally", "Moon", "Sun", "Stranger"] {
+        tracker.process_message(&world_drop(name, "Boss", Int(366), 1), 5, &catalog, &db);
+    }
+    let group = tracker.build_combat_loot_update(6);
+    assert_eq!(group.party_member_count, 4);
+    assert_eq!(group.party_total_loot_silver, 360);
+    assert_eq!(
+        tracker.build_live_session_payload(6).loot_bags.bags_opened,
+        0
+    );
+    tracker.process_message(&event(231, [(1, Int(42))]), 7, &catalog, &db);
+    tracker.process_message(&stranger, 8, &catalog, &db);
+    assert!(!tracker.is_in_party());
+    assert_eq!(tracker.build_live_session_payload(9).estimated_silver, 0);
+}
+
+#[test]
+fn distinct_bag_bursts_count_once_and_trash_is_localized_without_price_requests() {
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    for msg in [
+        local_join(),
+        event(237, [(1, Int(500))]),
+        event(98, [(0, Int(999)), (3, String("Boss".into()))]),
+        event(99, [(0, Int(999))]),
+        event(99, [(0, Int(999))]),
+        world_drop("giomarhuacho", "Boss", String("T3_TRASH".into()), 2),
+        world_drop("giomarhuacho", "Wolf", String("T6_MOB_TRASH".into()), 1),
+        world_drop("giomarhuacho", "Wolf", String("TRASH".into()), 1),
+    ] {
+        tracker.process_message(&msg, 1, &catalog, &db);
+    }
+    let session = tracker.build_live_session_payload(2);
+    assert_eq!(session.loot_bags.bags_opened, 2);
+    assert_eq!(session.loot_bags.items_count, 4);
+    assert!(tracker.due_prices(3).is_empty());
+    let group = tracker.build_combat_loot_update(3);
+    for (i, label) in ["Basura", "Basura T6", "Basura T3"].iter().enumerate() {
+        assert_eq!(session.recent_pickups[i].name_es, *label);
+        assert_eq!(group.party_loot_feed[i].item_name, *label);
+    }
+}
+
+#[test]
+fn late_numeric_catalog_prices_evicted_local_stacks_once_and_counts_true_relics() {
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let cold = ItemCatalog::with_item_indices(vec![], HashMap::new(), CatalogSource::Fallback);
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &cold, &db);
+    tracker.process_message(&event(238, [(2, String("Scout".into()))]), 1, &cold, &db);
+    for ts in 2..302 {
+        tracker.process_message(
+            &world_drop("giomarhuacho", "Boss", Int(378), 2),
+            ts,
+            &cold,
+            &db,
+        );
+    }
+    assert!(tracker.due_prices(302).is_empty());
+    assert!(tracker.upgrade_unresolved_numeric_items(&catalog, &db, 303));
+    assert!(!tracker.upgrade_unresolved_numeric_items(&catalog, &db, 304));
+    let solo = tracker.build_live_session_payload(304);
+    assert_eq!(solo.loot_bags.relics, 600);
+    assert_eq!(solo.estimated_silver, 600 * 2500);
+    assert_eq!(
+        tracker
+            .build_combat_loot_update(304)
+            .party_total_loot_silver,
+        solo.estimated_silver
+    );
+    assert_eq!(classify_artifact_relic("T4_TREASURE_MINERAL_RELIC"), None);
 }

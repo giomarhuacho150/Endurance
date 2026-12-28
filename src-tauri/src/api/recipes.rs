@@ -126,7 +126,24 @@ pub struct CraftingMaterialInput {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JournalInput {
+    pub tier: u8,
+    /// Eligible fame for a single craft, including all its output units.
+    pub fame_per_craft: u32,
+    pub empty_price: i64,
+    pub filled_price: i64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CraftingProfitInput {
+    #[serde(default)]
+    pub total_fce: u32,
+    #[serde(default)]
+    pub island: bool,
+    #[serde(default)]
+    pub journal: Option<JournalInput>,
+    #[serde(default)]
+    pub comparison_prices: Vec<i64>,
     pub crafts: u32,
     pub amount_crafted: u32,
     pub item_value: u32,
@@ -165,6 +182,16 @@ pub struct CraftingMaterialBreakdown {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CraftingProfitReport {
+    pub focus_per_craft: u32,
+    pub break_even_sell_price: i64,
+    pub journal_fame_threshold: u32,
+    pub journal_yield: u64,
+    pub journal_remaining_fame: u32,
+    pub journal_profit: i64,
+    pub comparison_profits: Vec<i64>,
+    pub ho_generalist_pct: f64,
+    pub ho_specialist_pct: f64,
+    pub ho_quality_pct: f64,
     pub crafts: u32,
     pub total_output_units: u32,
     pub city_bonus_active: bool,
@@ -180,9 +207,9 @@ pub struct CraftingProfitReport {
     pub setup_fee_pct: f64,
     pub tax_and_setup_silver: i64,
     pub net_revenue_silver: i64,
-    pub net_profit_silver: i64,
-    pub profit_per_unit_silver: i64,
-    pub roi_pct: f64,
+    pub net_profit: i64,
+    pub net_profit_per_item: i64,
+    pub roi_percent: f64,
     pub total_focus_used: u32,
     pub focus_profit_gain_silver: i64,
     pub silver_per_focus: Option<f64>,
@@ -596,8 +623,8 @@ pub fn rrr_pct_from_production_bonus(total_bonus_pct: f64) -> f64 {
 
 /// Computes Outlands Hideout Power Level generalist crafting bonus (`0%` at Lv 1 -> `+26%` at Lv 9).
 pub fn hideout_power_generalist_bonus_pct(power_level: u8) -> f64 {
-    let lv = power_level.clamp(1, 9);
-    f64::from(lv - 1) * (26.0 / 8.0)
+    const GENERALIST: [f64; 9] = [0., 6., 11., 15., 18., 20., 22., 24., 26.];
+    GENERALIST[usize::from(power_level.clamp(1, 9) - 1)]
 }
 
 /// Computes Outlands Hideout Power Level biome specialist bonus (`0%` at Lv 1 -> `+30%` at Lv 9).
@@ -637,6 +664,10 @@ pub fn compute_location_production_bonus_pct(
     let focus_bonus = if use_focus { 59.0 } else { 0.0 };
 
     if city_trimmed.eq_ignore_ascii_case(HIDEOUT_LOCATION_ID) {
+        if bonus_pct == 40 {
+            // Outlands refining is independent of power, quality and biome.
+            return (15.0 + daily + focus_bonus, false);
+        }
         let generalist = hideout_power_generalist_bonus_pct(ho_power_level);
         let biome_matches = match (bonus_city, ho_biome) {
             (Some(bc), Some(biome)) => {
@@ -712,6 +743,32 @@ fn compute_materials_cost_for_rrr(
     total
 }
 
+fn journal_threshold(tier: u8) -> u32 {
+    match tier {
+        4 => 3_600,
+        5 => 7_200,
+        6 => 14_400,
+        7 => 28_380,
+        8 => 58_590,
+        _ => 0,
+    }
+}
+
+fn market_fees(gross: i64, bps: i64) -> i64 {
+    ((i128::from(gross) * i128::from(bps) + 5_000) / 10_000) as i64
+}
+
+/// Minimum whole unit price satisfying gross - round(gross * tax) >= required.
+/// Subtracting rounded fees rounds half-silver ties down for net revenue.
+fn break_even_price(required: i64, units: u32, bps: i64) -> i64 {
+    if required <= 0 {
+        return 0;
+    }
+    let denominator = i128::from(units) * i128::from(10_000 - bps);
+    let numerator = i128::from(required) * 10_000 - 4_999;
+    ((numerator + denominator - 1) / denominator).min(i128::from(i64::MAX)) as i64
+}
+
 /// Deterministic Albion Online crafting profit & material calculator.
 pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitReport {
     let crafts = input.crafts.max(1);
@@ -720,7 +777,7 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
 
     let has_returnable_materials = input.materials.iter().any(|m| m.returnable);
 
-    let (bonus_without_focus_pct, city_bonus_active) = compute_location_production_bonus_pct(
+    let (mut bonus_without_focus_pct, city_bonus_active) = compute_location_production_bonus_pct(
         &input.crafting_city,
         input.bonus_city.as_deref(),
         input.bonus_pct,
@@ -731,6 +788,33 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
         false,
     );
 
+    let hideout = input
+        .crafting_city
+        .trim()
+        .eq_ignore_ascii_case(HIDEOUT_LOCATION_ID);
+    if input.island
+        && CRAFTING_CITIES
+            .iter()
+            .any(|city| city.eq_ignore_ascii_case(input.crafting_city.trim()))
+    {
+        // Islands retain the parent city's specialty only.
+        bonus_without_focus_pct -= 18.0;
+    }
+    let ho_generalist_pct = if !hideout {
+        0.0
+    } else if input.bonus_pct == 40 {
+        15.0
+    } else {
+        hideout_power_generalist_bonus_pct(input.ho_power_level)
+    };
+    let (ho_specialist_pct, ho_quality_pct) = if hideout && city_bonus_active {
+        (
+            hideout_power_specialist_bonus_pct(input.ho_power_level),
+            hideout_zone_quality_specialist_bonus_pct(input.ho_zone_quality),
+        )
+    } else {
+        (0.0, 0.0)
+    };
     let total_production_bonus_pct = if has_returnable_materials {
         bonus_without_focus_pct + if input.use_focus { 59.0 } else { 0.0 }
     } else {
@@ -777,13 +861,15 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
     } else {
         0.0
     };
-    let station_fee_silver = (f64::from(input.item_value)
-        * 0.1125
-        * (fee_per_100 / 100.0)
-        * f64::from(crafts))
-    .round() as i64;
+    // Round at the station per craft, before multiplying a batch.
+    let fee_per_craft =
+        (f64::from(input.item_value) * 0.1125 * (fee_per_100 / 100.0)).round() as i64;
+    let station_fee_silver = fee_per_craft.saturating_mul(i64::from(crafts));
 
-    let recipe_silver_total = input.recipe_silver_cost.max(0).saturating_mul(i64::from(crafts));
+    let recipe_silver_total = input
+        .recipe_silver_cost
+        .max(0)
+        .saturating_mul(i64::from(crafts));
     let total_cost_silver = materials_cost_silver
         .saturating_add(station_fee_silver)
         .saturating_add(recipe_silver_total);
@@ -791,27 +877,56 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
     let sell_unit = input.sell_unit_price_silver.max(0);
     let gross_revenue_silver = sell_unit.saturating_mul(i64::from(total_output_units));
 
-    let market_tax_pct = if input.premium_tax { 4.0 } else { 8.0 };
-    let setup_fee_pct = if input.include_setup_fee { 2.5 } else { 0.0 };
-    let total_tax_ratio = (market_tax_pct + setup_fee_pct) / 100.0;
-    let tax_and_setup_silver = (gross_revenue_silver as f64 * total_tax_ratio).round() as i64;
-    let net_revenue_silver = gross_revenue_silver.saturating_sub(tax_and_setup_silver);
+    let market_bps = if input.premium_tax { 400 } else { 800 };
+    let setup_bps = if input.include_setup_fee { 250 } else { 0 };
+    let fee_bps = market_bps + setup_bps;
+    let market_tax_pct = market_bps as f64 / 100.0;
+    let setup_fee_pct = setup_bps as f64 / 100.0;
+    let tax_and_setup_silver = market_fees(gross_revenue_silver, fee_bps);
+    let net_revenue_silver = gross_revenue_silver - tax_and_setup_silver;
 
-    let net_profit_silver = net_revenue_silver.saturating_sub(total_cost_silver);
-    let profit_per_unit_silver = if total_output_units > 0 {
-        (net_profit_silver as f64 / f64::from(total_output_units)).round() as i64
+    let mut journal_fame_threshold = 0;
+    let mut journal_yield = 0;
+    let mut journal_remaining_fame = 0;
+    let mut journal_profit = 0;
+    if let Some(journal) = &input.journal {
+        journal_fame_threshold = journal_threshold(journal.tier);
+        if journal_fame_threshold > 0 {
+            let fame = u64::from(journal.fame_per_craft) * u64::from(crafts);
+            journal_yield = fame / u64::from(journal_fame_threshold);
+            journal_remaining_fame = (fame % u64::from(journal_fame_threshold)) as u32;
+            journal_profit = (journal.filled_price.max(0) - journal.empty_price.max(0))
+                .saturating_mul(journal_yield as i64);
+        }
+    }
+    let required = total_cost_silver.saturating_sub(journal_profit);
+    let break_even_sell_price = break_even_price(required, total_output_units, fee_bps);
+    let net_profit = net_revenue_silver.saturating_sub(required);
+    let comparison_profits = input
+        .comparison_prices
+        .iter()
+        .map(|price| {
+            let gross = (*price)
+                .max(0)
+                .saturating_mul(i64::from(total_output_units));
+            (gross - market_fees(gross, fee_bps)).saturating_sub(required)
+        })
+        .collect();
+    let net_profit_per_item = if total_output_units > 0 {
+        (net_profit as f64 / f64::from(total_output_units)).round() as i64
     } else {
         0
     };
-    let roi_pct = if total_cost_silver > 0 {
-        (net_profit_silver as f64 / total_cost_silver as f64) * 100.0
+    let roi_percent = if total_cost_silver > 0 {
+        (net_profit as f64 / total_cost_silver as f64) * 100.0
     } else {
         0.0
     };
 
-    let focus_per_craft = input
-        .focus_per_craft_override
-        .unwrap_or(input.base_focus_cost);
+    let focus_per_craft = input.focus_per_craft_override.unwrap_or_else(|| {
+        (f64::from(input.base_focus_cost) * 0.5_f64.powf(f64::from(input.total_fce) / 10_000.0))
+            .round() as u32
+    });
     let total_focus_used = if input.use_focus && has_returnable_materials {
         focus_per_craft.saturating_mul(crafts)
     } else {
@@ -837,6 +952,16 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
         };
 
     CraftingProfitReport {
+        focus_per_craft,
+        journal_fame_threshold,
+        journal_yield,
+        journal_remaining_fame,
+        journal_profit,
+        comparison_profits,
+        break_even_sell_price,
+        ho_generalist_pct,
+        ho_specialist_pct,
+        ho_quality_pct,
         crafts,
         total_output_units,
         city_bonus_active,
@@ -852,9 +977,9 @@ pub fn calculate_crafting_profit(input: &CraftingProfitInput) -> CraftingProfitR
         setup_fee_pct,
         tax_and_setup_silver,
         net_revenue_silver,
-        net_profit_silver,
-        profit_per_unit_silver,
-        roi_pct,
+        net_profit,
+        net_profit_per_item,
+        roi_percent,
         total_focus_used,
         focus_profit_gain_silver,
         silver_per_focus,
@@ -1956,6 +2081,10 @@ mod tests {
             ho_power_level: 1,
             ho_zone_quality: 1,
             ho_biome: None,
+            total_fce: 0,
+            island: false,
+            comparison_prices: vec![],
+            journal: None,
             materials: vec![
                 CraftingMaterialInput {
                     item_id: "T6_METALBAR".to_string(),
@@ -1997,14 +2126,14 @@ mod tests {
         assert_eq!(report.tax_and_setup_silver, 260_000);
         assert_eq!(report.net_revenue_silver, 3_740_000);
         assert_eq!(
-            report.net_profit_silver,
+            report.net_profit,
             report.net_revenue_silver - report.total_cost_silver
         );
-        assert!(report.net_profit_silver > 0);
-        assert!(report.roi_pct > 0.0);
+        assert!(report.net_profit > 0);
+        assert!(report.roi_percent > 0.0);
         assert_eq!(report.total_focus_used, 5_000);
         // Authentic Silver per Focus = (Net Profit with Focus - Net Profit without Focus) / Total Focus Spent
-        let expected_focus_gain = report.net_profit_silver - report_no_focus.net_profit_silver;
+        let expected_focus_gain = report.net_profit - report_no_focus.net_profit;
         assert_eq!(report.focus_profit_gain_silver, expected_focus_gain);
         let spf = report.silver_per_focus.expect("silver per focus");
         assert!((spf - (expected_focus_gain as f64 / 5_000.0)).abs() < 0.01);
@@ -2110,6 +2239,10 @@ mod tests {
             ho_power_level: 1,
             ho_zone_quality: 1,
             ho_biome: None,
+            total_fce: 0,
+            island: false,
+            comparison_prices: vec![],
+            journal: None,
             materials: vec![
                 CraftingMaterialInput {
                     item_id: "T5_HEAD_CLOTH_SET1".to_string(),
@@ -2330,6 +2463,10 @@ mod tests {
             ho_power_level: 1,
             ho_zone_quality: 1,
             ho_biome: None,
+            total_fce: 0,
+            island: false,
+            comparison_prices: vec![],
+            journal: None,
             materials: vec![
                 CraftingMaterialInput {
                     item_id: "T8_MEAT".to_string(),
@@ -2356,5 +2493,107 @@ mod tests {
         // Meat is returnable: 4 * 72 = 288 -> 288 * 0.75 = 216
         assert!((report.materials[0].effective_qty - 216.0).abs() < 0.001);
         assert_eq!(report.materials[0].subtotal_silver, 86_400);
+    }
+    fn craft() -> CraftingProfitInput {
+        CraftingProfitInput {
+            crafts: 3,
+            amount_crafted: 2,
+            base_focus_cost: 501,
+            item_value: 6,
+            station_fee_per_100: 100.0,
+            sell_unit_price_silver: 10_000,
+            crafting_city: "Lymhurst".into(),
+            bonus_city: Some("Lymhurst".into()),
+            bonus_pct: 15,
+            materials: vec![CraftingMaterialInput {
+                item_id: "T4_LEATHER".into(),
+                quantity: 5,
+                returnable: true,
+                unit_price_silver: 1000,
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn focus_and_station_round_each_craft_before_scaling() {
+        let mut input = craft();
+        input.use_focus = true;
+        for (fce, cost) in [(0, 501), (5_000, 354), (10_000, 251), (20_000, 125)] {
+            input.total_fce = fce;
+            let report = calculate_crafting_profit(&input);
+            assert_eq!(report.station_fee_silver, 3);
+            assert_eq!(report.total_focus_used, 3 * cost);
+            assert_eq!(report.focus_per_craft, cost);
+        }
+        input.focus_per_craft_override = Some(42);
+        assert_eq!(calculate_crafting_profit(&input).total_focus_used, 126);
+    }
+
+    #[test]
+    fn premium_and_order_fees_and_minimum_break_even_are_consistent() {
+        for (premium, order, fees) in [
+            (true, true, 3900),
+            (true, false, 2400),
+            (false, true, 6300),
+            (false, false, 4800),
+        ] {
+            let mut input = craft();
+            input.premium_tax = premium;
+            input.include_setup_fee = order;
+            input.comparison_prices = vec![10_000];
+            let report = calculate_crafting_profit(&input);
+            assert_eq!(report.tax_and_setup_silver, fees);
+            assert_eq!(report.comparison_profits, vec![report.net_profit]);
+            input.sell_unit_price_silver = report.break_even_sell_price;
+            assert!(calculate_crafting_profit(&input).net_profit >= 0);
+            input.sell_unit_price_silver -= 1;
+            assert!(calculate_crafting_profit(&input).net_profit < 0);
+        }
+    }
+
+    #[test]
+    fn completed_journals_credit_only_the_margin_at_each_tier() {
+        let mut input = craft();
+        let base = calculate_crafting_profit(&input);
+        for (tier, threshold) in [(4, 3600), (5, 7200), (6, 14400), (7, 28380), (8, 58590)] {
+            input.journal = Some(JournalInput {
+                tier,
+                fame_per_craft: threshold - 1,
+                empty_price: 400,
+                filled_price: 1200,
+            });
+            let r = calculate_crafting_profit(&input);
+            assert_eq!(r.journal_fame_threshold, threshold);
+            assert_eq!(r.journal_yield, 2);
+            assert_eq!(r.journal_remaining_fame, threshold - 3);
+            assert_eq!(r.journal_profit, 1600);
+            assert_eq!(r.net_profit, base.net_profit + 1600);
+            assert!(r.break_even_sell_price < base.break_even_sell_price);
+        }
+        input.journal.as_mut().unwrap().filled_price = 100;
+        assert_eq!(calculate_crafting_profit(&input).journal_profit, -600);
+    }
+
+    #[test]
+    fn island_retains_specialty_and_hideout_uses_non_linear_power_table() {
+        let mut input = craft();
+        input.island = true;
+        input.daily_bonus_pct = 10;
+        let r = calculate_crafting_profit(&input);
+        assert_eq!(r.total_production_bonus_pct, 25.0);
+        assert_eq!(r.effective_rrr_pct, 20.0);
+        input.crafting_city = "Hideout".into();
+        input.ho_power_level = 5;
+        input.ho_zone_quality = 3;
+        input.ho_biome = Some("Lymhurst".into());
+        input.daily_bonus_pct = 20;
+        input.use_focus = true;
+        let r = calculate_crafting_profit(&input);
+        assert_eq!(
+            r.total_production_bonus_pct,
+            18.0 + 15.0 + 11.0 + 20.0 + 59.0
+        );
+        assert!((r.effective_rrr_pct - (1.0 - 1.0 / 2.23) * 100.0).abs() < 1e-10);
     }
 }

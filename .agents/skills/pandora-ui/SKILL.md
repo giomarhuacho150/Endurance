@@ -26,24 +26,24 @@ Target **~90% monochrome** across every screen so data, item icons, and real out
 | :--- | :--- | :--- |
 | Canvas / Frame | `#09090B` (`--wl-frame`, `--wl-canvas`) | App background, unboxed KPI strips, top nav |
 | Inset / Input | `#0D0D10` | Table headers, inputs (`.wl-input`), subtle panel sub-headers |
-| Primary Surface | `#111113` (`--wl-surface`, `.wl-panel`) | Cards, modals, sidebars |
-| Elevated / Active | `#161619` (`--wl-surface-elevated`) | Active list rows, hovered interactive surfaces, secondary chips |
+| Primary Surface | `#111114` (`--wl-surface`, `.wl-panel`) | Cards, modals, sidebars |
+| Elevated / Active | `#16161A` (`--wl-surface-elevated`) | Active list rows, hovered interactive surfaces, secondary chips |
 | Hairline Border | `rgba(255, 255, 255, 0.08)` (`border-white/[0.08]`) | Structural dividers, panel outlines |
 | Border Hover | `rgba(255, 255, 255, 0.16)` (`border-white/[0.16]`) | Interactive hover borders |
 | Text Primary | `#F4F4F5` (`text-zinc-100` / `text-white`) | Headings, player/guild names, primary values |
 | Text Secondary | `#A1A1AA` (`text-zinc-400`) | Labels, descriptions, alliance tags (`[TAG]`) |
 | Text Muted | `#71717A` (`text-zinc-500`) | Timestamps, secondary metadata, units |
-| Sand-Gold Accent | `#D4B475` (`--wl-silver`) | Strictly for silver, fame, bonus city stars, and supporter values |
+| Sand-Gold Accent | `#D4B475` (`--wl-silver`) | Primary value, rank #1 and primary action only |
 | Positive Outcome | `#52B788` (`--wl-green`) | Strictly for real profit, wins, connected live status, resolved items |
 | Negative Outcome | `#D9535F` (`--wl-red`) | Strictly for real loss, missing items, suspicious withdrawals, penalties |
 
-- Primary CTA button (`.wl-btn-primary`): crisp monochrome white (`#F4F4F5` with `#09090B` text).
+- Primary CTA button (`.wl-btn-primary`): crisp monochrome white or sand-gold with `#09090B` text.
 - Secondary button (`.wl-btn-secondary`): translucent neutral (`rgba(255,255,255,0.06)` with `rgba(255,255,255,0.08)` border).
 - Never add rainbow pill tags, neon gradients, or decorative glow shadows behind generic cards.
 
-## 3. Offline `Inter` Typography & Numeric Discipline
+## 3. Offline Typography & Numeric Discipline
 
-- Use offline/system `Inter` (`--font-ui` / `--font-display`) defined in `src/index.css`.
+- Use offline Plus Jakarta Sans for copy and Space Grotesk for headings and hero figures (`--font-ui` / `--font-display`) defined in `src/index.css`.
 - Apply `tabular-nums` to **every** numeric readout: silver totals, fame, K/D, IP, percentages, timestamps, timers, ranks, and table columns.
 - Apply `-0.02em` tracking (`tracking-[-0.02em]` or `.font-display`) on section headings, battle headlines, and large hero KPI numbers.
 - Establish clear visual hierarchy:
@@ -54,7 +54,7 @@ Target **~90% monochrome** across every screen so data, item icons, and real out
 
 ## 4. Anti-AI-Template & Copy Rules
 
-- **No boxes-inside-boxes**: Prefer flat hairline dividers (`border-b border-white/[0.08]`, `divide-y divide-white/[0.06]`, `divide-x divide-white/[0.08]`) directly on the `#09090B` canvas for top toolbars and KPI strips. Reserve `<Panel>` (`#111113`) for distinct content workspaces — never nest bordered cards inside bordered cards.
+- **No boxes-inside-boxes**: Prefer flat hairline dividers (`border-b border-white/[0.08]`, `divide-y divide-white/[0.06]`, `divide-x divide-white/[0.08]`) directly on the `#09090B` canvas for top toolbars and KPI strips. Reserve `<Panel>` (`#111114`) for distinct content workspaces — never nest bordered cards inside bordered cards.
 - **No redundant page titles**: Never place a large H1 repeating the active `TopNav` tab label (e.g. don't put `<h1>Batallas</h1>` when `Batallas` is already underlined in `TopNav`).
 - **No marketing fluff**: Never add promotional feature cards, onboarding hype banners, or decorative stat badges.
 - **Zero emojis**: Never use Unicode emojis anywhere in UI labels, buttons, empty states, or headings. Use crisp `lucide-react` icons or Albion game icons instead.
@@ -67,7 +67,7 @@ Target **~90% monochrome** across every screen so data, item icons, and real out
 
 ## 5. Lightweight Micro-Animations
 
-- Animate **only** GPU-composited `transform` and `opacity` (plus bar width transitions where appropriate) using `150–200ms` `ease-out` / `cubic-bezier(0.22, 1, 0.36, 1)`.
+- Animate **only** GPU-composited `transform` and `opacity` (plus bar width transitions where appropriate) using `150–220ms` `cubic-bezier(0.22, 1, 0.36, 1)`.
 - **Never animate `backdrop-filter`**. Static `backdrop-blur` is allowed only on modal backdrops (`.wl-modal-backdrop`) and the fixed `TopNav` bar.
 - Reuse existing CSS helpers in `src/index.css` (`wl-animate-card`, `wl-animate-fade`, `wl-animate-toast`, `wl-bar-smooth`) and preserve `prefers-reduced-motion` support.
 
@@ -76,3 +76,9 @@ Target **~90% monochrome** across every screen so data, item icons, and real out
 - **Surfaces & Navigation**: `Panel`, `SubTabBar`, `InlineEmptyState` (`src/components/ui.tsx`), `TopNav`, `PandoraShieldMark` (`src/components/TopNav.tsx`).
 - **Game Visuals & Inputs**: `AlbionItemIcon`, `PlayerAvatar`, `ChestIcon`, `SilverInput`.
 - **Formatting**: `formatSilver`, `formatCompactSilver`, `formatCompactFame`, `formatHumanTimestamp`, `serverLabel` (`src/lib/i18n.ts`).
+
+## 7. Desktop density and motion checks
+
+- Use 150–220ms cubic-bezier(0.22, 1, 0.36, 1) for transform and opacity. Limit width transitions to meter fills. Respect reduced motion and avoid idle loops or bounce.
+- Pair 32–40px Space Grotesk hero KPIs with quiet 11–12px Plus Jakarta Sans labels. Keep figures tabular.
+- Check 1280×720 and 1920×1080. Fill the available height with independently scrolling data columns, keep key actions visible and balance standby states with expanded, usable controls.

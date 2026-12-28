@@ -778,7 +778,7 @@ export default function App() {
 
       {bootstrapping ? (
         <div className="relative z-10 flex h-full w-full items-center justify-center">
-          <div className="animate-pulse">
+          <div className="wl-animate-fade">
             <PandoraShieldMark size={56} />
           </div>
         </div>
@@ -813,7 +813,7 @@ export default function App() {
             onSwitchAccount={handleSwitchAccount}
           />
 
-          <main className="wl-app-canvas relative z-10 flex flex-1 flex-col overflow-y-auto bg-transparent">
+          <main className="relative z-10 flex flex-1 flex-col overflow-y-auto bg-transparent">
             <div className="w-full flex-1 px-5 pt-5 pb-8 xl:px-7">
               {activeTab === "home" && (
                 <HomeView

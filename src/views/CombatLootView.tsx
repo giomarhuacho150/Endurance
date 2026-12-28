@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   ClipboardPaste,
@@ -19,27 +18,29 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { PartyWorkspace } from "../components/PartyWorkspace";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import {
   CombatLootSession,
   EndSessionButton,
 } from "../components/CombatLootSession";
+import { LootSplitStudio } from "../components/LootSplitStudio";
 import {
-  LootSplitWizard,
-  pingRecordToCardData,
   ReceiptExportActions,
   SplitSummaryCard,
-  type MissingPlayerAlert,
-} from "../components/LootSplitWizard";
+} from "../components/SplitReceiptPreview";
 import { InlineEmptyState, Panel, SubTabBar } from "../components/ui";
 import {
   activityLabel,
-  defaultPartySizeForActivity,
   formatCompactSilver,
   formatSilver,
   TEXT,
 } from "../lib/i18n";
-import { formatReceiptDiscordText } from "../lib/splitReceipt";
+import {
+  formatReceiptDiscordText,
+  pingRecordToCardData,
+  type ReceiptMissingPlayer,
+} from "../lib/splitReceipt";
 import {
   hasLiveSessionActivity,
   loadLiveSession,
@@ -98,16 +99,19 @@ const ACTIVITIES: ActivityProfile[] = [
   "zvz",
 ];
 
-const QUICK_UTC_HOURS = [
-  "00:00",
-  "03:00",
-  "12:00",
-  "15:00",
-  "18:00",
-  "20:00",
-  "21:00",
-  "22:00",
-] as const;
+// Keep the six serialized activity profiles used by split history.
+function partyActivityLabel(activity: ActivityProfile, language: Language) {
+  switch (activity) {
+    case "static_dungeon":
+      return language === "es" ? "Mazmorra grupal" : "Group dungeon";
+    case "ganking":
+      return "Roaming";
+    case "zvz":
+      return "CTA";
+    default:
+      return activityLabel(activity, language);
+  }
+}
 
 function formatLootName(name: string, enchantment: number): string {
   const clean = name.trimEnd();
@@ -160,7 +164,7 @@ function buildDefaultSessionTitle(
   utcHHMM: string,
   note?: string,
 ): string {
-  const base = `${activityLabel(act, lang)} · ${utcHHMM} UTC`;
+  const base = `${partyActivityLabel(act, lang)} · ${utcHHMM} UTC`;
   const cleanNote = (note ?? "").trim();
   return cleanNote ? `${base} · ${cleanNote}` : base;
 }
@@ -317,9 +321,7 @@ export function CombatLootView({
   const [sessionNote, setSessionNote] = useState<string>("");
   const [timePreset, setTimePreset] = useState<TimePreset>("manual");
   const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
-  const [utcPickerOpen, setUtcPickerOpen] = useState(false);
-  const [customUtcDraft, setCustomUtcDraft] = useState(initialUtcHHMM);
-  const utcPickerRef = useRef<HTMLDivElement>(null);
+  const [detail, setDetail] = useState<"audit" | "history" | null>(null);
 
   const [rawChestLog, setRawChestLog] = useState("");
   const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(
@@ -342,9 +344,10 @@ export function CombatLootView({
   const [split, setSplit] = useState<{
     names: string[];
     silver: number;
-    missing: MissingPlayerAlert[];
+    locked: boolean;
+    missing: ReceiptMissingPlayer[];
   } | null>(null);
-  const wizardOpen = split !== null;
+  const studioOpen = split !== null;
   const [busy, setBusy] = useState(false);
   const [enablingCapture, setEnablingCapture] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -360,28 +363,12 @@ export function CombatLootView({
     [activity, language, sessionUtcHHMM, sessionNote],
   );
 
-  useEffect(() => {
-    if (!utcPickerOpen) return;
-    function handleOutside(e: MouseEvent) {
-      if (!utcPickerRef.current?.contains(e.target as Node)) {
-        setUtcPickerOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleOutside);
-    return () => document.removeEventListener("mousedown", handleOutside);
-  }, [utcPickerOpen]);
-
   function applySessionUtcHour(nextHHMM: string) {
     const clean = nextHHMM.trim();
     if (!/^\d{2}:\d{2}$/.test(clean)) return;
     setSessionUtcHHMM(clean);
-    setCustomUtcDraft(clean);
     setTimePreset("manual");
     setManualSinceUtc(clean);
-  }
-
-  function handleActivityChange(nextAct: ActivityProfile) {
-    setActivity(nextAct);
   }
 
   useEffect(() => {
@@ -612,7 +599,7 @@ export function CombatLootView({
   useEffect(() => {
     if (subTab !== "party") return;
     function handleWindowPaste(e: ClipboardEvent) {
-      if (chestModalOpen || wizardOpen || viewingPing) return;
+      if (chestModalOpen || studioOpen || viewingPing) return;
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -625,6 +612,7 @@ export function CombatLootView({
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (!text.trim()) return;
       e.preventDefault();
+      setDetail("audit");
       setRawChestLog(text);
       void recomputeContent({
         chestRaw: text,
@@ -639,7 +627,7 @@ export function CombatLootView({
   }, [
     subTab,
     chestModalOpen,
-    wizardOpen,
+    studioOpen,
     viewingPing,
     deathLosses,
     resolutions,
@@ -653,6 +641,7 @@ export function CombatLootView({
     try {
       const text = await navigator.clipboard.readText();
       if (text && text.trim().length > 0) {
+        setDetail("audit");
         setRawChestLog(text);
         await recomputeContent({
           chestRaw: text,
@@ -675,6 +664,7 @@ export function CombatLootView({
 
   async function handleApplyChestModal() {
     setChestModalOpen(false);
+    setDetail("audit");
     await recomputeContent({
       chestRaw: rawChestLog,
       deaths: deathLosses,
@@ -686,7 +676,7 @@ export function CombatLootView({
   function handleClearContent() {
     const freshHHMM = currentUtcHourHHMM();
     setSessionUtcHHMM(freshHHMM);
-    setCustomUtcDraft(freshHHMM);
+    setDetail(null);
     setTimePreset("manual");
     setManualSinceUtc(freshHHMM);
     setSessionNote("");
@@ -822,7 +812,7 @@ export function CombatLootView({
     return 0;
   }, [auditReport]);
 
-  const missingPlayersAlert = useMemo<MissingPlayerAlert[]>(() => {
+  const missingPlayersAlert = useMemo<ReceiptMissingPlayer[]>(() => {
     return playerRows
       .filter((r) => r.hasIssue)
       .map((r) => ({
@@ -977,13 +967,14 @@ export function CombatLootView({
     await copySummary(lines);
   }
 
-  function openSplitWizard(fromParty: boolean) {
+  function openSplit(fromParty: boolean) {
     // Freeze the handoff so later pickups or departures cannot edit an open split.
     const names = fromParty
       ? partyRows.map(({ member }) => member.player_name)
       : playerRows.map((row) => row.playerName);
     setSplit({
       names,
+      locked: fromParty && partySilver > 0,
       silver: fromParty ? partySilver : activeChestSilver,
       missing: fromParty
         ? missingPlayersAlert.filter((p) =>
@@ -1032,59 +1023,123 @@ export function CombatLootView({
     onNotify(isEs ? "Pago eliminado." : "Payout deleted.");
   }
 
-  // ── SOLO TAB RENDERERS ────────────────────────────────────────────────────
+  const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
+  const inParty = liveCombatLoot?.in_party === true;
 
   function renderLiveStatusCluster(showSoloReset: boolean) {
-    const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
     return (
-      <div className="flex flex-wrap items-center gap-2">
-        {!showSoloReset && activeZone && (
-          <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-zinc-400">
-            <MapPin className="h-3.5 w-3.5 text-zinc-500" />
-            <span className="max-w-[220px] truncate">{activeZone}</span>
-          </span>
+      <div className="flex items-center gap-3">
+        {!showSoloReset && (
+          <>
+            {detail && (
+              <button
+                type="button"
+                className="wl-btn-secondary flex items-center gap-1 rounded-md px-3 py-1.5 text-xs"
+                onClick={() => setDetail(null)}
+              >
+                <ChevronLeft size={14} />
+                {isEs ? "Volver al grupo" : "Back to party"}
+              </button>
+            )}
+            {inParty && detail && (
+              <button
+                type="button"
+                className="wl-gold-action flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs"
+                onClick={() => openSplit(true)}
+              >
+                <Coins size={14} />
+                {isEs ? "Repartir botín" : "Split loot"}
+              </button>
+            )}
+            {inParty && !detail && (
+              <button
+                type="button"
+                onClick={() => void copyLiveSummary()}
+                className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white"
+              >
+                {copiedSummary ? <Check size={14} /> : <Copy size={14} />}
+                {isEs ? "Copiar resumen" : "Copy summary"}
+              </button>
+            )}
+            {auditReport && detail !== "audit" && (
+              <button
+                type="button"
+                className="flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white"
+                onClick={() => setDetail("audit")}
+              >
+                <Eye size={14} />
+                {isEs ? "Revisar cofre" : "Review chest"}
+              </button>
+            )}
+            {detail !== "history" && (
+              <button
+                type="button"
+                className="flex items-center gap-1.5 text-xs text-zinc-400 hover:text-white"
+                onClick={() => setDetail("history")}
+              >
+                <History size={14} />
+                {isEs ? "Historial" : "History"}
+              </button>
+            )}
+            {(inParty || chestPreview) && (
+              <EndSessionButton
+                session={session}
+                elapsedMs={effectiveElapsedMs}
+                language={language}
+                clearAudit
+                onNotify={onNotify}
+                onEnded={(snap) => {
+                  handleSessionEnded(snap);
+                  handleClearContent();
+                }}
+              />
+            )}
+          </>
         )}
 
-        {needsPermission && onOpenSettings ? (
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="wl-btn-secondary inline-flex items-center gap-2 rounded-md px-3 py-1 text-[12px]"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
-            <span>{isEs ? "Activar detección" : "Enable detection"}</span>
-          </button>
-        ) : (
-          <span
-            className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-medium ${
-              isSessionActive
-                ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
-                : "border-white/[0.08] bg-[#111113] text-zinc-400"
-            }`}
-          >
-            <span
-              className={`inline-flex h-2 w-2 rounded-full ${
-                isSessionActive
-                  ? "bg-[#52B788] ring-2 ring-[#52B788]/25"
-                  : isListenerDisabled
-                    ? "bg-zinc-600"
-                    : "bg-zinc-400"
-              }`}
-            />
-            <span>
-              {isSessionActive
-                ? t.homeInMatch
-                : needsPermission
-                  ? isEs
-                    ? "Activar detección"
-                    : "Enable detection"
-                  : isListenerDisabled
-                    ? t.homeDetectionPaused
-                    : t.homeWaitingAlbion}
-            </span>
-          </span>
+        {(showSoloReset || inParty || detail) && (
+          <>
+            {needsPermission && onOpenSettings ? (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="wl-btn-secondary inline-flex items-center gap-2 rounded-md px-3 py-1 text-[12px]"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-zinc-400" />
+                <span>{isEs ? "Activar detección" : "Enable detection"}</span>
+              </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-medium ${
+                  isSessionActive
+                    ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
+                    : "border-white/[0.08] bg-[#111114] text-zinc-400"
+                }`}
+              >
+                <span
+                  className={`inline-flex h-2 w-2 rounded-full ${
+                    isSessionActive
+                      ? "bg-[#52B788] ring-2 ring-[#52B788]/25"
+                      : isListenerDisabled
+                        ? "bg-zinc-600"
+                        : "bg-zinc-400"
+                  }`}
+                />
+                <span>
+                  {isSessionActive
+                    ? t.homeInMatch
+                    : needsPermission
+                      ? isEs
+                        ? "Activar detección"
+                        : "Enable detection"
+                      : isListenerDisabled
+                        ? t.homeDetectionPaused
+                        : t.homeWaitingAlbion}
+                </span>
+              </span>
+            )}
+          </>
         )}
-
         {showSoloReset && sessionHasData && (
           <EndSessionButton
             session={session}
@@ -1098,372 +1153,219 @@ export function CombatLootView({
     );
   }
 
-  function renderLiveParty() {
-    if (!partyCount) {
-      return (
-        <section className="flex min-h-64 flex-col items-center justify-center gap-2 border-b border-white/[0.08] px-5 text-center">
-          <Users size={26} strokeWidth={1.5} className="mb-1 text-zinc-500" />
-          <h2 className="text-[17px] font-semibold tracking-tight">
-            {isEs ? "Sin grupo" : "No party"}
-          </h2>
-          <p className="text-[13px] text-zinc-400">
-            {isEs
-              ? "Cuando te unas a un grupo en Albion, Pandora registrará automáticamente el daño, la curación y el botín de cada miembro."
-              : "Join a party in Albion to automatically track each member’s damage, healing and loot."}
-          </p>
-          {(isListenerDisabled || needsPermission) && (
-            <button
-              type="button"
-              disabled={enablingCapture}
-              onClick={() => void handleEnableLiveDetection()}
-              className="wl-btn-primary mt-3 rounded-md px-4 py-2 text-[13px]"
-            >
-              {isEs ? "Activar detección" : "Enable detection"}
-            </button>
-          )}
-        </section>
-      );
-    }
+  function renderStandby() {
+    const connected =
+      !needsPermission &&
+      !isListenerDisabled &&
+      (liveCombatLoot?.connected ?? isSessionActive);
     return (
-      <section>
-        <header className="flex items-center justify-between gap-3 pb-3.5">
-          <h2 className="text-[17px] font-semibold tracking-tight">
-            {partyCount} {isEs ? "en grupo" : "in party"}
-          </h2>
-          <button
-            type="button"
-            onClick={() => void copyLiveSummary()}
-            className="inline-flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-100"
-          >
-            {copiedSummary ? <Check size={14} /> : <Copy size={14} />}
-            {isEs ? "Copiar resumen" : "Copy summary"}
-          </button>
-          <span className="font-display ml-auto text-base font-semibold text-[#D4B475]">
-            {formatSilver(partySilver, language)} {isEs ? "plata" : "silver"}
-          </span>
-          <button
-            type="button"
-            onClick={() => openSplitWizard(true)}
-            className="wl-btn-primary inline-flex items-center gap-2 rounded-md px-4 py-2 text-[13px]"
-          >
-            <Coins size={15} />
-            {isEs ? "Enviar a Repartir Loot" : "Send to Split Loot"}
-          </button>
-        </header>
-        <table className="w-full border-y border-white/[0.08] text-right text-[13px]">
-          <thead className="bg-[#0D0D10] text-xs text-zinc-400">
-            <tr className="[&>th]:px-4 [&>th]:py-2.5 [&>th]:font-medium">
-              <th className="text-left">{t.colPlayer}</th>
-              <th>{isEs ? "Daño" : "Damage"}</th>
-              <th>{isEs ? "Curación" : "Healing"}</th>
-              <th>{isEs ? "Botín" : "Loot"}</th>
-              <th>{isEs ? "Valor en plata" : "Silver value"}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-white/[0.08]">
-            {partyRows.map(({ member, silver, quantity }) => (
-              <tr
-                key={member.player_id ?? member.player_name}
-                className="hover:bg-[#161619] [&>td]:px-4 [&>td]:py-2.5"
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-5 pt-5">
+        <section className="relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] p-[clamp(24px,3vw,60px)]">
+          <img
+            alt=""
+            src="/assets/banners/banner-26.jpg"
+            className="absolute inset-0 h-full w-full object-cover object-[30%_center] opacity-70 grayscale-[85%]"
+          />
+          <div className="absolute inset-0 bg-linear-to-b from-[#09090B]/65 via-[#111114]/15 to-[#111114] to-85%" />
+          <div className="relative mb-auto flex items-center justify-between gap-4 text-xs font-medium text-zinc-100">
+            <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#09090B]/85 px-3 py-2">
+              <span
+                className={`h-2 w-2 rounded-full ${connected ? "bg-[#52B788]" : "bg-zinc-500"}`}
+              />
+              {connected
+                ? t.homeInMatch
+                : isListenerDisabled || needsPermission
+                  ? t.homeDetectionPaused
+                  : t.homeWaitingAlbion}
+            </span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <MapPin size={15} className="shrink-0" />
+              <span className="truncate">
+                {activeZone || (isEs ? "Sin zona" : "No zone")}
+              </span>
+            </span>
+          </div>
+          <div className="relative">
+            <Users size={30} strokeWidth={1.5} className="mb-4 text-zinc-300" />
+            <h2 className="text-[clamp(26px,2.25vw,40px)] font-semibold leading-tight">
+              {isEs
+                ? "Esperando grupo en Albion"
+                : "Waiting for a party in Albion"}
+            </h2>
+            <p className="mt-3 text-[13px] text-zinc-400 2xl:text-[15px]">
+              {isEs
+                ? "Al unirte, verás el daño, la curación y el botín de cada jugador."
+                : "Join a party to track each player’s damage, healing and loot."}
+            </p>
+            {(isListenerDisabled || needsPermission) && (
+              <button
+                type="button"
+                disabled={enablingCapture}
+                onClick={() => void handleEnableLiveDetection()}
+                className="wl-btn-secondary mt-5 rounded-lg px-4 py-2 text-[13px]"
               >
-                <td className="text-left">
-                  <div className="flex items-center gap-2.5">
-                    <AlbionItemIcon
-                      itemId={member.weapon_id ?? ""}
-                      size={30}
-                      fallbackIcon={User}
-                      alt=""
-                    />
-                    <span className="font-semibold">{member.player_name}</span>
-                    {member.is_leader && (
-                      <span className="text-xs text-zinc-400">
-                        {isEs ? "Líder" : "Leader"}
-                      </span>
-                    )}
-                  </div>
-                </td>
-                <td className="font-display text-sm">
-                  {formatSilver(member.damage, language)}
-                </td>
-                <td className="font-display text-sm">
-                  {formatSilver(member.healing, language)}
-                </td>
-                <td
-                  title={member.looted_items
-                    .map(
-                      (item) =>
-                        `${isEs ? item.name_es : item.name_en} ×${item.quantity}`,
-                    )
-                    .join("\n")}
-                >
-                  <span className="flex items-center justify-end gap-1">
-                    {member.looted_items.slice(-3).map((item) => (
-                      <AlbionItemIcon
-                        key={`${item.item_id}-${item.quality}`}
-                        itemId={item.item_id}
-                        quality={item.quality}
-                        size={26}
-                        alt={isEs ? item.name_es : item.name_en}
-                      />
-                    ))}
-                    <span className="font-display ml-1 text-sm">
-                      {formatSilver(quantity, language)}
-                    </span>
-                  </span>
-                </td>
-                <td className="font-display text-sm font-medium text-[#D4B475]">
-                  {formatSilver(silver, language)}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </section>
+                {isEs ? "Activar detección" : "Enable detection"}
+              </button>
+            )}
+          </div>
+        </section>
+        {renderChestControls(true)}
+      </div>
     );
   }
 
-  function renderPartyTopBar() {
+  function renderChestControls(expanded: boolean) {
+    const field =
+      "flex min-w-0 flex-col gap-2 text-xs font-medium text-zinc-400";
+    const height = expanded ? "h-11 2xl:h-12" : "h-9";
+    const pasteLabel = isEs ? "Pegar cofre" : "Paste chest";
     return (
-      <section className="relative z-20 space-y-2.5 border-b border-white/[0.08] pb-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          {/* Left: Activity + UTC Picker + Session Title */}
-          <div className="flex flex-wrap items-center gap-2">
+      <section
+        className={
+          expanded
+            ? "flex flex-col justify-center gap-[clamp(24px,4vh,52px)] rounded-xl border border-white/[0.08] bg-[#111114] p-[clamp(24px,3vw,60px)]"
+            : "flex shrink-0 items-center gap-3 pt-4"
+        }
+      >
+        {expanded && (
+          <div className="border-b border-white/[0.08] pb-6">
+            <h2 className="text-[clamp(22px,1.7vw,32px)] font-semibold leading-tight">
+              {isEs
+                ? "Reparto y revisión rápida de cofre"
+                : "Loot split and quick chest review"}
+            </h2>
+            <p className="mt-2 text-[13px] text-zinc-400 2xl:text-sm">
+              {isEs
+                ? "Pega el registro del cofre o prepara un reparto manual."
+                : "Paste a chest log or set up a manual split."}
+            </p>
+          </div>
+        )}
+        <div
+          className={
+            expanded
+              ? "grid grid-cols-[1fr_auto] gap-5 2xl:gap-y-7"
+              : "flex min-w-0 flex-1 items-center gap-3"
+          }
+        >
+          <label className={field}>
+            {expanded && (isEs ? "Actividad" : "Activity")}
             <select
+              aria-label={isEs ? "Actividad" : "Activity"}
               value={activity}
-              onChange={(e) =>
-                handleActivityChange(e.target.value as ActivityProfile)
-              }
-              className="wl-input rounded-lg px-3 py-1.5 text-[13px] font-semibold text-zinc-100"
+              onChange={(e) => setActivity(e.target.value as ActivityProfile)}
+              className={`wl-input rounded-lg px-3 ${height}`}
             >
               {ACTIVITIES.map((act) => (
                 <option key={act} value={act}>
-                  {activityLabel(act, language)}
+                  {partyActivityLabel(act, language)}
                 </option>
               ))}
             </select>
-
-            {/* UTC Hour Picker */}
-            <div ref={utcPickerRef} className="relative">
-              <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.09] bg-[#0D0D10]">
-                <button
-                  type="button"
-                  onClick={() =>
-                    applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, -1))
-                  }
-                  title="-1h UTC"
-                  aria-label="-1h UTC"
-                  className="px-2 py-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
-                >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomUtcDraft(sessionUtcHHMM);
-                    setUtcPickerOpen((o) => !o);
-                  }}
-                  className="tabular-nums inline-flex items-center gap-1.5 border-x border-white/[0.08] px-2.5 py-1.5 text-[12.5px] font-semibold text-zinc-100 transition-colors hover:bg-white/[0.05]"
-                >
-                  <Clock className="h-3.5 w-3.5 text-zinc-400" />
-                  <span>{sessionUtcHHMM} UTC</span>
-                  <ChevronDown className="h-3 w-3 text-zinc-400" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, 1))
-                  }
-                  title="+1h UTC"
-                  aria-label="+1h UTC"
-                  className="px-2 py-1.5 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
-                >
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {utcPickerOpen && (
-                <div className="wl-modal-surface wl-animate-fade absolute top-full left-0 z-40 mt-2 w-72 rounded-xl p-3.5">
-                  <div className="flex items-center justify-between gap-2 pb-2.5">
-                    <span className="text-[12px] font-semibold text-zinc-200">
-                      {isEs ? "Hora de sesión (UTC)" : "Session hour (UTC)"}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        applySessionUtcHour(currentUtcHourHHMM());
-                        setUtcPickerOpen(false);
-                      }}
-                      className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 text-[11.5px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.12] hover:text-white"
-                    >
-                      {isEs ? "Ahora" : "Now"}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-4 gap-1.5">
-                    {QUICK_UTC_HOURS.map((hour) => {
-                      const active = sessionUtcHHMM === hour;
-                      return (
-                        <button
-                          key={hour}
-                          type="button"
-                          onClick={() => {
-                            applySessionUtcHour(hour);
-                            setUtcPickerOpen(false);
-                          }}
-                          className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors ${
-                            active
-                              ? "bg-zinc-50 text-[#08080A]"
-                              : "border border-white/[0.1] bg-white/[0.04] text-zinc-200 hover:bg-white/[0.09] hover:text-zinc-50"
-                          }`}
-                        >
-                          {hour}
-                        </button>
-                      );
-                    })}
-                  </div>
-
-                  <div className="mt-3 flex items-center gap-2 border-t border-white/[0.08] pt-3">
-                    <input
-                      value={customUtcDraft}
-                      onChange={(e) => setCustomUtcDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          applySessionUtcHour(customUtcDraft);
-                          setUtcPickerOpen(false);
-                        }
-                      }}
-                      placeholder="18:00"
-                      maxLength={5}
-                      className="wl-input tabular-nums w-24 rounded-lg px-2.5 py-1.5 text-[12.5px] font-semibold"
-                    />
-                    <span className="text-[12px] font-medium text-zinc-300">
-                      UTC
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!/^\d{2}:\d{2}$/.test(customUtcDraft.trim())}
-                      onClick={() => {
-                        applySessionUtcHour(customUtcDraft);
-                        setUtcPickerOpen(false);
-                      }}
-                      className="wl-btn-primary ml-auto rounded-lg px-3 py-1.5 text-[12px]"
-                    >
-                      {isEs ? "Aplicar" : "Apply"}
-                    </button>
-                  </div>
-                </div>
+          </label>
+          <div className={field}>
+            {expanded && (isEs ? "Hora de inicio (UTC)" : "Start time (UTC)")}
+            <div
+              className={`flex items-center rounded-lg border border-white/[0.08] bg-[#0D0D10] text-zinc-300 ${height}`}
+            >
+              <button
+                type="button"
+                className="h-full px-2 hover:text-white"
+                aria-label="-1h UTC"
+                onClick={() =>
+                  applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, -1))
+                }
+              >
+                <ChevronLeft size={14} />
+              </button>
+              <input
+                aria-label={isEs ? "Hora UTC" : "UTC time"}
+                type="time"
+                value={sessionUtcHHMM}
+                onChange={(e) => applySessionUtcHour(e.target.value)}
+                className="w-[100px] px-1 text-[13px] font-semibold"
+              />
+              {!expanded && (
+                <span className="text-[11px] text-zinc-400">UTC</span>
               )}
+              <button
+                type="button"
+                className="h-full px-2 hover:text-white"
+                aria-label="+1h UTC"
+                onClick={() =>
+                  applySessionUtcHour(shiftUtcHHMM(sessionUtcHHMM, 1))
+                }
+              >
+                <ChevronRight size={14} />
+              </button>
             </div>
-
+          </div>
+          <label className={field + " col-span-full flex-1"}>
+            {expanded && (isEs ? "Nota opcional" : "Optional note")}
             <input
               value={sessionNote}
               onChange={(e) => setSessionNote(e.target.value)}
               placeholder={
-                isEs
-                  ? "Nota opcional (ej. CTA Lymhurst)"
-                  : "Optional note (e.g. Lymhurst CTA)"
+                expanded
+                  ? isEs
+                    ? "Ej. Salida de Lymhurst"
+                    : "e.g. Lymhurst run"
+                  : isEs
+                    ? "Nota opcional"
+                    : "Optional note"
               }
               aria-label={isEs ? "Nota opcional" : "Optional note"}
-              className="wl-input w-56 rounded-lg px-3 py-1.5 text-[13px] text-zinc-100 sm:w-64"
+              className={`wl-input w-full rounded-lg px-3 ${height}`}
             />
-          </div>
-
-          {/* Right: Paste Chest (secondary) + Repartir Loot (primary CTA) */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center overflow-hidden rounded-lg border border-white/[0.1] bg-white/[0.05] text-zinc-200 transition-colors hover:border-white/[0.18]">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void handleQuickPasteChest()}
-                className="inline-flex items-center gap-2 px-3.5 py-2 text-[13px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] hover:text-white active:scale-[0.98] disabled:opacity-50"
-              >
-                <ClipboardPaste className="h-3.5 w-3.5 text-zinc-400" />
-                <span>{t.pasteChestBtn}</span>
-                <kbd className="hidden rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-400 sm:inline-block">
-                  Ctrl+V
-                </kbd>
-              </button>
-              <button
-                type="button"
-                onClick={() => setChestModalOpen(true)}
-                title={
-                  isEs
-                    ? "Abrir editor y rango UTC del cofre"
-                    : "Open chest paste & UTC window"
-                }
-                className="border-l border-white/[0.08] px-2.5 py-2 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
-              >
-                <Clock className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            {(!partyCount || chestPreview) && (
-              <button
-                type="button"
-                onClick={() => openSplitWizard(false)}
-                className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
-              >
-                <Coins size={15} />
-                {partyCount
-                  ? isEs
-                    ? "Repartir cofre"
-                    : "Split chest"
-                  : t.splitLootBtn}
-              </button>
-            )}
-
-            {(playerRows.length > 0 || partyCount > 0) && (
-              <EndSessionButton
-                session={session}
-                elapsedMs={effectiveElapsedMs}
-                language={language}
-                clearAudit
-                onNotify={onNotify}
-                onEnded={(snap) => {
-                  handleSessionEnded(snap);
-                  handleClearContent();
-                }}
-              />
-            )}
-          </div>
+          </label>
         </div>
-
-        {/* Optional subtle UTC Filter Line */}
-        {filterSummary && (
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-zinc-400">
-            <div className="inline-flex items-center gap-2">
-              <Clock className="h-3.5 w-3.5 text-zinc-500" />
-              <span className="tabular-nums">
-                {isEs ? "Ventana UTC:" : "UTC window:"}{" "}
-                <strong className="font-medium text-zinc-200">
-                  {timePreset === "all"
-                    ? isEs
-                      ? "Todo"
-                      : "All"
-                    : timePreset === "manual"
-                      ? `${isEs ? "Desde" : "Since"} ${manualSinceUtc} UTC`
-                      : isEs
-                        ? `Últimas ${timePreset}`
-                        : `Last ${timePreset}`}
-                </strong>
-              </span>
-              {filterSummary.discarded_entries > 0 && (
-                <span className="tabular-nums text-zinc-500">
-                  · {filterSummary.discarded_entries}{" "}
-                  {isEs ? "anteriores ignorados" : "older ignored"}
-                </span>
-              )}
-            </div>
+        <div className="flex items-center gap-3 text-[13px]">
+          <div
+            className={`flex items-stretch rounded-lg border border-white/[0.08] bg-white/[0.05] ${height} ${expanded ? "flex-1" : ""}`}
+          >
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleQuickPasteChest()}
+              className="flex flex-1 items-center justify-center gap-2 rounded-l-lg px-3 font-semibold whitespace-nowrap hover:bg-white/[0.05] disabled:opacity-50"
+            >
+              <ClipboardPaste size={15} />
+              {pasteLabel}
+              <kbd className="rounded border border-white/10 bg-[#111114] px-1.5 py-0.5 font-sans text-[11px] font-medium text-zinc-400">
+                Ctrl+V
+              </kbd>
+            </button>
             <button
               type="button"
               onClick={() => setChestModalOpen(true)}
-              className="text-[12px] font-medium text-zinc-300 underline decoration-white/25 underline-offset-4 transition-colors hover:text-zinc-50"
+              title={
+                isEs
+                  ? "Editar cofre y periodo UTC"
+                  : "Edit chest and UTC window"
+              }
+              className="rounded-r-lg border-l border-white/[0.08] px-2.5 text-zinc-400 hover:text-white"
             >
-              {isEs ? "Cambiar ventana" : "Change window"}
+              <Clock size={15} />
             </button>
           </div>
-        )}
+          {(expanded || chestPreview) && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => openSplit(false)}
+              className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 whitespace-nowrap ${height} ${expanded ? "wl-gold-action flex-1" : "wl-btn-secondary"}`}
+            >
+              <Coins size={16} />
+              {expanded
+                ? isEs
+                  ? "Abrir Repartir Loot"
+                  : "Open Split Loot"
+                : isEs
+                  ? "Repartir cofre"
+                  : "Split chest"}
+            </button>
+          )}
+        </div>
       </section>
     );
   }
@@ -1502,7 +1404,7 @@ export function CombatLootView({
                     key={key}
                     type="button"
                     onClick={() => setRowFilter(key)}
-                    className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
+                    className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold ${
                       rowFilter === key
                         ? key === "missing" && missingPlayersAlert.length > 0
                           ? "bg-[#D9535F] text-white"
@@ -1520,7 +1422,7 @@ export function CombatLootView({
               type="button"
               disabled={playerRows.length === 0}
               onClick={() => void handleCopyPartySummary()}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                 copiedSummary
                   ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
                   : "border-white/[0.08] bg-white/[0.05] text-zinc-200 hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
@@ -1581,7 +1483,7 @@ export function CombatLootView({
                   return (
                     <tr
                       key={row.playerName}
-                      className={`align-top transition-colors ${
+                      className={`align-top ${
                         row.hasIssue
                           ? "bg-[#D9535F]/[0.06] hover:bg-[#D9535F]/[0.1]"
                           : "hover:bg-white/[0.025]"
@@ -1598,7 +1500,7 @@ export function CombatLootView({
                             {row.lootedItems.map((item) => (
                               <div
                                 key={`loot-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#161619] py-0.5 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
@@ -1625,7 +1527,7 @@ export function CombatLootView({
                             {row.depositedItems.map((item) => (
                               <div
                                 key={`dep-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#161619] py-0.5 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
@@ -1689,7 +1591,7 @@ export function CombatLootView({
                                         ? "Marcar como devuelto"
                                         : "Mark as returned"
                                     }
-                                    className="rounded-md border border-[#52B788]/30 bg-[#52B788]/12 p-1 text-[#52B788] transition-colors hover:bg-[#52B788]/22"
+                                    className="rounded-md border border-[#52B788]/30 bg-[#52B788]/12 p-1 text-[#52B788] hover:bg-[#52B788]/22"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1703,7 +1605,7 @@ export function CombatLootView({
                                         ? "Perdido al morir"
                                         : "Lost on death"
                                     }
-                                    className="rounded-md border border-white/[0.14] bg-black/35 p-1 text-zinc-300 transition-colors hover:text-zinc-50"
+                                    className="rounded-md border border-white/[0.14] bg-black/35 p-1 text-zinc-300 hover:text-zinc-50"
                                   >
                                     <Skull className="h-3.5 w-3.5" />
                                   </button>
@@ -1770,7 +1672,7 @@ export function CombatLootView({
             <button
               type="button"
               onClick={() => setPingFilter("all")}
-              className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+              className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
                 pingFilter === "all"
                   ? "bg-zinc-50 text-[#08080A]"
                   : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
@@ -1783,13 +1685,13 @@ export function CombatLootView({
                 key={act}
                 type="button"
                 onClick={() => setPingFilter(act)}
-                className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold transition-colors ${
+                className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
                   pingFilter === act
                     ? "bg-zinc-50 text-[#08080A]"
                     : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
                 }`}
               >
-                {activityLabel(act, language)}
+                {partyActivityLabel(act, language)}
               </button>
             ))}
           </div>
@@ -1828,14 +1730,14 @@ export function CombatLootView({
               return (
                 <div
                   key={ping.id}
-                  className="space-y-2.5 px-5 py-3.5 transition-colors hover:bg-white/[0.025]"
+                  className="space-y-2.5 px-5 py-3.5 hover:bg-white/[0.025]"
                 >
                   {/* Row 1: Activity + Title + Actions */}
                   <div className="flex items-start justify-between gap-2.5">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
-                          {activityLabel(ping.activity_type, language)}
+                          {partyActivityLabel(ping.activity_type, language)}
                         </span>
                         <span className="truncate text-[13.5px] font-semibold text-zinc-50">
                           {ping.title}
@@ -1873,7 +1775,7 @@ export function CombatLootView({
                         onClick={() => setViewingPing(ping)}
                         title={isEs ? "Ver comprobante" : "View receipt"}
                         aria-label={isEs ? "Ver comprobante" : "View receipt"}
-                        className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 transition-colors hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
+                        className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
@@ -1882,10 +1784,10 @@ export function CombatLootView({
                         onClick={() => void handleCopyPingText(ping)}
                         title={t.copyTextBtn}
                         aria-label={t.copyTextBtn}
-                        className={`rounded-lg border p-1.5 transition-colors ${
+                        className={`rounded-lg border p-1.5 ${
                           copiedPingId === ping.id
                             ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
-                            : "border-white/[0.1] bg-[#161619] text-zinc-200 hover:border-white/[0.2] hover:text-zinc-50"
+                            : "border-white/[0.1] bg-[#16161A] text-zinc-200 hover:border-white/[0.2] hover:text-zinc-50"
                         }`}
                       >
                         {copiedPingId === ping.id ? (
@@ -1899,7 +1801,7 @@ export function CombatLootView({
                         onClick={() => void handleDeletePing(ping.id)}
                         title={isEs ? "Eliminar" : "Delete"}
                         aria-label={isEs ? "Eliminar" : "Delete"}
-                        className="rounded-lg border border-white/[0.1] bg-[#161619] p-1.5 text-zinc-300 transition-colors hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
+                        className="rounded-lg border border-white/[0.1] bg-[#16161A] p-1.5 text-zinc-300 hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1960,17 +1862,14 @@ export function CombatLootView({
   }
 
   return (
-    <div
-      className={`combat-loot tabular-nums ${
-        subTab === "solo"
-          ? "flex h-[calc(100vh-106px)] min-h-[460px] flex-col"
-          : ""
-      }`}
-    >
+    <div className="combat-loot tabular-nums flex h-[calc(100vh-106px)] min-h-[460px] flex-col">
       <div className="shrink-0">
         <SubTabBar<CombatLootSubTab>
           activeTab={subTab}
-          onChange={setSubTab}
+          onChange={(tab) => {
+            setSubTab(tab);
+            setDetail(null);
+          }}
           tabs={[
             {
               id: "solo",
@@ -1994,30 +1893,49 @@ export function CombatLootView({
           elapsedMs={effectiveElapsedMs}
           language={language}
         />
-      ) : (
-        <div className="space-y-5 pt-4">
-          {renderLiveParty()}
-          {partyCount > 0 || chestPreview ? (
-            renderPartyTopBar()
-          ) : (
-            <details>
-              <summary className="mb-3 cursor-pointer text-[13px] font-medium text-zinc-400 hover:text-zinc-100">
-                {isEs
-                  ? "Revisar cofre o repartir botín manualmente"
-                  : "Check chest or split loot manually"}
-              </summary>
-              {renderPartyTopBar()}
-            </details>
-          )}
-          {auditReport && (
-            <Panel className="overflow-hidden">{renderChestAudit()}</Panel>
-          )}
-          {pingHistory.length > 0 && (
-            <Panel className="overflow-hidden">
-              {renderPartyHistoryCard()}
-            </Panel>
-          )}
+      ) : detail === "history" ? (
+        <div className="mt-4 min-h-0 overflow-y-auto">
+          <Panel>{renderPartyHistoryCard()}</Panel>
         </div>
+      ) : detail === "audit" && auditReport ? (
+        <>
+          {renderChestControls(false)}
+          {filterSummary && (
+            <button
+              type="button"
+              className="self-start py-3 text-xs text-zinc-400 hover:text-white"
+              onClick={() => setChestModalOpen(true)}
+            >
+              {isEs ? "Periodo UTC" : "UTC window"} ·{" "}
+              {timePreset === "all"
+                ? isEs
+                  ? "Todo"
+                  : "All"
+                : timePreset === "manual"
+                  ? manualSinceUtc
+                  : timePreset}
+              {filterSummary.discarded_entries > 0 &&
+                ` · ${filterSummary.discarded_entries} ${isEs ? "anteriores ignorados" : "older ignored"}`}
+            </button>
+          )}
+          <div className="min-h-0 overflow-y-auto">
+            <Panel>{renderChestAudit()}</Panel>
+          </div>
+        </>
+      ) : inParty ? (
+        <>
+          <PartyWorkspace
+            language={language}
+            rows={partyRows}
+            silver={partySilver}
+            zone={activeZone}
+            feed={liveCombatLoot.party_loot_feed ?? []}
+            onSplit={() => openSplit(true)}
+          />
+          {renderChestControls(false)}
+        </>
+      ) : (
+        renderStandby()
       )}
 
       {/* Paste Chest Modal */}
@@ -2032,7 +1950,7 @@ export function CombatLootView({
               <div className="flex items-center gap-2">
                 <ClipboardPaste className="h-4 w-4 text-zinc-400" />
                 <span className="text-[14.5px] font-semibold text-zinc-100">
-                  {t.pasteChestBtn} (Ctrl+V)
+                  {isEs ? "Pegar cofre" : "Paste chest"} (Ctrl+V)
                 </span>
               </div>
               <button
@@ -2063,7 +1981,7 @@ export function CombatLootView({
                     key={key}
                     type="button"
                     onClick={() => setTimePreset(key)}
-                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
+                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
                       timePreset === key
                         ? "bg-zinc-50 font-semibold text-[#08080A]"
                         : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
@@ -2140,7 +2058,7 @@ export function CombatLootView({
                 type="button"
                 onClick={() => setViewingPing(null)}
                 aria-label={isEs ? "Cerrar" : "Close"}
-                className="rounded-lg p-1.5 text-zinc-300 transition-colors hover:bg-white/[0.06] hover:text-zinc-50"
+                className="rounded-lg p-1.5 text-zinc-300 hover:bg-white/[0.06] hover:text-zinc-50"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2171,22 +2089,25 @@ export function CombatLootView({
         </div>
       )}
 
-      {/* Step-by-step Repartir Loot Wizard */}
+      {/* Live split studio */}
       {split && (
-        <LootSplitWizard
-          open
+        <LootSplitStudio
           language={language}
           server={server ?? playerSnapshot?.server ?? activeProfile?.server}
           contentTitle={contentTitle}
           activity={activity}
           initialChestSilver={split.silver}
-          initialParticipants={
-            split.names.length || defaultPartySizeForActivity(activity)
+          locked={split.locked}
+          guildName={
+            playerSnapshot?.guild_name ||
+            (activeProfile &&
+            (activeProfile.guild_id || activeProfile.id !== "default-guild")
+              ? activeProfile.name
+              : undefined)
           }
           initialParticipantNames={split.names}
           missingPlayers={split.missing}
           onClose={() => setSplit(null)}
-          onNotify={onNotify}
           onSplitSaved={handleSplitSaved}
         />
       )}

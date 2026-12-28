@@ -428,7 +428,7 @@ export function SettingsView({
                   onClick={() => scrollToSection(item.id)}
                   className={`relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] transition-colors ${
                     active
-                      ? "border-white/[0.1] bg-[#161619] font-semibold text-white"
+                      ? "border-white/[0.1] bg-elevated font-semibold text-white"
                       : "border-transparent font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
                   }`}
                 >
@@ -503,13 +503,13 @@ export function SettingsView({
                     className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
                       liveEnabled
                         ? "border-white/25 bg-zinc-100"
-                        : "border-white/[0.14] bg-[#161619]"
+                        : "border-white/[0.14] bg-elevated"
                     }`}
                   >
                     <span
                       className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
                         liveEnabled
-                          ? "translate-x-5.5 bg-[#09090B]"
+                          ? "translate-x-5.5 bg-canvas"
                           : "translate-x-1 bg-zinc-400"
                       }`}
                     />
@@ -608,7 +608,7 @@ export function SettingsView({
                 </div>
               )}
 
-              <details className="bg-[#09090B] py-4">
+              <details className="bg-canvas py-4">
                 <summary className="cursor-pointer text-[13.5px] font-medium text-zinc-300 hover:text-zinc-100">
                   {isEs ? "Diagnóstico" : "Diagnostics"}
                 </summary>
@@ -638,7 +638,7 @@ export function SettingsView({
                           </div>
                         )}
                         <div className="flex items-center gap-2.5">
-                          <code className="code-mono min-w-0 flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
+                          <code className="code-mono min-w-0 flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-surface px-3.5 py-2.5 text-[12.5px] text-zinc-200">
                             {diagnostic.command_hint}
                           </code>
                           <button
@@ -733,7 +733,7 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="flex rounded-lg border border-white/[0.08] bg-[#111113] p-1">
+                <div className="flex rounded-lg border border-white/[0.08] bg-surface p-1">
                   <button
                     type="button"
                     onClick={() => onChangeLanguage("es")}
@@ -840,7 +840,7 @@ export function SettingsView({
                     : "Network adapter, diagnostics, and saved price freshness."}
                 </div>
               </div>
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#111113] text-zinc-400">
+              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-400">
                 <ChevronDown
                   className={`h-4 w-4 transition-transform duration-200 ${
                     advancedOpen ? "rotate-180" : ""
@@ -926,13 +926,13 @@ export function SettingsView({
                       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
                         debugLogEnabled
                           ? "border-white/25 bg-zinc-100"
-                          : "border-white/[0.14] bg-[#161619]"
+                          : "border-white/[0.14] bg-elevated"
                       }`}
                     >
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
                           debugLogEnabled
-                            ? "translate-x-5.5 bg-[#09090B]"
+                            ? "translate-x-5.5 bg-canvas"
                             : "translate-x-1 bg-zinc-400"
                         }`}
                       />
@@ -940,7 +940,7 @@ export function SettingsView({
                   </div>
 
                   {debugLogEnabled && listenerStatus?.debug_log_path && (
-                    <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 text-[12.5px] text-zinc-200">
+                    <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-surface px-3.5 py-2.5 text-[12.5px] text-zinc-200">
                       <span className="code-mono flex-1 truncate">
                         {listenerStatus.debug_log_path}
                       </span>
@@ -1058,7 +1058,7 @@ export function SettingsView({
               {isEs ? "Donaciones" : "Donations"}
             </h3>
 
-            <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]">
+            <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
               {/* Crisp 2-Line Voluntary Non-RMT Notice + Prominent Personal Discord Copy */}
               <div className="space-y-4 border-b border-white/[0.08] p-5 sm:p-6">
                 <div className="space-y-1 text-[13.5px] leading-snug">
@@ -1075,10 +1075,10 @@ export function SettingsView({
                 </div>
 
                 {/* Personal Discord Contact + 1-Click Copy */}
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/25 bg-[#0D0D10] px-4 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/25 bg-inset px-4 py-3.5">
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-[15px]">
-                      <span className="inline-flex items-center gap-2 rounded border border-[#D4B475]/25 bg-[#111113] px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
+                      <span className="inline-flex items-center gap-2 rounded border border-[#D4B475]/25 bg-surface px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
                         <MessageCircle className="h-3.5 w-3.5 text-[#D4B475]" />
                         <span>{personalDiscord}</span>
                       </span>
@@ -1152,13 +1152,13 @@ export function SettingsView({
                 </div>
 
                 {sortedSupporters.length === 0 ? (
-                  <div className="rounded-lg border border-white/[0.06] bg-[#0D0D10] px-5 py-6 text-center text-[13.5px] text-zinc-400">
+                  <div className="rounded-lg border border-white/[0.06] bg-inset px-5 py-6 text-center text-[13.5px] text-zinc-400">
                     {isEs
                       ? "Aún no hay donaciones registradas · Quienes apoyen con objetos en el juego aparecerán aquí."
                       : "No donations recorded yet · Supporters who gift items in-game will appear here."}
                   </div>
                 ) : (
-                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08] bg-inset">
                     {sortedSupporters.map((entry, idx) => {
                       const subtitleParts = [entry.item, entry.server].filter(
                         (part): part is string => Boolean(part),
@@ -1214,7 +1214,7 @@ export function SettingsView({
             </p>
 
             {/* Bold 2-Column Showcase Card with Prominent Signature GIF */}
-            <div className="mt-5 flex flex-col justify-between gap-6 rounded-xl border border-white/[0.08] bg-[#111113] p-6 lg:flex-row lg:items-center">
+            <div className="mt-5 flex flex-col justify-between gap-6 rounded-xl border border-white/[0.08] bg-surface p-6 lg:flex-row lg:items-center">
               <div className="min-w-0 flex-1 space-y-4">
                 <div className="flex items-center gap-3.5">
                   <PandoraShieldMark size={48} />
@@ -1269,7 +1269,7 @@ export function SettingsView({
                   src="/assets/footer-art.gif"
                   alt={isEs ? "Hasta la próxima aventura" : "See you in Albion"}
                   draggable={false}
-                  className="aspect-[16/10] w-full rounded-xl border border-white/10 bg-[#09090B] object-cover object-center sm:w-[280px] xl:w-[340px]"
+                  className="aspect-[16/10] w-full rounded-xl border border-white/10 bg-canvas object-cover object-center sm:w-[280px] xl:w-[340px]"
                 />
               </div>
             </div>

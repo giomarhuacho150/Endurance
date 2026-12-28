@@ -417,7 +417,7 @@ export const SplitChest = memo(function SplitChest({
       aria-labelledby="studio-tab-1"
       className="grid min-h-0 flex-1 grid-cols-[minmax(0,42fr)_minmax(0,58fr)]"
     >
-      <section className="flex min-h-0 flex-col gap-4 overflow-y-auto border-r border-white/[0.08] bg-[#111114] p-5 2xl:gap-6 2xl:p-7">
+      <section className="flex min-h-0 flex-col gap-4 overflow-y-auto border-r border-white/[0.08] bg-surface p-5 2xl:gap-6 2xl:p-7">
         <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.55fr)] gap-3">
           <label className={field}>
             {es ? "Actividad" : "Activity"}
@@ -565,7 +565,7 @@ export const SplitChest = memo(function SplitChest({
         )}
       </section>
       <section className="flex min-h-0 flex-col gap-4 p-5 2xl:gap-5 2xl:p-7">
-        <div className="grid shrink-0 grid-cols-2 rounded-lg border border-white/[0.08] bg-[#111114] p-1">
+        <div className="grid shrink-0 grid-cols-2 rounded-lg border border-white/[0.08] bg-surface p-1">
           {[
             es ? "Revisión de depósito (Split)" : "Deposit review (Split)",
             es ? "Control sin loot (CTA)" : "No-loot check (CTA)",
@@ -712,7 +712,7 @@ export const SplitChest = memo(function SplitChest({
                       return (
                         <article
                           key={name}
-                          className="wl-defer rounded-xl border bg-[#111114] px-4 py-3 [contain-intrinsic-block-size:auto_160px] 2xl:px-5 2xl:py-4"
+                          className="wl-defer rounded-xl border bg-surface px-4 py-3 [contain-intrinsic-block-size:auto_160px] 2xl:px-5 2xl:py-4"
                           style={{ borderColor: tone + "47" }}
                         >
                           <div className="flex flex-wrap items-center gap-2">

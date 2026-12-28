@@ -344,7 +344,7 @@ export function GuildHubView({
                   });
                   setSearchHits([]);
                 }}
-                className="rounded-lg border border-white/[0.08] bg-[#17171A] px-3 py-1.5 text-left text-[13px] text-[#FAFAFA] hover:border-white/[0.2]"
+                className="rounded-lg border border-white/[0.08] bg-elevated px-3 py-1.5 text-left text-[13px] text-[#FAFAFA] hover:border-white/[0.14]"
               >
                 <div className="font-semibold">{hit.name}</div>
                 <div className="code-mono text-[11px] text-[#8E8E93]">
@@ -624,7 +624,7 @@ export function GuildHubView({
         </div>
 
         {importJsonText && (
-          <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#08080A] px-3.5 py-2.5">
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-canvas px-3.5 py-2.5">
             <span className="truncate text-[12.5px] text-[#8E8E93]">
               {language === "es"
                 ? "Archivo listo."

@@ -4,11 +4,7 @@ import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
 import { MarketplaceBoard } from "./components/MarketplaceBoard";
 import { ServerSelectorModal } from "./components/ServerSelectorModal";
-import {
-  PandoraShieldMark,
-  TopNav,
-  type ActiveTab,
-} from "./components/TopNav";
+import { TopNav, type ActiveTab } from "./components/TopNav";
 import { WelcomeGate } from "./components/WelcomeGate";
 import {
   normalizeAvatarKey,
@@ -775,11 +771,11 @@ export default function App() {
 
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
   useShellShortcuts(!gateVisible && !bootstrapping, activeTab, setActiveTab);
-  const showAmbientWallpaper =
-    !bootstrapping && !gateVisible && Boolean(globalAmbientBannerUrl);
+  if (bootstrapping) return null;
+  const showAmbientWallpaper = !gateVisible && Boolean(globalAmbientBannerUrl);
 
   return (
-    <div className="relative isolate flex h-screen w-screen flex-col overflow-hidden bg-[#09090B] text-zinc-100">
+    <div className="relative isolate flex h-screen w-screen flex-col overflow-hidden bg-canvas text-zinc-100">
       {/* Single static GPU-composited global ambient profile wallpaper across all views */}
       {showAmbientWallpaper && globalAmbientBannerUrl && (
         <div
@@ -793,19 +789,13 @@ export default function App() {
             className="absolute inset-0"
             style={{
               background:
-                "linear-gradient(180deg, rgba(9,9,11,0.88) 0%, rgba(9,9,11,0.90) 48%, rgba(9,9,11,0.92) 100%)",
+                "linear-gradient(180deg, rgba(18,20,27,0.88) 0%, rgba(18,20,27,0.90) 48%, rgba(18,20,27,0.92) 100%)",
             }}
           />
         </div>
       )}
 
-      {bootstrapping ? (
-        <div className="relative z-10 flex h-full w-full items-center justify-center">
-          <div className="wl-animate-fade">
-            <PandoraShieldMark size={56} />
-          </div>
-        </div>
-      ) : gateVisible ? (
+      {gateVisible ? (
         <WelcomeGate
           language={config.language}
           config={config}
@@ -840,6 +830,7 @@ export default function App() {
             <div className="w-full flex-1 px-5 pt-5 pb-8 xl:px-7">
               {activeTab === "home" && (
                 <HomeView
+                  key={activeServer + ":" + activePlayerId}
                   language={config.language}
                   config={config}
                   activeServer={activeServer}
@@ -939,7 +930,7 @@ export default function App() {
       )}
 
       {toast && (
-        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-lg border border-white/[0.12] bg-[#161619]/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.7)]">
+        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-lg border border-white/[0.12] bg-elevated/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.7)]">
           {toast}
         </div>
       )}

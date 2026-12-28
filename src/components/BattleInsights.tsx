@@ -128,7 +128,7 @@ export function BattleRoles({
                   ? "[" + side.alliance_name + "]"
                   : side.primary_guild_name}
               </strong>
-              <span className="mr-auto shrink-0 rounded-md bg-[#16161A] px-2 py-1 text-zinc-300">
+              <span className="mr-auto shrink-0 rounded-md bg-elevated px-2 py-1 text-zinc-300">
                 {es ? "Muestra" : "Sample"} · {total}/{side.players}
               </span>
               {top.map(([family, { example, count }]) => (
@@ -236,7 +236,7 @@ export function KillInspector({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="wl-animate-card m-auto max-h-[calc(100vh-48px)] w-[928px] max-w-[calc(100vw-48px)] overflow-y-auto rounded-xl border border-white/[0.08] bg-[#111114] text-zinc-100 backdrop:bg-black/80"
+      className="wl-animate-card m-auto max-h-[calc(100vh-48px)] w-[928px] max-w-[calc(100vw-48px)] overflow-y-auto rounded-xl border border-white/[0.08] bg-surface text-zinc-100 backdrop:bg-black/80"
     >
       <header className="flex items-center gap-3 border-b border-white/[0.08] px-5 py-4">
         <Swords size={19} className="text-zinc-400" />

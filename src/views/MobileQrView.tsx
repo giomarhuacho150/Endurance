@@ -316,7 +316,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   return (
     <div className="wl-animate-fade flex min-h-[calc(100vh-120px)] items-center justify-center">
       <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-10 lg:grid-cols-[1.24fr_1fr]">
-        <section className="rounded-xl border border-white/[0.08] bg-[#111114] px-[clamp(22px,2.1vw,40px)]">
+        <section className="rounded-xl border border-white/[0.08] bg-surface px-[clamp(22px,2.1vw,40px)]">
           <header className="flex items-center justify-between gap-3 border-b border-white/[0.08] py-5 2xl:py-7">
             <div>
               <h2 className="text-[22px] font-semibold 2xl:text-[26px]">
@@ -359,7 +359,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 alt={isEs ? "Código QR de Pandora" : "Pandora QR code"}
               />
             ) : (
-              <div className="relative grid aspect-square w-[clamp(176px,16vw,264px)] shrink-0 place-items-center rounded-xl bg-[#09090B]">
+              <div className="relative grid aspect-square w-[clamp(176px,16vw,264px)] shrink-0 place-items-center rounded-xl bg-canvas">
                 <QrCode
                   className="size-[55%] text-zinc-600"
                   strokeWidth={1.15}
@@ -431,7 +431,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               {modeLabel}
             </span>
             <div
-              className="flex gap-0.5 rounded-lg bg-[#09090B] p-1"
+              className="flex gap-0.5 rounded-lg bg-canvas p-1"
               role="group"
               aria-label={modeLabel}
             >
@@ -440,7 +440,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                   type="button"
                   key={id}
                   aria-pressed={viewMode === id}
-                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white aria-pressed:bg-[#16161A] aria-pressed:text-white 2xl:px-5"
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white aria-pressed:bg-elevated aria-pressed:text-white 2xl:px-5"
                   onClick={() => void syncMobilePrefs(id, keepAwake)}
                 >
                   {label}
@@ -465,7 +465,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             >
               <span
                 className={
-                  "wl-slide size-4 rounded-full bg-[#111114] " +
+                  "wl-slide size-4 rounded-full bg-surface " +
                   (keepAwake ? "[transform:translateX(1rem)]" : "")
                 }
               />
@@ -516,7 +516,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
 
         <div className="flex flex-col items-center gap-3">
           <div className="companion-phone">
-            <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[5px] border-black bg-[#09090B] px-[7%] pb-2">
+            <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[5px] border-black bg-canvas px-[7%] pb-2">
               <div
                 aria-hidden
                 className="relative flex h-[8%] shrink-0 items-center justify-between text-[11px] font-semibold"

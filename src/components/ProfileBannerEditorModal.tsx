@@ -183,7 +183,7 @@ export function ProfileBannerEditorModal({
         className="wl-modal-surface wl-animate-card flex max-h-[calc(100vh-40px)] w-full max-w-[1000px] flex-col overflow-hidden rounded-xl"
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-inset px-5 py-4">
           <div className="flex items-center gap-2.5">
             <ImageIcon className="h-4 w-4 text-zinc-400" />
             <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
@@ -222,14 +222,6 @@ export function ProfileBannerEditorModal({
                     className="hidden"
                     onChange={(e) => void handleBannerUpload(e)}
                   />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
-                  >
-                    <Upload className="h-3.5 w-3.5" />
-                    <span>{isEs ? "Subir imagen" : "Upload image"}</span>
-                  </button>
                   {bannerUrl && bannerUrl !== DEFAULT_PROFILE_BANNER && (
                     <button
                       type="button"
@@ -244,7 +236,7 @@ export function ProfileBannerEditorModal({
               </div>
 
               <div
-                className="relative w-full overflow-hidden rounded-lg bg-[#09090B]"
+                className="relative w-full overflow-hidden rounded-lg bg-canvas"
                 style={{ aspectRatio: hero.width / hero.height }}
               >
                 <BannerArt
@@ -322,7 +314,17 @@ export function ProfileBannerEditorModal({
                 </span>
               </div>
 
-              <div className="grid max-h-[clamp(150px,29vh,330px)] grid-cols-4 gap-3 overflow-y-auto pr-1">
+              <div className="grid grid-cols-3 gap-3 [&>button]:aspect-[3/1] [@media(max-height:780px)]:[&>button]:aspect-[4/1]">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#D4B475]/60 bg-[#D4B475]/5 text-[#D4B475] hover:bg-[#D4B475]/10 focus-visible:outline-current"
+                >
+                  <Upload size={20} />
+                  <span className="font-display text-base font-semibold">
+                    {isEs ? "Pon tu fondo" : "Upload your background"}
+                  </span>
+                </button>
                 {visibleGallery.map((url, idx) => {
                   const isSelected = previewBanner === url;
                   const decoded = isBannerDecoded(url);
@@ -344,10 +346,10 @@ export function ProfileBannerEditorModal({
                       aria-label={label}
                       aria-pressed={isSelected}
                       title={label}
-                      className={`group relative aspect-[16/9] overflow-hidden rounded-lg border-2 bg-[#111114] ${
+                      className={`group relative overflow-hidden rounded-lg border-2 bg-surface ${
                         isSelected
                           ? "border-[#D4B475]"
-                          : "border-white/[0.08] hover:border-white/30"
+                          : "border-white/[0.08] hover:border-white/[0.14]"
                       }`}
                     >
                       <CardArt
@@ -358,7 +360,7 @@ export function ProfileBannerEditorModal({
                       />
                       <div
                         aria-hidden="true"
-                        className="absolute inset-0 bg-gradient-to-t from-[#09090B]/60 via-transparent to-transparent"
+                        className="absolute inset-0 bg-gradient-to-t from-canvas/60 via-transparent to-transparent"
                       />
                       {isSelected && (
                         <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#D4B475] text-zinc-950 shadow">
@@ -439,7 +441,7 @@ export function ProfileBannerEditorModal({
           </div>
 
           {/* Footer */}
-          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
+          <div className="flex items-center justify-end gap-2 border-t border-white/[0.08] bg-inset px-5 py-3.5">
             <button
               type="button"
               onClick={onClose}

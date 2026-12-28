@@ -199,7 +199,7 @@ function InlineArticleImage({ url, alt }: { url: string; alt: string }) {
   const cleanUrl = validImageUrl(url);
   if (!cleanUrl || failed) return null;
   return (
-    <figure className="my-4 overflow-hidden rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+    <figure className="my-4 overflow-hidden rounded-lg border border-white/[0.08] bg-inset">
       <img
         src={cleanUrl}
         alt={alt}
@@ -442,10 +442,10 @@ function NewsArticleReaderModal({
         }`}
       >
         {/* Sticky Reader Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.08] bg-inset px-5 py-3.5">
           <div className="flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-400">
             {categoryBadge && (
-              <span className="rounded border border-white/[0.1] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
+              <span className="rounded border border-white/[0.1] bg-elevated px-2 py-0.5 font-medium text-zinc-200">
                 {categoryBadge}
               </span>
             )}
@@ -469,7 +469,7 @@ function NewsArticleReaderModal({
                 className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium transition-colors disabled:opacity-50 ${
                   showTranslated
                     ? "border-white/25 bg-zinc-100 text-zinc-950"
-                    : "border-white/[0.08] bg-white/[0.05] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
+                    : "border-white/[0.08] bg-white/[0.05] text-zinc-300 hover:border-white/[0.14] hover:bg-white/[0.1] hover:text-white"
                 }`}
               >
                 {translating ? (
@@ -519,15 +519,15 @@ function NewsArticleReaderModal({
         </div>
 
         {/* Scrollable Editorial Reader Body */}
-        <article className="flex-1 overflow-y-auto bg-[#111113]">
+        <article className="flex-1 overflow-y-auto bg-surface">
           {translateError && (
-            <div className="border-b border-white/[0.07] bg-[#161619] px-6 py-2 text-[12px] text-zinc-400 sm:px-8">
+            <div className="border-b border-white/[0.07] bg-elevated px-6 py-2 text-[12px] text-zinc-400 sm:px-8">
               {translateError}
             </div>
           )}
 
           <div
-            className={`relative w-full overflow-hidden border-b border-white/[0.08] bg-[#09090B] ${
+            className={`relative w-full overflow-hidden border-b border-white/[0.08] bg-canvas ${
               isCompactUnavailable ? "aspect-[21/9]" : "aspect-[16/9]"
             }`}
           >
@@ -566,7 +566,7 @@ function NewsArticleReaderModal({
                     {item.summary}
                   </p>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#0D0D10] p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-inset p-4">
                   <p className="text-[12.5px] text-zinc-400">
                     {isEs
                       ? "El contenido completo está disponible en el portal oficial."
@@ -691,9 +691,9 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)] transition-colors hover:border-white/[0.2] lg:grid-cols-12"
+      className="group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-surface text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)] transition-colors hover:border-white/[0.14] lg:grid-cols-12"
     >
-      <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#161619] lg:col-span-7 lg:aspect-auto lg:min-h-[340px] xl:min-h-[380px]">
+      <div className="relative aspect-[16/9] w-full overflow-hidden bg-elevated lg:col-span-7 lg:aspect-auto lg:min-h-[340px] xl:min-h-[380px]">
         <img
           src={resolvedImg}
           alt={item.title}
@@ -707,7 +707,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
         {isFallbackArt && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/70 via-transparent to-[#09090B]/20"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas/70 via-transparent to-canvas/20"
           />
         )}
       </div>
@@ -716,7 +716,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
             {categoryBadge && (
-              <span className="rounded border border-white/[0.14] bg-[#161619] px-2 py-0.5 font-medium text-zinc-200">
+              <span className="rounded border border-white/[0.14] bg-elevated px-2 py-0.5 font-medium text-zinc-200">
                 {categoryBadge}
               </span>
             )}
@@ -780,9 +780,9 @@ const NewsGridCard = memo(function NewsGridCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-defer [contain-intrinsic-block-size:auto_300px] group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] hover:border-white/[0.18] hover:bg-[#161619]"
+      className="wl-defer [contain-intrinsic-block-size:auto_300px] group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] hover:border-white/[0.14] hover:bg-elevated"
     >
-      <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-[#161619]">
+      <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-elevated">
         <img
           src={resolvedImg}
           alt={item.title}
@@ -796,7 +796,7 @@ const NewsGridCard = memo(function NewsGridCard({
         {isFallbackArt && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090B]/65 via-transparent to-[#09090B]/20"
+            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-canvas/65 via-transparent to-canvas/20"
           />
         )}
       </div>
@@ -805,7 +805,7 @@ const NewsGridCard = memo(function NewsGridCard({
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
             {categoryBadge ? (
-              <span className="truncate rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 font-medium text-zinc-300">
+              <span className="truncate rounded border border-white/[0.1] bg-elevated px-1.5 py-0.5 font-medium text-zinc-300">
                 {categoryBadge}
               </span>
             ) : (
@@ -929,12 +929,12 @@ export function NewsView({ language }: NewsViewProps) {
 
       {loading && items.length === 0 ? (
         <div className="space-y-5">
-          <div className="h-[360px] w-full animate-pulse rounded-xl border border-white/[0.08] bg-[#111113]" />
+          <div className="h-[360px] w-full animate-pulse rounded-xl border border-white/[0.08] bg-surface" />
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
             {Array.from({ length: 8 }, (_, i) => (
               <div
                 key={`sk-${i}`}
-                className="h-[270px] animate-pulse rounded-xl border border-white/[0.08] bg-[#111113]"
+                className="h-[270px] animate-pulse rounded-xl border border-white/[0.08] bg-surface"
               />
             ))}
           </div>

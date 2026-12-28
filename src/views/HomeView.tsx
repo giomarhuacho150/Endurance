@@ -52,7 +52,10 @@ import {
 import { subscribeListenerStatus } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import {
+  combatWeapon,
   computeTopWeapons,
+  historicalWeapon,
+  type TopWeaponStat,
   fallbackShortWeaponName,
   shortenWeaponName,
   weaponFamilyKey,
@@ -83,7 +86,7 @@ interface HomeViewProps {
 
 type HomeSubTab = "summary" | "progression" | "profit";
 
-const GLASS_PANEL = "rounded-xl border border-white/[0.08] bg-[#111114]";
+const GLASS_PANEL = "rounded-xl border border-white/[0.08] bg-surface";
 
 function friendlyWeaponLabel(
   weaponId: string | null | undefined,
@@ -111,7 +114,11 @@ export function HomeView({
   const t = TEXT[language];
   const isEs = language === "es";
 
-  const displayName = playerSnapshot?.name ?? config.player_name ?? "";
+  const displayName =
+    playerSnapshot?.name ??
+    config.region_sessions?.[activeServer]?.player_name ??
+    config.player_name ??
+    "";
   const [subTab, setSubTab] = useState<HomeSubTab>("summary");
 
   // Profile banner & optional contact links
@@ -123,6 +130,8 @@ export function HomeView({
 
   const combatRef = useRef<HTMLElement>(null);
   const heroRef = useRef<HTMLElement>(null);
+  const [selectedWeapon, setSelectedWeapon] = useState<string | null>(null);
+  const [history, setHistory] = useState<TopWeaponStat[]>([]);
   const [weaponFilter, setWeaponFilter] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
@@ -135,10 +144,11 @@ export function HomeView({
   const [resolvedWeaponNames, setResolvedWeaponNames] = useState<
     Record<string, { es: string; en: string }>
   >({});
-  const attemptedWeaponIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     setSyncError(null);
+    setHistory([]);
+    setSelectedWeapon(null);
     setWeaponFilter(null);
     setSelectedCombatId(null);
     setShowcase(loadPlayerShowcase(displayName));
@@ -178,29 +188,60 @@ export function HomeView({
     [playerSnapshot],
   );
 
-  const topWeapons = useMemo(() => computeTopWeapons(combats, 5), [combats]);
+  // Render the regional snapshot immediately. A slow response must never
+  // block profile sync or replace another account's data.
+  useEffect(() => {
+    if (!displayName) return;
+    let active = true;
+    api
+      .weaponHistory(
+        activeServer,
+        displayName,
+        combats.map((c) => c.event_id),
+      )
+      .then((rows) => {
+        if (active) setHistory(rows?.map(historicalWeapon) ?? []);
+      })
+      .catch(() => {
+        if (active) setHistory([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeServer, displayName, combats]);
+
+  const topWeapons = useMemo(
+    () => (history.length ? history : computeTopWeapons(combats)),
+    [history, combats],
+  );
+  const matchesWeapon = (c: PlayerCombatEntry, key: string) =>
+    weaponFamilyKey(combatWeapon(c) ?? "") === key;
+
+  function showRecentWeapon(key: string) {
+    setWeaponFilter(key);
+    setSelectedCombatId(null);
+    setPvpFilter("all");
+    setPvpQuery("");
+    combatRef.current?.scrollIntoView({
+      block: "start",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  }
 
   useEffect(() => {
     if (topWeapons.length === 0) return;
     let active = true;
     const unresolved = topWeapons.filter(
-      (w) =>
-        !resolvedWeaponNames[w.baseItemId] &&
-        !attemptedWeaponIdsRef.current.has(w.baseItemId),
+      (w) => !resolvedWeaponNames[w.baseItemId],
     );
     if (unresolved.length === 0) return;
-    for (const w of unresolved) {
-      attemptedWeaponIdsRef.current.add(w.baseItemId);
-    }
 
     Promise.all(
       unresolved.map(async (w) => {
         try {
-          const matches = await api.searchMarketCatalog(w.baseItemId, null, 3);
-          const hit =
-            matches.find(
-              (m) => m.item_id.toUpperCase() === w.baseItemId.toUpperCase(),
-            ) ?? matches[0];
+          const hit = await api.lookupCatalogItem(w.baseItemId);
           if (hit) {
             return [
               w.baseItemId,
@@ -240,7 +281,7 @@ export function HomeView({
     for (const c of combats) {
       if (c.outcome === "kill") kills += 1;
       else deaths += 1;
-      if (c.player_item_power > 0) {
+      if (c.player_item_power > 2) {
         ipSum += c.player_item_power;
         ipCount += 1;
       }
@@ -257,12 +298,7 @@ export function HomeView({
   const weaponCombats = useMemo(
     () =>
       weaponFilter
-        ? combats.filter(
-            (c) =>
-              weaponFamilyKey(
-                c.player_weapon || c.player_equipment?.MainHand?.Type || "",
-              ) === weaponFilter,
-          )
+        ? combats.filter((c) => matchesWeapon(c, weaponFilter))
         : combats,
     [combats, weaponFilter],
   );
@@ -384,13 +420,11 @@ export function HomeView({
       label: isEs ? "Zona Negra" : "Outlands",
       value: pveOutlands,
       icon: Skull,
-      scene: 16,
     },
     {
       label: isEs ? "Continente Real" : "Royal Continent",
       value: pveRoyal,
       icon: Crown,
-      scene: 5,
       description:
         royalReported != null
           ? undefined
@@ -398,43 +432,37 @@ export function HomeView({
             ? "Estimación que incluye la fama PvE que Albion no asigna a otras zonas."
             : "Estimate including PvE fame Albion leaves unassigned to other zones.",
     },
-    { label: "Avalon", value: pveAvalon, icon: Sparkles, scene: 13 },
+    { label: "Avalon", value: pveAvalon, icon: Sparkles },
     {
       label: isEs ? "Nieblas" : "Mists",
       value: pveMists,
       icon: Compass,
-      scene: 20,
     },
     {
       label: isEs ? "Corruptas" : "Corrupted",
       value: pveCorrupted,
       icon: Flame,
-      scene: 21,
     },
-    { label: "Hellgate", value: pveHellgate, icon: Swords, scene: 27 },
+    { label: "Hellgate", value: pveHellgate, icon: Swords },
     {
       label: isEs ? "Crafteo" : "Crafting",
       value: craftingFame,
       icon: Hammer,
-      scene: 2,
     },
     {
       label: isEs ? "Recolección" : "Gathering",
       value: gatheringFame,
       icon: Pickaxe,
-      scene: 23,
     },
     {
       label: isEs ? "Pesca" : "Fishing",
       value: fishingFame,
       icon: Fish,
-      scene: 15,
     },
     {
       label: isEs ? "Agricultura" : "Farming",
       value: farmingFame,
       icon: Sprout,
-      scene: 26,
     },
   ];
 
@@ -493,7 +521,7 @@ export function HomeView({
     ? weaponCombats.length - recentKills
     : (playerSnapshot?.recent_deaths ?? recentSummary.deaths);
   const avgIpDisplay =
-    recentSummary.avgIp > 0 ? formatSilver(recentSummary.avgIp, language) : "—";
+    recentSummary.avgIp > 2 ? formatSilver(recentSummary.avgIp, language) : "—";
 
   const avatarSrc = resolvePlayerAvatar(config, displayName);
   const avatarFrame = resolvePlayerAvatarFrame(config, displayName);
@@ -551,10 +579,10 @@ export function HomeView({
 
   const monthly = subTab === "profit";
   return (
-    <div className="relative space-y-2">
+    <div className="relative space-y-4">
       <section
         ref={heroRef}
-        className="group/hero wl-animate-fade relative -mx-5 -mt-5 h-[clamp(248px,28vh,316px)] overflow-hidden xl:-mx-7"
+        className="group/hero wl-animate-fade relative -mx-5 -mt-5 h-[clamp(284px,32vh,380px)] overflow-hidden xl:-mx-7"
       >
         <BannerArt src={bannerUrl} frame={showcase.frame} />
         {/* Gentle side framing preserving artwork clarity */}
@@ -563,7 +591,7 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(90deg, rgba(9,9,11,0.65) 0%, rgba(9,9,11,0.40) 25%, rgba(9,9,11,0.04) 53%, rgba(9,9,11,0.35) 100%)",
+              "linear-gradient(90deg, rgba(18,20,27,0.65) 0%, rgba(18,20,27,0.40) 25%, rgba(18,20,27,0.04) 53%, rgba(18,20,27,0.35) 100%)",
           }}
         />
         {/* Progressive bottom scrim merging seamlessly into the global ambient backdrop */}
@@ -572,7 +600,7 @@ export function HomeView({
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(180deg, rgba(9,9,11,0.12) 0%, rgba(9,9,11,0.05) 38%, rgba(9,9,11,0.54) 70%, rgba(9,9,11,0.88) 100%)",
+              "linear-gradient(180deg, rgba(18,20,27,0.12) 0%, rgba(18,20,27,0.05) 38%, rgba(18,20,27,0.54) 70%, rgba(18,20,27,0.88) 100%)",
           }}
         />
 
@@ -589,7 +617,7 @@ export function HomeView({
               }}
               title={isEs ? "Editar portada" : "Edit banner"}
               aria-label={isEs ? "Editar portada" : "Edit banner"}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#09090B]/65 px-2.5 text-[11.5px] font-medium text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-canvas/65 px-2.5 text-[11.5px] font-medium text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.14] hover:bg-elevated/90 hover:text-white hover:opacity-100 focus-visible:opacity-100"
             >
               <ImageIcon className="h-3 w-3 text-zinc-300" />
               <span>{isEs ? "Editar portada" : "Edit banner"}</span>
@@ -601,7 +629,7 @@ export function HomeView({
               onClick={() => void handleQuickRefresh()}
               title={t.homeSyncBtn}
               aria-label={t.homeSyncBtn}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.12] bg-[#09090B]/65 text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.12] bg-canvas/65 text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.14] hover:bg-elevated/90 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
@@ -627,7 +655,7 @@ export function HomeView({
                   frame={avatarFrame}
                   size={210}
                 />
-                <div className="absolute inset-3 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
+                <div className="absolute inset-3 flex items-center justify-center rounded-full bg-canvas/65 opacity-0 transition-opacity group-hover:opacity-100">
                   <ImageIcon className="h-5 w-5 text-zinc-100" />
                 </div>
               </button>
@@ -659,7 +687,7 @@ export function HomeView({
                         type="button"
                         onClick={() => void handleCopyDiscord()}
                         title={isEs ? "Copiar Discord" : "Copy Discord"}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-canvas/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.14] hover:text-white"
                       >
                         <MessageCircle className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.discord}</span>
@@ -669,7 +697,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={handleOpenTwitch}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-canvas/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.14] hover:text-white"
                       >
                         <Tv className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.twitch}</span>
@@ -679,7 +707,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={() => void handleSocialAction()}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-canvas/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.14] hover:text-white"
                       >
                         <AtSign className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.social}</span>
@@ -741,11 +769,11 @@ export function HomeView({
       {/* ====================================================================
           CONTENT STAGE ABOVE AMBIENT WALLPAPER
          ==================================================================== */}
-      <div className="relative space-y-4">
+      <div className="relative space-y-6">
         {syncError && (
           <div
             role="alert"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D9535F]/28 bg-[#111113]/90 px-4 py-2.5 text-[13px] text-zinc-200"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D9535F]/28 bg-surface/90 px-4 py-2.5 text-[13px] text-zinc-200"
           >
             <div className="flex items-center gap-2">
               <AlertCircle className="h-4 w-4 shrink-0 text-[#D9535F]" />
@@ -805,20 +833,24 @@ export function HomeView({
             language={language}
           />
         ) : subTab === "summary" ? (
-          <div className="space-y-6">
+          <div className="space-y-9 pb-4 2xl:space-y-12">
             {/* ==============================================================
                 1. ARMAS PRINCIPALES — BIG SIGNATURE ARSENAL STRIP
                ============================================================== */}
-            <section className="wl-animate-card space-y-3">
+            <section className="wl-animate-card space-y-4">
               <div className="flex items-baseline justify-between gap-2">
-                <h2 className="font-display text-[17px] font-semibold tracking-[-0.02em] text-zinc-100">
+                <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-zinc-100">
                   {isEs ? "Armas principales" : "Signature weapons"}
                 </h2>
                 {topWeapons.length > 0 && (
                   <span className="tabular-nums text-[12px] text-zinc-400">
-                    {isEs
-                      ? `Basado en los últimos ${combats.length} combates`
-                      : `Based on last ${combats.length} fights`}
+                    {history.length
+                      ? isEs
+                        ? "Histórico · Murder Ledger"
+                        : "Historical · Murder Ledger"
+                      : isEs
+                        ? "Recientes · Albion"
+                        : "Recent · Albion"}
                   </span>
                 )}
               </div>
@@ -838,22 +870,14 @@ export function HomeView({
                   weapons={topWeapons}
                   labels={resolvedWeaponNames}
                   language={language}
-                  selected={weaponFilter}
-                  onSelect={(key) => {
-                    setWeaponFilter(key);
-                    if (key)
-                      combatRef.current?.scrollIntoView({
-                        block: "start",
-                        behavior: window.matchMedia(
-                          "(prefers-reduced-motion: reduce)",
-                        ).matches
-                          ? "instant"
-                          : "smooth",
-                      });
-                    setSelectedCombatId(null);
-                    setPvpFilter("all");
-                    setPvpQuery("");
-                  }}
+                  selected={selectedWeapon}
+                  onSelect={setSelectedWeapon}
+                  onRecent={
+                    selectedWeapon &&
+                    combats.some((c) => matchesWeapon(c, selectedWeapon))
+                      ? showRecentWeapon
+                      : undefined
+                  }
                 />
               )}
             </section>
@@ -861,9 +885,12 @@ export function HomeView({
             {/* ==============================================================
                 2. COMBATES RECIENTES — MASTER-DETAIL COMBAT & INVENTORY INSPECTOR
                ============================================================== */}
-            <section ref={combatRef} className="wl-animate-card space-y-3">
+            <section
+              ref={combatRef}
+              className="wl-animate-card scroll-mt-5 space-y-4"
+            >
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <h2 className="font-display text-[17px] font-semibold tracking-[-0.02em] text-zinc-100">
+                <h2 className="font-display text-xl font-semibold tracking-[-0.02em] text-zinc-100">
                   {isEs ? "Combates recientes" : "Recent combats"}
                 </h2>
                 {weaponFilter && (
@@ -882,13 +909,13 @@ export function HomeView({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 items-start gap-6 min-[1150px]:grid-cols-[minmax(350px,32%)_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 items-start gap-6 min-[1220px]:grid-cols-[minmax(340px,31%)_minmax(0,1fr)]">
                 {/* LEFT COLUMN: Clean Selectable List */}
                 <div
                   className={`${GLASS_PANEL} flex flex-col overflow-hidden self-start`}
                 >
-                  <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10]/70 p-3.5">
-                    <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B]/90 p-0.5">
+                  <div className="space-y-2.5 border-b border-white/[0.08] bg-inset/70 p-3.5">
+                    <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-canvas/90 p-0.5">
                       {(
                         [
                           ["all", `${t.combatsAll} (${weaponCombats.length})`],
@@ -965,7 +992,7 @@ export function HomeView({
                   ) : (
                     <div
                       key={weaponFilter}
-                      className="wl-animate-fade max-h-[432px] divide-y divide-white/[0.06] overflow-y-auto"
+                      className="wl-animate-fade max-h-[clamp(440px,54vh,660px)] divide-y divide-white/[0.06] overflow-y-auto"
                     >
                       {filteredCombats.map((combat) => {
                         const isKill = combat.outcome === "kill";
@@ -995,7 +1022,7 @@ export function HomeView({
                             onClick={() => setSelectedCombatId(combat.event_id)}
                             className={`group/fight relative flex w-full items-center gap-3 px-4 py-3 text-left ${
                               isSelected
-                                ? "bg-[#161619]/95"
+                                ? "bg-elevated/95"
                                 : "hover:bg-white/[0.03]"
                             }`}
                           >
@@ -1098,7 +1125,7 @@ export function HomeView({
                     </div>
                   ) : (
                     <div key={activeCombat.event_id}>
-                      <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3 text-xs text-zinc-400">
+                      <div className="flex items-center gap-2 border-b border-white/[0.08] bg-inset px-5 py-3 text-xs text-zinc-400">
                         <span
                           className={
                             inspectorDetails.isKill

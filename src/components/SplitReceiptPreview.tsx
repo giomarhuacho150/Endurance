@@ -106,7 +106,7 @@ export function SplitSummaryCard({
         )}
         {!!data.participants?.length && (
           <table className="w-full table-fixed text-left text-[12px] 2xl:text-[13px]">
-            <thead className="sticky top-0 bg-[#16161A] text-[11px] text-zinc-400">
+            <thead className="sticky top-0 bg-elevated text-[11px] text-zinc-400">
               <tr className="[&>th]:py-2 [&>th]:font-medium">
                 <th className="w-[30%] pl-2">{es ? "Jugador" : "Player"}</th>
                 <th className="w-[18%]">{es ? "Rol" : "Role"}</th>

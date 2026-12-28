@@ -299,10 +299,9 @@ export function MarketPriceChart({
       width: Math.max(260, container.clientWidth),
       height: CHART_HEIGHT,
       layout: {
-        background: { type: ColorType.Solid, color: "#111113" },
+        background: { type: ColorType.Solid, color: "#1A1E28" },
         textColor: "#A1A1AA",
-        fontFamily:
-          '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif',
+        fontFamily: getComputedStyle(container).fontFamily,
         fontSize: 11,
         attributionLogo: false,
       },
@@ -393,7 +392,7 @@ export function MarketPriceChart({
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
-      crosshairMarkerBorderColor: "#09090B",
+      crosshairMarkerBorderColor: "#12141B",
       crosshairMarkerBackgroundColor: PRIMARY_COLOR,
       priceLineVisible: true,
       priceLineColor: "rgba(244, 244, 245, 0.28)",
@@ -406,7 +405,7 @@ export function MarketPriceChart({
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 3.5,
-      crosshairMarkerBorderColor: "#09090B",
+      crosshairMarkerBorderColor: "#12141B",
       crosshairMarkerBackgroundColor: COMPARE_CITY_COLOR,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -667,7 +666,7 @@ export function MarketPriceChart({
             </div>
           )}
 
-          <div className="flex rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
+          <div className="flex rounded-lg border border-white/[0.08] bg-canvas p-0.5">
             {TIMEFRAME_OPTIONS.map((tf) => (
               <button
                 key={tf.id}
@@ -688,7 +687,7 @@ export function MarketPriceChart({
 
       {/* Compact Top Legend Bar (60 FPS crosshair readout) */}
       {hasChartData && (
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-[#0D0D10]/80 px-4 py-2 text-[12px] sm:px-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-inset/80 px-4 py-2 text-[12px] sm:px-5">
           <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
             <span className="inline-flex items-center gap-1.5">
               <span

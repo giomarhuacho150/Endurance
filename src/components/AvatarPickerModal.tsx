@@ -121,7 +121,7 @@ export function AvatarPickerModal({
         className="wl-modal-surface wl-animate-gate flex max-h-[90vh] w-full max-w-[740px] flex-col overflow-hidden rounded-xl"
       >
         {/* Header with Live Combined Avatar + Official Albion Ring Preview */}
-        <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+        <div className="flex items-center justify-between gap-4 border-b border-white/[0.08] bg-inset px-5 py-4">
           <div className="flex items-center gap-4">
             <PlayerAvatar
               src={activeSrc}
@@ -179,7 +179,7 @@ export function AvatarPickerModal({
                     className={`group relative flex flex-col items-center gap-2 rounded-xl border px-2 py-2.5 transition-all duration-150 ${
                       selected
                         ? "border-white/35 bg-white/[0.09] text-white"
-                        : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.2] hover:bg-[#161619] hover:text-zinc-100"
+                        : "border-white/[0.07] bg-inset text-zinc-400 hover:border-white/[0.14] hover:bg-elevated hover:text-zinc-100"
                     }`}
                   >
                     <PlayerAvatar
@@ -250,7 +250,7 @@ export function AvatarPickerModal({
                     className={`group relative flex aspect-square items-center justify-center rounded-xl border p-2.5 transition-all duration-150 ${
                       selected
                         ? "border-white/35 bg-white/[0.09]"
-                        : "border-white/[0.05] bg-[#0D0D10] hover:border-white/[0.16] hover:bg-[#161619]"
+                        : "border-white/[0.05] bg-inset hover:border-white/[0.14] hover:bg-elevated"
                     }`}
                   >
                     <PlayerAvatar
@@ -278,7 +278,7 @@ export function AvatarPickerModal({
         </div>
 
         {/* Footer actions */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.08] bg-inset px-5 py-3.5">
           <div>
             {(hasCustomSelection || currentFrame !== "none") && (
               <button

@@ -89,6 +89,7 @@ export function MonthlyProfit({
         : 1;
     streak = Math.max(run, streak);
   });
+  const compact = days.length <= 3;
   const sparse = days.length <= 5;
   const max = Math.max(1, ...days.map((d) => d[metric] ?? 0));
   const label = first
@@ -154,7 +155,7 @@ export function MonthlyProfit({
       {!result || !best ? (
         <div
           role="status"
-          className="my-5 flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.08] bg-[#111114] text-zinc-300"
+          className="my-5 flex min-h-48 flex-col items-center justify-center gap-3 rounded-xl border border-white/[0.08] bg-surface text-zinc-300"
         >
           <CalendarDays size={28} strokeWidth={1.5} />
           {result === undefined
@@ -170,13 +171,21 @@ export function MonthlyProfit({
                 : "No recorded activity this month."}
         </div>
       ) : (
-        <div className="mt-4 grid grid-cols-[1.14fr_1fr] gap-4 2xl:gap-6">
-          <div className="relative isolate flex min-h-60 flex-col justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] p-5 2xl:min-h-80 2xl:p-8">
+        <div
+          className={`mt-4 grid gap-4 2xl:gap-6 ${compact ? "" : "grid-cols-[1.14fr_1fr]"}`}
+        >
+          <div
+            className={`relative isolate overflow-hidden rounded-xl border border-white/[0.08] bg-surface p-5 2xl:p-8 ${
+              compact
+                ? "grid grid-cols-2 items-center gap-8"
+                : "flex min-h-60 flex-col justify-center 2xl:min-h-80"
+            }`}
+          >
             <CardArt
               className="-z-10 opacity-30"
-              src={BUILTIN_PROFILE_BANNERS[9]}
+              src={BUILTIN_PROFILE_BANNERS[2]}
             />
-            <div className="absolute inset-0 -z-10 bg-linear-to-t from-[#111114] from-20% to-[#111114]/30" />
+            <div className="absolute inset-0 -z-10 bg-linear-to-t from-surface from-20% to-surface/30" />
             <div className="grid grid-cols-2 gap-6">
               {(["estimated_silver", "fame"] as const).map((m) => {
                 const isMoney = m === "estimated_silver";
@@ -228,7 +237,13 @@ export function MonthlyProfit({
                 );
               })}
             </div>
-            <dl className="mt-5 grid grid-cols-[1.6fr_1.25fr_1fr_1fr] gap-3 border-t border-white/[0.08] pt-4 2xl:mt-8 2xl:pt-6">
+            <dl
+              className={`grid grid-cols-[1.6fr_1.25fr_1fr_1fr] gap-3 border-white/[0.08] ${
+                compact
+                  ? "border-l pl-6"
+                  : "mt-5 border-t pt-4 2xl:mt-8 2xl:pt-6"
+              }`}
+            >
               {(
                 [
                   [
@@ -288,7 +303,7 @@ export function MonthlyProfit({
               ))}
             </dl>
           </div>
-          <div className="relative flex min-w-0 flex-col rounded-xl border border-white/[0.08] bg-[#111114] p-5 2xl:p-8">
+          <div className="relative flex min-w-0 flex-col rounded-xl border border-white/[0.08] bg-surface p-5 2xl:p-8">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[17px] font-semibold">
                 {es ? "Actividad diaria" : "Daily activity"}
@@ -400,7 +415,7 @@ export function MonthlyProfit({
                 {selected && hover !== null && (
                   <div
                     role="tooltip"
-                    className="wl-animate-fade pointer-events-none absolute bottom-4 z-10 w-52 rounded-lg border border-white/[0.16] bg-[#16161A] p-3 text-xs shadow-lg"
+                    className="wl-animate-fade pointer-events-none absolute bottom-4 z-10 w-52 rounded-lg border border-white/[0.16] bg-elevated p-3 text-xs shadow-lg"
                     style={
                       sparse
                         ? { left: "25%" }

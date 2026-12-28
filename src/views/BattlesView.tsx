@@ -573,10 +573,10 @@ export function BattlesView({
       {/* Edge-to-Edge Master-Detail Tactical Layout */}
       <div className="flex flex-col items-start gap-4 2xl:gap-6 lg:flex-row">
         {/* LEFT COLUMN (360–410px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
-        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111114] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.4)] lg:sticky lg:top-0 lg:h-[calc(100vh-106px)] lg:w-[310px] xl:w-[336px] 2xl:w-[410px]">
+        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.4)] lg:sticky lg:top-0 lg:h-[calc(100vh-106px)] lg:w-[310px] xl:w-[336px] 2xl:w-[410px]">
           {/* Scope Tabs, Search & Refresh */}
-          <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10]/75 p-3.5">
-            <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
+          <div className="space-y-2.5 border-b border-white/[0.08] bg-inset/75 p-3.5">
+            <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-canvas p-0.5">
               {scopeTabs.map((tab) => {
                 const active = scope === tab.id;
                 return (
@@ -662,7 +662,7 @@ export function BattlesView({
                 {Array.from({ length: 8 }, (_, i) => (
                   <div
                     key={`bsk-${i}`}
-                    className="h-[68px] wl-animate-fade rounded-lg border border-white/[0.05] bg-[#16161A]"
+                    className="h-[68px] wl-animate-fade rounded-lg border border-white/[0.05] bg-elevated"
                   />
                 ))}
               </div>
@@ -724,7 +724,7 @@ export function BattlesView({
           {detailStatusBanner && (
             <div
               role="status"
-              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#16161A]/92 px-4 py-2.5 text-[12.5px] text-zinc-200"
+              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-elevated/92 px-4 py-2.5 text-[12.5px] text-zinc-200"
             >
               <div className="flex items-center gap-2.5">
                 {detailStatusBanner.retrying ? (
@@ -750,8 +750,8 @@ export function BattlesView({
           {showDetailSkeleton ? (
             <div className="space-y-6">
               {/* Unified Clash Hero Skeleton */}
-              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#0D0D10]/60 px-5 py-3">
+              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                <div className="flex items-center justify-between border-b border-white/[0.07] bg-inset/60 px-5 py-3">
                   <div className="h-4 w-44 wl-animate-fade rounded bg-white/[0.06]" />
                   <div className="h-4 w-56 wl-animate-fade rounded bg-white/[0.06]" />
                   <div className="h-6 w-28 wl-animate-fade rounded bg-white/[0.06]" />
@@ -777,8 +777,8 @@ export function BattlesView({
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-[#111114]" />
-                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-[#111114]" />
+                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-surface" />
+                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-surface" />
               </div>
             </div>
           ) : !detail && detailError ? (
@@ -830,9 +830,9 @@ export function BattlesView({
               }`}
             >
               {/* UNIFIED "LESS IS MORE" CLASH HEADER (Zero Duplication) */}
-              <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114]">
+              <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
                 {/* Top Metadata & Controls Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] bg-[#0D0D10]/65 px-5 py-3 xl:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] bg-inset/65 px-5 py-3 xl:px-6">
                   {/* Left: ID, Timestamp & Duration */}
                   <div className="tabular-nums flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
                     <span className="code-mono font-medium text-zinc-300">
@@ -1114,7 +1114,7 @@ export function BattlesView({
                   ) : (
                     <div className="overflow-x-auto overflow-y-auto">
                       <table className="w-full text-left text-[12px] 2xl:text-[13px] max-2xl:[&_th]:px-1.5 max-2xl:[&_td]:px-1.5 max-2xl:[&_tr>:first-child]:pl-3 max-2xl:[&_tr>:last-child]:pr-3">
-                        <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#0D0D10] text-xs font-semibold text-zinc-400">
+                        <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-inset text-xs font-semibold text-zinc-400">
                           <tr>
                             <th className="px-5 py-3">
                               {isEs ? "Gremio / Alianza" : "Guild / Alliance"}
@@ -1177,7 +1177,7 @@ export function BattlesView({
                       {Array.from({ length: 4 }, (_, i) => (
                         <div
                           key={`ksk-${i}`}
-                          className="h-12 wl-animate-fade rounded-md bg-[#16161A]"
+                          className="h-12 wl-animate-fade rounded-md bg-elevated"
                         />
                       ))}
                     </div>
@@ -1361,7 +1361,7 @@ const BattleRow = memo(function BattleRow({
       type="button"
       onClick={() => setSelectedBattleId(battle.id)}
       className={`wl-defer [contain-intrinsic-block-size:auto_76px] relative flex w-full flex-col gap-1.5 px-4 py-3 text-left ${
-        selected ? "bg-[#16161A]/95" : "hover:bg-white/[0.03]"
+        selected ? "bg-elevated/95" : "hover:bg-white/[0.03]"
       }`}
     >
       {selected && (
@@ -1442,7 +1442,7 @@ const KillRow = memo(function KillRow({
         ev.victim_name
       }
       onClick={() => setInspecting(ev.event_id)}
-      className="wl-defer [contain-intrinsic-block-size:auto_60px] wl-slide group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-[#16161A] focus-visible:bg-[#16161A] focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
+      className="wl-defer [contain-intrinsic-block-size:auto_60px] wl-slide group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-elevated focus-visible:bg-elevated focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
     >
       {/* Killer and victim */}
       <div className="flex min-w-0 flex-1 items-center gap-2">

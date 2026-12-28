@@ -114,7 +114,7 @@ function FallbackChestSvg({
         width="7"
         height="8"
         rx="2"
-        fill="#09090B"
+        fill="#12141B"
         stroke={accent}
         strokeWidth="1.9"
       />

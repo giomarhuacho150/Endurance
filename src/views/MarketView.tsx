@@ -386,7 +386,7 @@ const CatalogTile = memo(function CatalogTile({
           ? `${fullName} · ${formatSilver(displayPrice, language)} ${isEs ? "plata" : "silver"}${displayCity ? ` (${displayCity})` : ""}`
           : fullName
       }
-      className="wl-defer [contain-intrinsic-block-size:auto_156px] group flex flex-col items-center gap-2 rounded-lg border border-white/[0.07] bg-[#111113] p-3.5 text-center hover:border-white/[0.22] hover:bg-[#161619]"
+      className="wl-defer [contain-intrinsic-block-size:auto_156px] group flex flex-col items-center gap-2 rounded-lg border border-white/[0.07] bg-surface p-3.5 text-center hover:border-white/[0.14] hover:bg-elevated"
     >
       <div className="relative wl-slide group-hover:scale-[1.06]">
         <AlbionItemIcon
@@ -396,7 +396,7 @@ const CatalogTile = memo(function CatalogTile({
           className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
         />
         {item.tier > 0 && (
-          <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
+          <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-canvas px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
             T{item.tier}
             {appliedEnch > 0 ? `.${appliedEnch}` : ""}
           </span>
@@ -1564,7 +1564,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     onClick={() => selectCatalogItem(item)}
                     className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${
                       active
-                        ? "bg-[#161619] text-zinc-50"
+                        ? "bg-elevated text-zinc-50"
                         : "text-zinc-200 hover:bg-white/[0.05]"
                     }`}
                   >
@@ -1590,7 +1590,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       )}
                     </div>
                     {item.tier > 0 && (
-                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[11px] font-semibold text-zinc-200">
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-canvas px-1.5 py-0.5 text-[11px] font-semibold text-zinc-200">
                         T{item.tier}
                       </span>
                     )}
@@ -1825,7 +1825,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
                         activeBranch === "pinned"
                           ? "border-white/25 bg-zinc-100 text-zinc-950"
-                          : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+                          : "border-white/[0.08] bg-surface text-zinc-300 hover:border-white/[0.14] hover:bg-elevated hover:text-white"
                       }`}
                     >
                       <Pin className="h-3.5 w-3.5" />
@@ -1854,7 +1854,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         className={`rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
                           active
                             ? "border-white/25 bg-zinc-100 text-zinc-950"
-                            : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
+                            : "border-white/[0.08] bg-surface text-zinc-300 hover:border-white/[0.14] hover:bg-elevated hover:text-white"
                         }`}
                       >
                         {isEs ? branch.labelEs : branch.labelEn}
@@ -1866,7 +1866,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
               {/* Contextual Sub-filters per Branch */}
               {activeBranch === "weapons" && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-surface p-2.5">
                   {WEAPON_FAMILIES.map((fam) => {
                     const active = weaponFamily === fam.id;
                     return (
@@ -1888,7 +1888,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               )}
 
               {activeBranch === "armor" && (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#111113] px-3 py-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-surface px-3 py-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="mr-1 text-[11.5px] font-medium text-zinc-400">
                       {isEs ? "Material:" : "Material:"}
@@ -1938,7 +1938,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               )}
 
               {activeBranch === "accessories" && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-surface p-2.5">
                   {ACCESSORY_KINDS.map((acc) => {
                     const active = accessoryKind === acc.id;
                     return (
@@ -1960,7 +1960,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               )}
 
               {activeBranch === "resources" && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-surface p-2.5">
                   {RESOURCE_KINDS.map((resOpt) => {
                     const active = resourceKind === resOpt.id;
                     return (
@@ -1982,7 +1982,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               )}
 
               {activeBranch === "consumables_tools" && (
-                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-[#111113] p-2.5">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-white/[0.07] bg-surface p-2.5">
                   {CONSUMABLE_TOOL_KINDS.map((kind) => {
                     const active = consumableKind === kind.id;
                     return (
@@ -2024,7 +2024,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     return (
                       <div
                         key={pinned.itemId}
-                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3.5 text-center wl-slide hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-[#161619]"
+                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-surface p-3.5 text-center wl-slide hover:-translate-y-0.5 hover:border-white/[0.14] hover:bg-elevated"
                       >
                         <button
                           type="button"
@@ -2047,7 +2047,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                               className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
                             />
                             {tier > 0 && (
-                              <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
+                              <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-canvas px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
                                 T{tier}
                                 {pinned.enchantment > 0
                                   ? `.${pinned.enchantment}`
@@ -2108,7 +2108,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       {Array.from({ length: 12 }).map((_, idx) => (
                         <div
                           key={idx}
-                          className="h-[144px] animate-pulse rounded-lg border border-white/[0.06] bg-[#111113]"
+                          className="h-[144px] animate-pulse rounded-lg border border-white/[0.06] bg-surface"
                         />
                       ))}
                     </div>
@@ -2201,7 +2201,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               <Panel className="overflow-hidden">
                 <div className="relative flex flex-wrap items-center justify-between gap-4 p-5">
                   <div className="flex min-w-0 items-center gap-4">
-                    <div className="relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
+                    <div className="relative flex h-[72px] w-[72px] shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-canvas p-1">
                       <AlbionItemIcon
                         itemId={effectiveItemId || activeItem?.item_id || ""}
                         quality={effectiveQuality > 0 ? effectiveQuality : 1}
@@ -2489,7 +2489,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       </div>
                     ) : allCitiesZero && !loading ? (
                       <div className="flex min-h-[260px] flex-col items-center justify-center gap-4 px-4 py-10 text-center">
-                        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-[#0D0D10] text-zinc-400">
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-white/[0.08] bg-inset text-zinc-400">
                           <TrendingUp className="h-5 w-5" />
                         </div>
                         <div className="max-w-md space-y-1.5">

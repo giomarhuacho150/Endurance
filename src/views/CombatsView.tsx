@@ -195,8 +195,8 @@ export function CombatsView({
                     onClick={() => setFilter(key)}
                     className={`tabular-nums rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
                       filter === key
-                        ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
-                        : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                        ? "bg-[#FAFAFA] text-canvas font-semibold"
+                        : "border border-white/[0.07] bg-elevated text-[#8E8E93] hover:text-[#FAFAFA]"
                     }`}
                   >
                     {label}
@@ -236,7 +236,7 @@ export function CombatsView({
                   return (
                     <div
                       key={combat.event_id}
-                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[#17171A]"
+                      className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-elevated"
                     >
                       <div className="flex min-w-0 items-center gap-3">
                         <AlbionItemIcon

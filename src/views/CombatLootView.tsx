@@ -1120,7 +1120,7 @@ export function CombatLootView({
                 className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-medium ${
                   isSessionActive
                     ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
-                    : "border-white/[0.08] bg-[#111114] text-zinc-400"
+                    : "border-white/[0.08] bg-surface text-zinc-400"
                 }`}
               >
                 <span
@@ -1167,15 +1167,15 @@ export function CombatLootView({
       (liveCombatLoot?.connected ?? isSessionActive);
     return (
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-5 pt-5">
-        <section className="relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] p-[clamp(24px,3vw,60px)]">
+        <section className="relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/[0.08] bg-surface p-[clamp(24px,3vw,60px)]">
           <img
             alt=""
             src="/assets/banners/banner-26.jpg"
             className="absolute inset-0 h-full w-full object-cover object-[30%_center] opacity-70 grayscale-[85%]"
           />
-          <div className="absolute inset-0 bg-linear-to-b from-[#09090B]/65 via-[#111114]/15 to-[#111114] to-85%" />
+          <div className="absolute inset-0 bg-linear-to-b from-canvas/65 via-surface/15 to-surface to-85%" />
           <div className="relative mb-auto flex items-center justify-between gap-4 text-xs font-medium text-zinc-100">
-            <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-[#09090B]/85 px-3 py-2">
+            <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-canvas/85 px-3 py-2">
               <span
                 className={`h-2 w-2 rounded-full ${connected ? "bg-[#52B788]" : "bg-zinc-500"}`}
               />
@@ -1230,7 +1230,7 @@ export function CombatLootView({
       <section
         className={
           expanded
-            ? "flex flex-col justify-center gap-[clamp(24px,4vh,52px)] rounded-xl border border-white/[0.08] bg-[#111114] p-[clamp(24px,3vw,60px)]"
+            ? "flex flex-col justify-center gap-[clamp(24px,4vh,52px)] rounded-xl border border-white/[0.08] bg-surface p-[clamp(24px,3vw,60px)]"
             : "flex shrink-0 items-center gap-3 pt-4"
         }
       >
@@ -1273,7 +1273,7 @@ export function CombatLootView({
           <div className={field}>
             {expanded && (isEs ? "Hora de inicio (UTC)" : "Start time (UTC)")}
             <div
-              className={`flex items-center rounded-lg border border-white/[0.08] bg-[#0D0D10] text-zinc-300 ${height}`}
+              className={`flex items-center rounded-lg border border-white/[0.08] bg-inset text-zinc-300 ${height}`}
             >
               <button
                 type="button"
@@ -1338,7 +1338,7 @@ export function CombatLootView({
             >
               <ClipboardPaste size={15} />
               {pasteLabel}
-              <kbd className="rounded border border-white/10 bg-[#111114] px-1.5 py-0.5 font-sans text-[11px] font-medium text-zinc-400">
+              <kbd className="rounded border border-white/10 bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-zinc-400">
                 Ctrl+V
               </kbd>
             </button>
@@ -1393,7 +1393,7 @@ export function CombatLootView({
 
           <div className="flex flex-wrap items-center gap-2">
             {playerRows.length > 0 && (
-              <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
+              <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-canvas p-0.5">
                 {(
                   [
                     ["all", `${t.statusAll} (${playerRows.length})`],
@@ -1415,7 +1415,7 @@ export function CombatLootView({
                       rowFilter === key
                         ? key === "missing" && missingPlayersAlert.length > 0
                           ? "bg-[#D9535F] text-white"
-                          : "bg-zinc-50 text-[#08080A]"
+                          : "bg-zinc-50 text-canvas"
                         : "text-zinc-300 hover:text-zinc-50"
                     }`}
                   >
@@ -1432,7 +1432,7 @@ export function CombatLootView({
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                 copiedSummary
                   ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
-                  : "border-white/[0.08] bg-white/[0.05] text-zinc-200 hover:border-white/[0.16] hover:bg-white/[0.1] hover:text-white"
+                  : "border-white/[0.08] bg-white/[0.05] text-zinc-200 hover:border-white/[0.14] hover:bg-white/[0.1] hover:text-white"
               }`}
             >
               {copiedSummary ? (
@@ -1461,7 +1461,7 @@ export function CombatLootView({
               {auditReport.suspicious_withdrawals.map((w, idx) => (
                 <span
                   key={`${w.player_name}-${w.item_name}-${idx}`}
-                  className="tabular-nums rounded-md border border-[#D9535F]/30 bg-[#09090B]/85 px-2 py-0.5 text-[12px] text-zinc-100"
+                  className="tabular-nums rounded-md border border-[#D9535F]/30 bg-canvas/85 px-2 py-0.5 text-[12px] text-zinc-100"
                 >
                   <strong className="text-[#D9535F]">{w.player_name}</strong> ·{" "}
                   {formatLootName(w.item_name, w.enchantment)} (-
@@ -1507,7 +1507,7 @@ export function CombatLootView({
                             {row.lootedItems.map((item) => (
                               <div
                                 key={`loot-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] py-0.5 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-elevated py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
@@ -1534,7 +1534,7 @@ export function CombatLootView({
                             {row.depositedItems.map((item) => (
                               <div
                                 key={`dep-${item.item_key}-${item.player_name}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-[#16161A] py-0.5 pr-2 pl-1 text-[12px]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-elevated py-0.5 pr-2 pl-1 text-[12px]"
                               >
                                 <AlbionItemIcon
                                   itemId={resolveIconForItem(item)}
@@ -1681,7 +1681,7 @@ export function CombatLootView({
               onClick={() => setPingFilter("all")}
               className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
                 pingFilter === "all"
-                  ? "bg-zinc-50 text-[#08080A]"
+                  ? "bg-zinc-50 text-canvas"
                   : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
               }`}
             >
@@ -1694,7 +1694,7 @@ export function CombatLootView({
                 onClick={() => setPingFilter(act)}
                 className={`rounded-md px-2.5 py-1 text-[11.5px] font-semibold ${
                   pingFilter === act
-                    ? "bg-zinc-50 text-[#08080A]"
+                    ? "bg-zinc-50 text-canvas"
                     : "border border-white/[0.09] bg-white/[0.04] text-zinc-300 hover:text-zinc-50"
                 }`}
               >
@@ -1782,7 +1782,7 @@ export function CombatLootView({
                         onClick={() => setViewingPing(ping)}
                         title={isEs ? "Ver comprobante" : "View receipt"}
                         aria-label={isEs ? "Ver comprobante" : "View receipt"}
-                        className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 hover:border-white/[0.18] hover:bg-white/[0.1] hover:text-white"
+                        className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 hover:border-white/[0.14] hover:bg-white/[0.1] hover:text-white"
                       >
                         <Eye className="h-3.5 w-3.5" />
                       </button>
@@ -1794,7 +1794,7 @@ export function CombatLootView({
                         className={`rounded-lg border p-1.5 ${
                           copiedPingId === ping.id
                             ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
-                            : "border-white/[0.1] bg-[#16161A] text-zinc-200 hover:border-white/[0.2] hover:text-zinc-50"
+                            : "border-white/[0.1] bg-elevated text-zinc-200 hover:border-white/[0.14] hover:text-zinc-50"
                         }`}
                       >
                         {copiedPingId === ping.id ? (
@@ -1808,7 +1808,7 @@ export function CombatLootView({
                         onClick={() => void handleDeletePing(ping.id)}
                         title={isEs ? "Eliminar" : "Delete"}
                         aria-label={isEs ? "Eliminar" : "Delete"}
-                        className="rounded-lg border border-white/[0.1] bg-[#16161A] p-1.5 text-zinc-300 hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
+                        className="rounded-lg border border-white/[0.1] bg-elevated p-1.5 text-zinc-300 hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -1986,7 +1986,7 @@ export function CombatLootView({
                       onClick={() => setTimePreset(key)}
                       className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
                         activeTimeFilter.period === key
-                          ? "bg-zinc-50 font-semibold text-[#08080A]"
+                          ? "bg-zinc-50 font-semibold text-canvas"
                           : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
                       }`}
                     >

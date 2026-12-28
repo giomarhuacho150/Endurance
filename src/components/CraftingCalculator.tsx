@@ -403,11 +403,11 @@ const field =
 const control =
   "wl-input no-spinners h-9 w-full min-w-0 rounded-lg px-2.5 tabular-nums";
 const segment =
-  "flex min-w-0 items-center gap-0.5 rounded-lg bg-[#111114] p-0.5";
+  "flex min-w-0 items-center gap-0.5 rounded-lg bg-surface p-0.5";
 const choice =
   "flex-1 rounded-md px-2 py-1 text-[12px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white disabled:opacity-30";
 const panel =
-  "min-w-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114]";
+  "min-w-0 overflow-hidden rounded-xl border border-white/[0.08] bg-surface";
 const heading = "font-display text-[16px] font-semibold 2xl:text-[19px]";
 
 function integer(value: string, max: number, min = 0) {
@@ -1180,8 +1180,8 @@ export function CraftingCalculator({
                     type="button"
                     key={item.baseId}
                     className={
-                      "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-[#16161A] " +
-                      (highlightIdx === i ? "bg-[#16161A]" : "")
+                      "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-elevated " +
+                      (highlightIdx === i ? "bg-elevated" : "")
                     }
                     onMouseEnter={() => setHighlightIdx(i)}
                     onClick={() => handleSelectRecent(item)}
@@ -1216,7 +1216,7 @@ export function CraftingCalculator({
                     onClick={() => selectCatalogItem(item)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
                       active
-                        ? "bg-[#16161A] text-zinc-50"
+                        ? "bg-elevated text-zinc-50"
                         : "text-zinc-200 hover:bg-white/[0.05]"
                     }`}
                   >
@@ -1238,7 +1238,7 @@ export function CraftingCalculator({
                         )}
                     </div>
                     {item.tier > 0 && (
-                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-canvas px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
                         T{item.tier}
                       </span>
                     )}
@@ -1420,7 +1420,7 @@ export function CraftingCalculator({
           >
             <span
               className={
-                "wl-slide size-4 rounded-full bg-[#09090B] " +
+                "wl-slide size-4 rounded-full bg-canvas " +
                 (useFocus ? "[transform:translateX(1rem)]" : "")
               }
             />
@@ -1428,7 +1428,7 @@ export function CraftingCalculator({
         </button>
         <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
         <div className="flex h-9 min-w-0 items-center justify-end gap-2">
-          <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-[#0D0D10]">
+          <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-inset">
             <button
               type="button"
               aria-label={tr("Restar", "Decrease")}
@@ -2001,7 +2001,7 @@ export function CraftingCalculator({
           <div
             className={
               tableGrid +
-              " bg-[#0D0D10] py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
+              " bg-inset py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
             }
           >
             <span className="text-left">Material</span>
@@ -2145,7 +2145,7 @@ export function CraftingCalculator({
               <button
                 key={c.city}
                 type="button"
-                className="px-3 py-2 text-left text-xs text-zinc-400 hover:bg-[#16161A] aria-pressed:bg-[#111114]"
+                className="px-3 py-2 text-left text-xs text-zinc-400 hover:bg-elevated aria-pressed:bg-surface"
                 aria-pressed={sellPriceOverride === null && sellCity === c.city}
                 onClick={() => setMarket(c.city)}
               >

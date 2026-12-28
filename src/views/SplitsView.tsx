@@ -361,8 +361,8 @@ export function SplitsView({
                 onClick={() => applyActivityPreset(act)}
                 className={`rounded-lg px-2.5 py-1.5 text-[12px] font-medium transition-colors ${
                   activity === act
-                    ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
-                    : "border border-white/[0.07] bg-[#111113] text-[#8E8E93] hover:bg-[#17171A] hover:text-[#FAFAFA]"
+                    ? "bg-[#FAFAFA] text-canvas font-semibold"
+                    : "border border-white/[0.07] bg-surface text-[#8E8E93] hover:bg-elevated hover:text-[#FAFAFA]"
                 }`}
               >
                 {activityLabel(act, language)}
@@ -460,7 +460,7 @@ export function SplitsView({
             </div>
 
             {/* Prior Expenses (Bank Repair / Maps / Food) */}
-            <div className="rounded-lg border border-white/[0.07] bg-[#08080A] p-4">
+            <div className="rounded-lg border border-white/[0.07] bg-canvas p-4">
               <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-3">
                   <span className="text-[12px] font-semibold text-zinc-400">
@@ -562,7 +562,7 @@ export function SplitsView({
                     : "Advanced options"}
                 </span>
                 {useTabDiscount && (
-                  <span className="tabular-nums rounded border border-white/[0.1] bg-[#17171A] px-1.5 py-0.5 text-[11px] text-[#FAFAFA]">
+                  <span className="tabular-nums rounded border border-white/[0.1] bg-elevated px-1.5 py-0.5 text-[11px] text-[#FAFAFA]">
                     -{tabDiscountPct}% tab
                   </span>
                 )}
@@ -571,7 +571,7 @@ export function SplitsView({
               {showAdvancedValuation && (
                 <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-4">
                   <div className="flex items-end">
-                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] bg-[#17171A] px-3 py-2 text-[13px] text-[#FAFAFA]">
+                    <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-white/[0.07] bg-elevated px-3 py-2 text-[13px] text-[#FAFAFA]">
                       <input
                         type="checkbox"
                         checked={useTabDiscount}
@@ -695,7 +695,7 @@ export function SplitsView({
 
             <div className="overflow-x-auto rounded-lg border border-white/[0.07]">
               <table className="w-full text-left text-[13px]">
-                <thead className="bg-[#161619] text-[12px] font-medium text-zinc-400">
+                <thead className="bg-elevated text-[12px] font-medium text-zinc-400">
                   <tr>
                     <th className="px-3 py-2.5">
                       {language === "es" ? "Jugador" : "Player"}
@@ -727,7 +727,7 @@ export function SplitsView({
                     };
                     const iconId = ROLE_ICON_ITEM[p.role] ?? "T8_2H_CLEAVER_HELL";
                     return (
-                      <tr key={idx} className="hover:bg-[#17171A]/60">
+                      <tr key={idx} className="hover:bg-elevated/60">
                         <td className="px-2.5 py-2">
                           <div className="flex items-center gap-2">
                             <AlbionItemIcon
@@ -1187,7 +1187,7 @@ export function SplitsView({
                     {splitResponse.result.payouts.map((p) => (
                       <tr
                         key={p.player_name}
-                        className="transition-colors hover:bg-[#17171A]"
+                        className="transition-colors hover:bg-elevated"
                       >
                         <td className="py-2.5 pr-4">
                           <div className="flex items-center gap-2.5">
@@ -1234,7 +1234,7 @@ export function SplitsView({
               </div>
 
               {showMarkdown && (
-                <pre className="code-mono mt-4 overflow-x-auto rounded-lg border border-white/[0.07] bg-[#08080A] p-4 text-[12px] leading-relaxed text-[#FAFAFA]">
+                <pre className="code-mono mt-4 overflow-x-auto rounded-lg border border-white/[0.07] bg-canvas p-4 text-[12px] leading-relaxed text-[#FAFAFA]">
                   {splitResponse.discord_markdown}
                 </pre>
               )}
@@ -1249,7 +1249,7 @@ export function SplitsView({
                   {splitHistory.map((rec) => (
                     <div
                       key={rec.id}
-                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#08080A] px-3.5 py-2.5 text-[13px] transition-colors hover:bg-[#17171A]"
+                      className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-canvas px-3.5 py-2.5 text-[13px] transition-colors hover:bg-elevated"
                     >
                       <div className="min-w-0">
                         <div className="truncate font-semibold text-[#FAFAFA]">

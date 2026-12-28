@@ -903,6 +903,24 @@ async fn cmd_search_killboard_players(
 }
 
 #[tauri::command]
+async fn cmd_weapon_history(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    nick: String,
+    event_ids: Vec<i64>,
+) -> Result<Option<Vec<api::murder_ledger::WeaponStat>>, String> {
+    Ok(api::murder_ledger::history(
+        Arc::clone(&state.db),
+        &state.public_http,
+        &state.catalog,
+        server,
+        &nick,
+        &event_ids,
+    )
+    .await)
+}
+
+#[tauri::command]
 async fn cmd_sync_player_profile(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -1672,6 +1690,7 @@ pub fn run() {
             cmd_clear_price_cache,
             cmd_search_killboard_guilds,
             cmd_search_killboard_players,
+            cmd_weapon_history,
             cmd_sync_player_profile,
             cmd_fetch_killboard_guild_members,
             cmd_fetch_cta_regears,

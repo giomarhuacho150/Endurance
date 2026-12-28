@@ -129,7 +129,7 @@ function PaperDoll({
 }) {
   const es = language === "es";
   return (
-    <div className="min-w-0 px-2 py-4 text-center">
+    <div className="min-w-0 px-2 py-6 text-center">
       <div className={killer ? "text-[#52B788]" : "text-[#D9535F]"}>
         <span className="text-xs font-semibold">
           {killer ? (es ? "Asesino" : "Killer") : es ? "Víctima" : "Victim"}
@@ -144,7 +144,7 @@ function PaperDoll({
       >
         {player.guild}
       </p>
-      <div className="relative mx-auto grid w-fit grid-cols-3 gap-x-4 gap-y-2">
+      <div className="relative mx-auto grid w-fit grid-cols-3 gap-x-4 gap-y-3">
         <svg
           aria-hidden="true"
           viewBox="0 0 250 270"
@@ -176,10 +176,12 @@ function PaperDoll({
 }
 
 function Contributors({
+  killer,
   assists,
   group,
   language,
 }: {
+  killer: DuelPlayer;
   assists: KillAssist[];
   group: KillGroupMember[];
   language: Language;
@@ -224,19 +226,36 @@ function Contributors({
         <div className="wl-animate-fade">
           <div className="mb-1 flex justify-between pr-3 text-[11px] text-zinc-400">
             <span>{es ? "Jugador" : "Player"}</span>
-            <span>{es ? "Fama recibida" : "Fame earned"}</span>
+            <span>{es ? "Participación" : "Role"}</span>
           </div>
-          <div className="max-h-36 overflow-y-auto pr-3 text-xs">
-            {members.map(({ name, fame }, index) => (
-              <div key={index} className="flex justify-between gap-2 py-1">
-                <span className="truncate" title={name ?? undefined}>
-                  {name}
-                </span>
-                <span className="font-display text-[#D4B475]">
-                  {fame == null ? "—" : formatSilver(fame, language)}
-                </span>
-              </div>
-            ))}
+          <div className="max-h-44 overflow-y-auto pr-3 text-xs">
+            {members.map(({ name }, index) => {
+              const isKiller = name === killer.name;
+              const assist = assists.find((a) => a.name === name);
+              const ip = isKiller ? killer.ip : assist?.ip;
+              const role = isKiller
+                ? es
+                  ? "Baja"
+                  : "Kill"
+                : assist
+                  ? es
+                    ? "Asistencia"
+                    : "Assist"
+                  : es
+                    ? "Miembro"
+                    : "Member";
+              return (
+                <div key={index} className="flex justify-between gap-2 py-1">
+                  <span className="truncate" title={name ?? undefined}>
+                    {name}
+                  </span>
+                  <span className="shrink-0 text-zinc-400">
+                    {role}
+                    {ip && ip > 2 ? ` · ${ip} IP` : ""}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
@@ -335,14 +354,17 @@ export function KillDuel({
   language: Language;
 }) {
   const es = language === "es";
-  const groupBased = participants > Math.max(1, reportedParticipants);
+  const groupSize =
+    participants > Math.max(1, reportedParticipants)
+      ? participants
+      : groupMembers.length;
   const both = killer.ip > 0 && victim.ip > 0;
   const count = inventory.reduce((total, row) => total + row.count, 0);
   return (
     <div className="wl-animate-fade tabular-nums">
       <div className="duel-grid">
         <PaperDoll killer player={killer} language={language} />
-        <div className="flex flex-col justify-center border-x border-white/[0.08] bg-[#09090B]/60 px-3 py-4 text-center 2xl:px-5">
+        <div className="flex flex-col justify-center border-x border-white/[0.08] bg-canvas/60 px-3 py-4 text-center 2xl:px-5">
           <Swords size={19} className="mx-auto mb-2 text-zinc-400" />
           <span className="text-xs text-zinc-400">
             {es ? "Fama de baja" : "Kill fame"}
@@ -351,7 +373,7 @@ export function KillDuel({
             {formatSilver(fame, language)}
           </strong>
           {(killer.ip > 0 || victim.ip > 0) && (
-            <div className="my-3 rounded-md bg-[#16161A] px-3 py-2">
+            <div className="my-3 rounded-md bg-elevated px-3 py-2">
               <div className="font-display flex items-center justify-between text-base font-semibold">
                 <span>{killer.ip || "—"} IP</span>
                 <span className="text-xs text-zinc-500">vs</span>
@@ -367,27 +389,35 @@ export function KillDuel({
           )}
           <div className="flex items-center justify-center gap-2 text-xs font-semibold">
             <Users size={15} />
-            {participants}{" "}
-            {groupBased
-              ? es
-                ? "participantes en el grupo"
-                : "in the party"
-              : es
-                ? participants === 1
-                  ? "participante"
-                  : "participantes"
-                : participants === 1
-                  ? "participant"
-                  : "participants"}
+            {groupSize > 1
+              ? `${groupSize} ${es ? "en grupo" : "in party"}`
+              : `${participants} ${
+                  es
+                    ? participants === 1
+                      ? "participante"
+                      : "participantes"
+                    : participants === 1
+                      ? "participant"
+                      : "participants"
+                }`}
           </div>
-          {groupBased && reportedParticipants > 0 && (
-            <p className="mt-1 text-[11px] text-zinc-400">
-              {reportedParticipants}{" "}
-              {es ? "con datos de combate" : "with combat data"}
-            </p>
-          )}
-          {participants > 1 && (
+          {groupSize > 1 &&
+            reportedParticipants > 0 &&
+            reportedParticipants !== groupSize && (
+              <p className="mt-1 text-[11px] text-zinc-400">
+                {reportedParticipants}{" "}
+                {es
+                  ? reportedParticipants === 1
+                    ? "contribuidor"
+                    : "contribuidores"
+                  : reportedParticipants === 1
+                    ? "contributor"
+                    : "contributors"}
+              </p>
+            )}
+          {(participants > 1 || groupSize > 1) && (
             <Contributors
+              killer={killer}
               assists={assists}
               group={groupMembers}
               language={language}
@@ -396,7 +426,7 @@ export function KillDuel({
         </div>
         <PaperDoll killer={false} player={victim} language={language} />
       </div>
-      <div className="flex items-center justify-end gap-4 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3">
+      <div className="flex items-center justify-end gap-4 border-t border-white/[0.08] bg-inset px-5 py-3">
         <div className="mr-auto shrink-0">
           <h4 className="flex items-center gap-2 text-[13px] font-semibold">
             <Backpack size={16} />

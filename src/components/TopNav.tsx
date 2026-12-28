@@ -77,7 +77,7 @@ export function PandoraShieldMark({ size = 34 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#111114]"
+      className="shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-surface"
     >
       <img
         src={pandoraLogoWebp}
@@ -197,7 +197,7 @@ export const TopNav = memo(function TopNav({
   );
 
   return (
-    <header className="relative z-30 flex h-[54px] overflow-visible w-full shrink-0 items-stretch justify-between gap-3 border-b border-white/[0.08] bg-[#09090B] px-5 xl:gap-4 xl:px-7">
+    <header className="relative z-30 flex h-[54px] overflow-visible w-full shrink-0 items-stretch justify-between gap-3 border-b border-white/[0.08] bg-canvas px-5 xl:gap-4 xl:px-7">
       {/* LEFT: Pandora Mark + Primary Navigation Tabs */}
       <div className="flex min-w-0 flex-1 items-stretch gap-1 xl:gap-2">
         <button
@@ -260,7 +260,7 @@ export const TopNav = memo(function TopNav({
           type="button"
           onClick={onOpenServerSelector}
           title={isEs ? "Cambiar de servidor" : "Switch server"}
-          className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
+          className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 hover:border-white/[0.14] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
         >
           <span>{serverLabel(activeServer, language)}</span>
           <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-300" />
@@ -282,12 +282,12 @@ export const TopNav = memo(function TopNav({
             className={`relative flex h-[34px] w-[34px] items-center justify-center rounded-md border ${
               bellOpen
                 ? "border-white/[0.2] bg-white/[0.12] text-white"
-                : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white"
+                : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.14] hover:bg-white/[0.09] hover:text-white"
             }`}
           >
             <Bell className={unreadCount ? "mr-1 mt-1 h-4 w-4" : "h-4 w-4"} />
             {unreadCount > 0 && (
-              <span className="tabular-nums absolute -right-[6px] -top-[2px] flex h-4 min-w-4 items-center justify-center rounded-full border border-[#09090B] bg-zinc-100 px-1 text-[10px] font-bold leading-none text-zinc-950">
+              <span className="tabular-nums absolute -right-[6px] -top-[2px] flex h-4 min-w-4 items-center justify-center rounded-full border border-canvas bg-zinc-100 px-1 text-[10px] font-bold leading-none text-zinc-950">
                 {unreadCount > 9 ? "9+" : unreadCount}
               </span>
             )}
@@ -295,7 +295,7 @@ export const TopNav = memo(function TopNav({
 
           {bellOpen && (
             <div className="wl-modal-surface wl-animate-card absolute top-[48px] right-0 z-50 w-[340px] max-w-[92vw] overflow-hidden rounded-xl">
-              <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-4 py-3">
+              <div className="flex items-center justify-between border-b border-white/[0.08] bg-inset px-4 py-3">
                 <div className="flex items-center gap-2">
                   <span className="text-[13.5px] font-semibold text-zinc-100">
                     {isEs ? "Alertas" : "Alerts"}
@@ -394,7 +394,7 @@ export const TopNav = memo(function TopNav({
             className={`group flex h-[34px] shrink-0 items-center gap-1.5 rounded-md border pr-2 pl-1 xl:gap-2 xl:pr-2.5 ${
               profileMenuOpen
                 ? "border-white/[0.2] bg-white/[0.12]"
-                : "border-white/[0.08] bg-white/[0.04] hover:border-white/[0.16] hover:bg-white/[0.09]"
+                : "border-white/[0.08] bg-white/[0.04] hover:border-white/[0.14] hover:bg-white/[0.09]"
             }`}
           >
             <PlayerAvatar
@@ -411,7 +411,7 @@ export const TopNav = memo(function TopNav({
 
           {profileMenuOpen && (
             <div className="wl-modal-surface wl-animate-card absolute top-[42px] right-0 z-50 w-[236px] overflow-hidden rounded-xl">
-              <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-[#0D0D10] px-3.5 py-3">
+              <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-inset px-3.5 py-3">
                 <PlayerAvatar
                   src={avatarSrc}
                   playerName={playerName}
@@ -484,7 +484,7 @@ export const TopNav = memo(function TopNav({
           className={`flex h-[34px] w-[34px] items-center justify-center rounded-md border ${
             activeTab === "settings"
               ? "border-white/[0.2] bg-white/[0.12] text-white"
-              : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white"
+              : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.14] hover:bg-white/[0.09] hover:text-white"
           }`}
         >
           <Settings className="h-4 w-4" />

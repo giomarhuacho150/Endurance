@@ -82,7 +82,7 @@ export function DiagonalServerSelector({
   const [hovered, setHovered] = useState<AlbionServer | null>(null);
 
   return (
-    <div className="wl-animate-fade flex h-full w-full flex-col bg-[#09090B]">
+    <div className="wl-animate-fade flex h-full w-full flex-col bg-canvas">
       {/* Slim Clean Top Bar */}
       <div className="relative z-20 flex items-center justify-between px-5 py-3.5 sm:px-7">
         {onboardingMode ? (
@@ -154,7 +154,7 @@ export function DiagonalServerSelector({
                   className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%]"
                   style={{
                     background:
-                      "linear-gradient(180deg, rgba(9,9,11,0) 0%, rgba(9,9,11,0.52) 55%, rgba(9,9,11,0.92) 100%)",
+                      "linear-gradient(180deg, rgba(18,20,27,0) 0%, rgba(18,20,27,0.52) 55%, rgba(18,20,27,0.92) 100%)",
                   }}
                 />
 
@@ -217,7 +217,7 @@ export function ServerSelectorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[#09090B]/95 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col bg-canvas/95 backdrop-blur-md"
       role="dialog"
       aria-modal="true"
       aria-label={isEs ? "Seleccionar servidor" : "Select server"}

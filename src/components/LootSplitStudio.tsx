@@ -144,7 +144,7 @@ function Amount({
 }) {
   const es = language === "es";
   return (
-    <div className="flex h-11 min-w-0 items-center rounded-lg border border-white/[0.1] bg-[#16161A] pr-1 focus-within:border-zinc-400 focus-within:ring-1 focus-within:ring-zinc-400/30">
+    <div className="flex h-11 min-w-0 items-center rounded-lg border border-white/[0.1] bg-elevated pr-1 focus-within:border-zinc-400 focus-within:ring-1 focus-within:ring-zinc-400/30">
       {value.kind === "percent" ? (
         <Percentage
           label={label}
@@ -165,7 +165,7 @@ function Amount({
       <div
         role="group"
         aria-label={(es ? "Unidad · " : "Unit · ") + label}
-        className="flex shrink-0 rounded-md bg-[#09090B] p-0.5"
+        className="flex shrink-0 rounded-md bg-canvas p-0.5"
       >
         {(["percent", "fixed"] as const).map((kind) => (
           <button
@@ -207,7 +207,7 @@ function Money({
 }) {
   return (
     <div
-      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-[#0D0D10] px-3 focus-within:border-[#D4B475] focus-within:ring-2 focus-within:ring-[#D4B475]/20 ${hero ? "h-12 border-[#D4B475]/35" : "h-11 border-white/[0.1]"}`}
+      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-inset px-3 focus-within:border-[#D4B475] focus-within:ring-2 focus-within:ring-[#D4B475]/20 ${hero ? "h-12 border-[#D4B475]/35" : "h-11 border-white/[0.1]"}`}
     >
       <SilverIcon className="shrink-0" />
       {locked ? (
@@ -614,7 +614,7 @@ export function LootSplitStudio({
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="wl-animate-card m-auto h-[calc(100vh-40px)] max-h-none w-[calc(100vw-48px)] max-w-none overflow-hidden rounded-xl border border-white/[0.08] bg-[#09090B] text-zinc-100 backdrop:bg-black/80"
+      className="wl-animate-card m-auto h-[calc(100vh-40px)] max-h-none w-[calc(100vw-48px)] max-w-none overflow-hidden rounded-xl border border-white/[0.08] bg-canvas text-zinc-100 backdrop:bg-black/80"
     >
       <div className="flex h-full flex-col">
         <header className="flex shrink-0 items-center gap-4 border-b border-white/[0.08] px-5 py-3 2xl:px-7 2xl:py-4">
@@ -626,7 +626,7 @@ export function LootSplitStudio({
             {es ? "Repartir Loot" : "Split Loot"}
           </h1>
           <div
-            className="flex shrink-0 rounded-lg border border-white/[0.08] bg-[#111114] p-0.5"
+            className="flex shrink-0 rounded-lg border border-white/[0.08] bg-surface p-0.5"
             role="tablist"
             aria-labelledby="split-title"
           >
@@ -707,7 +707,7 @@ export function LootSplitStudio({
             disabled={busy}
             className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto p-4 2xl:p-6"
           >
-            <section className="shrink-0 rounded-xl border border-white/[0.08] bg-[#111114] px-5 py-4 2xl:p-6">
+            <section className="shrink-0 rounded-xl border border-white/[0.08] bg-surface px-5 py-4 2xl:p-6">
               <h2 className="mb-3 text-[17px] font-semibold 2xl:mb-5 2xl:text-[19px]">
                 {es ? "Caja y reglas" : "Chest and rules"}
               </h2>
@@ -757,7 +757,7 @@ export function LootSplitStudio({
                 </div>
                 <div className={field}>
                   {es ? "Aplicar reparaciones" : "Apply repairs"}
-                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-[#0D0D10] p-0.5">
+                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-inset p-0.5">
                     <span
                       aria-hidden
                       className="wl-slide absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white/10"
@@ -825,7 +825,7 @@ export function LootSplitStudio({
                 })}
               </div>
             </section>
-            <section className="flex min-h-[220px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-[#111114] px-5 pb-2 2xl:px-6">
+            <section className="flex min-h-[220px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 items-center gap-2 py-3 2xl:py-5">
                 <h2 className="mr-auto flex items-center gap-2 text-[17px] font-semibold 2xl:text-[19px]">
                   {es ? "Participantes" : "Participants"}
@@ -864,7 +864,7 @@ export function LootSplitStudio({
                 <label className="mb-3 flex items-center gap-2 text-xs text-zinc-400">
                   {es ? "Destino de las multas" : "Fine destination"}
                   <select
-                    className="rounded bg-[#16161A] px-2 py-1 text-zinc-100"
+                    className="rounded bg-elevated px-2 py-1 text-zinc-100"
                     value={fineDestination}
                     onChange={(event) =>
                       setFineDestination(
@@ -887,7 +887,7 @@ export function LootSplitStudio({
                 <div
                   className={
                     grid +
-                    " sticky top-0 z-10 rounded-md bg-[#16161A] py-2 text-[11px] font-medium text-zinc-400"
+                    " sticky top-0 z-10 rounded-md bg-elevated py-2 text-[11px] font-medium text-zinc-400"
                   }
                 >
                   <span className="pl-2">{es ? "Jugador" : "Player"}</span>
@@ -1006,7 +1006,7 @@ export function LootSplitStudio({
               </div>
             </section>
           </fieldset>
-          <aside className="flex min-h-0 min-w-0 flex-col border-l border-white/[0.08] bg-[#111114]">
+          <aside className="flex min-h-0 min-w-0 flex-col border-l border-white/[0.08] bg-surface">
             <div
               className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-4 2xl:px-7 2xl:pt-7"
               aria-busy={!current && !!included}

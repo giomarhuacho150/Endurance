@@ -355,14 +355,14 @@ export function AuditView({
         );
       case "lost_on_death":
         return (
-          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#8E8E93]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.1] bg-elevated px-2 py-0.5 text-[11.5px] font-medium text-[#8E8E93]">
             <Skull className="h-3 w-3" />
             {t.statusLostOnDeath}
           </span>
         );
       case "resolved":
         return (
-          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.14] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
+          <span className="inline-flex items-center gap-1 rounded-md border border-white/[0.14] bg-elevated px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
             {t.statusResolved}
           </span>
         );
@@ -459,7 +459,7 @@ export function AuditView({
             </div>
 
             {/* Automatic UTC Time Window Presets */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#08080A] px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-canvas px-3.5 py-2.5">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="mr-1 inline-flex items-center gap-1.5 text-[12px] font-medium text-[#8E8E93]">
                   <Clock className="h-3.5 w-3.5" />
@@ -480,8 +480,8 @@ export function AuditView({
                     onClick={() => setTimePreset(key)}
                     className={`rounded-md px-2.5 py-1 text-[12px] font-medium transition-colors ${
                       timePreset === key
-                        ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
-                        : "text-[#8E8E93] hover:bg-[#17171A] hover:text-[#FAFAFA]"
+                        ? "bg-[#FAFAFA] text-canvas font-semibold"
+                        : "text-[#8E8E93] hover:bg-elevated hover:text-[#FAFAFA]"
                     }`}
                   >
                     {label}
@@ -536,7 +536,7 @@ export function AuditView({
                   {t.multiCallerTitle}
                 </span>
                 {filledCallersCount > 0 && (
-                  <span className="tabular-nums rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
+                  <span className="tabular-nums rounded-md border border-white/[0.1] bg-elevated px-2 py-0.5 text-[11.5px] font-medium text-[#FAFAFA]">
                     {filledCallersCount}
                   </span>
                 )}
@@ -573,7 +573,7 @@ export function AuditView({
                 {callers.map((slot, idx) => (
                   <div
                     key={slot.id}
-                    className="rounded-lg border border-white/[0.07] bg-[#08080A] p-3.5"
+                    className="rounded-lg border border-white/[0.07] bg-canvas p-3.5"
                   >
                     <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                       <input
@@ -791,7 +791,7 @@ export function AuditView({
                     {auditReport.suspicious_withdrawals.map((w, idx) => (
                       <span
                         key={`${w.player_name}-${w.item_name}-${idx}`}
-                        className="tabular-nums rounded-md border border-[#F87171]/25 bg-[#08080A] px-2.5 py-1 text-[12px] text-[#FAFAFA]"
+                        className="tabular-nums rounded-md border border-[#F87171]/25 bg-canvas px-2.5 py-1 text-[12px] text-[#FAFAFA]"
                       >
                         <strong className="text-[#F87171]">
                           {w.player_name}
@@ -832,8 +832,8 @@ export function AuditView({
                       onClick={() => setAuditStatusFilter(val)}
                       className={`tabular-nums rounded-lg px-2.5 py-1 text-[12px] font-medium transition-colors ${
                         auditStatusFilter === val
-                          ? "bg-[#FAFAFA] text-[#08080A] font-semibold"
-                          : "border border-white/[0.07] bg-[#17171A] text-[#8E8E93] hover:text-[#FAFAFA]"
+                          ? "bg-[#FAFAFA] text-canvas font-semibold"
+                          : "border border-white/[0.07] bg-elevated text-[#8E8E93] hover:text-[#FAFAFA]"
                       }`}
                     >
                       {label}
@@ -897,7 +897,7 @@ export function AuditView({
                     {filteredAuditItems.map((item) => (
                       <tr
                         key={`${item.player_name}-${item.item_key}`}
-                        className="transition-colors hover:bg-[#17171A]"
+                        className="transition-colors hover:bg-elevated"
                       >
                         <td className="py-2.5 pr-4 font-semibold text-[#FAFAFA]">
                           {item.player_name}
@@ -905,7 +905,7 @@ export function AuditView({
                         <td className="py-2.5 pr-4 text-[#FAFAFA]">
                           <span>{item.item_name}</span>
                           {item.enchantment > 0 && (
-                            <span className="tabular-nums ml-1.5 rounded border border-white/[0.08] bg-[#17171A] px-1.5 py-0.5 text-[11px] text-[#8E8E93]">
+                            <span className="tabular-nums ml-1.5 rounded border border-white/[0.08] bg-elevated px-1.5 py-0.5 text-[11px] text-[#8E8E93]">
                               .{item.enchantment}
                             </span>
                           )}
@@ -949,7 +949,7 @@ export function AuditView({
                               <button
                                 type="button"
                                 onClick={() => void markItemLostOnDeath(item)}
-                                className="rounded-md border border-white/[0.1] bg-[#17171A] px-2 py-1 text-[11.5px] font-medium text-[#FAFAFA] transition-colors hover:border-white/[0.2]"
+                                className="rounded-md border border-white/[0.1] bg-elevated px-2 py-1 text-[11.5px] font-medium text-[#FAFAFA] transition-colors hover:border-white/[0.14]"
                               >
                                 {t.markLostDeath}
                               </button>

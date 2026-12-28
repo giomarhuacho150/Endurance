@@ -46,7 +46,7 @@ export function PlayerAvatar({
     return (
       <div
         style={style}
-        className={`relative flex shrink-0 items-center justify-center rounded-full bg-[#161619] text-zinc-100 ring-1 ring-white/[0.12] ${className}`}
+        className={`relative flex shrink-0 items-center justify-center rounded-full bg-elevated text-zinc-100 ring-1 ring-white/[0.12] ${className}`}
       >
         <span className="font-semibold">{playerInitials(playerName)}</span>
         {frameImgSrc && (
@@ -76,7 +76,7 @@ export function PlayerAvatar({
       >
         <div className="relative h-full w-full scale-[1.08]">
           <div
-            className="absolute overflow-hidden rounded-full bg-[#111113]"
+            className="absolute overflow-hidden rounded-full bg-surface"
             style={{
               width: "49.6%",
               height: "49.6%",
@@ -124,7 +124,7 @@ export function PlayerAvatar({
   return (
     <div
       style={style}
-      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[#111113] ring-1 ring-white/[0.14] drop-shadow-[0_6px_14px_rgba(0,0,0,0.6)] ${className}`}
+      className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface ring-1 ring-white/[0.14] drop-shadow-[0_6px_14px_rgba(0,0,0,0.6)] ${className}`}
     >
       <img
         src={resolved}

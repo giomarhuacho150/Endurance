@@ -3,6 +3,10 @@
 @import "@fontsource-variable/space-grotesk";
 
 @theme {
+  --color-canvas: #12141B;
+  --color-surface: #1A1E28;
+  --color-elevated: #232836;
+  --color-inset: #161923;
   --color-zinc-400: #a1a1aa;
   --color-zinc-300: #d4d4d8;
 }
@@ -10,14 +14,14 @@
 @layer base {
   :root {
     color-scheme: dark;
-    --wl-frame: #09090b;
-    --wl-canvas: #09090b;
-    --wl-surface: #111114;
-    --wl-surface-elevated: #16161a;
+    --wl-frame: var(--color-canvas);
+    --wl-canvas: var(--color-canvas);
+    --wl-surface: var(--color-surface);
+    --wl-surface-elevated: var(--color-elevated);
     --wl-control: rgba(255, 255, 255, 0.06);
     --wl-control-hover: rgba(255, 255, 255, 0.11);
     --wl-border: rgba(255, 255, 255, 0.08);
-    --wl-border-hover: rgba(255, 255, 255, 0.16);
+    --wl-border-hover: rgba(255, 255, 255, 0.14);
     --wl-text-primary: #f4f4f5;
     --wl-text-secondary: #a1a1aa;
     --wl-text-muted: #71717a;
@@ -38,7 +42,7 @@
     font-size: 14px;
     font-variant-numeric: tabular-nums;
     line-height: 1.5;
-    background-color: #09090b;
+    background-color: var(--color-canvas);
     color: #f4f4f5;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
@@ -241,9 +245,9 @@
   opacity: 0.6;
 }
 
-/* Pure matte-black & translucent vibrancy desktop client surfaces */
+/* Slate graphite desktop surfaces */
 .wl-panel {
-  background-color: rgba(17, 17, 19, 0.84);
+  background-color: var(--wl-surface);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
@@ -251,21 +255,17 @@
 }
 
 .wl-panel-interactive {
-  background-color: rgba(17, 17, 19, 0.84);
+  background-color: var(--wl-surface);
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 8px 22px rgba(0, 0, 0, 0.36);
-  transition:
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 150ms ease,
-    background-color 150ms ease,
-    box-shadow 150ms ease;
+  transition: transform 180ms var(--wl-ease);
 }
 
 .wl-panel-interactive:hover {
-  background-color: rgba(22, 22, 25, 0.9);
-  border-color: rgba(255, 255, 255, 0.16);
+  background-color: var(--wl-surface-elevated);
+  border-color: rgba(255, 255, 255, 0.14);
   transform: translateY(-1px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
@@ -279,16 +279,16 @@
 }
 
 .wl-modal-surface {
-  background-color: #111114;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: var(--color-surface);
+  border: 1px solid var(--wl-border);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.06),
     0 24px 68px rgba(0, 0, 0, 0.78);
 }
 
 .wl-input {
-  background-color: #0d0d10;
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background-color: var(--color-inset);
+  border: 1px solid var(--wl-border);
   color: #f4f4f5;
   font-size: 13.5px;
 }
@@ -298,14 +298,14 @@
 }
 
 .wl-input:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.16);
-  background-color: #141417;
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: var(--color-elevated);
 }
 
 .wl-input:focus {
   outline: none;
   border-color: rgba(255, 255, 255, 0.32);
-  background-color: #141417;
+  background-color: var(--color-elevated);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
 }
 
@@ -317,7 +317,7 @@
 /* Crisp White Primary CTA */
 .wl-btn-primary {
   background-color: #f4f4f5;
-  color: #09090b;
+  color: var(--color-canvas);
   border: 1px solid rgba(255, 255, 255, 0.15);
   font-weight: 600;
   transition:
@@ -391,7 +391,7 @@
 }
 
 ::-webkit-scrollbar-track {
-  background: #09090b;
+  background: var(--color-canvas);
 }
 
 ::-webkit-scrollbar-thumb {
@@ -428,7 +428,7 @@
 
 .wl-gold-action {
   background: var(--wl-silver);
-  color: #09090b;
+  color: var(--color-canvas);
   font-weight: 700;
   transition:
     transform 160ms var(--wl-ease),
@@ -530,7 +530,7 @@
   height: 60px;
   border: 1px solid;
   border-radius: 9px;
-  background: #0d0d10;
+  background: var(--color-inset);
 }
 .gear-slot:last-child {
   grid-column: 2;
@@ -578,7 +578,7 @@
   padding: 1px 4px;
   font-size: 10px;
   font-weight: 700;
-  background: #09090bf0;
+  background: #12141Bf0;
 }
 
 .show-card {
@@ -587,45 +587,27 @@
   isolation: isolate;
   border: 1px solid var(--wl-border);
   border-radius: 12px;
-  background: var(--wl-surface);
+  background: linear-gradient(160deg, var(--wl-surface-elevated), var(--wl-surface) 75%);
   transition:
     transform 200ms var(--wl-ease),
     opacity 200ms var(--wl-ease);
-}
-.show-card::after {
-  content: "";
-  pointer-events: none;
-  position: absolute;
-  inset: -25%;
-  background: linear-gradient(
-    112deg,
-    transparent 37%,
-    #ffffff12 48%,
-    #ffffff04 52%,
-    transparent 62%
-  );
-  transform: translateX(-90%);
 }
 .show-art {
   transition: transform 220ms var(--wl-ease);
 }
 .show-card:is(:hover, :focus-visible) {
-  border-color: #ffffff38;
+  border-color: var(--wl-border-hover);
 }
 .show-card[aria-pressed="true"],
 .show-card[aria-expanded="true"] {
-  border-color: #ffffff80;
+  border-color: var(--wl-silver);
 }
 .weapon-card {
-  min-height: clamp(246px, 19.5vw, 388px);
+  min-height: clamp(264px, 20vw, 350px);
 }
 @media (prefers-reduced-motion: no-preference) {
   .show-card:is(:hover, :focus-visible) {
-    transform: perspective(960px) translateY(-4px) rotateX(2deg);
-  }
-  .show-card:is(:hover, :focus-visible)::after {
-    transform: translateX(90%);
-    transition: transform 220ms var(--wl-ease);
+    transform: translateY(-2px);
   }
   .show-card:is(:hover, :focus-visible) .show-art {
     transform: scale(1.05);

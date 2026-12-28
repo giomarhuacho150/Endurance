@@ -60,7 +60,7 @@ export function PartyWorkspace({
   const header =
     "flex h-[clamp(54px,7vh,72px)] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 2xl:px-6";
   const panel =
-    "flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114]";
+    "flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface";
   const title = "font-display text-[17px] font-semibold 2xl:text-[19px]";
   const label = "flex items-center gap-1.5 text-xs font-medium text-zinc-400";
   const figure =
@@ -113,7 +113,7 @@ export function PartyWorkspace({
           <div className={header}>
             <h2 className={title}>{es ? "Rendimiento" : "Performance"}</h2>
             <div
-              className="relative grid grid-cols-3 rounded-lg bg-[#09090B] p-1"
+              className="relative grid grid-cols-3 rounded-lg bg-canvas p-1"
               role="group"
               aria-label={es ? "Métrica" : "Metric"}
             >
@@ -201,7 +201,7 @@ export function PartyWorkspace({
               );
             })}
           </ol>
-          <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3 text-xs font-medium text-zinc-400 2xl:px-7">
+          <div className="flex items-center justify-between border-t border-white/[0.08] bg-inset px-5 py-3 text-xs font-medium text-zinc-400 2xl:px-7">
             {es
               ? ["Daño total", "Curación total", "Botín total"][selected]
               : "Total"}
@@ -237,7 +237,7 @@ export function PartyWorkspace({
                 return (
                   <li
                     key={item.id}
-                    className="flex h-[clamp(60px,7.6vh,78px)] items-center gap-3 px-4 hover:bg-[#16161A] 2xl:px-6"
+                    className="flex h-[clamp(60px,7.6vh,78px)] items-center gap-3 px-4 hover:bg-elevated 2xl:px-6"
                   >
                     <AlbionItemIcon
                       itemId={item.item_id}

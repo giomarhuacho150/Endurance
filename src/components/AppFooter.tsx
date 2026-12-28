@@ -37,9 +37,9 @@ export function PandoraInfoDialog({
       <div
         role="dialog"
         aria-modal="true"
-        className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-[#111113] text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+        className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-surface text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] bg-inset px-5 py-4">
           <div className="flex items-center gap-2.5">
             {kind === "windows" ? (
               <Monitor className="h-4 w-4 text-zinc-200" />
@@ -66,7 +66,7 @@ export function PandoraInfoDialog({
           </button>
         </div>
 
-        <div className="space-y-3.5 bg-[#111113] px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
+        <div className="space-y-3.5 bg-surface px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
           {kind === "windows" ? (
             <>
               <p className="text-zinc-200">
@@ -120,7 +120,7 @@ export function PandoraInfoDialog({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3">
+        <div className="flex items-center justify-between border-t border-white/[0.08] bg-inset px-5 py-3">
           <div className="flex items-center gap-2">
             {kind === "windows" && onOpenSettings && (
               <button

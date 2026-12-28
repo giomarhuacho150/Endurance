@@ -1,5 +1,5 @@
 import { useDismissLayer } from "../lib/shortcuts";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   ArrowRight,
@@ -41,6 +41,43 @@ interface WelcomeGateProps {
   onRemoveSavedProfile: (profile: SavedPlayerProfile) => void;
 }
 
+// Reveal the name and portrait together, including the optional frame.
+// A failed image must still leave the account selectable.
+function ProfileIdentity({ children }: { children: ReactNode }) {
+  const box = useRef<HTMLSpanElement>(null);
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const portraits = Array.from(box.current!.querySelectorAll("img"));
+    void Promise.allSettled(portraits.map((image) => image.decode())).then(
+      () => {
+        if (active) setReady(true);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+  return (
+    <span className="relative flex w-full grow flex-col items-center">
+      {!ready && (
+        <span
+          aria-hidden
+          className="absolute inset-x-0 top-0 bottom-24 grid place-items-center"
+        >
+          <span className="size-[178px] rounded-full bg-canvas/90 2xl:size-[208px]" />
+        </span>
+      )}
+      <span
+        ref={box}
+        className={`flex w-full grow flex-col items-center ${ready ? "wl-animate-fade" : "opacity-0"}`}
+      >
+        {children}
+      </span>
+    </span>
+  );
+}
+
 export function WelcomeGate({
   language,
   config,
@@ -71,7 +108,7 @@ export function WelcomeGate({
           ...profile,
           artwork:
             loadPlayerShowcase(profile.playerName).bannerUrl ||
-            BUILTIN_PROFILE_BANNERS[[6, 17, 14, 19][i % 4]],
+            BUILTIN_PROFILE_BANNERS[i % BUILTIN_PROFILE_BANNERS.length],
         })),
     [savedProfiles, selectedServer],
   );
@@ -127,7 +164,7 @@ export function WelcomeGate({
   // Step 1: Full-screen animated 3-diagonal-panel server selector (no ESC close)
   if (step === "server") {
     return (
-      <div className="relative z-10 h-screen w-screen overflow-hidden bg-[#09090B]">
+      <div className="relative z-10 h-screen w-screen overflow-hidden bg-canvas">
         <DiagonalServerSelector
           language={language}
           activeServer={selectedServer}
@@ -143,7 +180,7 @@ export function WelcomeGate({
   const activeArtwork = serverArtworkPath(selectedServer);
 
   return (
-    <div className="relative isolate h-screen w-screen overflow-y-auto bg-[#09090B]">
+    <div className="relative isolate h-screen w-screen overflow-y-auto bg-canvas">
       <img
         key={activeArtwork}
         className="wl-animate-fade pointer-events-none fixed inset-0 -z-20 h-full w-full origin-top scale-[1.32] object-cover object-top"
@@ -152,7 +189,7 @@ export function WelcomeGate({
       />
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,#09090bc9,#09090b99_25%,#09090bce_60%,#09090b_98%)]"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,#12141Bc9,#12141B99_25%,#12141Bce_60%,#12141B_98%)]"
       />
       <header className="flex h-[74px] items-center justify-between border-b border-white/[0.08] px-8">
         <div className="font-display flex items-center gap-2 text-[22px] font-bold">
@@ -210,37 +247,40 @@ export function WelcomeGate({
                   className="relative flex h-full w-full flex-col items-center justify-center px-4 pb-5 text-center disabled:opacity-60"
                 >
                   <CardArt src={artwork} className="show-art opacity-75" />
-                  <span className="absolute inset-0 bg-linear-to-t from-[#111114] from-25% via-[#111114]/70 to-transparent" />
-                  <span className="relative flex grow items-center">
-                    <PlayerAvatar
-                      src={resolvePlayerAvatar(config, profile.playerName)}
-                      frame={resolvePlayerAvatarFrame(
-                        config,
-                        profile.playerName,
+                  <span className="absolute inset-0 bg-linear-to-t from-surface from-25% via-surface/70 to-transparent" />
+                  <ProfileIdentity>
+                    <span className="relative flex grow items-center">
+                      <PlayerAvatar
+                        alt=""
+                        src={resolvePlayerAvatar(config, profile.playerName)}
+                        frame={resolvePlayerAvatarFrame(
+                          config,
+                          profile.playerName,
+                        )}
+                        playerName={profile.playerName}
+                        className="size-[178px] 2xl:size-[208px]"
+                      />
+                    </span>
+                    <span className="font-display relative w-full truncate text-2xl font-bold">
+                      {profile.playerName}
+                    </span>
+                    <span className="relative mt-1 w-full truncate text-[13px] text-zinc-400">
+                      {profile.allianceName && `[${profile.allianceName}] `}
+                      {profile.guildName || t.homeNoGuild}
+                    </span>
+                    <span className="relative mt-4 flex w-full items-center justify-center gap-2 border-t border-white/[0.08] pt-3 text-xs text-zinc-400">
+                      {profile.killFame > 0 && (
+                        <>
+                          <Swords size={14} />
+                          <strong className="font-display text-sm text-[#D4B475]">
+                            {formatCompactFame(profile.killFame)}
+                          </strong>
+                          {isEs ? "de fama PvP" : "PvP fame"}
+                        </>
                       )}
-                      playerName={profile.playerName}
-                      className="size-[178px] 2xl:size-[208px]"
-                    />
-                  </span>
-                  <span className="font-display relative w-full truncate text-2xl font-bold">
-                    {profile.playerName}
-                  </span>
-                  <span className="relative mt-1 w-full truncate text-[13px] text-zinc-400">
-                    {profile.allianceName && `[${profile.allianceName}] `}
-                    {profile.guildName || t.homeNoGuild}
-                  </span>
-                  <span className="relative mt-4 flex w-full items-center justify-center gap-2 border-t border-white/[0.08] pt-3 text-xs text-zinc-400">
-                    {profile.killFame > 0 && (
-                      <>
-                        <Swords size={14} />
-                        <strong className="font-display text-sm text-[#D4B475]">
-                          {formatCompactFame(profile.killFame)}
-                        </strong>
-                        {isEs ? "de fama PvP" : "PvP fame"}
-                      </>
-                    )}
-                    {!profile.killFame && (isEs ? "Jugar" : "Play")}
-                  </span>
+                      {!profile.killFame && (isEs ? "Jugar" : "Play")}
+                    </span>
+                  </ProfileIdentity>
                 </button>
                 <button
                   type="button"
@@ -259,7 +299,7 @@ export function WelcomeGate({
           {addingAccount ? (
             <form
               onSubmit={handleSubmitAddAccount}
-              className="wl-animate-card relative flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-[#111114] p-5"
+              className="wl-animate-card relative flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-surface p-5"
             >
               <button
                 type="button"
@@ -326,7 +366,7 @@ export function WelcomeGate({
               }}
               className="show-card group flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col items-center justify-center gap-9 text-zinc-300 hover:text-white"
             >
-              <span className="wl-slide grid size-[78px] rotate-45 place-items-center rounded-xl border border-white/[0.16] bg-[#16161A] motion-safe:group-hover:scale-105">
+              <span className="wl-slide grid size-[78px] rotate-45 place-items-center rounded-xl border border-white/[0.16] bg-elevated motion-safe:group-hover:scale-105">
                 <Plus className="-rotate-45" strokeWidth={1.4} size={34} />
               </span>
               <span className="font-display text-lg font-semibold">

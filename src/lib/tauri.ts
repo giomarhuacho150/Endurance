@@ -58,6 +58,7 @@ import type {
   TranslateNewsResult,
   VerifiedLocalPlayer,
 } from "../types/pandora";
+import type { HistoricalWeapon } from "./weapons";
 import type { LiveSessionState } from "./session";
 
 export const api = {
@@ -226,6 +227,9 @@ export const api = {
       server,
       query,
     }),
+
+  weaponHistory: (server: AlbionServer, nick: string, eventIds: number[]) =>
+    invoke<HistoricalWeapon[] | null>("cmd_weapon_history", { server, nick, eventIds }),
 
   syncPlayerProfile: (
     server: AlbionServer,

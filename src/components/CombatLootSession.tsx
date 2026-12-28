@@ -45,7 +45,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
   const fame = computeHourlyRate(session.totalFame, elapsedMs);
   const max = Math.max(1, ...history.flatMap((p) => [p.silver, p.fame]));
   return (
-    <section className="flex items-center gap-6 rounded-xl border border-white/[0.08] bg-[#111114] px-4 py-2 2xl:px-6 2xl:py-5">
+    <section className="flex items-center gap-6 rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
       <dl className="min-w-[136px] space-y-2 text-xs">
         {(["silver", "fame"] as const).map((metric, i) => {
           const value = i ? fame : silver;
@@ -257,7 +257,7 @@ export function CombatLootSession({
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5 pt-4 2xl:gap-6 2xl:pt-6">
         <section
           aria-labelledby="loot-heading"
-          className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114]"
+          className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface"
         >
           <header className="flex shrink-0 items-center justify-between px-5 py-3">
             <h2
@@ -266,7 +266,7 @@ export function CombatLootSession({
             >
               {es ? "Botín de la sesión" : "Session loot"}
             </h2>
-            <div className="flex rounded-lg border border-white/[0.08] bg-[#0D0D10] p-0.5">
+            <div className="flex rounded-lg border border-white/[0.08] bg-inset p-0.5">
               {[false, true].map((value) => (
                 <button
                   key={String(value)}
@@ -292,7 +292,7 @@ export function CombatLootSession({
           >
             {!!items.length && (
               <table className="w-full table-fixed text-left text-[13px]">
-                <thead className="sticky top-0 z-10 bg-[#0D0D10] text-xs text-zinc-400">
+                <thead className="sticky top-0 z-10 bg-inset text-xs text-zinc-400">
                   <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
                     <th className="w-24">{es ? "Hora" : "Time"}</th>
                     <th>{es ? "Objeto" : "Item"}</th>
@@ -314,7 +314,7 @@ export function CombatLootSession({
                     return (
                       <tr
                         key={item.id}
-                        className="hover:bg-[#161619] [&>td]:px-3 [&>td]:py-2"
+                        className="hover:bg-elevated [&>td]:px-3 [&>td]:py-2"
                       >
                         <td className="font-display text-zinc-400">
                           {item.pickedAtMs
@@ -365,7 +365,7 @@ export function CombatLootSession({
                   alt=""
                   decoding="async"
                 />
-                <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_55%_30%,transparent,#09090B65_80%),linear-gradient(180deg,#09090B33,transparent_25%,#111114_93%)]" />
+                <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_55%_30%,transparent,#12141B65_80%),linear-gradient(180deg,#12141B33,transparent_25%,#1A1E28_93%)]" />
                 <PackageOpen
                   className="mb-4 text-zinc-300"
                   size={32}
@@ -391,7 +391,7 @@ export function CombatLootSession({
             elapsedMs={elapsedMs}
             language={language}
           />
-          <section className="flex flex-1 flex-col rounded-xl border border-white/[0.08] bg-[#111114] px-4 py-2 2xl:px-6 2xl:py-5">
+          <section className="flex flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
             <h3 className="mb-1 text-[15px] font-semibold tracking-tight 2xl:text-lg">
               {es ? "Los 3 objetos más valiosos" : "Top 3 drops"}
             </h3>
@@ -428,7 +428,7 @@ export function CombatLootSession({
               </div>
             )}
           </section>
-          <section className="rounded-xl border border-white/[0.08] bg-[#111114] px-4 py-2 2xl:px-6 2xl:py-5">
+          <section className="rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
             <h3 className="mb-2 text-[15px] font-semibold 2xl:mb-4 2xl:text-lg">
               {es ? "Cofres abiertos" : "Chests opened"}
             </h3>
@@ -461,7 +461,7 @@ export function CombatLootSession({
             {counters.map(({ icon: Icon, values }) => (
               <div
                 key={values[0][0]}
-                className="flex items-center justify-evenly gap-1 rounded-xl border border-white/[0.08] bg-[#16161A] px-1 py-2 2xl:py-5"
+                className="flex items-center justify-evenly gap-1 rounded-xl border border-white/[0.08] bg-elevated px-1 py-2 2xl:py-5"
               >
                 {values.map(([title, n]) => (
                   <div key={title}>
@@ -562,7 +562,7 @@ export function EndSessionButton({
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
-        className="m-auto w-[min(420px,92vw)] rounded-xl border border-white/[0.08] bg-[#111113] p-5 text-zinc-100 backdrop:bg-black/75"
+        className="m-auto w-[min(420px,92vw)] rounded-xl border border-white/[0.08] bg-surface p-5 text-zinc-100 backdrop:bg-black/75"
       >
         <h2 id={titleId} className="text-lg font-semibold tracking-tight">
           {es ? "¿Terminar sesión?" : "End session?"}

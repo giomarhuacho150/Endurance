@@ -1,14 +1,11 @@
 import { DEFAULT_PROFILE_BANNER, normalizeAvatarKey } from "./avatar";
 
-const BUILTIN_BANNER_COUNT = 27;
-
 export const BUILTIN_PROFILE_BANNERS: readonly string[] = [
   DEFAULT_PROFILE_BANNER,
-  ...Array.from(
-    { length: BUILTIN_BANNER_COUNT },
-    (_, idx) =>
-      `/assets/banners/banner-${String(idx + 1).padStart(2, "0")}.jpg`,
-  ),
+  "/assets/banners/banner-04.jpg",
+  "/assets/banners/banner-09.jpg",
+  "/assets/banners/banner-17.jpg",
+  "/assets/banners/banner-19.jpg",
 ];
 
 export const CENTER_FRAME = { x: 50, y: 50, zoom: 1 };

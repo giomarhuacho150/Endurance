@@ -328,7 +328,7 @@ export function GuildCrest({
         <linearGradient id={sheenId} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
           <stop offset="46%" stopColor="#FFFFFF" stopOpacity="0.02" />
-          <stop offset="100%" stopColor="#09090B" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#12141B" stopOpacity="0.34" />
         </linearGradient>
       </defs>
 
@@ -411,7 +411,7 @@ export function GuildCrest({
       {/* Outer dark bevel + inner heraldic rim */}
       <path
         d={SHIELD_PATH}
-        stroke="rgba(9, 9, 11, 0.72)"
+        stroke="rgba(18, 20, 27, 0.72)"
         strokeWidth="2.1"
         strokeLinejoin="round"
       />
@@ -430,10 +430,10 @@ export function GuildCrest({
         textAnchor="middle"
         dominantBaseline="central"
         fill="#FAFAFA"
-        stroke="rgba(9, 9, 11, 0.58)"
+        stroke="rgba(18, 20, 27, 0.58)"
         strokeWidth={isCompact ? 2.6 : 2.3}
         paintOrder="stroke"
-        fontFamily="Inter, -apple-system, BlinkMacSystemFont, sans-serif"
+        fontFamily="var(--font-display)"
         fontWeight="700"
         fontSize={fontSize}
         letterSpacing={label.length >= 3 ? "-0.04em" : "-0.02em"}

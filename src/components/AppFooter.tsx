@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useDismissLayer } from "../lib/shortcuts";
 import { createPortal } from "react-dom";
 import { ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
 import { api } from "../lib/tauri";
@@ -23,14 +23,7 @@ export function PandoraInfoDialog({
 }: PandoraInfoDialogProps) {
   const isEs = language === "es";
 
-  useEffect(() => {
-    if (!kind) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [kind, onClose]);
+  useDismissLayer(!!kind, onClose);
 
   if (!kind) return null;
 

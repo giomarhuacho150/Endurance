@@ -1,3 +1,4 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
@@ -363,6 +364,7 @@ export function CombatLootView({
     chest: SplitChestSnapshot;
     missing: ReceiptMissingPlayer[];
   } | null>(null);
+  useDismissLayer(chestModalOpen, () => setChestModalOpen(false));
   const studioOpen = split !== null;
   const [busy, setBusy] = useState(false);
   const [enablingCapture, setEnablingCapture] = useState(false);
@@ -371,6 +373,7 @@ export function CombatLootView({
   const [pingHistory, setPingHistory] = useState<PingSplitRecord[]>([]);
   const [pingFilter, setPingFilter] = useState<"all" | ActivityProfile>("all");
   const [viewingPing, setViewingPing] = useState<PingSplitRecord | null>(null);
+  useDismissLayer(!!viewingPing, () => setViewingPing(null));
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
 
   const contentTitle = useMemo(

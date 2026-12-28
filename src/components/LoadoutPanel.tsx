@@ -1,10 +1,28 @@
+import { useState } from "react";
+import {
+  Backpack,
+  ChevronDown,
+  HeartPulse,
+  Shield,
+  Sword,
+  Swords,
+  Users,
+} from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
-import { parseEnchantmentFromItemId } from "../lib/albionItems";
+import {
+  parseEnchantmentFromItemId,
+  parseItemTier,
+  stripEnchantmentFromItemId,
+} from "../lib/albionItems";
+import { api } from "../lib/tauri";
 import { formatSilver } from "../lib/i18n";
 import type {
   EquipmentSlot,
   KillboardEquipment,
   Language,
+  KillAssist,
+  KillGroupMember,
+  VictimInventoryItem,
 } from "../types/pandora";
 
 const borders = [
@@ -14,154 +32,418 @@ const borders = [
   "#9467BB",
   "#C57C51",
 ];
-
-const FULL_LOADOUT_SLOTS: readonly {
-  key: keyof KillboardEquipment;
-  labelEs: string;
-  labelEn: string;
-}[] = [
-  { key: "Head", labelEs: "Casco", labelEn: "Head" },
-  { key: "Armor", labelEs: "Pecho", labelEn: "Armor" },
-  { key: "Shoes", labelEs: "Botas", labelEn: "Shoes" },
-  { key: "MainHand", labelEs: "Arma", labelEn: "Main" },
-  { key: "OffHand", labelEs: "Sec.", labelEn: "Off-hand" },
-  { key: "Cape", labelEs: "Capa", labelEn: "Cape" },
-  { key: "Mount", labelEs: "Montura", labelEn: "Mount" },
-  { key: "Bag", labelEs: "Bolsa", labelEn: "Bag" },
-  { key: "Food", labelEs: "Comida", labelEn: "Food" },
-  { key: "Potion", labelEs: "Poción", labelEn: "Potion" },
+const slots: readonly [keyof KillboardEquipment, string, string][] = [
+  ["Bag", "Bolsa", "Bag"],
+  ["Head", "Casco", "Helmet"],
+  ["Cape", "Capa", "Cape"],
+  ["MainHand", "Arma", "Weapon"],
+  ["Armor", "Pecho", "Armor"],
+  ["OffHand", "Secundaria", "Off-hand"],
+  ["Food", "Comida", "Food"],
+  ["Shoes", "Botas", "Boots"],
+  ["Potion", "Poción", "Potion"],
+  ["Mount", "Montura", "Mount"],
 ];
 
 export function formatGuildAlliance(
-  guild: string | null | undefined,
-  alliance: string | null | undefined,
+  guild?: string | null,
+  alliance?: string | null,
 ): string | null {
   const g = guild?.trim() ?? "";
   const a = alliance?.trim() ?? "";
-  if (g && a) return `[${a}] ${g}`;
-  if (g) return g;
-  if (a) return `[${a}]`;
-  return null;
+  return [a && `[${a}]`, g].filter(Boolean).join(" ") || null;
 }
 
-export function LoadoutPanel({
-  roleLabel,
-  playerName,
-  guildDisplay,
-  equipment,
-  itemPower,
-  outcomeTone,
-  isSelf,
+function GearSlot({
+  slot,
+  label,
+  index,
   language,
 }: {
-  roleLabel: string;
-  playerName: string;
-  guildDisplay: string | null;
-  equipment: KillboardEquipment | undefined;
-  itemPower: number;
-  outcomeTone: "killer" | "victim";
-  isSelf: boolean;
+  slot?: EquipmentSlot | null;
+  label: string;
+  index: number;
   language: Language;
 }) {
-  const isEs = language === "es";
-  const anySlotPresent = FULL_LOADOUT_SLOTS.some((s) =>
-    Boolean(equipment?.[s.key]?.Type),
-  );
-
+  const [name, setName] = useState("");
+  const id = slot?.Type ?? "";
+  const tier = parseItemTier(id);
+  const enchantment = parseEnchantmentFromItemId(id);
+  const level = tier ? "T" + tier + (enchantment ? "." + enchantment : "") : "";
+  async function resolve() {
+    if (!id || name) return;
+    const item = await api
+      .lookupCatalogItem(stripEnchantmentFromItemId(id))
+      .catch(() => null);
+    if (item) setName(language === "es" ? item.name_es : item.name_en);
+  }
   return (
-    <div className="space-y-3.5 p-5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div
-            className={`text-[12px] font-semibold leading-none tracking-tight ${
-              outcomeTone === "killer" ? "text-[#52B788]" : "text-[#D9535F]"
-            }`}
-          >
-            {roleLabel}
-          </div>
-          <div
-            className={`font-display mt-1 truncate text-[17px] font-bold leading-snug tracking-[-0.02em] ${
-              isSelf ? "text-white" : "text-zinc-100"
-            }`}
-          >
-            {playerName}
-          </div>
-          {guildDisplay && (
-            <div className="mt-0.5 truncate text-[12.5px] text-zinc-400">
-              {guildDisplay}
-            </div>
+    <div
+      tabIndex={id ? 0 : undefined}
+      onFocus={resolve}
+      onMouseEnter={resolve}
+      className="wl-animate-card gear-slot"
+      style={{
+        borderColor: borders[enchantment],
+        animationDelay: index * 14 + "ms",
+      }}
+    >
+      {id ? (
+        <>
+          <AlbionItemIcon
+            itemId={id}
+            quality={slot?.Quality}
+            size={58}
+            alt={name || label}
+            className="!border-0 !bg-transparent"
+          />
+          {slot && slot.Count > 1 && (
+            <span className="gear-quantity">×{slot.Count}</span>
           )}
-        </div>
-
-        {itemPower > 0 && (
-          <div className="shrink-0 text-right">
-            <div className="font-display tabular-nums text-[16px] font-bold leading-none text-zinc-100">
-              {formatSilver(itemPower, language)}
-            </div>
-            <div className="mt-1 text-[11px] font-medium text-zinc-500">IP</div>
-          </div>
-        )}
-      </div>
-
-      {!anySlotPresent ? (
-        <div className="rounded-lg border border-white/[0.06] bg-[#0D0D10]/70 px-4 py-5 text-center text-[12.5px] text-zinc-500">
-          {isEs ? "Sin equipo registrado" : "No equipment recorded"}
-        </div>
+        </>
       ) : (
-        <div className="grid grid-cols-5 gap-2.5">
-          {FULL_LOADOUT_SLOTS.map(({ key, labelEs, labelEn }) => {
-            const slot: EquipmentSlot | null | undefined = equipment?.[key];
-            const label = isEs ? labelEs : labelEn;
-            const enchantment = slot?.Type
-              ? parseEnchantmentFromItemId(slot.Type)
-              : 0;
-            const hasItem = Boolean(slot?.Type);
-            const showCount = hasItem && (slot?.Count ?? 1) > 1;
+        <span className="text-[10px] text-zinc-500">{label}</span>
+      )}
+      <span role="tooltip" className="gear-tip">
+        {name || label} {level && " · " + level}
+      </span>
+    </div>
+  );
+}
 
+interface DuelPlayer {
+  name: string;
+  guild: string | null;
+  ip: number;
+  equipment?: KillboardEquipment;
+}
+
+function PaperDoll({
+  player,
+  killer,
+  language,
+}: {
+  player: DuelPlayer;
+  killer: boolean;
+  language: Language;
+}) {
+  const es = language === "es";
+  return (
+    <div className="min-w-0 px-2 py-4 text-center">
+      <div className={killer ? "text-[#52B788]" : "text-[#D9535F]"}>
+        <span className="text-xs font-semibold">
+          {killer ? (es ? "Asesino" : "Killer") : es ? "Víctima" : "Victim"}
+        </span>
+      </div>
+      <h3 className="truncate text-[22px] font-bold" title={player.name}>
+        {player.name}
+      </h3>
+      <p
+        className="mb-3 h-5 truncate text-xs text-zinc-400"
+        title={player.guild ?? undefined}
+      >
+        {player.guild}
+      </p>
+      <div className="relative mx-auto grid w-fit grid-cols-3 gap-x-4 gap-y-2">
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 250 270"
+          className="pointer-events-none absolute top-0 left-1/2 h-full -translate-x-1/2 overflow-visible"
+        >
+          <path
+            fill="#ffffff06"
+            stroke="#ffffff16"
+            d="M125 5l23 9 5 19-9 21 9 6 36 4 22 17-6 28 15 34-13 22-18-9-13-34-18 17 11 35-6 41 12 35-24 8-18-44-8-35-8 35-18 44-24-8 12-35-6-41 11-35-18-17-13 34-18 9-13-22 15-34-6-28 22-17 36-4 9-6-9-21 5-19Z"
+          />
+          <path
+            stroke="#ffffff18"
+            fill="none"
+            d="M28 103l45-24 52 21 52-21 45 24M72 112l53 27 53-27M99 164l26 10 26-10"
+          />
+        </svg>
+        {slots.map(([key, spanish, english], index) => (
+          <GearSlot
+            key={key + language + (player.equipment?.[key]?.Type ?? "")}
+            index={index}
+            label={es ? spanish : english}
+            slot={player.equipment?.[key]}
+            language={language}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Contributors({
+  assists,
+  group,
+  language,
+}: {
+  assists: KillAssist[];
+  group: KillGroupMember[];
+  language: Language;
+}) {
+  const members = group.filter((member) => member.name?.trim());
+  const [panel, setPanel] = useState<"assists" | "group" | null>(
+    assists.length ? "assists" : members.length ? "group" : null,
+  );
+  const es = language === "es";
+  if (!assists.length && !members.length)
+    return (
+      <p className="mt-4 text-xs text-zinc-400">
+        {es ? "Sin asistentes registrados" : "No assists recorded"}
+      </p>
+    );
+  const pct = (n: number) =>
+    n.toLocaleString(es ? "es-ES" : "en-US", { maximumFractionDigits: 1 }) +
+    "%";
+  const toggle = (id: "group" | "assists", label: string, count: number) =>
+    count > 0 && (
+      <button
+        type="button"
+        aria-expanded={panel === id}
+        onClick={() => setPanel(panel === id ? null : id)}
+        className="flex items-center gap-1 py-2 text-xs font-semibold text-zinc-400 hover:text-white aria-expanded:text-zinc-100"
+      >
+        {label} · {count}
+        <ChevronDown
+          size={13}
+          className="wl-slide"
+          style={{ transform: panel === id ? "rotate(180deg)" : "none" }}
+        />
+      </button>
+    );
+  return (
+    <div className="mt-3 border-t border-white/[0.08] text-left">
+      <div className="flex items-center justify-between gap-1">
+        {toggle("assists", es ? "Asistentes" : "Assists", assists.length)}
+        {toggle("group", es ? "Grupo" : "Party", members.length)}
+      </div>
+      {panel === "group" && (
+        <div className="wl-animate-fade">
+          <div className="mb-1 flex justify-between pr-3 text-[11px] text-zinc-400">
+            <span>{es ? "Jugador" : "Player"}</span>
+            <span>{es ? "Fama recibida" : "Fame earned"}</span>
+          </div>
+          <div className="max-h-36 overflow-y-auto pr-3 text-xs">
+            {members.map(({ name, fame }, index) => (
+              <div key={index} className="flex justify-between gap-2 py-1">
+                <span className="truncate" title={name ?? undefined}>
+                  {name}
+                </span>
+                <span className="font-display text-[#D4B475]">
+                  {fame == null ? "—" : formatSilver(fame, language)}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+      {panel === "assists" && (
+        <div className="wl-animate-fade max-h-[168px] overflow-y-auto pr-2">
+          {assists.map((a) => {
+            const guild = formatGuildAlliance(a.guild, a.alliance);
             return (
               <div
-                key={key}
-                title={
-                  hasItem
-                    ? `${label}${showCount ? ` (×${slot!.Count})` : ""}`
-                    : `${label}: ${isEs ? "Vacío" : "Empty"}`
-                }
-                className="flex flex-col items-center gap-1.5"
+                key={a.name}
+                className="flex items-center gap-2 py-1 text-[11px]"
               >
-                <div
-                  style={{ borderColor: borders[enchantment] }}
-                  className="relative flex h-[58px] w-[58px] items-center justify-center rounded-lg border border-white/[0.07] bg-[#0D0D10]/85"
-                >
-                  {hasItem ? (
-                    <>
-                      <AlbionItemIcon
-                        itemId={slot!.Type}
-                        quality={slot!.Quality || 1}
-                        size={54}
-                        alt={label}
-                        className="!h-[54px] !w-[54px] !border-0 !bg-transparent"
-                      />
-                      {showCount && (
-                        <span className="tabular-nums absolute right-0.5 bottom-0.5 rounded border border-white/[0.16] bg-[#09090B]/92 px-1 py-0.5 text-[9.5px] font-bold leading-none text-zinc-100">
-                          x{slot!.Count}
-                        </span>
-                      )}
-                    </>
-                  ) : (
-                    <span className="text-[10px] font-medium text-zinc-700">
-                      —
-                    </span>
+                {a.weapon ? (
+                  <AlbionItemIcon
+                    itemId={a.weapon}
+                    quality={a.quality}
+                    size={34}
+                    alt={a.name}
+                  />
+                ) : (
+                  <Shield size={22} className="mx-1.5 text-zinc-500" />
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-baseline gap-1">
+                    <strong className="truncate text-xs" title={a.name}>
+                      {a.name}
+                    </strong>
+                    {a.ip > 0 && (
+                      <span className="shrink-0 text-[10px] text-zinc-400">
+                        {a.ip} IP
+                      </span>
+                    )}
+                  </div>
+                  {guild && (
+                    <div title={guild} className="truncate text-zinc-400">
+                      {guild}
+                    </div>
                   )}
                 </div>
-                <span className="max-w-full truncate text-[11px] text-zinc-400">
-                  {label}
-                  {enchantment > 0 && " ." + enchantment}
-                </span>
+                <div className="shrink-0 text-zinc-300">
+                  {a.damage_pct != null && a.damage_pct > 0 && (
+                    <div
+                      className="flex items-center justify-end gap-1"
+                      title={es ? "Daño" : "Damage"}
+                    >
+                      <Sword size={12} />
+                      {pct(a.damage_pct)}
+                    </div>
+                  )}
+                  {a.healing_pct != null && a.healing_pct > 0 && (
+                    <div
+                      className="flex items-center justify-end gap-1"
+                      title={es ? "Curación" : "Healing"}
+                    >
+                      <HeartPulse size={12} />
+                      {pct(a.healing_pct)}
+                    </div>
+                  )}
+                </div>
               </div>
             );
           })}
         </div>
       )}
+      {panel === "assists" &&
+        assists.some((a) => a.damage_pct != null || a.healing_pct != null) && (
+          <div className="mt-1 text-[10px] text-zinc-400">
+            {es
+              ? "% del daño y la curación registrados"
+              : "% of reported damage and healing"}
+          </div>
+        )}
+    </div>
+  );
+}
+
+export function KillDuel({
+  killer,
+  victim,
+  fame,
+  participants,
+  reportedParticipants = participants,
+  groupMembers = [],
+  assists = [],
+  inventory = [],
+  language,
+}: {
+  killer: DuelPlayer;
+  victim: DuelPlayer;
+  fame: number;
+  participants: number;
+  reportedParticipants?: number;
+  groupMembers?: KillGroupMember[];
+  assists?: KillAssist[];
+  inventory?: VictimInventoryItem[];
+  language: Language;
+}) {
+  const es = language === "es";
+  const groupBased = participants > Math.max(1, reportedParticipants);
+  const both = killer.ip > 0 && victim.ip > 0;
+  const count = inventory.reduce((total, row) => total + row.count, 0);
+  return (
+    <div className="wl-animate-fade tabular-nums">
+      <div className="duel-grid">
+        <PaperDoll killer player={killer} language={language} />
+        <div className="flex flex-col justify-center border-x border-white/[0.08] bg-[#09090B]/60 px-3 py-4 text-center 2xl:px-5">
+          <Swords size={19} className="mx-auto mb-2 text-zinc-400" />
+          <span className="text-xs text-zinc-400">
+            {es ? "Fama de baja" : "Kill fame"}
+          </span>
+          <strong className="font-display text-[32px] leading-tight font-bold text-[#D4B475]">
+            {formatSilver(fame, language)}
+          </strong>
+          {(killer.ip > 0 || victim.ip > 0) && (
+            <div className="my-3 rounded-md bg-[#16161A] px-3 py-2">
+              <div className="font-display flex items-center justify-between text-base font-semibold">
+                <span>{killer.ip || "—"} IP</span>
+                <span className="text-xs text-zinc-500">vs</span>
+                <span>{victim.ip || "—"} IP</span>
+              </div>
+              {both && (
+                <div className="mt-1.5 flex h-[3px] gap-0.5">
+                  <span className="bg-[#52B788]" style={{ flex: killer.ip }} />
+                  <span className="bg-[#D9535F]" style={{ flex: victim.ip }} />
+                </div>
+              )}
+            </div>
+          )}
+          <div className="flex items-center justify-center gap-2 text-xs font-semibold">
+            <Users size={15} />
+            {participants}{" "}
+            {groupBased
+              ? es
+                ? "participantes en el grupo"
+                : "in the party"
+              : es
+                ? participants === 1
+                  ? "participante"
+                  : "participantes"
+                : participants === 1
+                  ? "participant"
+                  : "participants"}
+          </div>
+          {groupBased && reportedParticipants > 0 && (
+            <p className="mt-1 text-[11px] text-zinc-400">
+              {reportedParticipants}{" "}
+              {es ? "con datos de combate" : "with combat data"}
+            </p>
+          )}
+          {participants > 1 && (
+            <Contributors
+              assists={assists}
+              group={groupMembers}
+              language={language}
+            />
+          )}
+        </div>
+        <PaperDoll killer={false} player={victim} language={language} />
+      </div>
+      <div className="flex items-center justify-end gap-4 border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3">
+        <div className="mr-auto shrink-0">
+          <h4 className="flex items-center gap-2 text-[13px] font-semibold">
+            <Backpack size={16} />
+            {es ? "Inventario de la víctima" : "Victim inventory"}
+          </h4>
+          {count > 0 && (
+            <p className="mt-1 text-xs text-zinc-400">
+              {count}{" "}
+              {es
+                ? count === 1
+                  ? "objeto"
+                  : "objetos"
+                : count === 1
+                  ? "item"
+                  : "items"}
+            </p>
+          )}
+        </div>
+        {inventory.length === 0 ? (
+          <span className="text-xs text-zinc-400">
+            {es ? "Inventario vacío" : "Empty inventory"}
+          </span>
+        ) : (
+          <div className="flex max-h-28 flex-wrap justify-end gap-2 overflow-y-auto">
+            {inventory.map((item) => {
+              const name = (es ? item.name_es : item.name_en) || item.type_id;
+              return (
+                <div
+                  key={item.type_id + ":" + item.quality}
+                  className="relative"
+                  title={name + " ×" + item.count}
+                >
+                  <AlbionItemIcon
+                    itemId={item.type_id}
+                    quality={item.quality}
+                    size={48}
+                    alt={name}
+                  />
+                  {item.count > 1 && (
+                    <span className="gear-quantity">×{item.count}</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

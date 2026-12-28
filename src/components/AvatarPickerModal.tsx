@@ -1,3 +1,4 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, RotateCcw, Upload, X } from "lucide-react";
@@ -40,14 +41,9 @@ export function AvatarPickerModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
-    setErrorMsg(null);
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+    if (open) setErrorMsg(null);
+  }, [open]);
+  useDismissLayer(open, onClose);
 
   if (!open) return null;
 

@@ -1,11 +1,11 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
-  Globe,
   Plus,
   RefreshCw,
+  Swords,
   User,
   X,
 } from "lucide-react";
@@ -16,7 +16,12 @@ import {
 } from "./ServerSelectorModal";
 import { PandoraShieldMark } from "./TopNav";
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
-import { serverLabel, TEXT } from "../lib/i18n";
+import { CardArt } from "./BannerArt";
+import {
+  BUILTIN_PROFILE_BANNERS,
+  loadPlayerShowcase,
+} from "../lib/profileShowcase";
+import { serverLabel, formatCompactFame, TEXT } from "../lib/i18n";
 import type { SavedPlayerProfile } from "../lib/savedProfiles";
 import type { AlbionServer, AppConfig, Language } from "../types/pandora";
 
@@ -61,7 +66,13 @@ export function WelcomeGate({
     () =>
       savedProfiles
         .filter((p) => p.server === selectedServer)
-        .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs),
+        .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs)
+        .map((profile, i) => ({
+          ...profile,
+          artwork:
+            loadPlayerShowcase(profile.playerName).bannerUrl ||
+            BUILTIN_PROFILE_BANNERS[[6, 17, 14, 19][i % 4]],
+        })),
     [savedProfiles, selectedServer],
   );
 
@@ -77,11 +88,15 @@ export function WelcomeGate({
 
   useEffect(() => {
     if (step === "profiles") {
-      setAddingAccount(serverProfiles.length === 0);
+      setAddingAccount(false);
       setErrorMsg(null);
       setNick("");
     }
   }, [step, selectedServer, serverProfiles.length]);
+
+  useDismissLayer(addingAccount && step === "profiles", () =>
+    setAddingAccount(false),
+  );
 
   function handleChooseServer(server: AlbionServer) {
     setSelectedServer(server);
@@ -124,226 +139,200 @@ export function WelcomeGate({
     );
   }
 
-  // Step 2: Centered Profile Picker ("¿Quién juega hoy?") scoped to selectedServer
+  const regions: AlbionServer[] = ["americas", "europe", "asia"];
   const activeArtwork = serverArtworkPath(selectedServer);
 
   return (
-    <div className="relative z-10 h-screen w-screen overflow-y-auto bg-[#09090B]">
-      {/* Subtle Atmospheric Backdrop */}
+    <div className="relative isolate h-screen w-screen overflow-y-auto bg-[#09090B]">
+      <img
+        key={activeArtwork}
+        className="wl-animate-fade pointer-events-none fixed inset-0 -z-20 h-full w-full origin-top scale-[1.32] object-cover object-top"
+        src={activeArtwork}
+        alt=""
+      />
       <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-      >
-        <img
-          src={activeArtwork}
-          alt=""
-          className="h-full w-full scale-105 object-cover object-center opacity-[0.14] blur-[8px] saturate-[0.8]"
-        />
-        <div
-          className="absolute inset-0"
-          style={{
-            background:
-              "radial-gradient(ellipse 78% 58% at 50% 35%, rgba(212, 180, 117, 0.045) 0%, rgba(9, 9, 11, 0.86) 56%, rgba(9, 9, 11, 0.98) 100%)",
-          }}
-        />
-      </div>
-
-      {/* Centered Vertical & Horizontal Main Stage */}
-      <main className="relative z-10 flex min-h-screen w-full flex-col items-center justify-center px-6 py-8">
-        <div
-          key={`gate-step-profiles-${selectedServer}`}
-          className="wl-animate-gate flex w-full max-w-[1000px] flex-col items-center overflow-visible"
+        aria-hidden
+        className="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,#09090bc9,#09090b99_25%,#09090bce_60%,#09090b_98%)]"
+      />
+      <header className="flex h-[74px] items-center justify-between border-b border-white/[0.08] px-8">
+        <div className="font-display flex items-center gap-2 text-[22px] font-bold">
+          <PandoraShieldMark size={36} />
+          Pandora
+        </div>
+        <button
+          type="button"
+          disabled={verifying}
+          className="text-[13px] text-zinc-400 hover:text-white"
+          onClick={() => setStep("server")}
         >
-          {/* Subtle Server Back Pill + Brand Mark */}
-          <div className="flex items-center gap-3">
-            <PandoraShieldMark size={30} />
+          {isEs ? "Ver servidores" : "View servers"}
+        </button>
+      </header>
+      <main className="flex min-h-[calc(100vh-74px)] flex-col items-center justify-center gap-7 px-6 pt-8 pb-16 2xl:gap-10">
+        <h1 className="text-center text-[clamp(40px,3vw,60px)] leading-tight font-bold drop-shadow-md">
+          {isEs ? "¿Quién juega hoy?" : "Who's playing today?"}
+        </h1>
+        <div
+          role="group"
+          aria-label={isEs ? "Región" : "Region"}
+          className="flex gap-8 border-b border-white/[0.12] px-4"
+        >
+          {regions.map((server) => (
             <button
               type="button"
-              onClick={() => {
-                setErrorMsg(null);
-                setStep("server");
-              }}
-              className="wl-btn-secondary inline-flex items-center gap-2 rounded-full px-3.5 py-1.5 text-[12.5px]"
+              key={server}
+              disabled={verifying}
+              aria-pressed={selectedServer === server}
+              className="relative px-3 pb-3 font-semibold text-zinc-400 hover:text-white aria-pressed:text-white"
+              onClick={() => handleChooseServer(server)}
             >
-              <ArrowLeft className="h-3.5 w-3.5 text-zinc-400" />
-              <Globe className="h-3.5 w-3.5 text-zinc-400" />
-              <span className="font-semibold text-zinc-100">
-                {serverLabel(selectedServer, language)}
-              </span>
-              <span className="text-zinc-500">·</span>
-              <span className="text-zinc-400">
-                {isEs ? "Cambiar servidor" : "Switch server"}
-              </span>
+              {serverLabel(server, language)}
+              {server === selectedServer && (
+                <span className="wl-animate-fade absolute inset-x-0 bottom-0 h-0.5 bg-zinc-100" />
+              )}
             </button>
-          </div>
-
-          <h1 className="font-display mt-6 text-center text-[32px] font-bold leading-tight tracking-[-0.02em] text-zinc-100 sm:text-[42px]">
-            {isEs ? "¿Quién juega hoy?" : "Who's playing today?"}
-          </h1>
-
-          {/* Scoped Circular Profile Tiles (overflow-visible guarantees zero frame/ring clipping) */}
-          <div className="mt-9 flex w-full flex-wrap items-start justify-center gap-8 overflow-visible py-2 sm:gap-10">
-            {serverProfiles.map((profile) => {
-              const avatarSrc = resolvePlayerAvatar(config, profile.playerName);
-              const avatarFrame = resolvePlayerAvatarFrame(
-                config,
-                profile.playerName,
-              );
-
-              return (
-                <div
-                  key={profile.key}
-                  className="group/tile relative flex w-[164px] flex-col items-center overflow-visible sm:w-[174px]"
-                >
-                  <button
-                    type="button"
-                    disabled={verifying}
-                    onClick={() => void onEnterSavedProfile(profile)}
-                    className="group relative flex h-[152px] w-[152px] items-center justify-center overflow-visible rounded-full bg-transparent transition-transform duration-200 ease-out hover:scale-[1.05] focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-4 focus-visible:ring-offset-[#09090B] disabled:opacity-60 sm:h-[162px] sm:w-[162px]"
-                  >
-                    <PlayerAvatar
-                      src={avatarSrc}
-                      playerName={profile.playerName}
-                      frame={avatarFrame}
-                      className="h-full w-full"
-                    />
-                  </button>
-
-                  <div className="mt-3.5 flex w-full flex-col items-center text-center">
-                    <div className="flex max-w-full items-center justify-center gap-1">
-                      <span className="truncate text-[15.5px] font-semibold text-zinc-100 transition-colors group-hover/tile:text-white">
-                        {profile.playerName}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveSavedProfile(profile)}
-                        title={isEs ? "Quitar cuenta" : "Remove profile"}
-                        aria-label={
-                          isEs
-                            ? `Quitar ${profile.playerName}`
-                            : `Remove ${profile.playerName}`
-                        }
-                        className="rounded p-0.5 text-zinc-500 opacity-0 transition-all hover:bg-white/[0.08] hover:text-[#D9535F] group-hover/tile:opacity-100 focus-visible:opacity-100"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-
-                    {profile.guildName && (
-                      <div className="mt-1 w-full truncate text-[12px] text-zinc-400">
-                        {profile.allianceName
-                          ? `[${profile.allianceName}] ${profile.guildName}`
-                          : profile.guildName}
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* + Añadir personaje Tile */}
-            <div className="flex w-[164px] flex-col items-center overflow-visible sm:w-[174px]">
-              <button
-                type="button"
-                disabled={verifying}
-                onClick={() => {
-                  setErrorMsg(null);
-                  setAddingAccount((prev) => !prev);
-                }}
-                className={`group flex h-[152px] w-[152px] flex-col items-center justify-center rounded-full border border-dashed bg-[#111113]/80 transition-all duration-200 hover:scale-[1.04] hover:border-white/30 hover:bg-[#161619]/95 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/40 focus-visible:ring-offset-4 focus-visible:ring-offset-[#09090B] sm:h-[162px] sm:w-[162px] ${
-                  addingAccount
-                    ? "border-white/35 bg-[#161619]/95"
-                    : "border-white/[0.14]"
-                }`}
+          ))}
+        </div>
+        <div
+          key={selectedServer}
+          className="wl-animate-card flex w-full flex-wrap justify-center gap-5"
+        >
+          {serverProfiles.map(({ artwork, ...profile }) => {
+            return (
+              <div
+                key={profile.key}
+                className="show-card group relative h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)]"
               >
-                <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/[0.1] bg-white/[0.05] text-zinc-300 transition-colors group-hover:border-white/25 group-hover:text-white">
-                  <Plus className="h-6 w-6" />
-                </span>
-              </button>
-              <div className="mt-3.5 text-center text-[15px] font-medium text-zinc-400">
-                {isEs ? "Añadir personaje" : "Add character"}
-              </div>
-            </div>
-          </div>
-
-          {/* Scoped Add Character Form */}
-          {addingAccount && (
-            <form
-              onSubmit={(e) => void handleSubmitAddAccount(e)}
-              className="wl-animate-card mt-8 w-full max-w-[460px] rounded-xl border border-white/[0.09] bg-[#111113]/95 p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_20px_54px_rgba(0,0,0,0.65)]"
-            >
-              <div className="mb-3.5 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <span className="text-[14px] font-semibold text-zinc-100">
-                    {isEs ? "Vincular personaje" : "Link character"}
-                  </span>
-                  <span className="rounded-md border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[11.5px] font-medium text-zinc-300">
-                    {serverLabel(selectedServer, language)}
-                  </span>
-                </div>
-
-                {serverProfiles.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAddingAccount(false);
-                      setErrorMsg(null);
-                    }}
-                    aria-label={isEs ? "Cerrar" : "Close"}
-                    className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-white/[0.06] hover:text-zinc-100"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-2.5 sm:flex-row">
-                <div className="relative flex-1">
-                  <User className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-zinc-500" />
-                  <input
-                    value={nick}
-                    onChange={(e) => {
-                      setNick(e.target.value);
-                      if (errorMsg) setErrorMsg(null);
-                    }}
-                    placeholder={t.homeNickPlaceholder}
-                    autoFocus
-                    autoComplete="off"
-                    spellCheck={false}
-                    disabled={verifying}
-                    className="wl-input w-full rounded-lg py-2.5 pr-3.5 pl-9 text-[14px] font-medium"
-                  />
-                </div>
-
                 <button
-                  type="submit"
-                  disabled={verifying || !nick.trim()}
-                  className="wl-btn-primary inline-flex items-center justify-center gap-2 rounded-lg px-5 py-2.5 text-[13.5px]"
+                  type="button"
+                  disabled={verifying}
+                  onClick={() => void onEnterSavedProfile(profile)}
+                  className="relative flex h-full w-full flex-col items-center justify-center px-4 pb-5 text-center disabled:opacity-60"
                 >
-                  {verifying ? (
-                    <>
-                      <RefreshCw className="h-4 w-4 animate-spin" />
-                      <span>{isEs ? "Buscando" : "Checking"}</span>
-                    </>
-                  ) : (
-                    <>
-                      <span>{t.homeStartBtn}</span>
-                      <ArrowRight className="h-4 w-4" />
-                    </>
-                  )}
+                  <CardArt src={artwork} className="show-art opacity-75" />
+                  <span className="absolute inset-0 bg-linear-to-t from-[#111114] from-25% via-[#111114]/70 to-transparent" />
+                  <span className="relative flex grow items-center">
+                    <PlayerAvatar
+                      src={resolvePlayerAvatar(config, profile.playerName)}
+                      frame={resolvePlayerAvatarFrame(
+                        config,
+                        profile.playerName,
+                      )}
+                      playerName={profile.playerName}
+                      className="size-[178px] 2xl:size-[208px]"
+                    />
+                  </span>
+                  <span className="font-display relative w-full truncate text-2xl font-bold">
+                    {profile.playerName}
+                  </span>
+                  <span className="relative mt-1 w-full truncate text-[13px] text-zinc-400">
+                    {profile.allianceName && `[${profile.allianceName}] `}
+                    {profile.guildName || t.homeNoGuild}
+                  </span>
+                  <span className="relative mt-4 flex w-full items-center justify-center gap-2 border-t border-white/[0.08] pt-3 text-xs text-zinc-400">
+                    {profile.killFame > 0 && (
+                      <>
+                        <Swords size={14} />
+                        <strong className="font-display text-sm text-[#D4B475]">
+                          {formatCompactFame(profile.killFame)}
+                        </strong>
+                        {isEs ? "de fama PvP" : "PvP fame"}
+                      </>
+                    )}
+                    {!profile.killFame && (isEs ? "Jugar" : "Play")}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={verifying}
+                  onClick={() => onRemoveSavedProfile(profile)}
+                  aria-label={
+                    (isEs ? "Quitar " : "Remove ") + profile.playerName
+                  }
+                  className="absolute top-3 right-3 rounded-md bg-black/60 p-1.5 opacity-0 transition-opacity group-hover:opacity-100 hover:text-[#D9535F] focus-visible:opacity-100"
+                >
+                  <X size={15} />
                 </button>
               </div>
-
+            );
+          })}
+          {addingAccount ? (
+            <form
+              onSubmit={handleSubmitAddAccount}
+              className="wl-animate-card relative flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-[#111114] p-5"
+            >
+              <button
+                type="button"
+                aria-label={isEs ? "Cerrar" : "Close"}
+                className="absolute top-3 right-3 p-1 text-zinc-400 hover:text-white"
+                onClick={() => setAddingAccount(false)}
+              >
+                <X size={16} />
+              </button>
+              <h2 className="text-lg font-semibold">
+                {isEs ? "Vincular personaje" : "Link character"}
+              </h2>
+              <label className="relative">
+                <User
+                  className="absolute top-1/2 left-3 -translate-y-1/2 text-zinc-500"
+                  size={16}
+                />
+                <input
+                  value={nick}
+                  onChange={(e) => {
+                    setNick(e.target.value);
+                    setErrorMsg(null);
+                  }}
+                  placeholder={isEs ? "Nombre en Albion" : "Character name"}
+                  aria-label={t.homeNickPlaceholder}
+                  autoFocus
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={verifying}
+                  className="wl-input w-full rounded-lg py-3 pr-2 pl-9"
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={verifying || !nick.trim()}
+                className="wl-gold-action flex items-center justify-center gap-2 rounded-lg py-2.5 text-[13px]"
+              >
+                {verifying ? (
+                  <RefreshCw size={16} className="animate-spin" />
+                ) : (
+                  <>
+                    {t.homeStartBtn}
+                    <ArrowRight size={16} />
+                  </>
+                )}
+              </button>
               {errorMsg && (
                 <div
                   role="alert"
-                  className="wl-animate-fade mt-3 flex items-start gap-2 rounded-lg border border-[#D9535F]/30 bg-[#D9535F]/10 px-3 py-2 text-[12.5px] text-zinc-200"
+                  className="wl-animate-fade flex items-start gap-2 text-xs text-zinc-300"
                 >
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9535F]" />
-                  <span>{errorMsg}</span>
+                  <AlertCircle size={16} className="shrink-0 text-[#D9535F]" />
+                  {errorMsg}
                 </div>
               )}
             </form>
+          ) : (
+            <button
+              type="button"
+              disabled={verifying}
+              onClick={() => {
+                setAddingAccount(true);
+                setErrorMsg(null);
+              }}
+              className="show-card group flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col items-center justify-center gap-9 text-zinc-300 hover:text-white"
+            >
+              <span className="wl-slide grid size-[78px] rotate-45 place-items-center rounded-xl border border-white/[0.16] bg-[#16161A] motion-safe:group-hover:scale-105">
+                <Plus className="-rotate-45" strokeWidth={1.4} size={34} />
+              </span>
+              <span className="font-display text-lg font-semibold">
+                {isEs ? "Añadir personaje" : "Add character"}
+              </span>
+            </button>
           )}
         </div>
       </main>

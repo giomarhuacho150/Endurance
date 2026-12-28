@@ -9,6 +9,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::api::catalog::{parse_tier_from_item_id, ItemCatalog};
+use crate::api::gameinfo::{self, KillAssist, KillGroupMember};
 use crate::core::config::AlbionServer;
 use crate::economy::chest_parser::normalize_key;
 use crate::storage::db::{Database, RegearReviewRecord, StorageError};
@@ -17,7 +18,7 @@ const GUILD_SEARCH_CACHE_TTL_SECS: u64 = 300;
 const MAX_GUILD_SEARCH_CACHE_ENTRIES: usize = 64;
 /// Increment whenever `PlayerProfileSnapshot` gains new Killboard fields (e.g. `victim_inventory`, `Food`, `Potion`)
 /// so stale SQLite snapshots automatically trigger a fresh background sync on first load.
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 2;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Error)]
 pub enum KillboardError {
@@ -112,6 +113,12 @@ pub struct PlayerCombatEntry {
     pub opponent_item_power: i64,
     pub fame: i64,
     pub participants_count: u32,
+    #[serde(default)]
+    pub reported_participants: u32,
+    #[serde(default)]
+    pub assists: Vec<KillAssist>,
+    #[serde(default)]
+    pub group_members: Vec<KillGroupMember>,
     pub player_equipment: KillboardEquipment,
     #[serde(default)]
     pub opponent_equipment: KillboardEquipment,
@@ -125,6 +132,8 @@ pub struct PlayerCombatEntry {
 pub struct PlayerPveBreakdown {
     #[serde(default)]
     pub total: i64,
+    #[serde(default)]
+    pub royal: Option<i64>,
     #[serde(default)]
     pub outlands: i64,
     #[serde(default)]
@@ -186,11 +195,11 @@ pub struct EquipmentSlot {
     pub count: i64,
 }
 
-fn de_opt_inventory<'de, D>(deserializer: D) -> Result<Vec<Option<EquipmentSlot>>, D::Error>
+fn null_default<'de, D, T: Deserialize<'de> + Default>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
-    Ok(Option::<Vec<Option<EquipmentSlot>>>::deserialize(deserializer)?.unwrap_or_default())
+    Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -219,24 +228,37 @@ pub struct KillboardEquipment {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KillboardActor {
-    #[serde(rename = "Id", default)]
+    #[serde(rename = "Id", default, deserialize_with = "null_default")]
     pub id: String,
-    #[serde(rename = "Name", default)]
+    #[serde(rename = "Name", default, deserialize_with = "null_default")]
     pub name: String,
-    #[serde(rename = "GuildId", default)]
+    #[serde(rename = "GuildId", default, deserialize_with = "null_default")]
     pub guild_id: String,
-    #[serde(rename = "GuildName", default)]
+    #[serde(rename = "GuildName", default, deserialize_with = "null_default")]
     pub guild_name: String,
-    #[serde(rename = "AllianceName", default)]
+    #[serde(rename = "AllianceName", default, deserialize_with = "null_default")]
     pub alliance_name: String,
-    #[serde(rename = "AllianceTag", default)]
+    #[serde(rename = "AllianceTag", default, deserialize_with = "null_default")]
     pub alliance_tag: String,
-    #[serde(rename = "AverageItemPower", default)]
+    #[serde(
+        rename = "AverageItemPower",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub average_item_power: f64,
-    #[serde(rename = "Equipment", default)]
+    #[serde(rename = "Equipment", default, deserialize_with = "null_default")]
     pub equipment: KillboardEquipment,
-    #[serde(rename = "Inventory", default, deserialize_with = "de_opt_inventory")]
+    #[serde(rename = "Inventory", default, deserialize_with = "null_default")]
     pub inventory: Vec<Option<EquipmentSlot>>,
+    #[serde(rename = "DamageDone", alias = "damageDone", default)]
+    pub damage_done: Option<f64>,
+    #[serde(
+        rename = "SupportHealingDone",
+        alias = "HealingDone",
+        alias = "supportHealingDone",
+        default
+    )]
+    pub healing_done: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,16 +271,38 @@ pub struct KillboardEventRaw {
     pub battle_id: i64,
     #[serde(rename = "TotalVictimKillFame", default)]
     pub total_victim_kill_fame: i64,
-    #[serde(rename = "numberOfParticipants", default)]
+    #[serde(
+        rename = "numberOfParticipants",
+        alias = "NumberOfParticipants",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub number_of_participants: u32,
-    #[serde(rename = "groupMemberCount", default)]
+    #[serde(
+        rename = "groupMemberCount",
+        alias = "GroupMemberCount",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub group_member_count: u32,
     #[serde(rename = "Killer", default)]
     pub killer: KillboardActor,
     #[serde(rename = "Victim", default)]
     pub victim: KillboardActor,
-    #[serde(rename = "Participants", default)]
+    #[serde(
+        rename = "Participants",
+        alias = "participants",
+        default,
+        deserialize_with = "null_default"
+    )]
     pub participants: Vec<KillboardActor>,
+    #[serde(
+        rename = "GroupMembers",
+        alias = "groupMembers",
+        default,
+        deserialize_with = "null_default"
+    )]
+    pub group_members: Vec<KillGroupMember>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -298,6 +342,8 @@ where
 struct PveStatisticsRaw {
     #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
     total: i64,
+    #[serde(rename = "Royal", default)]
+    royal: Option<i64>,
     #[serde(rename = "Outlands", default, deserialize_with = "de_opt_i64")]
     outlands: i64,
     #[serde(rename = "Avalon", default, deserialize_with = "de_opt_i64")]
@@ -1250,7 +1296,7 @@ pub fn enrich_snapshot_gear_values(snapshot: &mut PlayerProfileSnapshot, db: &Da
     }
 }
 
-fn extract_victim_inventory(actor: &KillboardActor) -> Vec<VictimInventoryItem> {
+pub(super) fn extract_victim_inventory(actor: &KillboardActor) -> Vec<VictimInventoryItem> {
     let mut aggregated: Vec<VictimInventoryItem> = Vec::new();
     let mut index_by_key: HashMap<(String, u8), usize> = HashMap::new();
 
@@ -1333,10 +1379,11 @@ fn build_player_snapshot(
             .as_ref()
             .map(|s| s.quality.clamp(1, 5))
             .unwrap_or(1);
-        let participants_count = ev
-            .number_of_participants
-            .max(ev.participants.len() as u32)
-            .max(1);
+        let (participants_count, reported_participants) = gameinfo::participant_count(
+            ev.number_of_participants,
+            ev.participants.len(),
+            ev.group_member_count.max(ev.group_members.len() as u32),
+        );
         let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
         let victim_inventory = extract_victim_inventory(&ev.victim);
         combats.push(PlayerCombatEntry {
@@ -1354,6 +1401,9 @@ fn build_player_snapshot(
             opponent_item_power: ev.victim.average_item_power.round() as i64,
             fame: ev.total_victim_kill_fame,
             participants_count,
+            reported_participants,
+            group_members: ev.group_members.clone(),
+            assists: gameinfo::assists(&ev.participants, &ev.killer.name, &ev.victim.name),
             player_equipment: ev.killer.equipment.clone(),
             opponent_equipment: ev.victim.equipment.clone(),
             victim_inventory,
@@ -1381,10 +1431,11 @@ fn build_player_snapshot(
             .as_ref()
             .map(|s| s.quality.clamp(1, 5))
             .unwrap_or(1);
-        let participants_count = ev
-            .number_of_participants
-            .max(ev.participants.len() as u32)
-            .max(1);
+        let (participants_count, reported_participants) = gameinfo::participant_count(
+            ev.number_of_participants,
+            ev.participants.len(),
+            ev.group_member_count.max(ev.group_members.len() as u32),
+        );
         let estimated_gear_value = estimate_equipment_silver(&ev.victim.equipment, None);
         let victim_inventory = extract_victim_inventory(&ev.victim);
         combats.push(PlayerCombatEntry {
@@ -1402,6 +1453,9 @@ fn build_player_snapshot(
             opponent_item_power: ev.killer.average_item_power.round() as i64,
             fame: ev.total_victim_kill_fame,
             participants_count,
+            reported_participants,
+            group_members: ev.group_members.clone(),
+            assists: gameinfo::assists(&ev.participants, &ev.killer.name, &ev.victim.name),
             player_equipment: ev.victim.equipment.clone(),
             opponent_equipment: ev.killer.equipment.clone(),
             victim_inventory,
@@ -1452,6 +1506,7 @@ fn build_player_snapshot(
     let lifetime_stats = PlayerLifetimeStats {
         pve: PlayerPveBreakdown {
             total: raw_pve.total.max(0),
+            royal: raw_pve.royal.map(|v| v.max(0)),
             outlands: raw_pve.outlands.max(0),
             avalon: raw_pve.avalon.max(0),
             mists: raw_pve.mists.max(0),
@@ -1580,6 +1635,7 @@ mod tests {
                 ..Default::default()
             },
             participants: vec![],
+            group_members: vec![],
         };
 
         let review = event_to_regear_review(
@@ -1621,7 +1677,7 @@ mod tests {
             battle_id: 99,
             total_victim_kill_fame: 480_000,
             number_of_participants: 3,
-            group_member_count: 3,
+            group_member_count: 17,
             killer: KillboardActor {
                 id: "p-1".to_string(),
                 name: "Kaelen".to_string(),
@@ -1636,7 +1692,12 @@ mod tests {
                 equipment: eq_with("T8_2H_BOW_KEEPER", "T8_ARMOR_CLOTH_SET2", None),
                 ..Default::default()
             },
-            participants: vec![],
+            participants: vec![KillboardActor {
+                name: "Medic".into(),
+                healing_done: Some(50.0),
+                ..Default::default()
+            }],
+            group_members: vec![],
         };
         let death_ev = KillboardEventRaw {
             event_id: 2001,
@@ -1659,6 +1720,7 @@ mod tests {
                 ..Default::default()
             },
             participants: vec![],
+            group_members: vec![],
         };
 
         let snap = build_player_snapshot(
@@ -1674,6 +1736,9 @@ mod tests {
         assert_eq!(snap.combats.len(), 2);
         assert_eq!(snap.combats[0].outcome, "kill");
         assert_eq!(snap.combats[0].fame, 480_000);
+        assert_eq!(snap.combats[0].participants_count, 17);
+        assert_eq!(snap.combats[0].assists[0].name, "Medic");
+        assert_eq!(snap.combats[1].participants_count, 6);
         assert_eq!(snap.combats[1].outcome, "death");
         assert_eq!(snap.latest_item_power, 1412);
         assert_eq!(
@@ -1731,6 +1796,7 @@ mod tests {
             "LifetimeStatistics": {
                 "PvE": {
                     "Total": 340500000,
+                    "Royal": 9000000,
                     "Outlands": 210000000,
                     "Avalon": 65000000,
                     "Mists": 38500000,
@@ -1760,6 +1826,7 @@ mod tests {
         assert_eq!(snap.kill_fame, 15_200_000);
         assert_eq!(snap.pve_fame, 340_500_000);
         assert_eq!(snap.lifetime_stats.pve.total, 340_500_000);
+        assert_eq!(snap.lifetime_stats.pve.royal, Some(9_000_000));
         assert_eq!(snap.lifetime_stats.pve.outlands, 210_000_000);
         assert_eq!(snap.lifetime_stats.pve.avalon, 65_000_000);
         assert_eq!(snap.lifetime_stats.pve.mists, 38_500_000);
@@ -1826,6 +1893,7 @@ mod tests {
                 ..Default::default()
             },
             participants: vec![],
+            group_members: vec![],
         };
 
         let mut snap = build_player_snapshot(

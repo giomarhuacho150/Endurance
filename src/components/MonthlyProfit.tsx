@@ -1,5 +1,18 @@
 import { useEffect, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight } from "lucide-react";
+import { Meter, milestone } from "./ShowcaseCards";
+import { CardArt } from "./BannerArt";
+import { BUILTIN_PROFILE_BANNERS } from "../lib/profileShowcase";
+import {
+  Backpack,
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
+  Coins,
+  Flame,
+  PackageOpen,
+  Sparkles,
+  Trophy,
+} from "lucide-react";
 import { api } from "../lib/tauri";
 import { formatCompactFame, formatSilver } from "../lib/i18n";
 import type { AlbionServer, FarmingMonth, Language } from "../types/pandora";
@@ -55,15 +68,28 @@ export function MonthlyProfit({
     (top, d) => (!top || d.estimated_silver > top.estimated_silver ? d : top),
     undefined,
   );
-  const silver = result?.estimated_silver ?? 0;
+  const recorded = days.filter((d) => d[metric] != null);
+  const average = recorded.length
+    ? Math.round((result?.[metric] ?? 0) / recorded.length)
+    : null;
+  const peak = recorded.reduce<(typeof days)[number] | undefined>(
+    (top, d) => (!top || (d[metric] ?? 0) > (top[metric] ?? 0) ? d : top),
+    undefined,
+  );
   const number = (n?: number | null) =>
     n == null ? "—" : formatSilver(n, language);
-  const dates = new Date(
-    Date.UTC(first.getUTCFullYear(), first.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  const series = Array.from({ length: dates }, (_, i) =>
-    days.find((d) => Number(d.date_utc.slice(-2)) === i + 1),
-  );
+  let run = 0,
+    streak = 0;
+  days.forEach((day, i) => {
+    const previous = days[i - 1];
+    run =
+      previous &&
+      Number(day.date_utc.slice(-2)) === Number(previous.date_utc.slice(-2)) + 1
+        ? run + 1
+        : 1;
+    streak = Math.max(run, streak);
+  });
+  const sparse = days.length <= 5;
   const max = Math.max(1, ...days.map((d) => d[metric] ?? 0));
   const label = first
     .toLocaleDateString(locale, {
@@ -73,14 +99,12 @@ export function MonthlyProfit({
     })
     .replace(" de ", " ");
   const dateLabel = (index: number) =>
-    new Date(
-      Date.UTC(first.getUTCFullYear(), first.getUTCMonth(), index + 1),
-    ).toLocaleDateString(locale, {
+    new Date(days[index].date_utc + "T00:00:00Z").toLocaleDateString(locale, {
       day: "numeric",
-      month: "long",
+      month: "short",
       timeZone: "UTC",
     });
-  const selected = hover === null ? null : series[hover];
+  const selected = hover === null ? null : days[hover];
   const unknown = es ? "Sin registro" : "Unrecorded";
   const partial = days.some((d) => d.fame === null);
   const money = es ? "Plata" : "Silver",
@@ -88,6 +112,9 @@ export function MonthlyProfit({
   return (
     <section className="wl-animate-fade tabular-nums">
       <header className="flex items-center justify-between">
+        <h2 className="text-xl font-semibold">
+          {es ? "Resumen de tu mes" : "Your month"}
+        </h2>
         <div className="flex items-center gap-1">
           <button
             type="button"
@@ -116,23 +143,12 @@ export function MonthlyProfit({
                 ? days.length === 1
                   ? "día registrado"
                   : "días registrados"
-                : "recorded days"}{" "}
+                : days.length === 1
+                  ? "recorded day"
+                  : "recorded days"}{" "}
               · UTC
             </span>
           )}
-        </div>
-        <div className="flex rounded-lg border border-white/[0.08] bg-[#111114] p-1">
-          {(["estimated_silver", "fame"] as const).map((m) => (
-            <button
-              type="button"
-              key={m}
-              aria-pressed={metric === m}
-              onClick={() => setMetric(m)}
-              className="rounded-md px-4 py-1.5 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white"
-            >
-              {m === "fame" ? fame : money}
-            </button>
-          ))}
         </div>
       </header>
       {!result || !best ? (
@@ -154,155 +170,284 @@ export function MonthlyProfit({
                 : "No recorded activity this month."}
         </div>
       ) : (
-        <>
-          <dl className="my-4 grid grid-cols-4 divide-x divide-white/[0.08] 2xl:my-6">
-            {[
-              [es ? "Plata del mes" : "Monthly silver", number(silver)],
-              [
-                es ? "Fama del mes" : "Monthly fame",
-                number(result.fame),
-                partial
-                  ? result.fame === null
-                    ? unknown
-                    : es
-                      ? "Parcial"
-                      : "Partial"
-                  : "",
-              ],
-              [
-                es ? "Promedio diario" : "Daily average",
-                number(Math.round(silver / days.length)),
-                money.toLowerCase(),
-              ],
-              [
-                es ? "Mejor día" : "Best day",
-                number(best.estimated_silver),
-                dateLabel(Number(best.date_utc.slice(-2)) - 1),
-              ],
-            ].map(([title, value, detail], i) => (
-              <div key={title} className="px-6 first:pl-1">
-                <dt className="text-[13px] text-zinc-400">{title}</dt>
-                <dd className="mt-1 flex flex-wrap items-baseline gap-x-2">
-                  <strong
+        <div className="mt-4 grid grid-cols-[1.14fr_1fr] gap-4 2xl:gap-6">
+          <div className="relative isolate flex min-h-60 flex-col justify-center overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] p-5 2xl:min-h-80 2xl:p-8">
+            <CardArt
+              className="-z-10 opacity-30"
+              src={BUILTIN_PROFILE_BANNERS[9]}
+            />
+            <div className="absolute inset-0 -z-10 bg-linear-to-t from-[#111114] from-20% to-[#111114]/30" />
+            <div className="grid grid-cols-2 gap-6">
+              {(["estimated_silver", "fame"] as const).map((m) => {
+                const isMoney = m === "estimated_silver";
+                const n = result[m],
+                  { goal, progress } = milestone(n ?? 0);
+                const Icon = isMoney ? Coins : Sparkles;
+                return (
+                  <div key={m}>
+                    <div className="flex items-center gap-2 text-[13px] text-zinc-300">
+                      <Icon size={15} />
+                      {isMoney
+                        ? es
+                          ? "Plata del mes"
+                          : "Monthly silver"
+                        : es
+                          ? "Fama del mes"
+                          : "Monthly fame"}
+                      {!isMoney &&
+                        partial &&
+                        n != null &&
+                        (es ? " · Parcial" : " · Partial")}
+                    </div>
+                    <strong
+                      className={
+                        "font-display my-1 block text-3xl font-semibold 2xl:text-[38px] " +
+                        (isMoney ? "text-[#D4B475]" : "text-white")
+                      }
+                    >
+                      {number(n)}
+                    </strong>
+                    {n != null ? (
+                      <>
+                        <Meter
+                          progress={progress}
+                          tone={isMoney ? "#D4B475" : "#D4D4D8"}
+                        />
+                        <div className="mt-2 flex justify-between text-xs text-zinc-300">
+                          <span>
+                            {es ? "Próximo hito" : "Next goal"} ·{" "}
+                            {formatCompactFame(goal)}
+                          </span>
+                          <span>{Math.floor(progress * 100)}%</span>
+                        </div>
+                      </>
+                    ) : (
+                      <span className="text-xs text-zinc-400">{unknown}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <dl className="mt-5 grid grid-cols-[1.6fr_1.25fr_1fr_1fr] gap-3 border-t border-white/[0.08] pt-4 2xl:mt-8 2xl:pt-6">
+              {(
+                [
+                  [
+                    Trophy,
+                    result.best_session_silver != null
+                      ? es
+                        ? "Mejor sesión"
+                        : "Best session"
+                      : es
+                        ? "Mejor día"
+                        : "Best day",
+                    number(result.best_session_silver ?? best.estimated_silver),
+                  ],
+                  [
+                    Flame,
+                    es ? "Mejor racha" : "Best streak",
+                    streak +
+                      " " +
+                      (es
+                        ? streak === 1
+                          ? "día"
+                          : "días"
+                        : streak === 1
+                          ? "day"
+                          : "days"),
+                  ],
+                  [
+                    PackageOpen,
+                    es ? "Cofres" : "Chests",
+                    number(result.chests),
+                  ],
+                  [
+                    Backpack,
+                    es ? "Bolsas" : "Loot bags",
+                    number(result.loot_bags) +
+                      (result.loot_bags != null &&
+                      days.some((d) => d.loot_bags == null)
+                        ? "+"
+                        : ""),
+                  ],
+                ] as const
+              ).map(([Icon, title, n], i) => (
+                <div key={title}>
+                  <dt className="flex items-center gap-1.5 text-xs text-zinc-400">
+                    <Icon size={14} />
+                    {title}
+                  </dt>
+                  <dd
                     className={
-                      "font-display text-[28px] font-semibold leading-tight 2xl:text-[36px] " +
+                      "font-display mt-1 text-[19px] font-semibold 2xl:text-2xl " +
                       (i === 0 ? "text-[#D4B475]" : "")
                     }
                   >
-                    {value}
-                  </strong>
-                  <span className="text-xs text-zinc-400">{detail}</span>
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {metric === "fame" && result.fame === null ? (
-            <p className="rounded-xl bg-[#111114] py-16 text-center text-zinc-300">
-              {es
-                ? "No hay registros de fama para este mes."
-                : "No fame recorded this month."}
-            </p>
-          ) : (
-            <div className="relative rounded-xl border border-white/[0.08] bg-[#111114] px-5 pt-6 pb-3">
-              <div className="relative ml-14 h-[clamp(124px,calc(100vh-526px),490px)]">
-                {[0, 1, 2, 3, 4].map((n) => (
-                  <div
-                    key={n}
-                    className="pointer-events-none absolute w-full border-t border-white/[0.08]"
-                    style={{ bottom: n * 25 + "%" }}
+                    {n}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </div>
+          <div className="relative flex min-w-0 flex-col rounded-xl border border-white/[0.08] bg-[#111114] p-5 2xl:p-8">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-[17px] font-semibold">
+                {es ? "Actividad diaria" : "Daily activity"}
+              </h3>
+              <div className="flex gap-1">
+                {(["estimated_silver", "fame"] as const).map((m) => (
+                  <button
+                    type="button"
+                    key={m}
+                    aria-pressed={metric === m}
+                    onClick={() => setMetric(m)}
+                    className="rounded-md px-3 py-1.5 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white"
                   >
-                    <span className="absolute right-full -translate-y-1/2 pr-3 text-[11px] text-zinc-400">
-                      {formatCompactFame(Math.round((max * n) / 4))}
+                    {m === "fame" ? fame : money}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {metric === "fame" && result.fame === null ? (
+              <p className="my-auto text-sm text-zinc-400">
+                {es
+                  ? "Sin registros de fama este mes."
+                  : "No fame recorded this month."}
+              </p>
+            ) : (
+              <div
+                className={
+                  "relative my-auto flex flex-1 items-stretch gap-1 py-2 " +
+                  (sparse ? "flex-col justify-center" : "min-h-36")
+                }
+                onMouseLeave={() => setHover(null)}
+              >
+                {days.length === 1 && (
+                  <div className="mb-1 flex items-center justify-between text-xs text-zinc-400">
+                    <span className="flex items-center gap-2">
+                      <CalendarDays size={14} />
+                      {es ? "Primer día de actividad" : "First active day"}
+                    </span>
+                    <span>
+                      {best.chests}{" "}
+                      {es
+                        ? best.chests === 1
+                          ? "cofre"
+                          : "cofres"
+                        : best.chests === 1
+                          ? "chest"
+                          : "chests"}
+                      {best.loot_bags != null &&
+                        ` · ${best.loot_bags} ${es ? (best.loot_bags === 1 ? "bolsa" : "bolsas") : best.loot_bags === 1 ? "bag" : "bags"}`}
                     </span>
                   </div>
-                ))}
-                <svg
-                  className="absolute inset-0 h-full w-full"
-                  viewBox={`0 0 ${dates * 10} 100`}
-                  preserveAspectRatio="none"
-                  aria-hidden="true"
-                >
-                  {series.map((day, i) => (
-                    <rect
-                      key={i}
-                      x={i * 10 + 2}
-                      y="0"
-                      rx=".8"
-                      width="6"
-                      height="100"
-                      className="wl-slide origin-bottom"
-                      style={{
-                        transform: `scaleY(${(day?.[metric] ?? 0) / max})`,
-                      }}
-                      fill={
-                        hover === i
-                          ? "#F4F4F5"
-                          : metric === "fame"
-                            ? "#A4B8CB"
-                            : "#D4B475"
-                      }
-                    />
-                  ))}
-                </svg>
-                <div
-                  className="absolute inset-0 -bottom-6 flex"
-                  onMouseLeave={() => setHover(null)}
-                >
-                  {series.map((day, i) => (
+                )}
+                {days.map((day, i) => {
+                  const value = day[metric];
+                  const ratio = (value ?? 0) / max;
+                  const tone =
+                    hover === i
+                      ? "white"
+                      : metric === "fame"
+                        ? "#B4C3D0"
+                        : "#D4B475";
+                  return (
                     <button
                       type="button"
-                      key={i}
-                      aria-label={dateLabel(i) + " · " + number(day?.[metric])}
-                      onFocus={() => setHover(i)}
-                      onBlur={() => setHover(null)}
+                      key={day.date_utc}
+                      aria-label={dateLabel(i) + " · " + number(value)}
                       onMouseEnter={() => setHover(i)}
                       onClick={() => setHover(i)}
-                      className="flex flex-1 items-end justify-center rounded text-xs text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                      onFocus={() => setHover(i)}
+                      onBlur={() => setHover(null)}
+                      className={
+                        "flex min-w-0 items-center rounded text-[11px] text-zinc-400 hover:bg-white/5 " +
+                        (sparse
+                          ? "gap-4 py-1.5 text-xs"
+                          : "flex-1 flex-col justify-end gap-1.5")
+                      }
                     >
-                      {i + 1}
+                      {sparse ? (
+                        <>
+                          <span className="w-14 text-left">{dateLabel(i)}</span>
+                          <span className="flex-1">
+                            <Meter progress={ratio} tone={tone} />
+                          </span>
+                          <strong className="w-24 text-right font-semibold text-zinc-100">
+                            {number(value)}
+                          </strong>
+                        </>
+                      ) : (
+                        <>
+                          <span className="relative w-full max-w-6 flex-1 overflow-hidden rounded-sm bg-white/[0.03]">
+                            <span
+                              className="wl-slide absolute inset-0 origin-bottom"
+                              style={{
+                                background: tone,
+                                transform: `scaleY(${ratio})`,
+                              }}
+                            />
+                          </span>
+                          <span>
+                            {days.length < 22 || i % 2 === 0
+                              ? Number(day.date_utc.slice(-2))
+                              : " "}
+                          </span>
+                        </>
+                      )}
                     </button>
-                  ))}
-                </div>
-                {hover !== null && (
+                  );
+                })}
+                {selected && hover !== null && (
                   <div
                     role="tooltip"
-                    className="pointer-events-none absolute bottom-1 z-10 w-52 rounded-lg border border-white/[0.16] bg-[#16161A] p-3 text-xs shadow-lg"
-                    style={{
-                      left: ((hover + 0.5) * 100) / dates + "%",
-                      transform:
-                        hover >= dates / 2
-                          ? "translateX(-110%)"
-                          : "translateX(10%)",
-                    }}
+                    className="wl-animate-fade pointer-events-none absolute bottom-4 z-10 w-52 rounded-lg border border-white/[0.16] bg-[#16161A] p-3 text-xs shadow-lg"
+                    style={
+                      sparse
+                        ? { left: "25%" }
+                        : hover >= days.length / 2
+                          ? {
+                              right:
+                                ((days.length - hover) * 100) / days.length +
+                                "%",
+                            }
+                          : { left: ((hover + 1) * 100) / days.length + "%" }
+                    }
                   >
                     <strong>{dateLabel(hover)} · UTC</strong>
-                    {selected ? (
+                    {(
                       [
                         [money, selected.estimated_silver],
                         [fame, selected.fame],
                         [es ? "Cofres" : "Chests", selected.chests],
                         [es ? "Bolsas" : "Loot bags", selected.loot_bags],
-                      ].map(([label, n]) => (
-                        <div
-                          key={label}
-                          className="mt-1.5 flex justify-between text-zinc-400"
-                        >
-                          {label}
-                          <span className="text-zinc-100">
-                            {typeof n === "number" ? number(n) : unknown}
-                          </span>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="mt-1 text-zinc-400">{unknown}</p>
-                    )}
+                      ] as const
+                    ).map(([title, n]) => (
+                      <div
+                        key={title}
+                        className="mt-1.5 flex justify-between text-zinc-400"
+                      >
+                        {title}
+                        <span className="text-zinc-100">
+                          {n === null ? unknown : number(n)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
                 )}
               </div>
-              <div className="h-6" />
+            )}
+            <div className="flex justify-between gap-2 border-t border-white/[0.08] pt-3 text-xs text-zinc-400">
+              <span>
+                {es ? "Promedio diario" : "Daily average"} · {number(average)}{" "}
+                {(metric === "fame" ? fame : money).toLowerCase()}
+              </span>
+              <span>
+                {es ? "Mejor día" : "Best day"} ·{" "}
+                {peak ? dateLabel(days.indexOf(peak)) : "—"}
+              </span>
             </div>
-          )}
-        </>
+          </div>
+        </div>
       )}
     </section>
   );

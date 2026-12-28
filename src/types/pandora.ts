@@ -114,6 +114,7 @@ interface FarmingTotals {
 }
 
 export interface FarmingMonth extends FarmingTotals {
+  best_session_silver: number | null;
   days: (FarmingTotals & { date_utc: string })[];
 }
 
@@ -635,7 +636,26 @@ export interface PlayerSearchHit {
   death_fame: number;
 }
 
+export interface KillGroupMember {
+  name: string | null;
+  fame: number | null;
+}
+
+export interface KillAssist {
+  name: string;
+  guild: string;
+  alliance: string;
+  weapon: string | null;
+  quality: number;
+  ip: number;
+  damage_pct: number | null;
+  healing_pct: number | null;
+}
+
 export interface PlayerCombatEntry {
+  reported_participants?: number;
+  group_members?: KillGroupMember[];
+  assists?: KillAssist[];
   event_id: number;
   timestamp: string;
   outcome: "kill" | "death";
@@ -657,6 +677,7 @@ export interface PlayerCombatEntry {
 }
 
 export interface PlayerPveBreakdown {
+  royal?: number | null;
   total: number;
   outlands: number;
   avalon: number;
@@ -1008,6 +1029,9 @@ export interface BattleWeapon {
 }
 
 export interface BattleKillDetail {
+  victim_inventory: VictimInventoryItem[];
+  assists: KillAssist[];
+  group_members: KillGroupMember[];
   summary: BattleNotableKill;
   killer_equipment: KillboardEquipment;
   victim_equipment: KillboardEquipment;
@@ -1051,6 +1075,7 @@ export interface BattleNotableKill {
   victim_ip: number;
   kill_fame: number;
   participants: number;
+  reported_participants: number;
 }
 
 export interface BattleNotableKillsResponse {

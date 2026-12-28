@@ -1420,7 +1420,11 @@ async fn cmd_fetch_kill_detail(
     server: AlbionServer,
     event_id: i64,
 ) -> Result<BattleKillDetail, String> {
-    state.battles.fetch_kill_detail(server, event_id).await
+    let mut detail = state.battles.fetch_kill_detail(server, event_id).await?;
+    for item in &mut detail.victim_inventory {
+        (item.name_en, item.name_es) = state.catalog.resolve_display_names(&item.type_id);
+    }
+    Ok(detail)
 }
 
 #[tauri::command]

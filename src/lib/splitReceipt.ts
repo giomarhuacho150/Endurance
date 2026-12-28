@@ -337,16 +337,17 @@ export function formatParticipantAdjustment(
   const parts: string[] = [];
   if (p.roleBonusSilver)
     parts.push("+" + formatSilver(p.roleBonusSilver, language));
+  const fine = language === "es" ? "multa" : "fine";
   if (p.penaltySilver) {
     parts.push(
       "-" +
         formatSilver(p.penaltySilver, language) +
-        (p.penaltyKind === "percent" ? " (" + p.penaltyValue + "%)" : ""),
+        (p.penaltyKind === "percent" ? ` (${fine} ${p.penaltyValue}%)` : ` (${fine})`),
     );
     if (p.penaltyReason) parts.push(p.penaltyReason);
   }
   if (p.bonusSilver)
-    parts.push("+" + formatSilver(p.bonusSilver, language) + " (redist.)");
+    parts.push("+" + formatSilver(p.bonusSilver, language) + ` (${fine})`);
   return parts.join(" · ") || "—";
 }
 

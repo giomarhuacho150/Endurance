@@ -261,6 +261,7 @@ pub struct FarmingDay {
 #[derive(Debug, Default, Serialize)]
 pub struct FarmingMonth {
     days: Vec<FarmingDay>,
+    best_session_silver: Option<i64>,
     estimated_silver: i64,
     fame: Option<i64>,
     chests: i64,
@@ -276,6 +277,7 @@ pub struct FarmingCounters {
     fame: i64,
     bags: i64,
     last_date: String,
+    session_silver: i64,
 }
 
 impl FarmingCounters {
@@ -309,6 +311,26 @@ impl FarmingCounters {
         let fame = session.total_fame.max(self.fame);
         let bags = i64::from(session.loot_bags.bags_opened).max(self.bags);
         let date = date.to_string();
+        // This is a separate session total, never added to daily silver.
+        // Attribute a session spanning midnight to the day it first earned silver.
+        if self.session_silver != session.estimated_silver {
+            let conn = db.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            conn.execute(
+                "INSERT INTO farming_sessions
+                 (server,player_name_key,started_at,date_utc,estimated_silver)
+                 VALUES (?1,?2,?3,?4,?5)
+                 ON CONFLICT(server,player_name_key,started_at) DO UPDATE SET
+                 estimated_silver=excluded.estimated_silver",
+                params![
+                    self.server.as_str(),
+                    name.to_ascii_lowercase(),
+                    start,
+                    date,
+                    session.estimated_silver
+                ],
+            )?;
+            self.session_silver = session.estimated_silver;
+        }
         if fame == self.fame && bags == self.bags {
             if self.last_date == date || session.status != "active" {
                 return Ok(());
@@ -1480,7 +1502,20 @@ impl Database {
                 })
             },
         )?;
-        let mut result = FarmingMonth::default();
+        let mut result = FarmingMonth {
+            best_session_silver: conn.query_row(
+                "SELECT MAX(estimated_silver) FROM farming_sessions
+                 WHERE server=?1 AND player_name_key=?2 AND date_utc BETWEEN ?3 AND ?4",
+                params![
+                    server.as_str(),
+                    player.trim().to_ascii_lowercase(),
+                    first.to_string(),
+                    format!("{month}-31")
+                ],
+                |row| row.get(0),
+            )?,
+            ..Default::default()
+        };
         for row in rows {
             let day = row?;
             result.estimated_silver += day.estimated_silver;
@@ -2214,6 +2249,34 @@ mod tests {
         for malformed in ["2025-00", "2025-13", "2024-2", "2024-02-20", ""] {
             assert!(db.farming_month(server, "Solo", malformed).is_err());
         }
+    }
+
+    #[test]
+    fn best_session_tracks_repricing_and_does_not_duplicate_daily_silver() {
+        let db = Database::open_in_memory().unwrap();
+        let server = db.get_app_config().unwrap().active_server;
+        let mut counters = FarmingCounters::default();
+        let mut session = crate::capture::tracker::LiveSessionPayload {
+            started_at: Some(1),
+            detected_player_name: Some("Solo".into()),
+            estimated_silver: 150,
+            total_fame: 10,
+            ..Default::default()
+        };
+        let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        counters.observe(&db, &session, day).unwrap();
+        session.estimated_silver = 115;
+        counters.observe(&db, &session, day.succ_opt().unwrap()).unwrap();
+        session.started_at = Some(2);
+        session.estimated_silver = 80;
+        counters.observe(&db, &session, day.succ_opt().unwrap()).unwrap();
+        let dec = db.farming_month(server, "solo", "2026-12").unwrap();
+        assert_eq!(dec.best_session_silver, Some(115));
+        assert_eq!(dec.estimated_silver, 0);
+        let jan = db.farming_month(server, "solo", "2027-01").unwrap();
+        assert_eq!(jan.best_session_silver, Some(80));
+        let other = db.farming_month(server, "other", "2027-01").unwrap();
+        assert_eq!(other.best_session_silver, None);
     }
 
     #[test]

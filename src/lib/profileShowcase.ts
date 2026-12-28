@@ -6,11 +6,33 @@ export const BUILTIN_PROFILE_BANNERS: readonly string[] = [
   DEFAULT_PROFILE_BANNER,
   ...Array.from(
     { length: BUILTIN_BANNER_COUNT },
-    (_, idx) => `/assets/banners/banner-${String(idx + 1).padStart(2, "0")}.jpg`,
+    (_, idx) =>
+      `/assets/banners/banner-${String(idx + 1).padStart(2, "0")}.jpg`,
   ),
 ];
 
+export const CENTER_FRAME = { x: 50, y: 50, zoom: 1 };
+export type BannerFrame = typeof CENTER_FRAME;
+
+export function clampFrame(frame?: BannerFrame): BannerFrame {
+  const clamp = (
+    n: number | undefined,
+    min: number,
+    max: number,
+    fallback: number,
+  ) =>
+    n !== undefined && Number.isFinite(n)
+      ? Math.min(max, Math.max(min, n))
+      : fallback;
+  return {
+    x: clamp(frame?.x, 0, 100, 50),
+    y: clamp(frame?.y, 0, 100, 50),
+    zoom: clamp(frame?.zoom, 1, 2.5, 1),
+  };
+}
+
 export interface PlayerShowcasePrefs {
+  frame: BannerFrame;
   bannerUrl: string | null;
   discord: string;
   twitch: string;
@@ -25,6 +47,7 @@ interface PersistedShowcaseV1 {
 const STORAGE_KEY = "pandora_profile_showcase_v1";
 
 const EMPTY_PREFS: PlayerShowcasePrefs = {
+  frame: CENTER_FRAME,
   bannerUrl: null,
   discord: "",
   twitch: "",
@@ -76,6 +99,7 @@ function sanitizePrefs(
 
   return {
     bannerUrl,
+    frame: clampFrame(raw?.frame),
     discord: sanitizeHandle(raw?.discord),
     twitch: sanitizeHandle(raw?.twitch),
     social: sanitizeHandle(raw?.social),

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { RefreshCw, Swords, Users, X } from "lucide-react";
-import { formatHumanTimestamp, formatSilver } from "../lib/i18n";
+import { RefreshCw, Swords, X } from "lucide-react";
+import { formatHumanTimestamp } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import { fallbackShortWeaponName, weaponFamilyKey } from "../lib/weapons";
 import type {
@@ -12,7 +12,7 @@ import type {
   Language,
 } from "../types/pandora";
 import { AlbionItemIcon } from "./AlbionItemIcon";
-import { formatGuildAlliance, LoadoutPanel } from "./LoadoutPanel";
+import { formatGuildAlliance, KillDuel } from "./LoadoutPanel";
 
 const roles = [
   [
@@ -236,7 +236,7 @@ export function KillInspector({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="wl-animate-card m-auto max-h-[calc(100vh-48px)] w-[852px] max-w-[calc(100vw-48px)] overflow-y-auto rounded-xl border border-white/[0.08] bg-[#111114] text-zinc-100 backdrop:bg-black/80"
+      className="wl-animate-card m-auto max-h-[calc(100vh-48px)] w-[928px] max-w-[calc(100vw-48px)] overflow-y-auto rounded-xl border border-white/[0.08] bg-[#111114] text-zinc-100 backdrop:bg-black/80"
     >
       <header className="flex items-center gap-3 border-b border-white/[0.08] px-5 py-4">
         <Swords size={19} className="text-zinc-400" />
@@ -244,6 +244,11 @@ export function KillInspector({
           {es ? "Detalle de la baja" : "Kill details"}
         </h2>
         <span className="text-xs text-zinc-400">#{eventId}</span>
+        {kill && (
+          <time className="text-xs text-zinc-400">
+            {formatHumanTimestamp(kill.timestamp, language).exactUtc}
+          </time>
+        )}
         <button
           type="button"
           className="ml-auto rounded-md p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
@@ -276,66 +281,30 @@ export function KillInspector({
           className="wl-animate-fade min-h-[384px] p-6 text-zinc-400"
         >
           {es ? "Cargando equipo…" : "Loading gear…"}
-          <div className="mt-7 grid grid-cols-2 gap-10">
-            {[0, 1].map((n) => (
-              <div key={n} className="grid grid-cols-5 gap-4">
-                <div className="col-span-5 mb-2 h-6 w-40 rounded bg-white/[0.08]" />
-                {Array.from({ length: 10 }, (_, i) => (
-                  <div
-                    key={i}
-                    className="aspect-square rounded-md bg-white/[0.06]"
-                  />
-                ))}
-              </div>
-            ))}
-          </div>
         </div>
       ) : (
-        <div className="wl-animate-fade">
-          <div className="flex items-center gap-6 border-b border-white/[0.08] bg-[#09090B] px-6 py-5 text-xs text-zinc-400">
-            <div>
-              {es ? "Fama de la baja" : "Kill fame"}
-              <p className="font-display mt-1 text-[32px] leading-none font-semibold text-[#D4B475]">
-                {formatSilver(kill.kill_fame, language)}
-              </p>
-            </div>
-            <span className="ml-auto flex items-center gap-2">
-              <Users size={15} />
-              {kill.participants} {es ? "participantes" : "participants"}
-            </span>
-            <time>
-              {formatHumanTimestamp(kill.timestamp, language).exactUtc}
-            </time>
-          </div>
-          <div className="grid grid-cols-2 divide-x divide-white/[0.08] py-1">
-            <LoadoutPanel
-              roleLabel={es ? "Asesino" : "Killer"}
-              outcomeTone="killer"
-              isSelf={false}
-              language={language}
-              playerName={kill.killer_name}
-              guildDisplay={formatGuildAlliance(
-                kill.killer_guild,
-                kill.killer_alliance,
-              )}
-              itemPower={kill.killer_ip}
-              equipment={detail.killer_equipment}
-            />
-            <LoadoutPanel
-              roleLabel={es ? "Víctima" : "Victim"}
-              outcomeTone="victim"
-              isSelf={false}
-              language={language}
-              playerName={kill.victim_name}
-              guildDisplay={formatGuildAlliance(
-                kill.victim_guild,
-                kill.victim_alliance,
-              )}
-              itemPower={kill.victim_ip}
-              equipment={detail.victim_equipment}
-            />
-          </div>
-        </div>
+        <KillDuel
+          key={eventId}
+          language={language}
+          killer={{
+            name: kill.killer_name,
+            guild: formatGuildAlliance(kill.killer_guild, kill.killer_alliance),
+            ip: kill.killer_ip,
+            equipment: detail.killer_equipment,
+          }}
+          victim={{
+            name: kill.victim_name,
+            guild: formatGuildAlliance(kill.victim_guild, kill.victim_alliance),
+            ip: kill.victim_ip,
+            equipment: detail.victim_equipment,
+          }}
+          fame={kill.kill_fame}
+          participants={kill.participants}
+          groupMembers={detail.group_members}
+          reportedParticipants={kill.reported_participants}
+          assists={detail.assists}
+          inventory={detail.victim_inventory}
+        />
       )}
     </dialog>
   );

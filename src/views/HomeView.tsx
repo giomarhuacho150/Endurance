@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
   AtSign,
-  Backpack,
   Coins,
   Compass,
   Crown,
@@ -11,7 +10,6 @@ import {
   Hammer,
   Image as ImageIcon,
   MessageCircle,
-  Pencil,
   Pickaxe,
   RefreshCw,
   Search,
@@ -21,11 +19,16 @@ import {
   Swords,
   Trophy,
   Tv,
-  Users,
   X,
 } from "lucide-react";
 import type { SyncPlayerResult } from "../App";
-import { formatGuildAlliance, LoadoutPanel } from "../components/LoadoutPanel";
+import { BannerArt } from "../components/BannerArt";
+import {
+  Progression,
+  Weapons,
+  type Discipline,
+} from "../components/ShowcaseCards";
+import { formatGuildAlliance, KillDuel } from "../components/LoadoutPanel";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { MonthlyProfit } from "../components/MonthlyProfit";
 import { PlayerAvatar } from "../components/PlayerAvatar";
@@ -37,7 +40,6 @@ import {
   formatCompactSilver,
   formatHumanTimestamp,
   formatSilver,
-  serverLabel,
   TEXT,
 } from "../lib/i18n";
 import {
@@ -81,30 +83,7 @@ interface HomeViewProps {
 
 type HomeSubTab = "summary" | "progression" | "profit";
 
-const GLASS_PANEL =
-  "rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.44)]";
-
-const PVE_ZONE_ICONS: Record<
-  string,
-  { itemId: string; fallbackIcon: ComponentType<{ className?: string }> }
-> = {
-  outlands: { itemId: "T8_CAPEITEM_UNDEAD", fallbackIcon: Skull },
-  royal_other: { itemId: "T8_CAPEITEM_FW_MARTLOCK", fallbackIcon: Crown },
-  avalon: { itemId: "T8_SHARD_AVALONIAN", fallbackIcon: Sparkles },
-  mists: { itemId: "T8_CAPEITEM_FW_BRECILIEN", fallbackIcon: Compass },
-  corrupted: { itemId: "T8_OFF_DEMONSKULL_HELL", fallbackIcon: Flame },
-  hellgate: { itemId: "T8_CAPEITEM_DEMON", fallbackIcon: Swords },
-};
-
-const PROFESSION_ICONS: Record<
-  string,
-  { itemId: string; fallbackIcon: ComponentType<{ className?: string }> }
-> = {
-  gathering: { itemId: "T8_2H_TOOL_PICK", fallbackIcon: Pickaxe },
-  crafting: { itemId: "T8_JOURNAL_WARRIOR_EMPTY", fallbackIcon: Hammer },
-  fishing: { itemId: "T8_2H_TOOL_FISHINGROD", fallbackIcon: Fish },
-  farming: { itemId: "T8_PUMPKIN", fallbackIcon: Sprout },
-};
+const GLASS_PANEL = "rounded-xl border border-white/[0.08] bg-[#111114]";
 
 function friendlyWeaponLabel(
   weaponId: string | null | undefined,
@@ -142,10 +121,9 @@ export function HomeView({
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
   const [isLiveRunning, setIsLiveRunning] = useState(false);
 
-  // Inline Character Switch
-  const [editingIdentity, setEditingIdentity] = useState(false);
-  const [nickInput, setNickInput] = useState(displayName);
-  const [switchError, setSwitchError] = useState<string | null>(null);
+  const combatRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLElement>(null);
+  const [weaponFilter, setWeaponFilter] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   // Master-detail PvP inspector state
@@ -160,10 +138,8 @@ export function HomeView({
   const attemptedWeaponIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
-    setNickInput(displayName);
-    setSwitchError(null);
     setSyncError(null);
-    setEditingIdentity(false);
+    setWeaponFilter(null);
     setSelectedCombatId(null);
     setShowcase(loadPlayerShowcase(displayName));
   }, [displayName, activeServer]);
@@ -278,9 +254,21 @@ export function HomeView({
     return { kills, deaths, avgIp };
   }, [combats, playerSnapshot?.latest_item_power]);
 
+  const weaponCombats = useMemo(
+    () =>
+      weaponFilter
+        ? combats.filter(
+            (c) =>
+              weaponFamilyKey(
+                c.player_weapon || c.player_equipment?.MainHand?.Type || "",
+              ) === weaponFilter,
+          )
+        : combats,
+    [combats, weaponFilter],
+  );
   const filteredCombats = useMemo(() => {
     const q = pvpQuery.trim().toLowerCase();
-    return combats.filter((c) => {
+    return weaponCombats.filter((c) => {
       if (pvpFilter !== "all" && c.outcome !== pvpFilter) return false;
       if (q) {
         const matchName = c.opponent_name.toLowerCase().includes(q);
@@ -290,7 +278,7 @@ export function HomeView({
       }
       return true;
     });
-  }, [combats, pvpFilter, pvpQuery]);
+  }, [weaponCombats, pvpFilter, pvpQuery]);
 
   // Keep most recent filtered event selected automatically
   const activeCombat = useMemo(() => {
@@ -303,7 +291,6 @@ export function HomeView({
   }, [filteredCombats, selectedCombatId]);
 
   function handleSaveShowcase(next: PlayerShowcasePrefs) {
-    setShowcase(next);
     const saved = savePlayerShowcase(displayName, next);
     if (!saved) {
       onNotify(
@@ -313,39 +300,8 @@ export function HomeView({
       );
       return;
     }
+    setShowcase(next);
     onNotify(isEs ? "Portada actualizada." : "Profile banner updated.");
-  }
-
-  async function handleSubmitIdentity(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = nickInput.trim();
-    if (!clean) return;
-    setSwitchError(null);
-
-    const sameIdentity =
-      playerSnapshot &&
-      playerSnapshot.server === activeServer &&
-      playerSnapshot.name.toLowerCase() === clean.toLowerCase();
-
-    const res = await onSyncPlayer(
-      activeServer,
-      clean,
-      sameIdentity ? playerSnapshot.player_id : null,
-      { silentErrorToast: true },
-    );
-
-    if (res.ok) {
-      setEditingIdentity(false);
-      setSwitchError(null);
-      setSyncError(null);
-    } else {
-      setSwitchError(
-        res.error ||
-          (isEs
-            ? `No encontramos ese personaje en ${serverLabel(activeServer, language)}.`
-            : `We couldn't find that character on ${serverLabel(activeServer, language)}.`),
-      );
-    }
   }
 
   async function handleQuickRefresh() {
@@ -407,10 +363,14 @@ export function HomeView({
   const pveMists = lifetimeStats?.pve.mists ?? 0;
   const pveHellgate = lifetimeStats?.pve.hellgate ?? 0;
   const pveCorrupted = lifetimeStats?.pve.corrupted_dungeon ?? 0;
-  const pveRoyalOther = Math.max(
-    0,
-    pveFame - (pveOutlands + pveAvalon + pveMists + pveHellgate + pveCorrupted),
-  );
+  const royalReported = lifetimeStats?.pve.royal;
+  const pveRoyal =
+    royalReported ??
+    Math.max(
+      0,
+      pveFame -
+        (pveOutlands + pveAvalon + pveMists + pveHellgate + pveCorrupted),
+    );
   const gatheringFame = lifetimeStats?.gathering_total ?? 0;
   const craftingFame = lifetimeStats?.crafting_total ?? 0;
   const fishingFame = lifetimeStats?.fishing_fame ?? 0;
@@ -419,113 +379,64 @@ export function HomeView({
   const professionsTotal = gatheringFame + craftingFame + fishingFarmingTotal;
   const lifetimeTotalFame = killFame + pveFame + professionsTotal;
 
-  const pveZoneRows = useMemo(() => {
-    const entries = [
-      {
-        key: "outlands",
-        label: isEs ? "Zona Negra" : "Outlands",
-        value: pveOutlands,
-      },
-      {
-        key: "royal_other",
-        label: isEs ? "Continente Real / Otros" : "Royal Continent / Other",
-        value: pveRoyalOther,
-      },
-      {
-        key: "avalon",
-        label: "Avalon",
-        value: pveAvalon,
-      },
-      {
-        key: "mists",
-        label: isEs ? "Nieblas" : "Mists",
-        value: pveMists,
-      },
-      {
-        key: "corrupted",
-        label: isEs ? "Corruptas" : "Corrupted",
-        value: pveCorrupted,
-      },
-      {
-        key: "hellgate",
-        label: "Hellgate",
-        value: pveHellgate,
-      },
-    ].sort((a, b) => b.value - a.value);
-
-    const sum = entries.reduce((acc, e) => acc + Math.max(0, e.value), 0);
-    const denom = Math.max(pveFame, sum);
-    const maxVal = Math.max(1, ...entries.map((e) => e.value));
-
-    return entries.map((e, idx) => {
-      const pct = denom > 0 ? (e.value / denom) * 100 : 0;
-      const pctLabel =
-        e.value <= 0 ? "0%" : pct >= 1 ? `${Math.round(pct)}%` : "<1%";
-      const barPct = e.value > 0 ? Math.max(2, (e.value / maxVal) * 100) : 0;
-      return {
-        ...e,
-        pctLabel,
-        barPct,
-        isTop: idx === 0 && e.value > 0,
-      };
-    });
-  }, [
-    isEs,
-    pveFame,
-    pveOutlands,
-    pveRoyalOther,
-    pveAvalon,
-    pveMists,
-    pveCorrupted,
-    pveHellgate,
-  ]);
-
-  const economyProfessionRows = useMemo(() => {
-    const entries = [
-      {
-        key: "crafting",
-        label: isEs ? "Crafteo" : "Crafting",
-        value: craftingFame,
-      },
-      {
-        key: "gathering",
-        label: isEs ? "Recolección" : "Gathering",
-        value: gatheringFame,
-      },
-      {
-        key: "fishing",
-        label: isEs ? "Pesca" : "Fishing",
-        value: fishingFame,
-      },
-      {
-        key: "farming",
-        label: isEs ? "Agricultura" : "Farming",
-        value: farmingFame,
-      },
-    ].sort((a, b) => b.value - a.value);
-
-    const maxVal = Math.max(1, ...entries.map((e) => e.value));
-
-    return entries.map((row, idx) => {
-      const pct = professionsTotal > 0 ? (row.value / professionsTotal) * 100 : 0;
-      const pctLabel =
-        row.value <= 0 ? "0%" : pct >= 1 ? `${Math.round(pct)}%` : "<1%";
-      const barPct = row.value > 0 ? Math.max(2, (row.value / maxVal) * 100) : 0;
-      return {
-        ...row,
-        pctLabel,
-        barPct,
-        isTop: idx === 0 && row.value > 0,
-      };
-    });
-  }, [
-    isEs,
-    craftingFame,
-    gatheringFame,
-    fishingFame,
-    farmingFame,
-    professionsTotal,
-  ]);
+  const disciplines: Discipline[] = [
+    {
+      label: isEs ? "Zona Negra" : "Outlands",
+      value: pveOutlands,
+      icon: Skull,
+      scene: 16,
+    },
+    {
+      label: isEs ? "Continente Real" : "Royal Continent",
+      value: pveRoyal,
+      icon: Crown,
+      scene: 5,
+      description:
+        royalReported != null
+          ? undefined
+          : isEs
+            ? "Estimación que incluye la fama PvE que Albion no asigna a otras zonas."
+            : "Estimate including PvE fame Albion leaves unassigned to other zones.",
+    },
+    { label: "Avalon", value: pveAvalon, icon: Sparkles, scene: 13 },
+    {
+      label: isEs ? "Nieblas" : "Mists",
+      value: pveMists,
+      icon: Compass,
+      scene: 20,
+    },
+    {
+      label: isEs ? "Corruptas" : "Corrupted",
+      value: pveCorrupted,
+      icon: Flame,
+      scene: 21,
+    },
+    { label: "Hellgate", value: pveHellgate, icon: Swords, scene: 27 },
+    {
+      label: isEs ? "Crafteo" : "Crafting",
+      value: craftingFame,
+      icon: Hammer,
+      scene: 2,
+    },
+    {
+      label: isEs ? "Recolección" : "Gathering",
+      value: gatheringFame,
+      icon: Pickaxe,
+      scene: 23,
+    },
+    {
+      label: isEs ? "Pesca" : "Fishing",
+      value: fishingFame,
+      icon: Fish,
+      scene: 15,
+    },
+    {
+      label: isEs ? "Agricultura" : "Farming",
+      value: farmingFame,
+      icon: Sprout,
+      scene: 26,
+    },
+  ];
 
   const pveTooltip = useMemo(() => {
     const lines = [
@@ -552,9 +463,9 @@ export function HomeView({
         `${isEs ? "Corruptas" : "Corrupted"}: ${formatSilver(pveCorrupted, language)}`,
       );
     }
-    if (pveRoyalOther > 0) {
+    if (pveRoyal > 0) {
       lines.push(
-        `${isEs ? "Continente Real / Otros" : "Royal Continent / Other"}: ${formatSilver(pveRoyalOther, language)}`,
+        `${isEs ? "Continente Real" : "Royal Continent"}: ${formatSilver(pveRoyal, language)}`,
       );
     }
     return lines.join("\n");
@@ -567,7 +478,7 @@ export function HomeView({
     pveMists,
     pveHellgate,
     pveCorrupted,
-    pveRoyalOther,
+    pveRoyal,
   ]);
 
   const guildName = playerSnapshot?.guild_name ?? null;
@@ -575,8 +486,12 @@ export function HomeView({
   const guildFullDisplay =
     formatGuildAlliance(guildName, allianceName) ?? t.homeNoGuild;
 
-  const recentKills = playerSnapshot?.recent_kills ?? recentSummary.kills;
-  const recentDeaths = playerSnapshot?.recent_deaths ?? recentSummary.deaths;
+  const recentKills = weaponFilter
+    ? weaponCombats.filter((c) => c.outcome === "kill").length
+    : (playerSnapshot?.recent_kills ?? recentSummary.kills);
+  const recentDeaths = weaponFilter
+    ? weaponCombats.length - recentKills
+    : (playerSnapshot?.recent_deaths ?? recentSummary.deaths);
   const avgIpDisplay =
     recentSummary.avgIp > 0 ? formatSilver(recentSummary.avgIp, language) : "—";
 
@@ -615,37 +530,20 @@ export function HomeView({
       ? activeCombat.opponent_equipment
       : activeCombat.player_equipment;
 
-    const inventory = activeCombat.victim_inventory ?? [];
-    const totalBagCount = inventory.reduce((sum, it) => sum + Math.max(1, it.count), 0);
-
-    const totalIp = Math.max(0, killerIp) + Math.max(0, victimIp);
-    const killerIpPct =
-      totalIp > 0
-        ? Math.min(82, Math.max(18, Math.round((killerIp / totalIp) * 100)))
-        : 50;
-    const ipDiff = killerIp > 0 && victimIp > 0 ? killerIp - victimIp : 0;
-    const participants = Math.max(
-      1,
-      Math.trunc(Number(activeCombat.participants_count) || 1),
-    );
-    const assists = Math.max(0, participants - 1);
-
     return {
       isKill,
-      killerName,
-      killerGuild,
-      killerIp,
-      killerEq,
-      victimName,
-      victimGuild,
-      victimIp,
-      victimEq,
-      killerIpPct,
-      ipDiff,
-      participants,
-      assists,
-      inventory,
-      totalBagCount,
+      killer: {
+        name: killerName,
+        guild: killerGuild,
+        ip: killerIp,
+        equipment: killerEq,
+      },
+      victim: {
+        name: victimName,
+        guild: victimGuild,
+        ip: victimIp,
+        equipment: victimEq,
+      },
       estSilver: Math.max(0, activeCombat.estimated_gear_value ?? 0),
       timeInfo: formatHumanTimestamp(activeCombat.timestamp, language),
     };
@@ -653,23 +551,19 @@ export function HomeView({
 
   const monthly = subTab === "profit";
   return (
-    <div className={monthly ? "relative space-y-2" : "relative space-y-6"}>
-      <section className="group/hero wl-animate-fade relative z-10 -mx-5 -mt-5 overflow-hidden xl:-mx-7">
-        <img
-          src={bannerUrl}
-          alt=""
-          draggable={false}
-          decoding="async"
-          className="absolute inset-0 h-full w-full object-cover object-center opacity-[0.96]"
-        />
-
+    <div className="relative space-y-2">
+      <section
+        ref={heroRef}
+        className="group/hero wl-animate-fade relative -mx-5 -mt-5 h-[clamp(248px,28vh,316px)] overflow-hidden xl:-mx-7"
+      >
+        <BannerArt src={bannerUrl} frame={showcase.frame} />
         {/* Gentle side framing preserving artwork clarity */}
         <div
           aria-hidden="true"
           className="absolute inset-0"
           style={{
             background:
-              "linear-gradient(90deg, rgba(9,9,11,0.52) 0%, rgba(9,9,11,0.16) 28%, rgba(9,9,11,0.12) 68%, rgba(9,9,11,0.48) 100%)",
+              "linear-gradient(90deg, rgba(9,9,11,0.65) 0%, rgba(9,9,11,0.40) 25%, rgba(9,9,11,0.04) 53%, rgba(9,9,11,0.35) 100%)",
           }}
         />
         {/* Progressive bottom scrim merging seamlessly into the global ambient backdrop */}
@@ -683,11 +577,8 @@ export function HomeView({
         />
 
         {/* Hero Content */}
-        <div className={`relative z-10 flex w-full flex-col justify-between px-5 xl:px-7 ${
-          monthly ? "gap-1 py-3" : "min-h-[290px] gap-6 pt-5 pb-7 xl:min-h-[330px]"
-        }`}>
-          {/* Top-right quiet ghost banner chip & minimal icon-only refresh */}
-          <div className="flex items-center justify-end gap-1.5">
+        <div className="relative flex h-full w-full items-center px-5 xl:px-7">
+          <div className="absolute top-4 right-5 z-10 flex gap-1.5 xl:right-7">
             <button
               type="button"
               onMouseEnter={() => preloadBannerGallery()}
@@ -719,19 +610,22 @@ export function HomeView({
           </div>
 
           {/* Main Identity Row + Dominant Unboxed Trophy Stats */}
-          <div className="flex flex-col justify-between gap-8 xl:flex-row xl:items-end">
-            <div className="flex min-w-0 items-center gap-5 sm:gap-6">
+          <div className="flex h-full w-full items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-4">
               <button
                 type="button"
+                data-portrait
                 onClick={onOpenAvatarPicker}
-                title={isEs ? "Cambiar avatar y marco" : "Change avatar & frame"}
-                className="group relative size-[120px] shrink-0 overflow-visible rounded-full bg-transparent wl-slide shadow-[0_8px_24px_#0008] hover:scale-[1.035] focus-visible:outline-white"
+                title={
+                  isEs ? "Cambiar avatar y marco" : "Change avatar & frame"
+                }
+                className="group relative size-[210px] shrink-0 overflow-visible rounded-full bg-transparent wl-slide drop-shadow-[0_10px_18px_#0008] motion-safe:hover:[transform:scale(1.035)] focus-visible:outline-white"
               >
                 <PlayerAvatar
                   src={avatarSrc}
                   playerName={displayName}
                   frame={avatarFrame}
-                  className={avatarFrame !== "none" ? "h-full w-full scale-[1.08]" : "h-full w-full"}
+                  size={210}
                 />
                 <div className="absolute inset-3 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
                   <ImageIcon className="h-5 w-5 text-zinc-100" />
@@ -739,73 +633,12 @@ export function HomeView({
               </button>
 
               <div className="min-w-0 space-y-2">
-                {editingIdentity ? (
-                  <div className="space-y-1.5">
-                    <form
-                      onSubmit={(e) => void handleSubmitIdentity(e)}
-                      className="flex flex-wrap items-center gap-2"
-                    >
-                      <input
-                        value={nickInput}
-                        onChange={(e) => {
-                          setNickInput(e.target.value);
-                          if (switchError) setSwitchError(null);
-                        }}
-                        placeholder={t.homeNickPlaceholder}
-                        autoFocus
-                        spellCheck={false}
-                        className="wl-input w-52 rounded-md px-3 py-1.5 text-[14px] font-medium"
-                      />
-                      <button
-                        type="submit"
-                        disabled={syncingPlayer || !nickInput.trim()}
-                        className="wl-btn-primary inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-[12.5px]"
-                      >
-                        <RefreshCw
-                          className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
-                        />
-                        <span>{t.homeStartBtn}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingIdentity(false);
-                          setSwitchError(null);
-                          setNickInput(displayName);
-                        }}
-                        className="wl-btn-secondary rounded-md p-1.5"
-                        aria-label={isEs ? "Cancelar" : "Cancel"}
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </form>
-                    {switchError && (
-                      <div className="flex items-center gap-1.5 text-[12px] text-[#D9535F]">
-                        <AlertCircle className="h-3.5 w-3.5 shrink-0 text-[#D9535F]" />
-                        <span>{switchError}</span>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h1 className="font-display truncate text-3xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_16px_rgba(0,0,0,0.85)] xl:text-4xl">
-                      {displayName}
-                    </h1>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNickInput(displayName);
-                        setSwitchError(null);
-                        setEditingIdentity(true);
-                      }}
-                      title={t.homeChangePlayer}
-                      className="rounded-md p-1.5 text-zinc-300/80 transition-colors hover:bg-white/[0.1] hover:text-white"
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-
+                <h1
+                  className="font-display truncate text-[clamp(32px,3vw,54px)] font-bold leading-tight tracking-tight text-white drop-shadow-lg"
+                  title={displayName}
+                >
+                  {displayName}
+                </h1>
                 <div className="flex flex-wrap items-center gap-3">
                   <span className="truncate text-[15px] font-medium tracking-tight text-zinc-200 drop-shadow-[0_1px_10px_rgba(0,0,0,0.85)]">
                     {guildFullDisplay}
@@ -820,13 +653,13 @@ export function HomeView({
                 </div>
 
                 {hasContactLinks && (
-                  <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[12px] text-zinc-300">
+                  <div className="flex items-center gap-2 pt-0.5 [&>button]:min-w-0 [&_span]:truncate text-[12px] text-zinc-300">
                     {showcase.discord && (
                       <button
                         type="button"
                         onClick={() => void handleCopyDiscord()}
                         title={isEs ? "Copiar Discord" : "Copy Discord"}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
                       >
                         <MessageCircle className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.discord}</span>
@@ -836,7 +669,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={handleOpenTwitch}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
                       >
                         <Tv className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.twitch}</span>
@@ -846,7 +679,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={() => void handleSocialAction()}
-                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 transition-colors hover:border-white/[0.2] hover:text-white"
+                        className="inline-flex items-center gap-1.5 rounded border border-white/[0.1] bg-[#09090B]/70 px-2.5 py-0.5 text-zinc-200 hover:border-white/[0.2] hover:text-white"
                       >
                         <AtSign className="h-3 w-3 text-zinc-400" />
                         <span>{showcase.social}</span>
@@ -858,45 +691,45 @@ export function HomeView({
             </div>
 
             {/* Right: Dominant Unboxed Trophy Stats */}
-            <div className="grid shrink-0 grid-cols-2 gap-x-8 gap-y-5 sm:flex sm:flex-wrap sm:items-end sm:gap-0">
+            <div className="flex shrink-0 items-end self-end pb-9">
               <div
                 title={formatSilver(killFame, language)}
-                className="sm:pr-7 xl:pr-10"
+                className="pr-4 xl:pr-7 2xl:pr-10"
               >
                 <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {t.homePvpFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-[#D4B475] drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-[#D4B475] drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[34px] 2xl:text-[40px]">
                   {formatCompactFame(killFame)}
                 </div>
               </div>
 
               <div
                 title={pveTooltip}
-                className="sm:border-l sm:border-white/[0.14] sm:px-7 xl:px-10"
+                className="sm:border-l sm:border-white/[0.14] px-4 xl:px-7 2xl:px-10"
               >
                 <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
                   {t.homePveFame}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[34px] 2xl:text-[40px]">
                   {formatCompactFame(pveFame)}
                 </div>
               </div>
 
-              <div className="sm:border-l sm:border-white/[0.14] sm:px-7 xl:px-10">
+              <div className="sm:border-l sm:border-white/[0.14] px-4 xl:px-7 2xl:px-10">
                 <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
-                  {isEs ? "IP Medio" : "Avg IP"}
+                  {isEs ? "IP medio" : "Avg IP"}
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[34px] 2xl:text-[40px]">
                   {avgIpDisplay}
                 </div>
               </div>
 
-              <div className="sm:border-l sm:border-white/[0.14] sm:pl-7 xl:pl-10">
+              <div className="sm:border-l sm:border-white/[0.14] pl-4 xl:pl-7 2xl:pl-10">
                 <div className="text-[12.5px] font-medium text-zinc-300/90 drop-shadow-[0_1px_8px_rgba(0,0,0,0.8)]">
-                  {isEs ? "Ratio" : "Ratio"}
+                  Ratio
                 </div>
-                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[40px]">
+                <div className="font-display tabular-nums mt-1.5 text-3xl font-bold leading-none tracking-[-0.025em] text-white drop-shadow-[0_2px_14px_rgba(0,0,0,0.85)] xl:text-[34px] 2xl:text-[40px]">
                   {fameRatio.toFixed(2)}
                 </div>
               </div>
@@ -908,7 +741,7 @@ export function HomeView({
       {/* ====================================================================
           CONTENT STAGE ABOVE AMBIENT WALLPAPER
          ==================================================================== */}
-      <div className={monthly ? "relative z-10 space-y-3" : "relative z-10 space-y-6"}>
+      <div className="relative space-y-4">
         {syncError && (
           <div
             role="alert"
@@ -946,7 +779,11 @@ export function HomeView({
               label: isEs ? "Trayectoria" : "Progression",
               icon: Trophy,
             },
-            { id: "profit", label: isEs ? "Profit Mensual" : "Monthly profit", icon: Coins },
+            {
+              id: "profit",
+              label: isEs ? "Profit Mensual" : "Monthly profit",
+              icon: Coins,
+            },
           ]}
           right={
             playerSnapshot ? (
@@ -961,7 +798,12 @@ export function HomeView({
         />
 
         {monthly ? (
-          <MonthlyProfit key={activeServer + displayName} server={activeServer} player={displayName} language={language} />
+          <MonthlyProfit
+            key={activeServer + displayName}
+            server={activeServer}
+            player={displayName}
+            language={language}
+          />
         ) : subTab === "summary" ? (
           <div className="space-y-6">
             {/* ==============================================================
@@ -992,111 +834,64 @@ export function HomeView({
                   />
                 </div>
               ) : (
-                <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-                  {topWeapons.map((weapon, idx) => {
-                    const resolved = resolvedWeaponNames[weapon.baseItemId];
-                    const shortName = resolved
-                      ? resolved[language]
-                      : fallbackShortWeaponName(weapon.familyKey, language);
-                    const winRateTone =
-                      weapon.winRate >= 55
-                        ? "text-[#52B788]"
-                        : weapon.winRate < 40
-                          ? "text-[#D9535F]"
-                          : "text-zinc-100";
-
-                    return (
-                      <div
-                        key={weapon.familyKey}
-                        className={`${GLASS_PANEL} group flex flex-col justify-between gap-3.5 p-4 wl-slide hover:-translate-y-0.5 hover:border-white/[0.16] hover:bg-[#161619]/88`}
-                      >
-                        <div className="flex items-center gap-3.5">
-                          <div className="relative shrink-0">
-                            <AlbionItemIcon
-                              itemId={weapon.sampleItemId}
-                              quality={weapon.quality}
-                              size={68}
-                              alt={shortName}
-                              className="!h-[68px] !w-[68px] wl-slide group-hover:scale-[1.04]"
-                            />
-                            {idx === 0 && (
-                              <span className="tabular-nums absolute -top-1.5 -left-1.5 rounded border border-[#D4B475]/35 bg-[#09090B]/92 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#D4B475]">
-                                #1
-                              </span>
-                            )}
-                          </div>
-
-                          <div className="min-w-0 flex-1 space-y-1.5">
-                            <div
-                              title={shortName}
-                              className="truncate text-[14.5px] font-semibold leading-snug text-zinc-100"
-                            >
-                              {shortName}
-                            </div>
-                            <div className="tabular-nums flex items-baseline gap-2">
-                              <span
-                                className={`font-display text-[19px] font-bold leading-none ${winRateTone}`}
-                              >
-                                {weapon.winRate}%
-                              </span>
-                              <span className="text-[11.5px] text-zinc-400">
-                                {isEs ? "victorias" : "win rate"}
-                              </span>
-                            </div>
-                            <div className="tabular-nums text-[12px] text-zinc-400">
-                              {weapon.uses}{" "}
-                              {weapon.uses === 1
-                                ? isEs
-                                  ? "combate"
-                                  : "fight"
-                                : isEs
-                                  ? "combates"
-                                  : "fights"}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                          <div
-                            className={`wl-animate-bar wl-bar-smooth h-full rounded-full ${
-                              weapon.winRate >= 55
-                                ? "bg-[#52B788]"
-                                : weapon.winRate < 40
-                                  ? "bg-[#D9535F]"
-                                  : "bg-zinc-200"
-                            }`}
-                            style={{ width: `${Math.max(4, weapon.winRate)}%` }}
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <Weapons
+                  weapons={topWeapons}
+                  labels={resolvedWeaponNames}
+                  language={language}
+                  selected={weaponFilter}
+                  onSelect={(key) => {
+                    setWeaponFilter(key);
+                    if (key)
+                      combatRef.current?.scrollIntoView({
+                        block: "start",
+                        behavior: window.matchMedia(
+                          "(prefers-reduced-motion: reduce)",
+                        ).matches
+                          ? "instant"
+                          : "smooth",
+                      });
+                    setSelectedCombatId(null);
+                    setPvpFilter("all");
+                    setPvpQuery("");
+                  }}
+                />
               )}
             </section>
 
             {/* ==============================================================
                 2. COMBATES RECIENTES — MASTER-DETAIL COMBAT & INVENTORY INSPECTOR
                ============================================================== */}
-            <section className="wl-animate-card space-y-3">
+            <section ref={combatRef} className="wl-animate-card space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <h2 className="font-display text-[17px] font-semibold tracking-[-0.02em] text-zinc-100">
                   {isEs ? "Combates recientes" : "Recent combats"}
                 </h2>
+                {weaponFilter && (
+                  <button
+                    type="button"
+                    className="wl-animate-fade mr-auto flex items-center gap-2 text-xs text-zinc-300 hover:text-white"
+                    onClick={() => setWeaponFilter(null)}
+                  >
+                    {fallbackShortWeaponName(weaponFilter, language)}{" "}
+                    <X size={14} />
+                  </button>
+                )}
                 <span className="tabular-nums text-[12px] text-zinc-400">
                   {recentKills} {isEs ? "bajas" : "kills"} · {recentDeaths}{" "}
                   {isEs ? "muertes" : "deaths"}
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[400px_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 items-start gap-6 min-[1150px]:grid-cols-[minmax(350px,32%)_minmax(0,1fr)]">
                 {/* LEFT COLUMN: Clean Selectable List */}
-                <div className={`${GLASS_PANEL} flex flex-col overflow-hidden self-start`}>
+                <div
+                  className={`${GLASS_PANEL} flex flex-col overflow-hidden self-start`}
+                >
                   <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10]/70 p-3.5">
                     <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B]/90 p-0.5">
                       {(
                         [
-                          ["all", `${t.combatsAll} (${combats.length})`],
+                          ["all", `${t.combatsAll} (${weaponCombats.length})`],
                           ["kill", `${t.combatsKills} (${recentKills})`],
                           ["death", `${t.combatsDeaths} (${recentDeaths})`],
                         ] as const
@@ -1105,7 +900,7 @@ export function HomeView({
                           key={key}
                           type="button"
                           onClick={() => setPvpFilter(key)}
-                          className={`tabular-nums flex-1 rounded-md px-2 py-1 text-[12px] transition-colors ${
+                          className={`tabular-nums flex-1 rounded-md px-2 py-1 text-[12px] ${
                             pvpFilter === key
                               ? "bg-zinc-100 font-semibold text-zinc-950"
                               : "font-medium text-zinc-400 hover:text-zinc-100"
@@ -1168,7 +963,10 @@ export function HomeView({
                       }
                     />
                   ) : (
-                    <div className="max-h-[520px] divide-y divide-white/[0.06] overflow-y-auto">
+                    <div
+                      key={weaponFilter}
+                      className="wl-animate-fade max-h-[432px] divide-y divide-white/[0.06] overflow-y-auto"
+                    >
                       {filteredCombats.map((combat) => {
                         const isKill = combat.outcome === "kill";
                         const isSelected =
@@ -1195,7 +993,7 @@ export function HomeView({
                             key={combat.event_id}
                             type="button"
                             onClick={() => setSelectedCombatId(combat.event_id)}
-                            className={`group/fight relative flex w-full items-center gap-3 px-4 py-3 text-left transition-colors ${
+                            className={`group/fight relative flex w-full items-center gap-3 px-4 py-3 text-left ${
                               isSelected
                                 ? "bg-[#161619]/95"
                                 : "hover:bg-white/[0.03]"
@@ -1299,453 +1097,67 @@ export function HomeView({
                         : "Select a fight to inspect full loadouts and victim inventory."}
                     </div>
                   ) : (
-                    <>
-                      {/* Matchup Header — Clean Native Typography (Zero Tinted Pill Boxes) */}
-                      <div className="border-b border-white/[0.08] bg-[#0D0D10]/70 px-5 py-4">
-                        <div className="flex flex-wrap items-start justify-between gap-4">
-                          <div className="min-w-0 space-y-1.5">
-                            <div className="tabular-nums flex flex-wrap items-center gap-2 text-[13.5px] leading-none">
-                              <span
-                                className={`font-semibold tracking-tight ${
-                                  inspectorDetails.isKill
-                                    ? "text-[#52B788]"
-                                    : "text-[#D9535F]"
-                                }`}
-                              >
-                                {inspectorDetails.isKill
-                                  ? isEs
-                                    ? "Baja"
-                                    : "Kill"
-                                  : isEs
-                                    ? "Muerte"
-                                    : "Death"}
-                              </span>
-                              <span className="text-zinc-400">·</span>
-                              <span
-                                title={inspectorDetails.timeInfo.exactUtc}
-                                className="font-medium text-zinc-300"
-                              >
-                                {inspectorDetails.timeInfo.label}
-                              </span>
-                              {isSoloDuel(activeCombat) && (
-                                <>
-                                  <span className="text-zinc-400">·</span>
-                                  <span className="text-[12.5px] font-medium text-zinc-400">
-                                    {isEs ? "Duelo 1v1" : "1v1 duel"}
-                                  </span>
-                                </>
-                              )}
-                            </div>
-
-                            <h3 className="font-display flex flex-wrap items-baseline gap-x-2.5 gap-y-1 text-[23px] font-bold leading-tight tracking-[-0.025em] xl:text-[26px]">
-                              <span
-                                className={
-                                  inspectorDetails.isKill
-                                    ? "text-white"
-                                    : "text-zinc-200"
-                                }
-                              >
-                                {inspectorDetails.killerName}
-                              </span>
-                              <span className="text-[15px] font-normal text-zinc-400">
-                                vs
-                              </span>
-                              <span
-                                className={
-                                  !inspectorDetails.isKill
-                                    ? "text-white"
-                                    : "text-zinc-300"
-                                }
-                              >
-                                {inspectorDetails.victimName}
-                              </span>
-                            </h3>
-                          </div>
-
-                          {/* Right Matchup Silver & Fame */}
-                          <div className="flex shrink-0 items-center gap-5 pt-0.5">
-                            <div className="text-right">
-                              <div className="text-[11.5px] font-medium text-zinc-400">
-                                {isEs ? "Valor estimado" : "Estimated value"}
-                              </div>
-                              <div
-                                title={
-                                  inspectorDetails.estSilver > 0
-                                    ? `${formatSilver(inspectorDetails.estSilver, language)} ${isEs ? "plata" : "silver"}`
-                                    : undefined
-                                }
-                                className="font-display tabular-nums mt-1 inline-flex items-center gap-1.5 text-[20px] font-bold leading-none text-[#D4B475]"
-                              >
-                                <Coins className="h-4 w-4 text-[#D4B475]/80" />
-                                <span>
-                                  {inspectorDetails.estSilver > 0
-                                    ? `~${formatCompactSilver(inspectorDetails.estSilver, language)} ${isEs ? "plata" : "silver"}`
-                                    : "—"}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="border-l border-white/[0.08] pl-5 text-right">
-                              <div className="text-[11.5px] font-medium text-zinc-400">
-                                {isEs ? "Fama" : "Fame"}
-                              </div>
-                              <div
-                                title={formatSilver(activeCombat.fame, language)}
-                                className={`font-display tabular-nums mt-1 text-[20px] font-bold leading-none ${
-                                  inspectorDetails.isKill
-                                    ? "text-[#52B788]"
-                                    : "text-[#D9535F]"
-                                }`}
-                              >
-                                {inspectorDetails.isKill ? "+" : "-"}
-                                {formatCompactFame(activeCombat.fame)}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Compact Horizontal IP Face-Off Bar + Participant/Assist Summary */}
-                      {(inspectorDetails.killerIp > 0 ||
-                        inspectorDetails.victimIp > 0 ||
-                        inspectorDetails.participants > 1) && (
-                        <div className="space-y-2 border-b border-white/[0.08] bg-[#0D0D10]/45 px-5 py-3">
-                          <div className="tabular-nums flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
-                            <div className="flex items-baseline gap-2">
-                              <span className="font-display text-[14.5px] font-bold text-zinc-100">
-                                {inspectorDetails.killerIp > 0
-                                  ? `${formatSilver(inspectorDetails.killerIp, language)} IP`
-                                  : "—"}
-                              </span>
-                              {inspectorDetails.ipDiff !== 0 && (
-                                <span
-                                  className={`text-[11.5px] font-semibold ${
-                                    inspectorDetails.ipDiff > 0
-                                      ? "text-[#52B788]"
-                                      : "text-zinc-400"
-                                  }`}
-                                >
-                                  {inspectorDetails.ipDiff > 0 ? "+" : ""}
-                                  {formatSilver(inspectorDetails.ipDiff, language)}
-                                </span>
-                              )}
-                            </div>
-
-                            {inspectorDetails.participants > 1 && (
-                              <span className="inline-flex items-center gap-1.5 text-[12px] text-zinc-400">
-                                <Users className="h-3.5 w-3.5 text-zinc-400" />
-                                <span>
-                                  {inspectorDetails.participants}{" "}
-                                  {isEs ? "participantes" : "participants"} ·{" "}
-                                  {inspectorDetails.assists}{" "}
-                                  {inspectorDetails.assists === 1
-                                    ? isEs
-                                      ? "asistencia"
-                                      : "assist"
-                                    : isEs
-                                      ? "asistencias"
-                                      : "assists"}
-                                </span>
-                              </span>
-                            )}
-
-                            <div className="flex items-baseline gap-2">
-                              <span className="font-display text-[14.5px] font-bold text-zinc-300">
-                                {inspectorDetails.victimIp > 0
-                                  ? `${formatSilver(inspectorDetails.victimIp, language)} IP`
-                                  : "—"}
-                              </span>
-                            </div>
-                          </div>
-
-                          {(inspectorDetails.killerIp > 0 ||
-                            inspectorDetails.victimIp > 0) && (
-                            <div className="flex h-[5px] w-full overflow-hidden rounded-full bg-white/[0.06]">
-                              <div
-                                className="wl-bar-smooth h-full bg-[#52B788]/85"
-                                style={{
-                                  width: `${inspectorDetails.killerIpPct}%`,
-                                }}
-                              />
-                              <div className="w-[2px] shrink-0 bg-[#09090B]" />
-                              <div
-                                className="wl-bar-smooth h-full flex-1 bg-[#D9535F]/80"
-                              />
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Side-by-side equipment for both players */}
-                      <div className="grid grid-cols-1 divide-y divide-white/[0.07] md:grid-cols-2 md:divide-x md:divide-y-0">
-                        <LoadoutPanel
-                          roleLabel={isEs ? "Asesino" : "Killer"}
-                          playerName={inspectorDetails.killerName}
-                          guildDisplay={inspectorDetails.killerGuild}
-                          equipment={inspectorDetails.killerEq}
-                          itemPower={inspectorDetails.killerIp}
-                          outcomeTone="killer"
-                          isSelf={inspectorDetails.isKill}
-                          language={language}
-                        />
-                        <LoadoutPanel
-                          roleLabel={isEs ? "Víctima" : "Victim"}
-                          playerName={inspectorDetails.victimName}
-                          guildDisplay={inspectorDetails.victimGuild}
-                          equipment={inspectorDetails.victimEq}
-                          itemPower={inspectorDetails.victimIp}
-                          outcomeTone="victim"
-                          isSelf={!inspectorDetails.isKill}
-                          language={language}
-                        />
-                      </div>
-
-                      {/* Inventario de la víctima (Loot / Bag Grid) */}
-                      <div className="border-t border-white/[0.08] bg-[#0D0D10]/55 px-5 py-3.5">
-                        <div className="mb-2.5 flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <Backpack className="h-4 w-4 text-zinc-400" />
-                            <h4 className="text-[13.5px] font-semibold text-zinc-200">
-                              {isEs
-                                ? "Inventario de la víctima"
-                                : "Victim inventory"}
-                            </h4>
-                          </div>
-                          {inspectorDetails.inventory.length > 0 && (
-                            <span className="tabular-nums text-[12px] text-zinc-400">
-                              {inspectorDetails.totalBagCount}{" "}
-                              {inspectorDetails.totalBagCount === 1
-                                ? isEs
-                                  ? "objeto"
-                                  : "item"
-                                : isEs
-                                  ? "objetos"
-                                  : "items"}
-                            </span>
-                          )}
-                        </div>
-
-                        {inspectorDetails.inventory.length === 0 ? (
-                          <div className="text-[12.5px] text-zinc-400">
-                            {isEs ? "Inventario vacío" : "Empty inventory"}
-                          </div>
-                        ) : (
-                          <div className="flex flex-wrap gap-2">
-                            {inspectorDetails.inventory.map((item, idx) => {
-                              const label =
-                                (isEs ? item.name_es : item.name_en) ||
-                                item.type_id;
-                              return (
-                                <div
-                                  key={`${item.type_id}-${item.quality}-${idx}`}
-                                  title={
-                                    item.count > 1
-                                      ? `${label} (x${item.count})`
-                                      : label
-                                  }
-                                  className="relative flex h-[54px] w-[54px] items-center justify-center rounded-lg border border-white/[0.08] bg-[#111113]/90 transition-colors hover:border-white/[0.2]"
-                                >
-                                  <AlbionItemIcon
-                                    itemId={item.type_id}
-                                    quality={item.quality || 1}
-                                    size={48}
-                                    alt={label}
-                                    className="!h-12 !w-12 !border-0 !bg-transparent"
-                                  />
-                                  {item.count > 1 && (
-                                    <span className="tabular-nums absolute right-0.5 bottom-0.5 rounded border border-white/[0.16] bg-[#09090B]/92 px-1 py-0.5 text-[10px] font-bold leading-none text-zinc-100">
-                                      x{item.count}
-                                    </span>
-                                  )}
-                                </div>
-                              );
-                            })}
-                          </div>
+                    <div key={activeCombat.event_id}>
+                      <div className="flex items-center gap-2 border-b border-white/[0.08] bg-[#0D0D10] px-5 py-3 text-xs text-zinc-400">
+                        <span
+                          className={
+                            inspectorDetails.isKill
+                              ? "font-semibold text-[#52B788]"
+                              : "font-semibold text-[#D9535F]"
+                          }
+                        >
+                          {inspectorDetails.isKill
+                            ? isEs
+                              ? "Baja"
+                              : "Kill"
+                            : isEs
+                              ? "Muerte"
+                              : "Death"}
+                        </span>
+                        <time title={inspectorDetails.timeInfo.exactUtc}>
+                          {inspectorDetails.timeInfo.label}
+                        </time>
+                        {inspectorDetails.estSilver > 0 && (
+                          <span className="ml-auto">
+                            {isEs ? "Equipo perdido" : "Gear lost"}{" "}
+                            <strong className="ml-1 text-[#D4B475]">
+                              ~
+                              {formatSilver(
+                                inspectorDetails.estSilver,
+                                language,
+                              )}{" "}
+                              {isEs ? "plata" : "silver"}
+                            </strong>
+                          </span>
                         )}
                       </div>
-                    </>
+                      <KillDuel
+                        language={language}
+                        killer={inspectorDetails.killer}
+                        victim={inspectorDetails.victim}
+                        fame={activeCombat.fame}
+                        participants={activeCombat.participants_count}
+                        assists={activeCombat.assists}
+                        groupMembers={activeCombat.group_members}
+                        reportedParticipants={
+                          activeCombat.reported_participants
+                        }
+                        inventory={activeCombat.victim_inventory}
+                      />
+                    </div>
                   )}
                 </div>
               </div>
             </section>
           </div>
         ) : (
-          /* ================================================================
-             TRAYECTORIA TAB — AUTHENTIC ALBION CHARACTER LEDGER
-             ================================================================ */
-          <section
-            key="progression"
-            className={`${GLASS_PANEL} wl-animate-card overflow-hidden`}
-          >
-            <div className="grid grid-cols-1 divide-y divide-white/[0.08] lg:grid-cols-2 lg:divide-x lg:divide-y-0">
-              {/* LEFT: Fama PvE por zona */}
-              <div title={pveTooltip}>
-                <div className="flex items-baseline justify-between gap-3 border-b border-white/[0.08] px-6 pt-5 pb-3.5 xl:px-7 xl:pt-6">
-                  <h2 className="font-display text-[16px] font-semibold tracking-[-0.02em] text-zinc-100">
-                    {isEs ? "Fama PvE por zona" : "PvE fame by zone"}
-                  </h2>
-                  <span
-                    title={formatSilver(pveFame, language)}
-                    className="font-display tabular-nums text-[16px] font-bold text-[#D4B475]"
-                  >
-                    {formatCompactFame(pveFame)}
-                  </span>
-                </div>
-
-                <div className="divide-y divide-white/[0.06] pb-1.5">
-                  {pveZoneRows.map((zone, idx) => {
-                    const iconMeta = PVE_ZONE_ICONS[zone.key];
-                    return (
-                      <div
-                        key={zone.key}
-                        title={`${zone.label}: ${formatSilver(zone.value, language)} (${zone.pctLabel})`}
-                        style={{ animationDelay: `${idx * 42}ms` }}
-                        className="wl-ledger-row group/row grid grid-cols-[minmax(160px,1.2fr)_minmax(72px,1fr)_auto_40px] items-center gap-4 px-6 py-3 transition-colors duration-150 hover:bg-white/[0.025] xl:px-7"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#0D0D10]/90 p-0.5 transition-all duration-150 group-hover/row:scale-[1.05] group-hover/row:border-white/[0.2] ${
-                              zone.value > 0
-                                ? "opacity-100"
-                                : "opacity-45 grayscale-[0.45]"
-                            }`}
-                          >
-                            <AlbionItemIcon
-                              itemId={iconMeta.itemId}
-                              quality={1}
-                              size={36}
-                              alt={zone.label}
-                              fallbackIcon={iconMeta.fallbackIcon}
-                              className="!h-[34px] !w-[34px] !border-0 !bg-transparent"
-                            />
-                          </div>
-                          <span
-                            className={`truncate text-[13.5px] font-medium ${
-                              zone.value > 0 ? "text-zinc-100" : "text-zinc-400"
-                            }`}
-                          >
-                            {zone.label}
-                          </span>
-                        </div>
-
-                        <div className="h-[4px] w-full overflow-hidden rounded-full bg-white/[0.07]">
-                          {zone.value > 0 && (
-                            <div
-                              className={`wl-ledger-bar wl-bar-smooth h-full rounded-full ${
-                                zone.isTop ? "bg-[#D4B475]" : "bg-zinc-300/80"
-                              }`}
-                              style={{
-                                width: `${zone.barPct}%`,
-                                animationDelay: `${95 + idx * 45}ms`,
-                              }}
-                            />
-                          )}
-                        </div>
-
-                        <span
-                          className={`font-display tabular-nums text-right text-[14.5px] font-semibold leading-none ${
-                            zone.value > 0 ? "text-zinc-100" : "text-zinc-400"
-                          }`}
-                        >
-                          {formatCompactFame(zone.value)}
-                        </span>
-
-                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-400">
-                          {zone.pctLabel}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* RIGHT: Economía y oficios */}
-              <div>
-                <div className="flex items-baseline justify-between gap-3 border-b border-white/[0.08] px-6 pt-5 pb-3.5 xl:px-7 xl:pt-6">
-                  <h2 className="font-display text-[16px] font-semibold tracking-[-0.02em] text-zinc-100">
-                    {isEs ? "Economía y oficios" : "Economy & professions"}
-                  </h2>
-                  <span
-                    title={formatSilver(professionsTotal, language)}
-                    className="font-display tabular-nums text-[16px] font-bold text-[#D4B475]"
-                  >
-                    {formatCompactFame(professionsTotal)}
-                  </span>
-                </div>
-
-                <div className="divide-y divide-white/[0.06] pb-1.5">
-                  {economyProfessionRows.map((row, idx) => {
-                    const iconMeta = PROFESSION_ICONS[row.key];
-                    return (
-                      <div
-                        key={row.key}
-                        title={`${row.label}: ${formatSilver(row.value, language)} (${row.pctLabel})`}
-                        style={{ animationDelay: `${(idx + 1) * 44}ms` }}
-                        className="wl-ledger-row group/row grid grid-cols-[minmax(150px,1.15fr)_minmax(72px,1fr)_auto_40px] items-center gap-4 px-6 py-3 transition-colors duration-150 hover:bg-white/[0.025] xl:px-7"
-                      >
-                        <div className="flex min-w-0 items-center gap-3">
-                          <div
-                            className={`flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg border border-white/[0.1] bg-[#0D0D10]/90 p-0.5 transition-all duration-150 group-hover/row:scale-[1.05] group-hover/row:border-white/[0.2] ${
-                              row.value > 0
-                                ? "opacity-100"
-                                : "opacity-45 grayscale-[0.45]"
-                            }`}
-                          >
-                            <AlbionItemIcon
-                              itemId={iconMeta.itemId}
-                              quality={1}
-                              size={36}
-                              alt={row.label}
-                              fallbackIcon={iconMeta.fallbackIcon}
-                              className="!h-[34px] !w-[34px] !border-0 !bg-transparent"
-                            />
-                          </div>
-                          <span
-                            className={`truncate text-[13.5px] font-medium ${
-                              row.value > 0 ? "text-zinc-100" : "text-zinc-400"
-                            }`}
-                          >
-                            {row.label}
-                          </span>
-                        </div>
-
-                        <div className="h-[4px] w-full overflow-hidden rounded-full bg-white/[0.07]">
-                          {row.value > 0 && (
-                            <div
-                              className={`wl-ledger-bar wl-bar-smooth h-full rounded-full ${
-                                row.isTop ? "bg-[#D4B475]" : "bg-zinc-300/80"
-                              }`}
-                              style={{
-                                width: `${row.barPct}%`,
-                                animationDelay: `${125 + idx * 45}ms`,
-                              }}
-                            />
-                          )}
-                        </div>
-
-                        <span
-                          className={`font-display tabular-nums text-right text-[14.5px] font-semibold leading-none ${
-                            row.value > 0 ? "text-zinc-100" : "text-zinc-400"
-                          }`}
-                        >
-                          {formatCompactFame(row.value)}
-                        </span>
-
-                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-400">
-                          {row.pctLabel}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          </section>
+          <Progression disciplines={disciplines} language={language} />
         )}
       </div>
 
       {/* Profile Banner & Contact Links Editor Modal */}
       <ProfileBannerEditorModal
+        heroRef={heroRef}
         open={bannerEditorOpen}
         language={language}
         prefs={showcase}

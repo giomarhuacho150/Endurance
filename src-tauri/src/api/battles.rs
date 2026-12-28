@@ -7,7 +7,10 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::api::killboard::KillboardEquipment;
+use crate::api::gameinfo::{self, KillAssist, KillGroupMember};
+use crate::api::killboard::{
+    extract_victim_inventory, KillboardActor, KillboardEquipment, VictimInventoryItem,
+};
 use crate::core::config::AlbionServer;
 
 const LIST_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -144,6 +147,9 @@ pub struct BattleKillDetail {
     pub summary: BattleNotableKill,
     pub killer_equipment: KillboardEquipment,
     pub victim_equipment: KillboardEquipment,
+    pub victim_inventory: Vec<VictimInventoryItem>,
+    pub assists: Vec<KillAssist>,
+    pub group_members: Vec<KillGroupMember>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -165,6 +171,7 @@ pub struct BattleNotableKill {
     pub victim_ip: i64,
     pub kill_fame: i64,
     pub participants: u32,
+    pub reported_participants: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1293,18 +1300,35 @@ fn battle_weapon(actor: &serde_json::Map<String, Value>) -> Option<BattleWeapon>
     })
 }
 
-fn parse_kill_detail(event: &Value, id: i64) -> Option<BattleKillDetail> {
+pub fn parse_kill_detail(event: &Value, id: i64) -> Option<BattleKillDetail> {
     let summary = parse_notable_kill(event)?;
     if summary.event_id != id {
         return None;
     }
-    let equipment = |actor: &str| {
-        serde_json::from_value::<KillboardEquipment>(event[actor]["Equipment"].clone()).ok()
-    };
+    let actor = |value: &Value| serde_json::from_value::<KillboardActor>(value.clone()).ok();
+    let victim = actor(&event["Victim"])?;
+    let contributors: Vec<_> = event
+        .get("Participants")
+        .or_else(|| event.get("participants"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(actor)
+        .collect();
     Some(BattleKillDetail {
+        group_members: event
+            .get("GroupMembers")
+            .or_else(|| event.get("groupMembers"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|member| serde_json::from_value(member.clone()).ok())
+            .collect(),
+        assists: gameinfo::assists(&contributors, &summary.killer_name, &summary.victim_name),
         summary,
-        killer_equipment: equipment("Killer")?,
-        victim_equipment: equipment("Victim")?,
+        killer_equipment: actor(&event["Killer"])?.equipment,
+        victim_inventory: extract_victim_inventory(&victim),
+        victim_equipment: victim.equipment,
     })
 }
 
@@ -1324,11 +1348,20 @@ fn parse_notable_kill(entry: &Value) -> Option<BattleNotableKill> {
     let killer_ip = val_i64(killer, &["AverageItemPower", "averageItemPower"]).max(0);
     let victim_ip = val_i64(victim, &["AverageItemPower", "averageItemPower"]).max(0);
     let kill_fame = val_i64(obj, &["TotalVictimKillFame", "totalVictimKillFame"]).max(0);
-    let participants_list = obj.get("Participants").and_then(Value::as_array);
-    let participants_arr_len = participants_list.map_or(0, Vec::len) as u32;
-    let participants = val_u32(obj, &["numberOfParticipants"])
-        .max(participants_arr_len)
-        .max(1);
+    let participants_list = obj
+        .get("Participants")
+        .or_else(|| obj.get("participants"))
+        .and_then(Value::as_array);
+    let group_len = obj
+        .get("GroupMembers")
+        .or_else(|| obj.get("groupMembers"))
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
+    let (participants, reported_participants) = gameinfo::participant_count(
+        val_u32(obj, &["numberOfParticipants", "NumberOfParticipants"]),
+        participants_list.map_or(0, Vec::len),
+        val_u32(obj, &["groupMemberCount", "GroupMemberCount"]).max(group_len as u32),
+    );
 
     let weapons = [killer, victim]
         .into_iter()
@@ -1364,6 +1397,7 @@ fn parse_notable_kill(entry: &Value) -> Option<BattleNotableKill> {
         victim_ip,
         kill_fame,
         participants,
+        reported_participants,
     })
 }
 
@@ -1538,6 +1572,58 @@ mod tests {
         assert_eq!(detail.weapons[0].quality, 3);
         assert_eq!(detail.weapons[0].weapon, "T7_MAIN_NATURESTAFF@1");
         assert_eq!(detail.weapons[0].alliance.as_deref(), Some("COAL"));
+    }
+
+    #[test]
+    fn kill_counts_follow_the_event_in_both_list_and_detail() {
+        for (reported, group, listed, expected) in [
+            (1, 1, 1, 1),
+            (2, 1, 2, 2),
+            (4, 4, 4, 4),
+            (4, 18, 4, 18),
+            (16, 2, 4, 16),
+            (4, 0, 15, 15),
+        ] {
+            let roster: Vec<_> = (0..listed)
+                .map(|i| serde_json::json!({"Name":format!("P{i}")}))
+                .collect();
+            let event = serde_json::json!({
+                "EventId": 51, "Killer":{"Name":"P0"}, "Victim":{"Name":"V"},
+                "Participants":roster, "numberOfParticipants":reported, "groupMemberCount":group
+            });
+            assert_eq!(parse_notable_kill(&event).unwrap().participants, expected);
+            let detail = parse_kill_detail(&event, 51).unwrap();
+            assert_eq!(detail.summary.participants, expected);
+            assert_eq!(detail.assists.len(), listed - 1);
+            assert_eq!(
+                detail.summary.reported_participants,
+                reported.max(listed) as u32
+            );
+        }
+    }
+
+    #[test]
+    fn kill_assists_only_credit_listed_players_and_use_reported_totals() {
+        let event = serde_json::json!({
+            "EventId": 5, "Killer":{"Name":"K"}, "Victim":{"Name":"V","Inventory":[null,{"Type":"T6_BAG","Count":2}]},
+            "GroupMembers":[{"Name":"K"},{"Name":"Unlisted","KillFame":330}],
+            "Participants":[{"Name":"K","DamageDone":75.0}, {"Name":"A","GuildName":"Fox","AllianceName":"TAG",
+            "Equipment":{"MainHand":{"Type":"T7_MAIN_AXE","Quality":4}},"AverageItemPower":1320.6,
+            "DamageDone":25.0,"SupportHealingDone":450}, {"Name":"a"}, {"Name":"V"}]
+        });
+        let detail = parse_kill_detail(&event, 5).unwrap();
+        assert_eq!(detail.victim_inventory[0].count, 2);
+        assert_eq!(detail.group_members[1].name.as_deref(), Some("Unlisted"));
+        assert_eq!(detail.group_members[1].fame, Some(330));
+        assert_eq!(detail.assists.len(), 1);
+        let a = &detail.assists[0];
+        assert_eq!(
+            (&a.name[..], &a.guild[..], &a.alliance[..]),
+            ("A", "Fox", "TAG")
+        );
+        assert_eq!(a.weapon.as_deref(), Some("T7_MAIN_AXE"));
+        assert_eq!((a.ip, a.quality), (1321, 4));
+        assert_eq!((a.damage_pct, a.healing_pct), (Some(25.0), Some(100.0)));
     }
 
     #[test]

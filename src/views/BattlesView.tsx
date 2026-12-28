@@ -1508,7 +1508,7 @@ const KillRow = memo(function KillRow({
           {formatCompactFame(ev.kill_fame)}
         </div>
         <div className="text-[12px] text-zinc-400">
-          {ev.participants} {isEs ? "jug." : "pl."}
+          {ev.participants > Math.max(1, ev.reported_participants) ? (isEs ? "Grupo de " : "Group of ") + ev.participants : ev.participants + (isEs ? " jug." : " pl.")}
         </div>
       </div>
       <ChevronRight

@@ -333,5 +333,26 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.commit()?;
     }
 
+    if current_version < 9 {
+        let tx = conn.transaction()?;
+        // A daily aggregate cannot recover individual sessions. Store one
+        // revisable total per observed session, including late price updates.
+        tx.execute_batch(
+            "CREATE TABLE farming_sessions (
+                server TEXT NOT NULL,
+                player_name_key TEXT NOT NULL,
+                started_at INTEGER NOT NULL,
+                date_utc TEXT NOT NULL,
+                estimated_silver INTEGER NOT NULL,
+                PRIMARY KEY(server, player_name_key, started_at)
+             );",
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![9_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }

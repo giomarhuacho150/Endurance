@@ -1,3 +1,4 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import {
   memo,
   startTransition,
@@ -298,13 +299,7 @@ function NewsArticleReaderModal({
     };
   }, [item.id, item.url, item.title, needsOnDemandBody]);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  useDismissLayer(true, onClose);
 
   const effectiveBlocks = useMemo<NewsBodyBlock[]>(() => {
     if (fetchedBlocks && fetchedBlocks.length > 0) return fetchedBlocks;

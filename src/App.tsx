@@ -1,3 +1,5 @@
+import { BannerArt } from "./components/BannerArt";
+import { useShellShortcuts } from "./lib/shortcuts";
 import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
 import { MarketplaceBoard } from "./components/MarketplaceBoard";
@@ -403,7 +405,7 @@ export default function App() {
         playerSnapshot.combats.some((c) => !Array.isArray(c.victim_inventory)),
     );
     const staleSchemaVersion = Boolean(
-      playerSnapshot && (playerSnapshot.schema_version ?? 0) < 2,
+      playerSnapshot && (playerSnapshot.schema_version ?? 0) < 3,
     );
     const needsRefresh =
       !playerSnapshot ||
@@ -763,7 +765,7 @@ export default function App() {
     [],
   );
   const handleSwitchAccount = useCallback(() => {
-    setGateInitialStep("server");
+    setGateInitialStep("profiles");
     setShowProfileGate(true);
   }, []);
   const handleOpenCaptureSettings = useCallback(() => {
@@ -772,6 +774,7 @@ export default function App() {
   }, []);
 
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
+  useShellShortcuts(!gateVisible && !bootstrapping, activeTab, setActiveTab);
   const showAmbientWallpaper =
     !bootstrapping && !gateVisible && Boolean(globalAmbientBannerUrl);
 
@@ -783,13 +786,9 @@ export default function App() {
           aria-hidden="true"
           className="wl-ambient-backdrop pointer-events-none fixed inset-0 -z-10 overflow-hidden"
         >
-          <img
-            src={globalAmbientBannerUrl}
-            alt=""
-            draggable={false}
-            decoding="async"
-            className="wl-ambient-backdrop-img h-full w-full object-cover object-center"
-          />
+          <div className="wl-ambient-backdrop-img absolute inset-0">
+            <BannerArt src={globalAmbientBannerUrl} />
+          </div>
           <div
             className="absolute inset-0"
             style={{

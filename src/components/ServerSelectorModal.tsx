@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useDismissLayer } from "../lib/shortcuts";
+import { useState } from "react";
 import { createPortal } from "react-dom";
-import { User, X } from "lucide-react";
+import { Check, User, X } from "lucide-react";
 import { PandoraShieldMark } from "./TopNav";
 import type {
   AlbionServer,
@@ -134,10 +135,8 @@ export function DiagonalServerSelector({
                   onSelectServer(panel.id);
                   if (!onboardingMode) onClose?.();
                 }}
-                style={{
-                  flexGrow: isHovered ? 1.42 : someOtherHovered ? 0.86 : 1,
-                }}
-                className={`group relative flex-1 basis-0 overflow-hidden text-left transition-[flex-grow,filter,transform] duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] focus:outline-none ${panel.clipClass} ${
+                aria-pressed={isActive}
+                className={`group relative flex-1 basis-0 overflow-hidden text-left focus:outline-none ${panel.clipClass} ${
                   idx > 0 ? "md:-ml-[3.2%]" : ""
                 } ${isHovered ? "z-20" : isActive ? "z-10" : "z-0"}`}
               >
@@ -146,15 +145,7 @@ export function DiagonalServerSelector({
                   src={panel.artwork}
                   alt={isEs ? panel.titleEs : panel.titleEn}
                   draggable={false}
-                  className={`absolute inset-0 h-full w-full object-cover transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${panel.objectPosition} ${
-                    isHovered
-                      ? "scale-[1.06] brightness-[1.08] saturate-[1.14]"
-                      : someOtherHovered
-                        ? "scale-100 brightness-[0.62] saturate-[0.78]"
-                        : isActive
-                          ? "scale-[1.02] brightness-[1.02] saturate-[1.08]"
-                          : "scale-100 brightness-[0.92] saturate-[1.04]"
-                  }`}
+                  className={`absolute inset-0 h-full w-full object-cover motion-safe:transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${panel.objectPosition} ${isHovered ? "motion-safe:[transform:scale(1.06)]" : someOtherHovered ? "opacity-60" : "opacity-90"}`}
                 />
 
                 {/* Clean bottom-only gradient strictly behind the region title for readability */}
@@ -170,34 +161,29 @@ export function DiagonalServerSelector({
                 {/* Subtle neutral perimeter border */}
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 border-y transition-colors duration-300 ${
+                  className={`pointer-events-none absolute inset-0 border-y ${
                     isHovered || isActive
                       ? "border-white/25"
                       : "border-white/[0.08]"
                   }`}
                 />
 
-                {/* Minimal Panel Content: Active badge (modal only) + Bold Region Name + Character */}
+                {/* Region and linked character */}
                 <div className="relative z-10 flex h-full flex-col justify-end p-8 md:px-14 md:py-12">
                   <div className="space-y-3">
-                    {isActive && (
-                      <div className="inline-flex items-center rounded-full border border-white/25 bg-[#09090B]/75 px-3 py-0.5 text-[12px] font-medium text-zinc-100 backdrop-blur-sm">
-                        <span>{isEs ? "Activo" : "Active"}</span>
-                      </div>
-                    )}
-
                     <h3
-                      className={`text-[36px] font-bold leading-none tracking-tight transition-colors duration-300 md:text-[46px] ${
+                      className={`flex items-center gap-3 text-[36px] font-bold leading-none tracking-tight md:text-[46px] ${
                         isHovered || isActive
                           ? "text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.88)]"
                           : "text-zinc-100 drop-shadow-[0_3px_14px_rgba(0,0,0,0.8)]"
                       }`}
                     >
                       {isEs ? panel.titleEs : panel.titleEn}
+                      {isActive && <Check size={24} />}
                     </h3>
 
                     {linkedSession && (
-                      <div className="inline-flex items-center gap-2 rounded-lg border border-white/[0.14] bg-[#09090B]/78 px-3 py-1.5 text-[13px] text-zinc-100 backdrop-blur-sm">
+                      <div className="inline-flex items-center gap-2 text-[14px] text-zinc-100 drop-shadow-md">
                         <User className="h-3.5 w-3.5 text-zinc-400" />
                         <span className="font-medium">
                           {linkedSession.player_name}
@@ -225,14 +211,7 @@ export function ServerSelectorModal({
 }: ServerSelectorModalProps) {
   const isEs = language === "es";
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
+  useDismissLayer(open, onClose);
 
   if (!open) return null;
 

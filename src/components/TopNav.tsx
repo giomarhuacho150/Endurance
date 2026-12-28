@@ -1,3 +1,4 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import {
   memo,
   startTransition,
@@ -139,6 +140,9 @@ export const TopNav = memo(function TopNav({
   const bellRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
+  useDismissLayer(bellOpen, () => setBellOpen(false), false);
+  useDismissLayer(profileMenuOpen, () => setProfileMenuOpen(false), false);
+
   useEffect(() => {
     if (!bellOpen && !profileMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -154,17 +158,9 @@ export const TopNav = memo(function TopNav({
         setProfileMenuOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setBellOpen(false);
-        setProfileMenuOpen(false);
-      }
-    };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [bellOpen, profileMenuOpen]);
 
@@ -222,13 +218,14 @@ export const TopNav = memo(function TopNav({
           aria-label={isEs ? "Principal" : "Primary"}
           className="relative flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {navItems.map((item) => {
+          {navItems.map((item, index) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
                 aria-current={active ? "page" : undefined}
+                aria-keyshortcuts={`Alt+${index + 1}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
                 className={`group relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2 text-[12px] xl:gap-1.5 xl:px-2.5 xl:text-[13px] 2xl:px-3.5 2xl:text-[13.5px] ${

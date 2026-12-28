@@ -1,4 +1,6 @@
 import {
+  memo,
+  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -57,6 +59,7 @@ import {
 import { api } from "../lib/tauri";
 import type {
   AlbionServer,
+  CatalogBrowseResponse,
   CatalogItem,
   CatalogSlicePriceQuote,
   CatalogStatus,
@@ -218,7 +221,11 @@ function searchMatchGroup(
   );
   const idNorm = normalizeSearchText(item.item_id);
 
-  if (primary === normQuery || secondary === normQuery || idNorm === normQuery) {
+  if (
+    primary === normQuery ||
+    secondary === normQuery ||
+    idNorm === normQuery
+  ) {
     return 0;
   }
   if (
@@ -338,6 +345,85 @@ function resolveBestQuoteDate(sellDate: string, buyDate: string): string {
   return "";
 }
 
+// Retain the landing page and bounded, region-keyed quotes, never the full catalog.
+let landingPage: CatalogBrowseResponse | undefined;
+let recentPrices: Record<string, CatalogSlicePriceQuote> = {};
+let recentStatus: CatalogStatus | null = null;
+
+const CatalogTile = memo(function CatalogTile({
+  item,
+  language,
+  previewId,
+  appliedEnch,
+  priceQuote,
+  slicePricesLoading,
+  selectCatalogItem,
+}: {
+  item: CatalogItem;
+  language: Language;
+  previewId: string;
+  appliedEnch: number;
+  priceQuote?: CatalogSlicePriceQuote;
+  slicePricesLoading: boolean;
+  selectCatalogItem: (item: CatalogItem) => void;
+}) {
+  const isEs = language === "es";
+  const fullName = isEs ? item.name_es : item.name_en;
+  const shortLabel = compactCatalogTileName(fullName, language) || fullName;
+
+  const sellPrice = priceQuote?.best_sell_price ?? 0;
+  const buyPrice = priceQuote?.best_buy_price ?? 0;
+  const displayPrice = sellPrice > 0 ? sellPrice : buyPrice;
+  const displayCity =
+    sellPrice > 0 ? priceQuote?.best_sell_city : priceQuote?.best_buy_city;
+
+  return (
+    <button
+      type="button"
+      onClick={() => selectCatalogItem(item)}
+      title={
+        displayPrice > 0
+          ? `${fullName} · ${formatSilver(displayPrice, language)} ${isEs ? "plata" : "silver"}${displayCity ? ` (${displayCity})` : ""}`
+          : fullName
+      }
+      className="wl-defer [contain-intrinsic-block-size:auto_156px] group flex flex-col items-center gap-2 rounded-lg border border-white/[0.07] bg-[#111113] p-3.5 text-center hover:border-white/[0.22] hover:bg-[#161619]"
+    >
+      <div className="relative wl-slide group-hover:scale-[1.06]">
+        <AlbionItemIcon
+          itemId={previewId}
+          size={72}
+          alt={shortLabel}
+          className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
+        />
+        {item.tier > 0 && (
+          <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
+            T{item.tier}
+            {appliedEnch > 0 ? `.${appliedEnch}` : ""}
+          </span>
+        )}
+      </div>
+      <span className="line-clamp-1 w-full text-[13.5px] font-medium text-zinc-200 transition-colors group-hover:text-white">
+        {shortLabel}
+      </span>
+      <div className="flex h-5 items-center justify-center">
+        {displayPrice > 0 ? (
+          <span
+            className={`tabular-nums text-[14px] font-semibold leading-none ${
+              sellPrice > 0 ? "text-[#D4B475]" : "text-zinc-400"
+            }`}
+          >
+            {formatCompactSilver(displayPrice, language)}
+          </span>
+        ) : slicePricesLoading && !priceQuote ? (
+          <span className="h-3 w-12 animate-pulse rounded bg-white/[0.06]" />
+        ) : (
+          <span className="text-[12px] text-zinc-400">—</span>
+        )}
+      </div>
+    </button>
+  );
+});
+
 export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const t = TEXT[language];
   const isEs = language === "es";
@@ -353,7 +439,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const [quality, setQuality] = useState<number>(0);
   const [catalogMatches, setCatalogMatches] = useState<CatalogItem[]>([]);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
-    null,
+    recentStatus,
   );
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [dropdownRect, setDropdownRect] = useState<DropdownRect | null>(null);
@@ -368,18 +454,32 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const [resourceKind, setResourceKind] = useState<string>("raw");
   const [consumableKind, setConsumableKind] = useState<string>("all");
 
-  const [browseItems, setBrowseItems] = useState<CatalogItem[]>([]);
-  const [browseTotal, setBrowseTotal] = useState<number>(0);
-  const [browseHasMore, setBrowseHasMore] = useState<boolean>(false);
-  const [browseMaxEnchant, setBrowseMaxEnchant] = useState<number>(4);
-  const [browseLoading, setBrowseLoading] = useState<boolean>(false);
+  const [browseItems, setBrowseItems] = useState<CatalogItem[]>(
+    landingPage?.items ?? [],
+  );
+  const [browseTotal, setBrowseTotal] = useState<number>(
+    landingPage?.total ?? 0,
+  );
+  const [browseHasMore, setBrowseHasMore] = useState<boolean>(
+    landingPage?.has_more ?? false,
+  );
+  const [browseMaxEnchant, setBrowseMaxEnchant] = useState<number>(
+    landingPage?.max_enchantment ?? 4,
+  );
+  const [browseLoading, setBrowseLoading] = useState(!landingPage);
   const [browseLoadingMore, setBrowseLoadingMore] = useState<boolean>(false);
   const browseSeqRef = useRef(0);
+  const loadedBrowseKey = useRef<string | null>(null);
+  const browseItemsRef = useRef(browseItems);
+  browseItemsRef.current = browseItems;
 
   // Lightweight visible-slice prices keyed by `${server}:${effectiveItemId}`
-  const [slicePrices, setSlicePrices] = useState<
-    Record<string, CatalogSlicePriceQuote>
-  >({});
+  const [slicePrices, setSlicePrices] =
+    useState<Record<string, CatalogSlicePriceQuote>>(recentPrices);
+  useEffect(() => {
+    recentPrices = slicePrices;
+  }, [slicePrices]);
+  const revalidated = useRef(new Set<string>());
   const slicePricesRef = useRef<Record<string, CatalogSlicePriceQuote>>({});
   slicePricesRef.current = slicePrices;
   const [slicePricesLoading, setSlicePricesLoading] = useState<boolean>(false);
@@ -423,18 +523,25 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   // Silently ensure local catalog is loaded on first open
   useEffect(() => {
     let active = true;
-    api
-      .getMarketCatalogStatus()
-      .then((st) => {
-        if (active) setCatalogStatus(st);
-      })
-      .catch(() => {
-        /* ignore outside Tauri */
-      });
+    if (!recentStatus)
+      api
+        .getMarketCatalogStatus()
+        .then((st) => {
+          if (active) {
+            recentStatus = st;
+            setCatalogStatus(st);
+          }
+        })
+        .catch(() => {
+          /* ignore outside Tauri */
+        });
     api
       .ensureMarketCatalog(false)
       .then((st) => {
-        if (active) setCatalogStatus(st);
+        if (active) {
+          recentStatus = st;
+          setCatalogStatus(st);
+        }
       })
       .catch(() => {
         /* ignore outside Tauri */
@@ -445,6 +552,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   }, []);
 
   useEffect(() => {
+    if (!searchQuery.trim()) {
+      setCatalogMatches([]);
+      return;
+    }
     let active = true;
     const timer = setTimeout(() => {
       api
@@ -568,7 +679,21 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   useEffect(() => {
     if (!activeBrowseParams || subTab !== "prices") return;
     const seq = ++browseSeqRef.current;
-    setBrowseLoading(true);
+    const landing =
+      activeBrowseParams.branch === "weapons" &&
+      activeBrowseParams.sub_filter === "all" &&
+      tierFilter === null;
+    const key = JSON.stringify([activeBrowseParams, tierFilter]);
+    const returning = loadedBrowseKey.current === key;
+    const cached = landing ? landingPage : undefined;
+    if (cached && !returning) {
+      setBrowseItems(cached.items);
+      setBrowseTotal(cached.total);
+      setBrowseMaxEnchant(cached.max_enchantment);
+      setBrowseHasMore(cached.has_more);
+    }
+    if (!returning) loadedBrowseKey.current = cached ? key : null;
+    setBrowseLoading(!returning && !cached);
     api
       .browseMarketCatalog({
         branch: activeBrowseParams.branch,
@@ -580,21 +705,40 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       })
       .then((res) => {
         if (seq !== browseSeqRef.current) return;
-        setBrowseItems(res.items);
-        setBrowseTotal(res.total);
-        setBrowseHasMore(res.has_more);
-        setBrowseMaxEnchant(res.max_enchantment);
+        if (landing) landingPage = res;
+        loadedBrowseKey.current = key;
+        // A refresh of the first page must preserve subsequent pages already visible.
+        const prior = browseItemsRef.current;
+        const keepPages =
+          returning &&
+          res.has_more &&
+          prior.length > res.items.length &&
+          res.items.every((item, i) => item.item_id === prior[i].item_id);
+        const items = keepPages
+          ? [...res.items, ...prior.slice(res.items.length, res.total)]
+          : res.items;
+        startTransition(() => {
+          setBrowseItems(items);
+          setBrowseTotal(res.total);
+          setBrowseHasMore(items.length < res.total);
+          setBrowseMaxEnchant(res.max_enchantment);
+        });
       })
       .catch(() => {
         if (seq !== browseSeqRef.current) return;
+        if (cached || returning) return;
         setBrowseItems([]);
         setBrowseTotal(0);
         setBrowseHasMore(false);
         setBrowseMaxEnchant(0);
       })
       .finally(() => {
-        if (seq === browseSeqRef.current) setBrowseLoading(false);
+        if (seq === browseSeqRef.current)
+          startTransition(() => setBrowseLoading(false));
       });
+    return () => {
+      browseSeqRef.current++;
+    };
   }, [activeBrowseParams, tierFilter, catalogStatus?.total_items, subTab]);
 
   async function handleLoadMoreBrowse() {
@@ -659,9 +803,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
   const supportsQuality = useMemo(() => {
     if (!focusedItem || !effectiveItemId) return true;
-    return (
-      focusedItem.supportsQuality && itemSupportsQuality(effectiveItemId)
-    );
+    return focusedItem.supportsQuality && itemSupportsQuality(effectiveItemId);
   }, [focusedItem, effectiveItemId]);
 
   const effectiveQuality = supportsQuality ? quality : 1;
@@ -684,10 +826,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               itemMaxEnch > 0 ? Math.min(effectiveEnchantment, itemMaxEnch) : 0;
             return buildEnchantedItemId(item.item_id, appliedEnch, itemMaxEnch);
           });
-    // Only request items not already resolved in state for this server, capped to 1 single page slice (32)
-    return allIds
-      .filter((id) => !(`${server}:${id}` in slicePricesRef.current))
-      .slice(0, BROWSE_PAGE_SIZE);
+    return allIds;
   }, [
     subTab,
     focusedItem,
@@ -698,50 +837,58 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     server,
   ]);
 
-  const visibleSliceSignature = useMemo(
-    () => `${server}|${visibleSliceItemIds.join(",")}`,
-    [server, visibleSliceItemIds],
-  );
-
-  // Visible-slice batch price loading:
-  // 1) Immediate SQLite cache paint (0 network calls on revisits)
-  // 2) Single batched AODP fetch for only missing/stale items in the visible slice
+  // Revalidate visible quotes once per visit. New pages request only missing IDs.
   useEffect(() => {
-    if (visibleSliceItemIds.length === 0) {
+    revalidated.current.clear();
+  }, []);
+
+  useEffect(() => {
+    const ids = visibleSliceItemIds
+      .filter(
+        (id) =>
+          !revalidated.current.has(id) ||
+          !(`${server}:${id}` in slicePricesRef.current),
+      )
+      .slice(0, BROWSE_PAGE_SIZE);
+    if (!ids.length) {
       setSlicePricesLoading(false);
       return;
     }
-
     const seq = ++slicePriceSeqRef.current;
-    const ids = visibleSliceItemIds;
     const targetServer = server;
 
-    // Phase 1: Paint any already-cached SQLite quotes instantaneously
-    api
-      .fetchCatalogSlicePrices({
-        server: targetServer,
-        item_ids: ids,
-        cache_only: true,
-      })
-      .then((res) => {
-        if (seq !== slicePriceSeqRef.current) return;
-        if (res.quotes.length === 0) return;
-        setSlicePrices((prev) => {
-          const next = { ...prev };
-          for (const q of res.quotes) {
-            if (q.best_sell_price > 0 || q.best_buy_price > 0) {
-              next[`${targetServer}:${q.item_id}`] = q;
+    // The local read is only needed on a cold start.
+    if (ids.some((id) => !slicePricesRef.current[`${server}:${id}`]))
+      api
+        .fetchCatalogSlicePrices({
+          server: targetServer,
+          item_ids: ids,
+          cache_only: true,
+        })
+        .then((res) => {
+          if (seq !== slicePriceSeqRef.current) return;
+          if (res.quotes.length === 0) return;
+          setSlicePrices((prev) => {
+            const next = { ...prev };
+            for (const q of res.quotes) {
+              if (
+                !prev[`${targetServer}:${q.item_id}`] &&
+                (q.best_sell_price > 0 || q.best_buy_price > 0)
+              ) {
+                next[`${targetServer}:${q.item_id}`] = q;
+              }
             }
-          }
-          return next;
+            return next;
+          });
+        })
+        .catch(() => {
+          /* ignore outside desktop runtime */
         });
-      })
-      .catch(() => {
-        /* ignore outside desktop runtime */
-      });
 
     // Phase 2: Polite 160ms debounce -> 1 single batched live request for stale/uncached slice items
-    setSlicePricesLoading(true);
+    setSlicePricesLoading(
+      ids.some((id) => !slicePricesRef.current[`${server}:${id}`]),
+    );
     const timer = setTimeout(() => {
       api
         .fetchCatalogSlicePrices({
@@ -751,6 +898,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         })
         .then((res) => {
           if (seq !== slicePriceSeqRef.current) return;
+          ids.forEach((id) => revalidated.current.add(id));
           setSlicePrices((prev) => {
             const next = { ...prev };
             for (const q of res.quotes) {
@@ -780,8 +928,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       clearTimeout(timer);
       slicePriceSeqRef.current += 1;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [visibleSliceSignature]);
+  }, [visibleSliceItemIds, server]);
 
   const activeTimeframeMeta = useMemo(
     () =>
@@ -802,6 +949,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     ],
   );
 
+  const lastQuoteKey = useRef("");
   const queryFocusedItem = useCallback(
     async (
       itemId: string,
@@ -812,6 +960,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       if (!itemId) {
         requestSeqRef.current += 1;
         setLoading(false);
+        lastQuoteKey.current = "";
         setResponse(null);
         setHistoryData(null);
         setCooldownRemaining(0);
@@ -819,9 +968,12 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       }
 
       const seq = ++requestSeqRef.current;
+      const key = `${targetServer}:${itemId}:${targetQuality}`;
+      const warm = !forceLive && lastQuoteKey.current === key;
+      if (!warm) lastQuoteKey.current = "";
 
       // Phase 1: Serve any cached SQLite rows immediately so switching items never flashes blank.
-      if (!forceLive) {
+      if (!forceLive && !warm) {
         try {
           const cached = await api.fetchMarketPrices({
             server: targetServer,
@@ -837,6 +989,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             (q) => q.fetched_at > 0,
           );
           if (hasAnyCachedRow) {
+            lastQuoteKey.current = key;
             setResponse(cached);
             setCooldownRemaining(0);
           }
@@ -848,7 +1001,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
       if (seq !== requestSeqRef.current) return;
 
       // Phase 2: Let Rust verify per-mode SQLite freshness and hit AODP live if needed.
-      setLoading(true);
+      setLoading(forceLive || lastQuoteKey.current !== key);
       try {
         const data = await api.fetchMarketPrices({
           server: targetServer,
@@ -859,12 +1012,16 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
           cache_only: false,
         });
         if (seq !== requestSeqRef.current) return;
-        setResponse(data);
+        if (data.items.length || lastQuoteKey.current !== key) {
+          lastQuoteKey.current = data.items.length ? key : "";
+          startTransition(() => setResponse(data));
+        }
         setCooldownRemaining(
           data.rate_limited ? Math.max(0, data.cooldown_secs || 5) : 0,
         );
       } catch (err) {
-        if (seq === requestSeqRef.current) onNotifyRef.current(String(err));
+        if (seq === requestSeqRef.current && !warm)
+          onNotifyRef.current(String(err));
       } finally {
         if (seq === requestSeqRef.current) setLoading(false);
       }
@@ -964,10 +1121,10 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
   const allCitiesZero = Boolean(
     isShowingCurrentItem &&
-      activeItem &&
-      activeItem.quotes.every(
-        (q) => q.sell_price_min === 0 && q.buy_price_max === 0,
-      ),
+    activeItem &&
+    activeItem.quotes.every(
+      (q) => q.sell_price_min === 0 && q.buy_price_max === 0,
+    ),
   );
 
   // Auto-load TradingView price history immediately upon item selection (7D default),
@@ -1199,7 +1356,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   function togglePinCurrent() {
     if (!focusedItem || !effectiveItemId) return;
     if (isCurrentPinned) {
-      setPinnedItems((prev) => prev.filter((p) => p.itemId !== effectiveItemId));
+      setPinnedItems((prev) =>
+        prev.filter((p) => p.itemId !== effectiveItemId),
+      );
       return;
     }
     if (pinnedItems.length >= MAX_PINNED_ITEMS) {
@@ -1252,6 +1411,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     requestSeqRef.current += 1;
     historySeqRef.current += 1;
     setFocusedItem(null);
+    lastQuoteKey.current = "";
     setResponse(null);
     setHistoryData(null);
     setHistoryRequested(false);
@@ -1312,9 +1472,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
   const nonEmptyWarning = useMemo(() => {
     if (!response?.warning || isPriceRateLimited || allCitiesZero) return null;
-    if (
-      response.warning.toLowerCase().includes("sin cotizaciones recientes")
-    ) {
+    if (response.warning.toLowerCase().includes("sin cotizaciones recientes")) {
       return null;
     }
     return sanitizeUserMessage(response.warning, language);
@@ -1382,7 +1540,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   itemSupportsQuality(item.item_id);
                 const previewEnch =
                   parseEnchantmentFromItemId(item.item_id) ||
-                  (itemMaxEnch > 0 ? Math.min(effectiveEnchantment, itemMaxEnch) : 0);
+                  (itemMaxEnch > 0
+                    ? Math.min(effectiveEnchantment, itemMaxEnch)
+                    : 0);
                 const previewId = buildEnchantedItemId(
                   item.item_id,
                   previewEnch,
@@ -1468,9 +1628,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
             >
               <ArrowLeft className="h-3.5 w-3.5 text-zinc-400" />
-              <span>
-                {isEs ? "Explorar catálogo" : "Explore catalog"}
-              </span>
+              <span>{isEs ? "Explorar catálogo" : "Explore catalog"}</span>
             </button>
           ) : undefined
         }
@@ -1488,10 +1646,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
           {/* Compact Search & Filter Bar */}
           <Panel className="space-y-2.5 p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div
-                ref={searchBoxRef}
-                className="relative min-w-[220px] flex-1"
-              >
+              <div ref={searchBoxRef} className="relative min-w-[220px] flex-1">
                 <div ref={searchInputWrapRef} className="relative">
                   <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
                   <input
@@ -1679,7 +1834,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         className={`tabular-nums text-[11px] ${
                           activeBranch === "pinned"
                             ? "text-zinc-700"
-                            : "text-zinc-500"
+                            : "text-zinc-400"
                         }`}
                       >
                         {pinnedItems.length}
@@ -1735,7 +1890,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               {activeBranch === "armor" && (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.07] bg-[#111113] px-3 py-2.5">
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+                    <span className="mr-1 text-[11.5px] font-medium text-zinc-400">
                       {isEs ? "Material:" : "Material:"}
                     </span>
                     {ARMOR_MATERIALS.map((mat) => {
@@ -1758,7 +1913,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
+                    <span className="mr-1 text-[11.5px] font-medium text-zinc-400">
                       {isEs ? "Pieza:" : "Slot:"}
                     </span>
                     {ARMOR_SLOTS.map((slot) => {
@@ -1854,7 +2009,8 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   {pinnedItems.map((pinned) => {
                     const label = isEs ? pinned.nameEs : pinned.nameEn;
                     const tier = parseItemTier(pinned.itemId);
-                    const priceQuote = slicePrices[`${server}:${pinned.itemId}`];
+                    const priceQuote =
+                      slicePrices[`${server}:${pinned.itemId}`];
                     const cardPrice =
                       priceQuote && priceQuote.best_sell_price > 0
                         ? priceQuote.best_sell_price
@@ -1864,17 +2020,17 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     const cardCity =
                       priceQuote && priceQuote.best_sell_price > 0
                         ? priceQuote.best_sell_city
-                        : priceQuote?.best_buy_city ?? null;
+                        : (priceQuote?.best_buy_city ?? null);
                     return (
                       <div
                         key={pinned.itemId}
-                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3.5 text-center transition-all hover:border-white/[0.24] hover:bg-[#161619]"
+                        className="group relative flex flex-col items-center rounded-lg border border-white/[0.1] bg-[#111113] p-3.5 text-center wl-slide hover:-translate-y-0.5 hover:border-white/[0.24] hover:bg-[#161619]"
                       >
                         <button
                           type="button"
                           onClick={() => removePinnedItem(pinned.itemId)}
                           aria-label={`Unpin ${label}`}
-                          className="absolute top-1.5 right-1.5 rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/[0.08] hover:text-zinc-100"
+                          className="absolute top-1.5 right-1.5 rounded p-0.5 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-white/[0.08] hover:text-zinc-100"
                         >
                           <X className="h-3 w-3" />
                         </button>
@@ -1909,7 +2065,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                 : undefined
                             }
                             className={`tabular-nums text-[14px] font-semibold leading-none ${
-                              cardPrice > 0 ? "text-[#D4B475]" : "text-zinc-600"
+                              cardPrice > 0 ? "text-[#D4B475]" : "text-zinc-400"
                             }`}
                           >
                             {cardPrice > 0
@@ -1936,7 +2092,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           : `${browseTotal} catalog items`}
                     </span>
                     {!supportsEnchantment && (
-                      <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-500">
+                      <span className="inline-flex items-center gap-1 text-[11.5px] text-zinc-400">
                         <Lock className="h-3 w-3" />
                         <span>
                           {isEs
@@ -1997,73 +2153,20 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                             appliedEnch,
                             itemMaxEnch,
                           );
-                          const fullName = isEs ? item.name_es : item.name_en;
-                          const shortLabel =
-                            compactCatalogTileName(fullName, language) ||
-                            fullName;
-                          const priceQuote =
-                            slicePrices[`${server}:${previewId}`];
-                          const sellPrice = priceQuote?.best_sell_price ?? 0;
-                          const buyPrice = priceQuote?.best_buy_price ?? 0;
-                          const displayPrice =
-                            sellPrice > 0 ? sellPrice : buyPrice;
-                          const displayCity =
-                            sellPrice > 0
-                              ? priceQuote?.best_sell_city
-                              : priceQuote?.best_buy_city;
-
                           return (
-                            <button
+                            <CatalogTile
                               key={item.item_id}
-                              type="button"
-                              onClick={() => selectCatalogItem(item)}
-                              title={
-                                displayPrice > 0
-                                  ? `${fullName} · ${formatSilver(displayPrice, language)} ${isEs ? "plata" : "silver"}${displayCity ? ` (${displayCity})` : ""}`
-                                  : fullName
+                              item={item}
+                              language={language}
+                              previewId={previewId}
+                              appliedEnch={appliedEnch}
+                              priceQuote={slicePrices[`${server}:${previewId}`]}
+                              slicePricesLoading={
+                                slicePricesLoading &&
+                                !slicePrices[`${server}:${previewId}`]
                               }
-                              className="wl-animate-card group flex flex-col items-center gap-2 rounded-lg border border-white/[0.07] bg-[#111113] p-3.5 text-center transition-all duration-150 hover:border-white/[0.22] hover:bg-[#161619]"
-                            >
-                              <div className="relative transition-transform duration-150 group-hover:scale-[1.06]">
-                                <AlbionItemIcon
-                                  itemId={previewId}
-                                  size={72}
-                                  alt={shortLabel}
-                                  className="!h-16 !w-16 xl:!h-[72px] xl:!w-[72px]"
-                                />
-                                {item.tier > 0 && (
-                                  <span className="tabular-nums absolute -right-1 -bottom-1 rounded border border-white/[0.14] bg-[#09090B] px-1.5 py-0.5 text-[10px] font-bold leading-none text-zinc-200">
-                                    T{item.tier}
-                                    {appliedEnch > 0 ? `.${appliedEnch}` : ""}
-                                  </span>
-                                )}
-                              </div>
-                              <span className="line-clamp-1 w-full text-[13.5px] font-medium text-zinc-200 transition-colors group-hover:text-white">
-                                {shortLabel}
-                              </span>
-                              <div className="flex h-5 items-center justify-center">
-                                {displayPrice > 0 ? (
-                                  <span
-                                    className={`tabular-nums text-[14px] font-semibold leading-none ${
-                                      sellPrice > 0
-                                        ? "text-[#D4B475]"
-                                        : "text-zinc-400"
-                                    }`}
-                                  >
-                                    {formatCompactSilver(
-                                      displayPrice,
-                                      language,
-                                    )}
-                                  </span>
-                                ) : slicePricesLoading && !priceQuote ? (
-                                  <span className="h-3 w-12 animate-pulse rounded bg-white/[0.06]" />
-                                ) : (
-                                  <span className="text-[12px] text-zinc-600">
-                                    —
-                                  </span>
-                                )}
-                              </div>
-                            </button>
+                              selectCatalogItem={selectCatalogItem}
+                            />
                           );
                         })}
                       </div>
@@ -2079,9 +2182,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                             {browseLoadingMore && (
                               <RefreshCw className="h-3.5 w-3.5 animate-spin text-zinc-400" />
                             )}
-                            <span>
-                              {isEs ? "Mostrar más" : "Show more"}
-                            </span>
+                            <span>{isEs ? "Mostrar más" : "Show more"}</span>
                             <span className="tabular-nums text-zinc-400">
                               ({Math.max(0, browseTotal - browseItems.length)})
                             </span>
@@ -2330,7 +2431,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       className={`font-display tabular-nums mt-1.5 truncate text-2xl font-bold leading-none tracking-tight ${
                         activeItem && activeItem.arbitrage_profit_silver > 0
                           ? "text-[#52B788]"
-                          : "text-zinc-500"
+                          : "text-zinc-400"
                       }`}
                     >
                       {activeItem && activeItem.arbitrage_profit_silver > 0
@@ -2500,7 +2601,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                         className={`font-medium ${
                                           hasPrice
                                             ? "text-zinc-50"
-                                            : "text-zinc-500"
+                                            : "text-zinc-400"
                                         }`}
                                       >
                                         {q.city}
@@ -2513,7 +2614,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                         ? "font-bold text-white"
                                         : hasPrice
                                           ? "font-medium text-zinc-200"
-                                          : "text-zinc-600"
+                                          : "text-zinc-400"
                                     }`}
                                   >
                                     {q.sell_price_min > 0 ? (
@@ -2542,7 +2643,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                         ? "font-bold text-[#D4B475]"
                                         : hasPrice
                                           ? "font-medium text-zinc-200"
-                                          : "text-zinc-600"
+                                          : "text-zinc-400"
                                     }`}
                                   >
                                     {q.buy_price_max > 0 ? (
@@ -2570,7 +2671,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                                     className={`tabular-nums py-2.5 text-right text-[12px] ${
                                       hasPrice
                                         ? "text-zinc-300"
-                                        : "text-zinc-600"
+                                        : "text-zinc-400"
                                     }`}
                                   >
                                     {humanDate.label}

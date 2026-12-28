@@ -24,7 +24,17 @@ import {
   CombatLootSession,
   EndSessionButton,
 } from "../components/CombatLootSession";
-import { auditPendingReturns, reviewPartyChest } from "../lib/partyAudit";
+import {
+  auditPendingReturns,
+  reviewPartyChest,
+  auditPeriods,
+  firstPartyPickup,
+  observeParty,
+  parseAuditLog,
+  pickupsSince,
+  type AuditPeriod,
+  type AuditWindow,
+} from "../lib/partyAudit";
 import type { SplitChestSnapshot } from "../components/SplitChest";
 import { LootSplitStudio } from "../components/LootSplitStudio";
 import {
@@ -60,7 +70,6 @@ import type {
   AuditItemRecord,
   AuditReport,
   ChestParseResult,
-  ChestTimeFilter,
   CombatLootLiveUpdate,
   DeathLossEntry,
   GuildProfile,
@@ -87,7 +96,6 @@ interface CombatLootViewProps {
 
 type CombatLootSubTab = "solo" | "party";
 
-type TimePreset = "2h" | "4h" | "8h" | "manual" | "all";
 type RowFilter = "all" | "missing" | "clear";
 
 const ACTIVITIES: ActivityProfile[] = [
@@ -319,7 +327,7 @@ export function CombatLootView({
   const [activity, setActivity] = useState<ActivityProfile>(initialActivity);
   const [sessionUtcHHMM, setSessionUtcHHMM] = useState<string>(initialUtcHHMM);
   const [sessionNote, setSessionNote] = useState<string>("");
-  const [timePreset, setTimePreset] = useState<TimePreset>("manual");
+  const [timePreset, setTimePreset] = useState<AuditPeriod>("session");
   const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
   const [detail, setDetail] = useState<"audit" | "history" | null>(null);
 
@@ -329,8 +337,15 @@ export function CombatLootView({
   );
   const [deathLosses, setDeathLosses] = useState<DeathLossEntry[]>([]);
   const [resolutions, setResolutions] = useState<ManualResolution[]>([]);
-  const [liveCombatLoot, setLiveCombatLoot] =
-    useState<CombatLootLiveUpdate | null>(null);
+  const [party, setParty] = useState<{
+    live: CombatLootLiveUpdate;
+    history: ReturnType<typeof observeParty>;
+  }>();
+  const setLiveCombatLoot = useCallback((live: CombatLootLiveUpdate) => {
+    setParty({ live, history: observeParty(live) });
+  }, []);
+  const liveCombatLoot = party?.live ?? null;
+  const partyHistory = party?.history;
 
   const [auditReport, setAuditReport] = useState<AuditReport | null>(null);
 
@@ -383,10 +398,11 @@ export function CombatLootView({
         /* ignore outside Tauri */
       });
 
+    let receivedLive = false;
     api
       .getCombatLootLiveState()
       .then((snap) => {
-        if (active) setLiveCombatLoot(snap);
+        if (active && !receivedLive) setLiveCombatLoot(snap);
       })
       .catch(() => {
         /* ignore outside Tauri */
@@ -394,6 +410,7 @@ export function CombatLootView({
 
     let unlistenLive = () => {};
     void subscribeCombatLootUpdates((next) => {
+      receivedLive = true;
       if (active) setLiveCombatLoot(next);
     }).then((fn) => {
       if (!active) {
@@ -407,7 +424,7 @@ export function CombatLootView({
       active = false;
       unlistenLive();
     };
-  }, []);
+  }, [setLiveCombatLoot]);
 
   // Photon membership is authoritative. A pasted chest may contain former
   // members or other guild players and must never change this roster.
@@ -449,27 +466,26 @@ export function CombatLootView({
     [partyMembers],
   );
 
-  const activeTimeFilter = useMemo<ChestTimeFilter>(() => {
-    switch (timePreset) {
-      case "2h":
-        return { mode: "last_hours", hours: 2 };
-      case "4h":
-        return { mode: "last_hours", hours: 4 };
-      case "8h":
-        return { mode: "last_hours", hours: 8 };
-      case "manual":
-        return { mode: "since_utc", time: manualSinceUtc.trim() };
-      case "all":
-        return { mode: "all" };
-    }
-  }, [timePreset, manualSinceUtc]);
+  const firstPickup = useMemo(
+    () => partyHistory?.first ?? firstPartyPickup(partyMembers, []),
+    [partyMembers, partyHistory],
+  );
+  const activeTimeFilter = useMemo<AuditWindow>(
+    () => ({
+      period:
+        timePreset === "session" && firstPickup === null ? "all" : timePreset,
+      time: manualSinceUtc.trim(),
+      first: firstPickup,
+    }),
+    [timePreset, manualSinceUtc, firstPickup],
+  );
 
   const recomputeContent = useCallback(
     async (params: {
       chestRaw: string;
       deaths: DeathLossEntry[];
       manualRes: ManualResolution[];
-      filter: ChestTimeFilter;
+      filter: AuditWindow;
     }) => {
       const hasChest = params.chestRaw.trim().length > 0;
       if (!hasChest) {
@@ -480,16 +496,21 @@ export function CombatLootView({
 
       setBusy(true);
       try {
-        const chestRes = await api.parseChestLog(
-          params.chestRaw,
-          params.filter,
-        );
+        const chestRes = await parseAuditLog(params.chestRaw, params.filter);
         setChestPreview(chestRes);
 
+        const stamp = chestRes.time_filter?.window_start_utc;
         const report = await reviewPartyChest(
           chestRes,
           {
-            members: partyMembers,
+            members:
+              stamp && params.filter.period !== "session"
+                ? pickupsSince(
+                    partyMembers,
+                    partyHistory?.feed ?? [],
+                    Date.parse(stamp.replace(" ", "T") + "Z"),
+                  )
+                : partyMembers,
             deaths: params.deaths,
             resolutions: params.manualRes,
             guild: activeProfile?.members ?? [],
@@ -512,7 +533,14 @@ export function CombatLootView({
         setBusy(false);
       }
     },
-    [activeProfile?.members, onAuditReady, onNotify, partyMembers, language],
+    [
+      activeProfile?.members,
+      onAuditReady,
+      onNotify,
+      partyMembers,
+      partyHistory,
+      language,
+    ],
   );
 
   useEffect(() => {
@@ -649,7 +677,7 @@ export function CombatLootView({
     const freshHHMM = currentUtcHourHHMM();
     setSessionUtcHHMM(freshHHMM);
     setDetail(null);
-    setTimePreset("manual");
+    setTimePreset("session");
     setManualSinceUtc(freshHHMM);
     setSessionNote("");
     setRawChestLog("");
@@ -942,6 +970,8 @@ export function CombatLootView({
       names,
       chest: {
         members: partyMembers,
+        feed: partyHistory?.feed ?? [],
+        activity,
         raw: rawChestLog,
         filter: activeTimeFilter,
         deaths: deathLosses,
@@ -1718,7 +1748,7 @@ export function CombatLootView({
                         </span>
                       </div>
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-zinc-400">
-                        <span className="tabular-nums text-zinc-500">
+                        <span className="tabular-nums text-zinc-400">
                           {ping.utc_stamp}
                         </span>
                         {extraParts.length > 0 ? (
@@ -1731,7 +1761,7 @@ export function CombatLootView({
                           </span>
                         )}
                         {ping.bank_repair_silver > 0 && (
-                          <span className="tabular-nums text-zinc-500">
+                          <span className="tabular-nums text-zinc-400">
                             · −
                             {formatCompactSilver(
                               ping.bank_repair_silver,
@@ -1785,7 +1815,7 @@ export function CombatLootView({
                   {/* Row 2: Hairline-aligned payout metrics */}
                   <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-t border-white/[0.06] pt-2.5">
                     <div className="pr-3">
-                      <div className="text-[11px] font-medium text-zinc-500">
+                      <div className="text-[11px] font-medium text-zinc-400">
                         {isEs ? "Grupo" : "Party"}
                       </div>
                       <div
@@ -1793,7 +1823,7 @@ export function CombatLootView({
                           pingOverCap ? "text-[#D9535F]" : "text-zinc-100"
                         }`}
                       >
-                        <Users className="h-3.5 w-3.5 text-zinc-500" />
+                        <Users className="h-3.5 w-3.5 text-zinc-400" />
                         <span>
                           {ping.party_cap !== null
                             ? `${ping.participants_count}/${ping.party_cap}`
@@ -1803,7 +1833,7 @@ export function CombatLootView({
                     </div>
 
                     <div className="px-3">
-                      <div className="text-[11px] font-medium text-zinc-500">
+                      <div className="text-[11px] font-medium text-zinc-400">
                         {isEs ? "Cofre neto" : "Net chest"}
                       </div>
                       <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-100">
@@ -1815,7 +1845,7 @@ export function CombatLootView({
                     </div>
 
                     <div className="pl-3 text-right">
-                      <div className="text-[11px] font-medium text-zinc-500">
+                      <div className="text-[11px] font-medium text-zinc-400">
                         {isEs ? "Pago base" : "Base pay"}
                       </div>
                       <div
@@ -1881,13 +1911,15 @@ export function CombatLootView({
               onClick={() => setChestModalOpen(true)}
             >
               {isEs ? "Periodo UTC" : "UTC window"} ·{" "}
-              {timePreset === "all"
+              {activeTimeFilter.period === "all"
                 ? isEs
                   ? "Todo"
                   : "All"
                 : timePreset === "manual"
                   ? manualSinceUtc
-                  : timePreset}
+                  : auditPeriods.find(([key]) => key === timePreset)?.[
+                      isEs ? 1 : 2
+                    ]}
               {filterSummary.discarded_entries > 0 &&
                 ` · ${filterSummary.discarded_entries} ${isEs ? "anteriores ignorados" : "older ignored"}`}
             </button>
@@ -1942,30 +1974,25 @@ export function CombatLootView({
                   <Clock className="h-3.5 w-3.5 text-zinc-400" />
                   {isEs ? "Ventana UTC" : "UTC window"}
                 </span>
-                {(
-                  [
-                    ["2h", isEs ? "Últimas 2h" : "Last 2h"],
-                    ["4h", isEs ? "Últimas 4h" : "Last 4h"],
-                    ["8h", isEs ? "Últimas 8h" : "Last 8h"],
-                    ["manual", isEs ? "Desde hora UTC" : "Since UTC"],
-                    ["all", isEs ? "Todo" : "All"],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setTimePreset(key)}
-                    className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
-                      timePreset === key
-                        ? "bg-zinc-50 font-semibold text-[#08080A]"
-                        : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
+                {auditPeriods
+                  .filter(([key]) => key !== "session" || firstPickup !== null)
+                  .map(([key, esLabel, enLabel]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setTimePreset(key)}
+                      className={`rounded-md px-2.5 py-1 text-[12px] font-medium ${
+                        activeTimeFilter.period === key
+                          ? "bg-zinc-50 font-semibold text-[#08080A]"
+                          : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
+                      }`}
+                    >
+                      {isEs ? esLabel : enLabel}
+                    </button>
+                  ))}
                 {timePreset === "manual" && (
                   <input
+                    type="time"
                     value={manualSinceUtc}
                     onChange={(e) => {
                       setManualSinceUtc(e.target.value);
@@ -1974,7 +2001,7 @@ export function CombatLootView({
                       }
                     }}
                     placeholder="18:00"
-                    className="wl-input tabular-nums ml-1 w-24 rounded-lg px-2.5 py-1 text-[12px]"
+                    className="wl-input tabular-nums ml-1 w-32 rounded-lg px-2.5 py-1 text-[12px]"
                   />
                 )}
               </div>

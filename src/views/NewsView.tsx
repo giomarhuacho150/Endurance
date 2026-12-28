@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, Languages, RefreshCw, X } from "lucide-react";
 import { formatHumanTimestamp } from "../lib/i18n";
@@ -143,8 +151,7 @@ function normalizeImageDedupeKey(raw: string): {
   const pathKey = noScheme.split(/[?#]/)[0].replace(/\/+$/, "");
   const lastSegment = pathKey.split("/").pop() ?? "";
   const basename =
-    lastSegment.length >= 8 &&
-    /\.(jpg|jpeg|png|webp|gif)$/.test(lastSegment)
+    lastSegment.length >= 8 && /\.(jpg|jpeg|png|webp|gif)$/.test(lastSegment)
       ? lastSegment
       : null;
   return { pathKey, basename };
@@ -453,9 +460,9 @@ function NewsArticleReaderModal({
               </span>
             )}
             {dateInfo && dateInfo.label !== "—" && (
-              <span className="text-zinc-600">·</span>
+              <span className="text-zinc-400">·</span>
             )}
-            <span className="truncate text-zinc-500">{item.source}</span>
+            <span className="truncate text-zinc-400">{item.source}</span>
           </div>
 
           <div className="flex shrink-0 items-center gap-2">
@@ -532,6 +539,7 @@ function NewsArticleReaderModal({
             <img
               src={coverUrl}
               alt={displayedTitle}
+              loading="lazy"
               decoding="async"
               onError={() => setCoverFailed(true)}
               className="h-full w-full object-cover object-center"
@@ -658,7 +666,7 @@ function NewsArticleReaderModal({
   );
 }
 
-function FeaturedNewsHero({
+const FeaturedNewsHero = memo(function FeaturedNewsHero({
   item,
   language,
   onSelect,
@@ -688,15 +696,16 @@ function FeaturedNewsHero({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-animate-card group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)] transition-colors hover:border-white/[0.2] lg:grid-cols-12"
+      className="group grid w-full grid-cols-1 overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)] transition-colors hover:border-white/[0.2] lg:grid-cols-12"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#161619] lg:col-span-7 lg:aspect-auto lg:min-h-[340px] xl:min-h-[380px]">
         <img
           src={resolvedImg}
           alt={item.title}
+          loading="lazy"
           decoding="async"
           onError={() => setImgFailed(true)}
-          className={`h-full w-full object-cover object-center transition-transform duration-500 ease-out group-hover:scale-[1.03] ${
+          className={`h-full w-full object-cover object-center wl-slide group-hover:scale-[1.03] ${
             isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""
           }`}
         />
@@ -722,9 +731,9 @@ function FeaturedNewsHero({
               </span>
             )}
             {dateInfo && dateInfo.label !== "—" && (
-              <span className="text-zinc-600">·</span>
+              <span className="text-zinc-400">·</span>
             )}
-            <span className="text-zinc-500">{item.source}</span>
+            <span className="text-zinc-400">{item.source}</span>
           </div>
 
           <h2 className="font-display text-2xl font-semibold leading-snug tracking-[-0.02em] text-white xl:text-[30px]">
@@ -744,9 +753,9 @@ function FeaturedNewsHero({
       </div>
     </button>
   );
-}
+});
 
-function NewsGridCard({
+const NewsGridCard = memo(function NewsGridCard({
   item,
   language,
   onSelect,
@@ -776,7 +785,7 @@ function NewsGridCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-animate-card group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] transition-all duration-150 hover:border-white/[0.18] hover:bg-[#161619]"
+      className="wl-defer [contain-intrinsic-block-size:auto_300px] group flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113] text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] hover:border-white/[0.18] hover:bg-[#161619]"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-[#161619]">
         <img
@@ -785,7 +794,7 @@ function NewsGridCard({
           loading="lazy"
           decoding="async"
           onError={() => setImgFailed(true)}
-          className={`h-full w-full object-cover object-center transition-transform duration-300 group-hover:scale-[1.04] ${
+          className={`h-full w-full object-cover object-center wl-slide group-hover:scale-[1.04] ${
             isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""
           }`}
         />
@@ -799,13 +808,13 @@ function NewsGridCard({
 
       <div className="flex flex-1 flex-col justify-between gap-3 p-4">
         <div className="space-y-2">
-          <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-500">
+          <div className="flex items-center justify-between gap-2 text-[11.5px] text-zinc-400">
             {categoryBadge ? (
               <span className="truncate rounded border border-white/[0.1] bg-[#161619] px-1.5 py-0.5 font-medium text-zinc-300">
                 {categoryBadge}
               </span>
             ) : (
-              <span className="truncate text-zinc-500">{item.source}</span>
+              <span className="truncate text-zinc-400">{item.source}</span>
             )}
             <span title={dateInfo?.exactUtc} className="tabular-nums shrink-0">
               {dateInfo && dateInfo.label !== "—" ? dateInfo.label : ""}
@@ -823,7 +832,7 @@ function NewsGridCard({
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11.5px] text-zinc-500">
+        <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11.5px] text-zinc-400">
           <span className="truncate">{item.source}</span>
           <span className="shrink-0 font-medium text-zinc-400 transition-colors group-hover:text-zinc-100">
             {isEs ? "Leer" : "Read"}
@@ -832,27 +841,38 @@ function NewsGridCard({
       </div>
     </button>
   );
-}
+});
+
+const newsCache = new Map<Language, AlbionNewsItem[]>();
 
 export function NewsView({ language }: NewsViewProps) {
   const isEs = language === "es";
-  const [items, setItems] = useState<AlbionNewsItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [selectedArticle, setSelectedArticle] =
-    useState<AlbionNewsItem | null>(null);
+  const [items, setItems] = useState<AlbionNewsItem[]>(
+    () => newsCache.get(language) ?? [],
+  );
+  const [loading, setLoading] = useState(!items.length);
+  const request = useRef(0);
+  const [selectedArticle, setSelectedArticle] = useState<AlbionNewsItem | null>(
+    null,
+  );
   const [portalCooldown, setPortalCooldown] = useState(false);
   const portalLockRef = useRef(false);
 
   const loadNews = useCallback(
     async (forceRefresh = false) => {
-      setLoading(true);
+      const id = ++request.current;
+      if (forceRefresh) setLoading(true);
       try {
         const resp = await api.fetchAlbionNews(language, forceRefresh, 10);
-        setItems(resp.items);
+        if (id !== request.current) return;
+        if (!resp.items.length && newsCache.get(language)?.length) return;
+        newsCache.set(language, resp.items);
+        startTransition(() => setItems(resp.items));
       } catch {
-        setItems([...BROWSER_FALLBACK_NEWS]);
+        if (id === request.current)
+          setItems((prev) => (prev.length ? prev : [...BROWSER_FALLBACK_NEWS]));
       } finally {
-        setLoading(false);
+        if (id === request.current) startTransition(() => setLoading(false));
       }
     },
     [language],
@@ -860,6 +880,9 @@ export function NewsView({ language }: NewsViewProps) {
 
   useEffect(() => {
     void loadNews(false);
+    return () => {
+      request.current++;
+    };
   }, [loadNews]);
 
   async function handleOpenPortalGuarded() {

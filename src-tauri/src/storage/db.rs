@@ -15,6 +15,8 @@ use crate::storage::migrations::run_migrations;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("Mes no válido. Usa AAAA-MM.")]
+    InvalidMonth,
     #[error("Error de SQLite: {0}")]
     Sqlite(#[from] rusqlite::Error),
     #[error("Error de serialización JSON: {0}")]
@@ -244,6 +246,104 @@ impl FarmingStatsDelta {
             && self.chests_gold <= 0
             && self.items_looted <= 0
             && self.best_drop_silver <= 0
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct FarmingDay {
+    date_utc: String,
+    estimated_silver: i64,
+    fame: Option<i64>,
+    chests: i64,
+    loot_bags: Option<i64>,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct FarmingMonth {
+    days: Vec<FarmingDay>,
+    estimated_silver: i64,
+    fame: Option<i64>,
+    chests: i64,
+    loot_bags: Option<i64>,
+}
+
+/// Session counters are cumulative. Keep the high-water marks across UTC midnight
+/// and reconnects, and restart them only when the session itself changes.
+#[derive(Default)]
+pub struct FarmingCounters {
+    started_at: Option<i64>,
+    server: AlbionServer,
+    fame: i64,
+    bags: i64,
+    last_date: String,
+}
+
+impl FarmingCounters {
+    pub fn observe(
+        &mut self,
+        db: &Database,
+        session: &crate::capture::tracker::LiveSessionPayload,
+        date: NaiveDate,
+    ) -> Result<(), StorageError> {
+        let Some(start) = session.started_at else {
+            return Ok(());
+        };
+        if self.started_at.is_some_and(|prev| prev > start) {
+            return Ok(());
+        }
+        if self.started_at != Some(start) {
+            *self = Self {
+                started_at: Some(start),
+                server: db.get_app_config()?.active_server,
+                ..Self::default()
+            };
+        }
+        let Some(name) = session
+            .detected_player_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+        else {
+            return Ok(());
+        };
+        let fame = session.total_fame.max(self.fame);
+        let bags = i64::from(session.loot_bags.bags_opened).max(self.bags);
+        let date = date.to_string();
+        if fame == self.fame && bags == self.bags {
+            if self.last_date == date || session.status != "active" {
+                return Ok(());
+            }
+            // Avoid creating a day for an idle connection.
+            if session.estimated_silver == 0
+                && session.chests.total() == 0
+                && session.elapsed_ms < 60_000
+            {
+                return Ok(());
+            }
+        }
+        let conn = db.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        conn.execute(
+            "INSERT INTO daily_farming_stats
+              (server,player_name_key,player_name,date_utc,fame,loot_bags,updated_at)
+             VALUES (?1,?2,?3,?4,?5,?6,?7)
+             ON CONFLICT(server,player_name_key,date_utc) DO UPDATE SET
+               fame=COALESCE(fame,0)+excluded.fame,
+               loot_bags=COALESCE(loot_bags,0)+excluded.loot_bags,
+               updated_at=excluded.updated_at",
+            params![
+                self.server.as_str(),
+                name.to_ascii_lowercase(),
+                name,
+                date,
+                fame - self.fame,
+                bags - self.bags,
+                Utc::now().to_rfc3339()
+            ],
+        )?;
+        self.fame = fame;
+        self.bags = bags;
+        self.last_date = date;
+        Ok(())
     }
 }
 
@@ -1341,6 +1441,61 @@ impl Database {
         Ok(())
     }
 
+    pub fn farming_month(
+        &self,
+        server: AlbionServer,
+        player: &str,
+        month: &str,
+    ) -> Result<FarmingMonth, StorageError> {
+        let first = NaiveDate::parse_from_str(&format!("{month}-01"), "%Y-%m-%d")
+            .map_err(|_| StorageError::InvalidMonth)?;
+        if month.len() != 7
+            || first.format("%Y-%m").to_string() != month
+            || month.starts_with("0000")
+        {
+            return Err(StorageError::InvalidMonth);
+        }
+        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut query = conn.prepare(
+            "SELECT date_utc, estimated_silver, fame,
+                    chests_green+chests_blue+chests_purple+chests_gold, loot_bags
+             FROM daily_farming_stats
+             WHERE server=?1 AND player_name_key=?2 AND date_utc BETWEEN ?3 AND ?4
+             ORDER BY date_utc",
+        )?;
+        let rows = query.query_map(
+            params![
+                server.as_str(),
+                player.trim().to_ascii_lowercase(),
+                first.to_string(),
+                format!("{month}-31")
+            ],
+            |r| {
+                Ok(FarmingDay {
+                    date_utc: r.get(0)?,
+                    estimated_silver: r.get(1)?,
+                    fame: r.get(2)?,
+                    chests: r.get(3)?,
+                    loot_bags: r.get(4)?,
+                })
+            },
+        )?;
+        let mut result = FarmingMonth::default();
+        for row in rows {
+            let day = row?;
+            result.estimated_silver += day.estimated_silver;
+            result.chests += day.chests;
+            if let Some(value) = day.fame {
+                *result.fame.get_or_insert(0) += value;
+            }
+            if let Some(value) = day.loot_bags {
+                *result.loot_bags.get_or_insert(0) += value;
+            }
+            result.days.push(day);
+        }
+        Ok(result)
+    }
+
     /// Aggregates persistent daily farming stats for `(server, player_name)` over `Today`, `7D`, `30D`, or `Total`.
     pub fn get_farming_summary(
         &self,
@@ -2019,6 +2174,84 @@ mod tests {
         assert!(!db
             .delete_marketplace_comment("cmt-1")
             .expect("comment should be cascade-deleted"));
+    }
+
+    #[test]
+    fn farming_month_is_scoped_and_preserves_historical_unknowns() {
+        let db = Database::open_in_memory().unwrap();
+        let server = AlbionServer::Americas;
+        for (day, name, region) in [
+            ("2024-02-29", "Solo", server),
+            ("2024-02-01", "SOLO", server),
+            ("2024-01-31", "Solo", server),
+            ("2024-03-01", "Solo", server),
+            ("2024-02-02", "Other", server),
+            ("2024-02-03", "Solo", AlbionServer::Europe),
+        ] {
+            db.record_farming_delta(&FarmingStatsDelta {
+                server: region,
+                player_name: name.into(),
+                date_utc: day.into(),
+                estimated_silver: 107,
+                chests_green: 3,
+                chests_gold: 1,
+                ..Default::default()
+            })
+            .unwrap();
+        }
+        let month = db.farming_month(server, " solo ", "2024-02").unwrap();
+        assert_eq!(
+            (month.days.len(), month.estimated_silver, month.chests),
+            (2, 214, 8)
+        );
+        assert_eq!(month.days[0].date_utc, "2024-02-01");
+        assert_eq!((month.fame, month.loot_bags), (None, None));
+        assert!(db
+            .farming_month(server, "Solo", "2025-02")
+            .unwrap()
+            .days
+            .is_empty());
+        for malformed in ["2025-00", "2025-13", "2024-2", "2024-02-20", ""] {
+            assert!(db.farming_month(server, "Solo", malformed).is_err());
+        }
+    }
+
+    #[test]
+    fn farming_counters_dedupe_snapshots_across_midnight_and_session_reset() {
+        let db = Database::open_in_memory().unwrap();
+        let server = db.get_app_config().unwrap().active_server;
+        let mut counters = FarmingCounters::default();
+        let mut session = crate::capture::tracker::LiveSessionPayload {
+            started_at: Some(1),
+            detected_player_name: Some("Solo".into()),
+            total_fame: 10,
+            ..Default::default()
+        };
+        session.loot_bags.bags_opened = 1;
+        let day = NaiveDate::from_ymd_opt(2026, 12, 31).unwrap();
+        counters.observe(&db, &session, day).unwrap();
+        counters.observe(&db, &session, day).unwrap();
+        let next = day.succ_opt().unwrap();
+        session.total_fame = 31;
+        counters.observe(&db, &session, next).unwrap();
+        session.started_at = Some(2);
+        session.total_fame = 3;
+        counters.observe(&db, &session, next).unwrap();
+        db.record_farming_delta(&FarmingStatsDelta {
+            server,
+            player_name: "Solo".into(),
+            date_utc: next.to_string(),
+            estimated_silver: 750,
+            ..Default::default()
+        })
+        .unwrap();
+        let dec = db.farming_month(server, "solo", "2026-12").unwrap();
+        let jan = db.farming_month(server, "solo", "2027-01").unwrap();
+        assert_eq!((dec.fame, dec.loot_bags), (Some(10), Some(1)));
+        assert_eq!(
+            (jan.fame, jan.loot_bags, jan.estimated_silver),
+            (Some(24), Some(1), 750)
+        );
     }
 
     #[test]

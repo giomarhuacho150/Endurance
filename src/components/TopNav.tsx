@@ -1,5 +1,7 @@
 import {
   memo,
+  startTransition,
+  useOptimistic,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -87,8 +89,8 @@ export function PandoraShieldMark({ size = 34 }: { size?: number }) {
 }
 
 export const TopNav = memo(function TopNav({
-  activeTab,
-  onSelectTab,
+  activeTab: currentTab,
+  onSelectTab: navigate,
   language,
   activeServer,
   config,
@@ -101,6 +103,13 @@ export const TopNav = memo(function TopNav({
   onOpenAvatarPicker,
   onSwitchAccount,
 }: TopNavProps) {
+  const [activeTab, highlight] = useOptimistic(currentTab);
+  function onSelectTab(tab: ActiveTab) {
+    startTransition(() => {
+      highlight(tab);
+      navigate(tab);
+    });
+  }
   const t = TEXT[language];
   const isEs = language === "es";
 
@@ -116,7 +125,9 @@ export const TopNav = memo(function TopNav({
     if (!nav || !line || !current) return;
     const align = () => {
       line.style.transform = `translateX(${current.offsetLeft + 8}px) scaleX(${current.offsetWidth - 16})`;
-      current.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (nav.scrollWidth > nav.clientWidth) {
+        current.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
     };
     align();
     const observer = new ResizeObserver(align);
@@ -230,7 +241,7 @@ export const TopNav = memo(function TopNav({
                   className={`h-3.5 w-3.5 shrink-0 ${
                     active
                       ? "text-zinc-100"
-                      : "text-zinc-500 group-hover:text-zinc-300"
+                      : "text-zinc-400 group-hover:text-zinc-300"
                   }`}
                 />
                 <span>{item.label}</span>
@@ -255,7 +266,7 @@ export const TopNav = memo(function TopNav({
           className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
         >
           <span>{serverLabel(activeServer, language)}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover:text-zinc-300" />
         </button>
 
         {/* Clean Monochrome Notifications Bell Dropdown */}
@@ -315,7 +326,7 @@ export const TopNav = memo(function TopNav({
                       type="button"
                       onClick={onClearNotifications}
                       title={isEs ? "Limpiar alertas" : "Clear alerts"}
-                      className="rounded p-1 text-zinc-500 hover:text-zinc-200"
+                      className="rounded p-1 text-zinc-400 hover:text-zinc-200"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -326,7 +337,7 @@ export const TopNav = memo(function TopNav({
               <div className="max-h-[360px] divide-y divide-white/[0.06] overflow-y-auto">
                 {notifications.length === 0 ? (
                   <div className="px-5 py-8 text-center">
-                    <div className="text-[12.5px] text-zinc-500">
+                    <div className="text-[12.5px] text-zinc-400">
                       {isEs
                         ? "Sin alertas pendientes."
                         : "No alerts right now."}
@@ -358,7 +369,7 @@ export const TopNav = memo(function TopNav({
                           <span className="truncate text-[13px] font-semibold text-zinc-100">
                             {item.title}
                           </span>
-                          <span className="tabular-nums shrink-0 text-[11px] text-zinc-500">
+                          <span className="tabular-nums shrink-0 text-[11px] text-zinc-400">
                             {formatNotificationTime(item.timestampMs, language)}
                           </span>
                         </div>
@@ -398,7 +409,7 @@ export const TopNav = memo(function TopNav({
             <span className="hidden max-w-[104px] truncate text-[12.5px] font-medium text-zinc-100 xl:inline 2xl:max-w-[132px]">
               {playerName ?? (isEs ? "Jugador" : "Player")}
             </span>
-            <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500 group-hover:text-zinc-300" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400 group-hover:text-zinc-300" />
           </button>
 
           {profileMenuOpen && (

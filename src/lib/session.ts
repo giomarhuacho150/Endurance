@@ -325,6 +325,31 @@ export function formatDurationHms(elapsedMs: number): string {
   return [hh, mm, ss].map((n) => String(n).padStart(2, "0")).join(":");
 }
 
+// Keep the last 60 ten-second samples even while Individual is off screen.
+// This is session data only. It never enters the persistent daily totals.
+type PaceSample = { bucket: number; silver: number; fame: number };
+let paceSession: number | null = null;
+let paceSamples: PaceSample[] = [];
+
+export function sessionPace(session: LiveSessionState, elapsedMs: number) {
+  const prior = session.startedAt === paceSession ? paceSamples : [];
+  const silver = computeHourlyRate(session.estimatedSilver, elapsedMs);
+  const fame = computeHourlyRate(session.totalFame, elapsedMs);
+  if (session.status !== "active" || silver === null || fame === null) return prior;
+  const bucket = Math.floor(elapsedMs / 10000);
+  const last = prior[prior.length - 1];
+  if (last && last.bucket > bucket) return prior;
+  const history = last?.bucket === bucket ? prior.slice(0, -1) : prior.slice(-59);
+  return [...history, { bucket, silver, fame }];
+}
+
+export function recordSessionPace(session: LiveSessionState) {
+  const bucket = Math.floor(session.elapsedMs / 10000);
+  if (paceSession === session.startedAt && paceSamples[paceSamples.length - 1]?.bucket === bucket) return;
+  paceSamples = sessionPace(session, session.elapsedMs);
+  paceSession = session.startedAt;
+}
+
 export function computeHourlyRate(
   total: number,
   elapsedMs: number,

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Coins,
   LockKeyhole,
@@ -10,6 +10,7 @@ import {
   X,
 } from "lucide-react";
 import { SplitChest, type SplitChestSnapshot } from "./SplitChest";
+import { SilverIcon } from "./icons/SilverIcon";
 import { SilverInput } from "./SilverInput";
 import { ReceiptExportActions, SplitSummaryCard } from "./SplitReceiptPreview";
 import { ACTIVITY_PARTY_CAP, formatSilver } from "../lib/i18n";
@@ -96,7 +97,7 @@ function buildInitialRoster(
 const field =
   "flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-zinc-400";
 const control =
-  "wl-input h-9 w-full min-w-0 rounded-lg px-2.5 font-semibold 2xl:h-10";
+  "font-display h-full w-full min-w-0 flex-1 bg-transparent px-2.5 text-[16px] font-semibold text-zinc-100 outline-none placeholder:text-zinc-400";
 const roles: SplitParticipantRole[] = ["member", "caller", "scout", "excluded"];
 
 function Percentage({
@@ -143,7 +144,7 @@ function Amount({
 }) {
   const es = language === "es";
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex h-11 min-w-0 items-center rounded-lg border border-white/[0.1] bg-[#16161A] pr-1 focus-within:border-zinc-400 focus-within:ring-1 focus-within:ring-zinc-400/30">
       {value.kind === "percent" ? (
         <Percentage
           label={label}
@@ -161,21 +162,136 @@ function Amount({
           className={control}
         />
       )}
-      <select
+      <div
+        role="group"
         aria-label={(es ? "Unidad · " : "Unit · ") + label}
-        className="h-9 shrink-0 rounded-md bg-white/[0.06] px-1 text-[11px] text-zinc-200 2xl:h-10"
-        value={value.kind}
-        onChange={(e) =>
-          onChange(
-            e.target.value === "fixed"
-              ? { kind: "fixed", amount_silver: 0 }
-              : { kind: "percent", bps: 0 },
-          )
-        }
+        className="flex shrink-0 rounded-md bg-[#09090B] p-0.5"
       >
-        <option value="percent">%</option>
-        <option value="fixed">{es ? "Fijo" : "Fixed"}</option>
-      </select>
+        {(["percent", "fixed"] as const).map((kind) => (
+          <button
+            type="button"
+            key={kind}
+            aria-pressed={kind === value.kind}
+            onClick={() => {
+              if (value.kind !== kind)
+                onChange(
+                  kind === "fixed"
+                    ? { kind, amount_silver: 0 }
+                    : { kind, bps: 0 },
+                );
+            }}
+            className="h-7 min-w-7 rounded px-1.5 text-[11px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/[0.14] aria-pressed:text-white"
+          >
+            {kind === "percent" ? "%" : es ? "Fijo" : "Fixed"}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Money({
+  label,
+  language,
+  value,
+  onChange,
+  locked,
+  hero,
+}: {
+  label: string;
+  language: Language;
+  value: number;
+  onChange: (amount: number) => void;
+  locked?: boolean;
+  hero?: boolean;
+}) {
+  return (
+    <div
+      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-[#0D0D10] px-3 focus-within:border-[#D4B475] focus-within:ring-2 focus-within:ring-[#D4B475]/20 ${hero ? "h-12 border-[#D4B475]/35" : "h-11 border-white/[0.1]"}`}
+    >
+      <SilverIcon className="shrink-0" />
+      {locked ? (
+        <>
+          <output
+            aria-label={label}
+            className="font-display flex-1 truncate px-2 text-[22px] font-semibold text-[#D4B475]"
+          >
+            {formatSilver(value, language)}
+          </output>
+          <LockKeyhole
+            size={14}
+            aria-label={language === "es" ? "De la sesión" : "From session"}
+          />
+        </>
+      ) : (
+        <SilverInput
+          language={language}
+          value={value}
+          onChange={onChange}
+          autoFocus={hero}
+          ariaLabel={label}
+          className={control + (hero ? " !text-[22px] !text-[#D4B475]" : "")}
+        />
+      )}
+      <span className="rounded-full bg-white/[0.07] px-2 py-1 text-[11px] text-zinc-300">
+        {language === "es" ? "plata" : "silver"}
+      </span>
+    </div>
+  );
+}
+
+function Fine({
+  player,
+  language,
+  onChange,
+}: {
+  player: SplitParticipantInputRow;
+  language: Language;
+  onChange: (patch: Partial<SplitParticipantInputRow>) => void;
+}) {
+  const es = language === "es";
+  const [expanded, setExpanded] = useState(false);
+  if (!expanded && !player.penaltyValue)
+    return (
+      <button
+        type="button"
+        onClick={() => setExpanded(true)}
+        className="inline-flex items-center gap-1 justify-self-start rounded-full border border-white/[0.1] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+      >
+        <Plus size={13} />
+        {es ? "Multa" : "Fine"}
+      </button>
+    );
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <Amount
+        language={language}
+        label={(es ? "Multa · " : "Fine · ") + player.name}
+        value={
+          player.penaltyKind === "percent"
+            ? { kind: "percent", bps: Math.round(player.penaltyValue * 100) }
+            : { kind: "fixed", amount_silver: player.penaltyValue }
+        }
+        onChange={(v) =>
+          onChange({
+            penaltyKind: v.kind,
+            penaltyValue: v.kind === "percent" ? v.bps / 100 : v.amount_silver,
+          })
+        }
+      />
+      <button
+        className="shrink-0 text-zinc-400 hover:text-white"
+        type="button"
+        aria-label={
+          (es ? "Quitar multa de " : "Remove fine for ") + player.name
+        }
+        onClick={() => {
+          onChange({ penaltyKind: "none", penaltyValue: 0, penaltyReason: "" });
+          setExpanded(false);
+        }}
+      >
+        <X size={15} />
+      </button>
     </div>
   );
 }
@@ -198,6 +314,11 @@ export function LootSplitStudio({
   const [review, setReview] = useState(false);
   const [missingPlayers, setMissingPlayers] = useState(initialMissing);
   const dialog = useRef<HTMLDialogElement>(null);
+  const returnToSplit = useCallback((pending?: ReceiptMissingPlayer[]) => {
+    if (pending) setMissingPlayers(pending);
+    setReview(false);
+    dialog.current?.querySelector<HTMLButtonElement>("#studio-tab-0")?.focus();
+  }, []);
   useEffect(() => {
     const modal = dialog.current!;
     modal.showModal();
@@ -210,7 +331,8 @@ export function LootSplitStudio({
     initialChestSilver > 0 && chest.members.length > 0,
   );
   const [bankRepair, setBankRepair] = useState(0);
-  const [guildTaxPct, setGuildTaxPct] = useState(0);
+  const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: 0 });
+  const fixedTax = tax.kind === "fixed" ? tax.amount_silver : 0;
   const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
   const [callerBonus, setCallerBonus] = useState<RoleBonus>({
     kind: "percent",
@@ -251,9 +373,19 @@ export function LootSplitStudio({
       },
       expenses: [
         { label: "Repairs", amount_silver: bankRepair, reimburse_to: null },
+        // The engine accepts basis points for variable tax and explicit costs for flat reserves.
+        ...(fixedTax
+          ? [
+              {
+                label: "Guild tax",
+                amount_silver: fixedTax,
+                reimburse_to: null,
+              },
+            ]
+          : []),
       ],
       repairs_order: repairsOrder,
-      guild_tax_bps: Math.round(guildTaxPct * 100),
+      guild_tax_bps: tax.kind === "percent" ? tax.bps : 0,
       caller_bonus: callerBonus,
       scout_bonus: scoutBonus,
       fine_destination:
@@ -290,7 +422,8 @@ export function LootSplitStudio({
       chestSilver,
       bankRepair,
       repairsOrder,
-      guildTaxPct,
+      tax,
+      fixedTax,
       callerBonus,
       scoutBonus,
       fineDestination,
@@ -300,6 +433,19 @@ export function LootSplitStudio({
 
   useEffect(() => {
     if (!included) return;
+    if (
+      fixedTax &&
+      fixedTax > chestSilver - (repairsOrder === "before_tax" ? bankRepair : 0)
+    ) {
+      setResponse({
+        input,
+        missingPlayers,
+        error: es
+          ? "No queda suficiente plata para el impuesto fijo."
+          : "Insufficient silver for the fixed tax.",
+      });
+      return;
+    }
     let active = true;
     function toReceipt(result: SplitResult): SplitReceiptData {
       return {
@@ -310,15 +456,18 @@ export function LootSplitStudio({
         title: contentTitle,
         activity,
         utcStamp,
-        partyCap: ACTIVITY_PARTY_CAP[activity],
+        partyCap:
+          (ACTIVITY_PARTY_CAP[activity] ?? 0) >= roster.length
+            ? ACTIVITY_PARTY_CAP[activity]
+            : null,
         missingPlayers,
         repairsOrder,
         gross: result.effective_gross_silver,
-        repair: result.expenses_total_silver,
-        guildTax: result.guild_tax_silver,
+        repair: result.expenses_total_silver - fixedTax,
+        guildTax: result.guild_tax_silver + fixedTax,
         uncoveredExpenses: result.uncovered_expenses_silver,
         totalDeductions: result.total_deductions_silver,
-        netAfterRepair: result.net_after_expenses_silver,
+        netAfterRepair: result.net_after_expenses_silver + fixedTax,
         players: included,
         callerPct: callerBonus.kind === "percent" ? callerBonus.bps / 100 : 0,
         callerSilver: result.caller_bonus_silver,
@@ -371,6 +520,9 @@ export function LootSplitStudio({
     };
   }, [
     input,
+    fixedTax,
+    bankRepair,
+    chestSilver,
     language,
     es,
     recordId,
@@ -446,14 +598,14 @@ export function LootSplitStudio({
   }
   const grossLabel = es ? "Total del cofre" : "Gross chest silver";
   const repairLabel = es ? "Reparaciones" : "Repairs";
-  const taxLabel = es ? "Impuesto del gremio (%)" : "Guild tax (%)";
+  const taxLabel = es ? "Impuesto del gremio" : "Guild tax";
   const addLabel = es ? "Añadir" : "Add";
   const busy = saving || exporting;
   const hasFines = roster.some(
     (p) => p.penaltyValue > 0 && p.role !== "excluded",
   );
   const grid =
-    "grid grid-cols-[minmax(0,1fr)_auto_minmax(115px,0.8fr)_26px] items-center gap-2 2xl:gap-4";
+    "grid grid-cols-[minmax(0,1fr)_auto_minmax(174px,0.95fr)_26px] items-center gap-2 2xl:gap-4";
   return (
     <dialog
       ref={dialog}
@@ -542,335 +694,317 @@ export function LootSplitStudio({
           language={language}
           active={review}
           chest={chest}
-          onReturn={(pending) => {
-            if (pending) setMissingPlayers(pending);
-            setReview(false);
-            dialog.current
-              ?.querySelector<HTMLButtonElement>("#studio-tab-0")
-              ?.focus();
-          }}
+          onReturn={returnToSplit}
         />
         <div
           id="studio-panel-0"
           role="tabpanel"
           aria-labelledby="studio-tab-0"
           hidden={review}
-          className="grid min-h-0 flex-1 grid-cols-[minmax(0,58fr)_minmax(0,42fr)]"
+          className="grid min-h-0 flex-1 grid-cols-[minmax(0,60fr)_minmax(0,40fr)]"
         >
           <fieldset
             disabled={busy}
-            className="flex min-h-0 min-w-0 flex-col px-5 py-4 2xl:px-7 2xl:py-6"
+            className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto p-4 2xl:p-6"
           >
-            <div className="grid shrink-0 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-3 border-b border-white/[0.08] pb-5 2xl:gap-5 2xl:pb-6">
-              <div className={field}>
-                <div className="flex flex-wrap items-center justify-between gap-1">
-                  {grossLabel}
-                  <span className="rounded-full bg-white/[0.06] px-2 text-[10px] leading-[18px] font-medium text-zinc-400">
-                    {fromSession
-                      ? es
-                        ? "Desde sesión en vivo"
-                        : "From live session"
-                      : es
-                        ? "Monto manual"
-                        : "Manual amount"}
-                  </span>
-                </div>
-                {locked ? (
-                  <output
-                    aria-label={grossLabel}
-                    className="font-display flex h-9 items-center justify-between gap-1 rounded-lg border border-white/[0.08] bg-[#16161A] px-3 text-[16px] font-bold text-[#D4B475] 2xl:h-10"
-                  >
-                    {formatSilver(chestSilver, language)}
-                    <LockKeyhole
-                      size={14}
-                      aria-label={es ? "De la sesión" : "From session"}
-                      className="text-zinc-400"
-                    />
-                  </output>
-                ) : (
-                  <SilverInput
+            <section className="shrink-0 rounded-xl border border-white/[0.08] bg-[#111114] px-5 py-4 2xl:p-6">
+              <h2 className="mb-3 text-[17px] font-semibold 2xl:mb-5 2xl:text-[19px]">
+                {es ? "Caja y reglas" : "Chest and rules"}
+              </h2>
+              <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)] items-start gap-5">
+                <div className={field}>
+                  <div className="flex items-center justify-between gap-1">
+                    {grossLabel}
+                    <span className="text-[11px] font-normal text-zinc-400">
+                      {fromSession
+                        ? es
+                          ? "En vivo"
+                          : "Live"
+                        : es
+                          ? "Manual"
+                          : "Manual"}
+                    </span>
+                  </div>
+                  <Money
                     language={language}
                     value={chestSilver}
+                    label={grossLabel}
+                    locked={locked}
+                    hero
                     onChange={(value) => {
                       setChestSilver(value);
                       setFromSession(false);
                     }}
-                    className={control}
-                    ariaLabel={grossLabel}
-                    autoFocus
                   />
-                )}
-              </div>
-              <label className={field}>
-                {repairLabel}
-                <SilverInput
-                  language={language}
-                  value={bankRepair}
-                  onChange={setBankRepair}
-                  className={control}
-                  ariaLabel={repairLabel}
-                />
-              </label>
-              <label className={field}>
-                {taxLabel}
-                <Percentage
-                  label={taxLabel}
-                  value={guildTaxPct}
-                  onChange={setGuildTaxPct}
-                />
-              </label>
-              <div className={field}>
-                {es ? "Aplicar reparaciones" : "Apply repairs"}
-                <div className="relative grid h-9 grid-cols-2 rounded-lg border border-white/[0.08] bg-[#111114] p-0.5 2xl:h-10">
-                  <span
-                    aria-hidden
-                    className="wl-slide absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white/10"
-                    style={{
-                      transform:
-                        repairsOrder === "before_tax" ? "" : "translateX(100%)",
-                    }}
-                  />
-                  {(["before_tax", "after_tax"] as const).map((order) => (
-                    <button
-                      key={order}
-                      type="button"
-                      aria-pressed={repairsOrder === order}
-                      onClick={() => setRepairsOrder(order)}
-                      className="relative px-0.5 text-[11px] leading-tight hover:text-white aria-pressed:text-white 2xl:text-[12px]"
-                    >
-                      {order === "before_tax"
-                        ? es
-                          ? "Antes del impuesto"
-                          : "Before tax"
-                        : es
-                          ? "Después del impuesto"
-                          : "After tax"}
-                    </button>
-                  ))}
                 </div>
-              </div>
-              {(["Caller", "Scout"] as const).map((role) => {
-                const label = es
-                  ? role === "Caller"
-                    ? "Para Caller"
-                    : "Para Scouts"
-                  : role + " bonus";
-                const bonus = role === "Caller" ? callerBonus : scoutBonus;
-                const unassigned =
-                  (bonus.kind === "percent" ? bonus.bps : bonus.amount_silver) >
-                    0 && !roster.some((p) => p.role === role.toLowerCase());
-                return (
-                  <div key={role} className={field}>
-                    {label}
-                    <Amount
-                      language={language}
-                      label={label}
-                      value={bonus}
-                      onChange={
-                        role === "Caller" ? setCallerBonus : setScoutBonus
-                      }
+                <label className={field}>
+                  {repairLabel}
+                  <Money
+                    language={language}
+                    label={repairLabel}
+                    value={bankRepair}
+                    onChange={setBankRepair}
+                  />
+                </label>
+                <div className={field}>
+                  {taxLabel}
+                  <Amount
+                    language={language}
+                    label={taxLabel}
+                    value={tax}
+                    onChange={setTax}
+                  />
+                </div>
+                <div className={field}>
+                  {es ? "Aplicar reparaciones" : "Apply repairs"}
+                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-[#0D0D10] p-0.5">
+                    <span
+                      aria-hidden
+                      className="wl-slide absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white/10"
+                      style={{
+                        transform:
+                          repairsOrder === "before_tax"
+                            ? ""
+                            : "translateX(100%)",
+                      }}
                     />
-                    {unassigned && (
-                      <p
-                        role="status"
-                        className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
+                    {(["before_tax", "after_tax"] as const).map((order) => (
+                      <button
+                        key={order}
+                        type="button"
+                        aria-pressed={repairsOrder === order}
+                        onClick={() => setRepairsOrder(order)}
+                        className="relative px-0.5 text-[11px] leading-tight hover:text-white aria-pressed:text-white 2xl:text-[12px]"
                       >
-                        {es
-                          ? `Marca un ${role} abajo para aplicarlo`
-                          : `Mark a ${role} below to apply it`}
-                      </p>
-                    )}
+                        {order === "before_tax"
+                          ? es
+                            ? "Antes del impuesto"
+                            : "Before tax"
+                          : es
+                            ? "Después del impuesto"
+                            : "After tax"}
+                      </button>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2 py-4 2xl:py-5">
-              <h2 className="mr-auto flex items-center gap-2 text-[17px] font-semibold 2xl:text-[19px]">
-                {es ? "Participantes" : "Participants"}
-                <span className="text-sm text-zinc-400">{included}</span>
-              </h2>
-              <input
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" && draft.trim()) addPlayers(draft);
-                }}
-                onPaste={(e) => {
-                  const names = e.clipboardData.getData("text");
-                  if (names.trim()) {
-                    e.preventDefault();
-                    addPlayers(names);
+                </div>
+                {(["Caller", "Scout"] as const).map((role) => {
+                  const label = es
+                    ? role === "Caller"
+                      ? "Para Caller"
+                      : "Para Scouts"
+                    : role + " bonus";
+                  const bonus = role === "Caller" ? callerBonus : scoutBonus;
+                  const unassigned =
+                    (bonus.kind === "percent"
+                      ? bonus.bps
+                      : bonus.amount_silver) > 0 &&
+                    !roster.some((p) => p.role === role.toLowerCase());
+                  return (
+                    <div key={role} className={field}>
+                      {label}
+                      <Amount
+                        language={language}
+                        label={label}
+                        value={bonus}
+                        onChange={
+                          role === "Caller" ? setCallerBonus : setScoutBonus
+                        }
+                      />
+                      {unassigned && (
+                        <p
+                          role="status"
+                          className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
+                        >
+                          {es
+                            ? `Marca un ${role} abajo para aplicarlo`
+                            : `Mark a ${role} below to apply it`}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+            <section className="flex min-h-[220px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-[#111114] px-5 pb-2 2xl:px-6">
+              <div className="flex shrink-0 items-center gap-2 py-3 2xl:py-5">
+                <h2 className="mr-auto flex items-center gap-2 text-[17px] font-semibold 2xl:text-[19px]">
+                  {es ? "Participantes" : "Participants"}
+                  <span className="text-sm text-zinc-400">{included}</span>
+                </h2>
+                <input
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && draft.trim()) addPlayers(draft);
+                  }}
+                  onPaste={(e) => {
+                    const names = e.clipboardData.getData("text");
+                    if (names.trim()) {
+                      e.preventDefault();
+                      addPlayers(names);
+                    }
+                  }}
+                  className="wl-input h-11 w-[41%] rounded-lg px-3"
+                  aria-label={es ? "Añadir jugadores" : "Add players"}
+                  placeholder={
+                    es ? "Nombre o pega una lista" : "Name or paste a list"
                   }
-                }}
-                className="wl-input h-9 w-[45%] rounded-lg px-3"
-                aria-label={es ? "Añadir jugadores" : "Add players"}
-                placeholder={
-                  es ? "Nombre o pega una lista" : "Name or paste a list"
-                }
-              />
-              <button
-                type="button"
-                className="wl-btn-secondary flex h-9 items-center gap-1 rounded-lg px-3 text-[12px]"
-                disabled={!draft.trim()}
-                onClick={() => addPlayers(draft)}
-              >
-                <Plus size={14} />
-                {addLabel}
-              </button>
-            </div>
-            {hasFines && (
-              <label className="mb-3 flex items-center gap-2 text-xs text-zinc-400">
-                {es ? "Destino de las multas" : "Fine destination"}
-                <select
-                  className="rounded bg-[#16161A] px-2 py-1 text-zinc-100"
-                  value={fineDestination}
-                  onChange={(event) =>
-                    setFineDestination(
-                      event.target.value as FineDestinationMode,
-                    )
+                />
+                <button
+                  type="button"
+                  className="wl-btn-secondary flex h-11 items-center gap-1 rounded-lg px-3 text-[12px]"
+                  disabled={!draft.trim()}
+                  onClick={() => addPlayers(draft)}
+                >
+                  <Plus size={14} />
+                  {addLabel}
+                </button>
+              </div>
+              {hasFines && (
+                <label className="mb-3 flex items-center gap-2 text-xs text-zinc-400">
+                  {es ? "Destino de las multas" : "Fine destination"}
+                  <select
+                    className="rounded bg-[#16161A] px-2 py-1 text-zinc-100"
+                    value={fineDestination}
+                    onChange={(event) =>
+                      setFineDestination(
+                        event.target.value as FineDestinationMode,
+                      )
+                    }
+                  >
+                    <option value="redistribute">
+                      {es
+                        ? "Redistribuir entre jugadores"
+                        : "Redistribute to players"}
+                    </option>
+                    <option value="guild_bank">
+                      {es ? "Banco del gremio" : "Guild bank"}
+                    </option>
+                  </select>
+                </label>
+              )}
+              <div className="min-h-0 flex-1 overflow-y-auto">
+                <div
+                  className={
+                    grid +
+                    " sticky top-0 z-10 rounded-md bg-[#16161A] py-2 text-[11px] font-medium text-zinc-400"
                   }
                 >
-                  <option value="redistribute">
-                    {es
-                      ? "Redistribuir entre jugadores"
-                      : "Redistribute to players"}
-                  </option>
-                  <option value="guild_bank">
-                    {es ? "Banco del gremio" : "Guild bank"}
-                  </option>
-                </select>
-              </label>
-            )}
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              <div
-                className={
-                  grid +
-                  " sticky top-0 z-10 rounded-md bg-[#16161A] py-2 text-[11px] font-medium text-zinc-400"
-                }
-              >
-                <span className="pl-2">{es ? "Jugador" : "Player"}</span>
-                <span className="w-[239px] pl-2 2xl:w-[276px]">
-                  {es ? "Rol" : "Role"}
-                </span>
-                <span>{es ? "Multa" : "Fine"}</span>
-              </div>
-              {roster.length === 0 && (
-                <div className="flex h-[80%] flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
-                  <Users size={30} strokeWidth={1.5} />
-                  {es
-                    ? "Pega nombres separados por comas o saltos de línea."
-                    : "Paste names separated by commas or line breaks."}
-                  <div className="mt-2 flex items-center gap-2">
-                    <input
-                      type="number"
-                      min={1}
-                      max={200}
-                      aria-label={es ? "Plazas sin nombre" : "Unnamed slots"}
-                      className="wl-input h-9 w-20 rounded-lg px-2"
-                      value={slots}
-                      onChange={(event) => setSlots(event.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="wl-btn-secondary h-9 rounded-lg px-3 text-xs"
-                      disabled={
-                        !Number.isInteger(+slots) || +slots < 1 || +slots > 200
-                      }
-                      onClick={() =>
-                        setRoster(
-                          buildInitialRoster(
-                            Array.from(
-                              { length: +slots },
-                              (_, i) => (es ? "Miembro " : "Member ") + (i + 1),
-                            ),
-                          ),
-                        )
-                      }
-                    >
-                      {es ? "Crear plazas sin nombre" : "Add unnamed players"}
-                    </button>
-                  </div>
+                  <span className="pl-2">{es ? "Jugador" : "Player"}</span>
+                  <span className="w-[239px] pl-2 2xl:w-[276px]">
+                    {es ? "Rol" : "Role"}
+                  </span>
+                  <span>{es ? "Multa" : "Fine"}</span>
                 </div>
-              )}
-              <ul className="divide-y divide-white/[0.08]">
-                {roster.map((p) => (
-                  <li key={p.id} className="py-1.5 2xl:py-2">
-                    <div className={grid}>
-                      <span
-                        className="truncate pl-2 text-[13px] font-semibold 2xl:text-sm"
-                        title={p.name}
+                {roster.length === 0 && (
+                  <div className="flex h-[80%] flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
+                    <Users size={30} strokeWidth={1.5} />
+                    {es
+                      ? "Pega nombres separados por comas o saltos de línea."
+                      : "Paste names separated by commas or line breaks."}
+                    <div className="mt-2 flex items-center gap-2">
+                      <input
+                        type="number"
+                        min={1}
+                        max={200}
+                        aria-label={es ? "Plazas sin nombre" : "Unnamed slots"}
+                        className="wl-input h-9 w-20 rounded-lg px-2"
+                        value={slots}
+                        onChange={(event) => setSlots(event.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="wl-btn-secondary h-9 rounded-lg px-3 text-xs"
+                        disabled={
+                          !Number.isInteger(+slots) ||
+                          +slots < 1 ||
+                          +slots > 200
+                        }
+                        onClick={() =>
+                          setRoster(
+                            buildInitialRoster(
+                              Array.from(
+                                { length: +slots },
+                                (_, i) =>
+                                  (es ? "Miembro " : "Member ") + (i + 1),
+                              ),
+                            ),
+                          )
+                        }
                       >
-                        {p.name}
-                      </span>
-                      <div
-                        role="group"
-                        aria-label={p.name}
-                        className="flex w-[239px] justify-between gap-0.5 2xl:w-[276px]"
-                      >
-                        {roles.map((role) => (
-                          <button
-                            key={role}
-                            type="button"
-                            aria-pressed={p.role === role}
-                            onClick={() => update(p.id, { role })}
-                            className="flex-1 rounded-md border border-transparent px-1 py-1.5 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-white aria-pressed:border-white/[0.08] aria-pressed:bg-white/10 aria-pressed:text-white 2xl:px-2 2xl:text-[12px]"
-                          >
-                            {participantRoleLabel(role, language)}
-                          </button>
-                        ))}
-                      </div>
-                      {p.role === "excluded" ? (
-                        <span className="pl-2 text-zinc-500">—</span>
-                      ) : (
-                        <Amount
-                          language={language}
-                          label={(es ? "Multa · " : "Fine · ") + p.name}
-                          value={
-                            p.penaltyKind === "percent"
-                              ? {
-                                  kind: "percent",
-                                  bps: Math.round(p.penaltyValue * 100),
-                                }
-                              : { kind: "fixed", amount_silver: p.penaltyValue }
+                        {es ? "Crear plazas sin nombre" : "Add unnamed players"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                <ul className="divide-y divide-white/[0.08]">
+                  {roster.map((p) => (
+                    <li
+                      key={p.id}
+                      className="wl-defer [contain-intrinsic-block-size:auto_48px] py-0.5"
+                    >
+                      <div className={grid + " min-h-11"}>
+                        <span
+                          className="truncate pl-2 text-[13px] font-semibold 2xl:text-sm"
+                          title={p.name}
+                        >
+                          {p.name}
+                        </span>
+                        <div
+                          role="group"
+                          aria-label={p.name}
+                          className="flex w-[239px] justify-between gap-0.5 2xl:w-[276px]"
+                        >
+                          {roles.map((role) => (
+                            <button
+                              key={role}
+                              type="button"
+                              aria-pressed={p.role === role}
+                              onClick={() => update(p.id, { role })}
+                              className="flex-1 rounded-full border border-transparent px-1 py-1.5 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-white aria-pressed:border-white/[0.08] aria-pressed:bg-white/10 aria-pressed:text-white 2xl:px-2 2xl:text-[12px]"
+                            >
+                              {participantRoleLabel(role, language)}
+                            </button>
+                          ))}
+                        </div>
+                        {p.role === "excluded" ? (
+                          <span className="pl-2 text-zinc-400">—</span>
+                        ) : (
+                          <Fine
+                            player={p}
+                            language={language}
+                            onChange={(patch) => update(p.id, patch)}
+                          />
+                        )}
+                        <button
+                          type="button"
+                          aria-label={(es ? "Quitar " : "Remove ") + p.name}
+                          className="rounded-md p-1 text-zinc-400 hover:text-zinc-100"
+                          onClick={() =>
+                            setRoster(roster.filter((row) => row.id !== p.id))
                           }
-                          onChange={(next) =>
-                            update(p.id, {
-                              penaltyKind: next.kind,
-                              penaltyValue:
-                                next.kind === "percent"
-                                  ? next.bps / 100
-                                  : next.amount_silver,
-                            })
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      {p.role !== "excluded" && p.penaltyValue > 0 && (
+                        <input
+                          className="wl-input my-2 h-11 w-full rounded-md px-3"
+                          aria-label={(es ? "Motivo · " : "Reason · ") + p.name}
+                          placeholder={
+                            es ? "Motivo opcional" : "Optional reason"
+                          }
+                          value={p.penaltyReason}
+                          onChange={(e) =>
+                            update(p.id, { penaltyReason: e.target.value })
                           }
                         />
                       )}
-                      <button
-                        type="button"
-                        aria-label={(es ? "Quitar " : "Remove ") + p.name}
-                        className="rounded-md p-1 text-zinc-500 hover:text-zinc-100"
-                        onClick={() =>
-                          setRoster(roster.filter((row) => row.id !== p.id))
-                        }
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    </div>
-                    {p.role !== "excluded" && p.penaltyValue > 0 && (
-                      <input
-                        className="wl-input mt-2 w-full rounded-md px-2 py-1"
-                        aria-label={(es ? "Motivo · " : "Reason · ") + p.name}
-                        placeholder={es ? "Motivo opcional" : "Optional reason"}
-                        value={p.penaltyReason}
-                        onChange={(e) =>
-                          update(p.id, { penaltyReason: e.target.value })
-                        }
-                      />
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </section>
           </fieldset>
           <aside className="flex min-h-0 min-w-0 flex-col border-l border-white/[0.08] bg-[#111114]">
             <div

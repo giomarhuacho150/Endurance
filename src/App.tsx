@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
 import { MarketplaceBoard } from "./components/MarketplaceBoard";
 import { ServerSelectorModal } from "./components/ServerSelectorModal";
@@ -36,10 +36,13 @@ import {
   type SavedPlayerProfile,
 } from "./lib/savedProfiles";
 import {
+  recordSessionPace,
+  subscribeCombatLootUpdates,
   subscribeListenerStatus,
   subscribeLiveSessionUpdates,
 } from "./lib/session";
 import { api } from "./lib/tauri";
+import { observeParty } from "./lib/partyAudit";
 import type {
   AlbionServer,
   AppConfig,
@@ -57,6 +60,11 @@ import { MarketView } from "./views/MarketView";
 import { MobileQrView } from "./views/MobileQrView";
 import { NewsView } from "./views/NewsView";
 import { SettingsView } from "./views/SettingsView";
+
+// Reuse reconciled lists on return. Activity disconnects effects while hidden.
+const BattleWorkspace = memo(BattlesView);
+const MarketWorkspace = memo(MarketView);
+const NewsWorkspace = memo(NewsView);
 
 const FALLBACK_CONFIG: AppConfig = {
   language: "es",
@@ -219,6 +227,21 @@ export default function App() {
     return resolveBannerUrl(loadPlayerShowcase(activeShowcasePlayerName));
   }, [hasVerifiedPlayer, activeShowcasePlayerName, showcaseRevision]);
 
+  // CombatLoot already listens while open. Elsewhere, retain only the party
+  // history needed for time-window audits without rerendering the shell.
+  const inCombatLoot = activeTab === "combatloot";
+  useEffect(() => {
+    if (inCombatLoot) return;
+    let active = true;
+    const stop = subscribeCombatLootUpdates((next) => {
+      if (active) observeParty(next);
+    });
+    return () => {
+      active = false;
+      void stop.then((unsubscribe) => unsubscribe());
+    };
+  }, [inCombatLoot]);
+
   // Subscribe to genuinely meaningful player alerts only:
   // Albion live session connected/disconnected & high-value loot drop milestones.
   useEffect(() => {
@@ -274,6 +297,7 @@ export default function App() {
     let unlistenSession = () => {};
     void subscribeLiveSessionUpdates((session) => {
       if (!active) return;
+      recordSessionPace(session);
       const tracker = lastLootMilestoneRef.current;
 
       for (const milestone of SILVER_MILESTONES) {
@@ -838,20 +862,22 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-              {activeTab === "battles" && (
-                <BattlesView
+              <Activity mode={activeTab === "battles" ? "visible" : "hidden"}>
+                <BattleWorkspace
+                  key={activeServer + ":" + activePlayerId + ":" + playerSnapshot?.guild_id}
                   language={config.language}
                   server={activeServer}
                   playerSnapshot={playerSnapshot}
                 />
-              )}
-              {activeTab === "market" && (
-                <MarketView
+              </Activity>
+              <Activity mode={activeTab === "market" ? "visible" : "hidden"}>
+                <MarketWorkspace
+                  key={activeServer}
                   language={config.language}
                   server={activeServer}
                   onNotify={notify}
                 />
-              )}
+              </Activity>
               {activeTab === "marketplace" && (
                 <MarketplaceBoard
                   language={config.language}
@@ -860,7 +886,9 @@ export default function App() {
                   onNotify={notify}
                 />
               )}
-              {activeTab === "news" && <NewsView language={config.language} />}
+              <Activity mode={activeTab === "news" ? "visible" : "hidden"}>
+                <NewsWorkspace key={config.language} language={config.language} />
+              </Activity>
               {activeTab === "mobileqr" && (
                 <MobileQrView language={config.language} onNotify={notify} />
               )}

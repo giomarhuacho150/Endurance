@@ -319,5 +319,19 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.commit()?;
     }
 
+    if current_version < 8 {
+        let tx = conn.transaction()?;
+        // NULL preserves the distinction between historical unknowns and measured zeroes.
+        tx.execute_batch(
+            "ALTER TABLE daily_farming_stats ADD COLUMN fame INTEGER;
+             ALTER TABLE daily_farming_stats ADD COLUMN loot_bags INTEGER;",
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![8_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }

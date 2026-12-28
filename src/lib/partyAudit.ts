@@ -3,10 +3,12 @@ import type { ReceiptMissingPlayer } from "./splitReceipt";
 import type {
   AuditReport,
   ChestParseResult,
+  CombatLootLiveUpdate,
   DeathLossEntry,
   ExternalLootEvent,
   Language,
   LiveCombatPlayer,
+  PartyLootFeedItem,
   ManualResolution,
 } from "../types/pandora";
 
@@ -97,4 +99,154 @@ export function reviewPartyChest(
     price_overrides: {},
     dedupe_window_secs: 5,
   });
+}
+
+export const auditPeriods = [
+  [
+    "session",
+    "Desde inicio de sesión (1er ítem)",
+    "From session start (first item)",
+  ],
+  ["30", "Últimos 30 min", "Last 30 min"],
+  ["60", "Última 1 h", "Last hour"],
+  ["90", "Última 1 h 30 min", "Last 1 h 30 min"],
+  ["120", "Últimas 2 h", "Last 2 hours"],
+  ["180", "Últimas 3 h", "Last 3 hours"],
+  ["all", "Todo el registro", "Full log"],
+  ["manual", "Hora exacta UTC...", "Exact UTC time..."],
+] as const;
+export type AuditPeriod = (typeof auditPeriods)[number][0];
+export type AuditWindow = {
+  period: AuditPeriod;
+  time: string;
+  first: number | null;
+};
+
+export function firstPartyPickup(
+  members: LiveCombatPlayer[],
+  feed: PartyLootFeedItem[],
+) {
+  let earliest = Infinity;
+  for (const event of feed) {
+    if (event.picked_at_ms > 0)
+      earliest = Math.min(earliest, event.picked_at_ms);
+  }
+  for (const member of members)
+    for (const item of member.looted_items) {
+      const t = Date.parse(item.timestamp_utc);
+      if (Number.isFinite(t)) earliest = Math.min(earliest, t);
+    }
+  return Number.isFinite(earliest) ? earliest : null;
+}
+
+// The live feed is newest first and rolls over. Keep a bounded, immutable
+// history for the current party. No overlapping pickup means a new group or
+// a discontinuity, so we must not carry observations across that boundary.
+type PartyHistory = { feed: PartyLootFeedItem[]; first: number | null };
+let history: PartyHistory = { feed: [], first: null };
+
+export function observeParty(snapshot: CombatLootLiveUpdate): PartyHistory {
+  const feed = snapshot.in_party ? (snapshot.party_loot_feed ?? []) : [];
+  if (!feed.length) {
+    if (history.feed.length) history = { feed: [], first: null };
+    return history;
+  }
+  const last = history.feed[0];
+  const overlap = last
+    ? feed.findIndex(
+        (e) => e.id === last.id && e.picked_at_ms === last.picked_at_ms,
+      )
+    : -1;
+  if (
+    overlap === 0 &&
+    feed.every((e, i) => e.player_name === history.feed[i]?.player_name)
+  )
+    return history;
+  const first =
+    overlap < 0
+      ? firstPartyPickup(snapshot.party_members, feed)
+      : history.first;
+  history = {
+    feed:
+      overlap < 0
+        ? feed
+        : [...feed, ...history.feed.slice(feed.length - overlap)].slice(
+            0,
+            4096,
+          ),
+    first,
+  };
+  return history;
+}
+
+// Manual times go directly to SinceUtc, including its previous-day rollover.
+// For half-hour windows use the parser's log anchor, never the desktop clock.
+export async function parseAuditLog(
+  raw: string,
+  { period, time, first }: AuditWindow,
+) {
+  switch (period) {
+    case "all":
+      return api.parseChestLog(raw, { mode: "all" });
+    case "session":
+      return api.parseChestLog(
+        raw,
+        first === null
+          ? { mode: "all" }
+          : {
+              mode: "since_utc",
+              time: new Date(Math.floor(first / 60000) * 60000).toISOString(),
+            },
+      );
+    case "manual":
+      if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("HH:MM UTC");
+      return api.parseChestLog(raw, { mode: "since_utc", time });
+    case "30":
+    case "90": {
+      const full = await api.parseChestLog(raw, { mode: "all" });
+      const latest = full.time_filter?.latest_entry_utc;
+      if (!latest) return full;
+      const start =
+        Date.parse(latest.replace(" ", "T") + "Z") - Number(period) * 60000;
+      return api.parseChestLog(raw, {
+        mode: "since_utc",
+        time: new Date(start).toISOString(),
+      });
+    }
+    default:
+      return api.parseChestLog(raw, {
+        mode: "last_hours",
+        hours: Number(period) / 60,
+      });
+  }
+}
+
+// The roster merges repeated drops, retaining only their latest timestamp.
+// For a short window count confirmed pickups within it, capped by the roster.
+// An unfiltered review always uses the complete authoritative totals.
+export function pickupsSince(
+  members: LiveCombatPlayer[],
+  feed: PartyLootFeedItem[],
+  start: number,
+) {
+  if (!Number.isFinite(start)) return members;
+  const picked = new Map<string, number>();
+  const key = (player: string, id: string, q: number) =>
+    JSON.stringify([player.toLowerCase(), id, q]);
+  for (const event of feed) {
+    if (event.picked_at_ms < start) continue;
+    const k = key(event.player_name, event.item_id, event.quality);
+    picked.set(k, (picked.get(k) ?? 0) + event.quantity);
+  }
+  return members.map((member) => ({
+    ...member,
+    looted_items: member.looted_items.flatMap((item) => {
+      if (Date.parse(item.timestamp_utc) < start) return [];
+      const confirmed = picked.get(
+        key(member.player_name, item.item_id, item.quality),
+      );
+      const quantity = Math.min(item.quantity, confirmed ?? item.quantity);
+      return quantity > 0 ? [{ ...item, quantity }] : [];
+    }),
+  }));
 }

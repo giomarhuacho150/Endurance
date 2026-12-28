@@ -2,6 +2,11 @@
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/space-grotesk";
 
+@theme {
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-300: #d4d4d8;
+}
+
 @layer base {
   :root {
     color-scheme: dark;
@@ -232,8 +237,8 @@
 }
 
 .wl-ambient-backdrop-img {
-  transform: scale(1.08) translateZ(0);
-  filter: blur(18px) saturate(0.92);
+  transform: translateZ(0);
+  opacity: 0.6;
 }
 
 /* Pure matte-black & translucent vibrancy desktop client surfaces */
@@ -289,7 +294,7 @@
 }
 
 .wl-input::placeholder {
-  color: #71717a;
+  color: #a1a1aa;
 }
 
 .wl-input:hover:not(:disabled) {
@@ -492,4 +497,9 @@
   left: -2px;
   height: 8%;
   box-shadow: 0 64px #505056;
+}
+
+/* Contain offscreen rows only where no overlay or sticky child can escape. */
+.wl-defer {
+  content-visibility: auto;
 }

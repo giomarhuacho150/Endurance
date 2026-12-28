@@ -20,7 +20,7 @@ const roles = [
     "Tanks",
     /MACE|HAMMER|FLAIL|RAM_KEEPER|QUARTERSTAFF|IRONCLADEDSTAFF|DOUBLEBLADEDSTAFF|TWINSCYTHE|SHAPESHIFTER_SET3/,
   ],
-  ["Healers", "Healers", /HOLYSTAFF|NATURESTAFF|DIVINESTAFF|WILDSTAFF/],
+  ["Sanadores", "Healers", /HOLYSTAFF|NATURESTAFF|DIVINESTAFF|WILDSTAFF/],
   [
     "DPS cuerpo a cuerpo",
     "Melee DPS",
@@ -92,75 +92,100 @@ export function BattleRoles({
   const es = language === "es";
   const samples = useMemo(() => sideSamples(detail, kills), [detail, kills]);
   if (!samples.length) return null;
-  const grid =
-    "grid grid-cols-[1.4fr_repeat(5,minmax(0,1fr))] items-center gap-4 2xl:gap-8";
+  const colors = ["#889DAF", "#79A998", "#BD908A", "#A297BB", "#B6B7C0"];
   return (
-    <section className="wl-animate-fade space-y-2 px-1 pb-1 text-[12px] 2xl:space-y-3">
-      <div className="flex items-center justify-between">
-        <h3 className="text-[16px] font-semibold">
-          {es ? "Armas y roles por bando" : "Weapons and roles by side"}
-        </h3>
-        <span className="text-[11px] text-zinc-400">
-          {es
-            ? "Roles estimados por arma · Pasa el cursor para verlas"
-            : "Estimated roles · Hover for weapons"}
-        </span>
-      </div>
-      <div className={grid + " text-[11px] text-zinc-400 2xl:text-xs"}>
-        <span>{es ? "Bando · muestra" : "Side · sample"}</span>
-        {roles.map(([spanish, english]) => (
-          <span key={english}>{es ? spanish : english}</span>
-        ))}
-      </div>
-      {samples.map(({ side, buckets, total }) => (
-        <div key={side.label} className={grid}>
-          <div title={side.label} className="flex min-w-0 items-center gap-2">
-            <span className="truncate font-semibold">
-              {side.alliance_name
-                ? "[" + side.alliance_name + "]"
-                : side.primary_guild_name}
-            </span>
-            <span className="shrink-0 text-[11px] text-zinc-400">
-              {total} / {side.players}
-            </span>
-          </div>
-          {buckets.map((bucket, i) => {
-            const ordered = [...bucket].sort((a, b) => b[1].count - a[1].count);
-            const count = ordered.reduce(
-              (sum, [, stat]) => sum + stat.count,
-              0,
-            );
-            const example = ordered[0]?.[1].example;
-            const weapons = ordered
+    <section
+      aria-label={es ? "Armas y roles por bando" : "Weapons and roles by side"}
+      className="grid grid-cols-2 gap-6 px-1 text-xs 2xl:gap-10"
+    >
+      {samples.map(({ side, buckets, total }) => {
+        const parts = buckets.flatMap((bucket, i) => {
+          const ordered = [...bucket].sort((a, b) => b[1].count - a[1].count);
+          if (!ordered.length) return [];
+          const count = ordered.reduce((n, [, stat]) => n + stat.count, 0);
+          const title =
+            roles[i][es ? 0 : 1] +
+            " ×" +
+            count +
+            " · " +
+            ordered
               .map(
                 ([family, stat]) =>
                   fallbackShortWeaponName(family, language) + " ×" + stat.count,
               )
               .join(" · ");
-            return (
-              <div key={i} title={weapons} className="flex items-center gap-2">
-                <span className="size-6 shrink-0">
-                  {example && (
-                    <AlbionItemIcon
-                      itemId={example.weapon}
-                      quality={example.quality}
-                      size={24}
-                      alt={weapons}
-                    />
-                  )}
-                </span>
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.08]">
-                  <div
-                    className="wl-bar-smooth h-full rounded-full bg-zinc-300"
-                    style={{ width: (100 * count) / total + "%" }}
+          return [{ count, title, i, ordered }];
+        });
+        const top = parts
+          .flatMap((p) => p.ordered)
+          .sort((a, b) => b[1].count - a[1].count)
+          .slice(0, 4);
+        return (
+          <div key={side.label} className="min-w-0 space-y-2 py-1">
+            <div className="flex items-center gap-2">
+              <strong className="truncate text-[13px]">
+                {side.alliance_name
+                  ? "[" + side.alliance_name + "]"
+                  : side.primary_guild_name}
+              </strong>
+              <span className="mr-auto shrink-0 rounded-md bg-[#16161A] px-2 py-1 text-zinc-300">
+                {es ? "Muestra" : "Sample"} · {total}/{side.players}
+              </span>
+              {top.map(([family, { example, count }]) => (
+                <span
+                  key={family}
+                  title={
+                    fallbackShortWeaponName(family, language) + " ×" + count
+                  }
+                >
+                  <AlbionItemIcon
+                    itemId={example.weapon}
+                    quality={example.quality}
+                    size={32}
+                    alt={fallbackShortWeaponName(family, language)}
                   />
-                </div>
-                <span className="w-5 text-right font-semibold">{count}</span>
-              </div>
-            );
-          })}
-        </div>
-      ))}
+                </span>
+              ))}
+            </div>
+            <div className="flex h-2 gap-px overflow-hidden rounded-full">
+              {parts.map(({ i, title, count }) => (
+                <span
+                  key={i}
+                  className="wl-bar-smooth"
+                  title={title}
+                  aria-label={title}
+                  style={{
+                    width: (100 * count) / total + "%",
+                    background: colors[i],
+                  }}
+                />
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-x-2 gap-y-1 text-[11px] text-zinc-300 2xl:gap-x-4 2xl:text-xs">
+              {parts.map(({ i, title, count }) => (
+                <span
+                  key={i}
+                  title={title}
+                  className="inline-flex items-center gap-1"
+                >
+                  <span
+                    className="size-1.5 rounded-full"
+                    style={{ background: colors[i] }}
+                  />
+                  {i === 2
+                    ? "Melee"
+                    : i === 3
+                      ? es
+                        ? "Distancia"
+                        : "Ranged"
+                      : roles[i][es ? 0 : 1]}{" "}
+                  {count}
+                </span>
+              ))}
+            </div>
+          </div>
+        );
+      })}
     </section>
   );
 }

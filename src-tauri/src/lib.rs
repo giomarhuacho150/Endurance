@@ -55,7 +55,8 @@ use crate::economy::discord_fmt::{
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::lan_qr::{LanQrManager, LanQrStatus};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, FarmingRange, FarmingSummary,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, FarmingCounters, FarmingMonth,
+    FarmingRange, FarmingSummary,
     MarketplaceCommentRecord, MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord,
     SplitDbRecord, VerifiedLocalPlayer,
 };
@@ -70,7 +71,7 @@ pub struct AppState {
     pub news: AlbionNewsClient,
     pub capture: Arc<CaptureManager>,
     pub lan_qr: LanQrManager,
-    pub supporters_http: reqwest::Client,
+    pub public_http: reqwest::Client,
 }
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
@@ -1252,6 +1253,20 @@ fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
 }
 
 #[tauri::command]
+async fn cmd_get_farming_month(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    player_name: String,
+    month: String,
+) -> Result<FarmingMonth, String> {
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || db.farming_month(server, &player_name, &month))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn cmd_get_farming_summary(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -1423,7 +1438,7 @@ async fn cmd_fetch_battle_notable_kills(
 #[tauri::command]
 async fn cmd_fetch_supporters(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let resp = state
-        .supporters_http
+        .public_http
         .get(SUPPORTERS_REMOTE_URL)
         .send()
         .await
@@ -1436,6 +1451,70 @@ async fn cmd_fetch_supporters(state: State<'_, AppState>) -> Result<serde_json::
     resp.json::<serde_json::Value>()
         .await
         .map_err(|e| format!("parse error: {e}"))
+}
+
+// WebKit cannot export a canvas containing cross-origin Albion sprites.
+// Only canonical item IDs and quality leave the app, never audit data or arbitrary URLs.
+#[tauri::command]
+async fn cmd_get_audit_sprite(
+    state: State<'_, AppState>,
+    item_id: String,
+    quality: u8,
+) -> Result<tauri::ipc::Response, String> {
+    if item_id.is_empty()
+        || item_id.len() > 128
+        || !item_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_@-".contains(&b))
+    {
+        return Err("Objeto no válido".into());
+    }
+    let id = item_id.to_ascii_uppercase().replace('@', "%40");
+    let quality = quality.clamp(1, 5);
+    let mut response = state
+        .public_http
+        .get(format!(
+            "https://render.albiononline.com/v1/item/{id}.png?quality={quality}&size=128"
+        ))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|e| e.to_string())?;
+    let mut png = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|e| e.to_string())? {
+        if png.len() + chunk.len() > 512 * 1024 {
+            return Err("Icono demasiado grande".into());
+        }
+        png.extend_from_slice(&chunk);
+    }
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Icono no válido".into());
+    }
+    Ok(tauri::ipc::Response::new(png))
+}
+
+#[tauri::command]
+async fn cmd_save_audit_card(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<(), String> {
+    use std::io::Write;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Se esperaba una tarjeta PNG".into());
+    };
+    if bytes.len() > 16 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Tarjeta no válida".into());
+    }
+    let dir = app.path().download_dir().map_err(|e| e.to_string())?;
+    let data = bytes.clone();
+    tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&dir)?;
+        let path = dir.join(format!("Pandora-{}.png", Uuid::new_v4()));
+        std::fs::File::create_new(path)?.write_all(&data)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1503,9 +1582,33 @@ pub fn run() {
                 initial_debug_log: initial_cfg.capture_debug_log,
             }));
             let aodp = Arc::new(AodpClient::new());
+            // Observe the existing read-only stream independently of the active view.
+            let mut snapshots = capture.subscribe_snapshots();
+            let farming_db = Arc::clone(&db);
+            tauri::async_runtime::spawn(async move {
+                use tokio::sync::broadcast::error::RecvError;
+                let mut counters = FarmingCounters::default();
+                loop {
+                    match snapshots.recv().await {
+                        Ok(snapshot) => {
+                            if let Err(error) = counters.observe(
+                                &farming_db,
+                                &snapshot.session,
+                                Utc::now().date_naive(),
+                            ) {
+                                eprintln!(
+                                    "No se pudieron guardar las estadísticas diarias: {error}"
+                                );
+                            }
+                        }
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => break,
+                    }
+                }
+            });
             capture.start_loot_pricing(Arc::clone(&aodp));
             let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
-            let supporters_http = reqwest::Client::builder()
+            let public_http = reqwest::Client::builder()
                 .user_agent("Pandora-Albion-Companion/1.0")
                 .connect_timeout(std::time::Duration::from_secs(4))
                 .timeout(std::time::Duration::from_secs(4))
@@ -1524,7 +1627,7 @@ pub fn run() {
                 news: AlbionNewsClient::new(),
                 capture,
                 lan_qr,
-                supporters_http,
+                public_http,
             });
             Ok(())
         })
@@ -1584,6 +1687,9 @@ pub fn run() {
             cmd_configure_live_capture,
             cmd_authorize_live_capture,
             cmd_reset_live_session,
+            cmd_get_audit_sprite,
+            cmd_save_audit_card,
+            cmd_get_farming_month,
             cmd_get_farming_summary,
             cmd_list_verified_local_players,
             cmd_reload_capture_opcodes,

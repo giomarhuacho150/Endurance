@@ -27,6 +27,7 @@ import {
 import type { SyncPlayerResult } from "../App";
 import { formatGuildAlliance, LoadoutPanel } from "../components/LoadoutPanel";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
+import { MonthlyProfit } from "../components/MonthlyProfit";
 import { PlayerAvatar } from "../components/PlayerAvatar";
 import { ProfileBannerEditorModal } from "../components/ProfileBannerEditorModal";
 import { InlineEmptyState, SubTabBar } from "../components/ui";
@@ -78,7 +79,7 @@ interface HomeViewProps {
   onNotify: (msg: string) => void;
 }
 
-type HomeSubTab = "summary" | "progression";
+type HomeSubTab = "summary" | "progression" | "profit";
 
 const GLASS_PANEL =
   "rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.44)]";
@@ -650,17 +651,16 @@ export function HomeView({
     };
   }, [activeCombat, displayName, guildName, allianceName, language]);
 
+  const monthly = subTab === "profit";
   return (
-    <div className="relative space-y-6">
-      {/* ====================================================================
-          COMMANDING FULL-BLEED HERO PROFILE BANNER (flows into global ambient canvas)
-         ==================================================================== */}
-      <section className="group/hero wl-animate-fade relative z-10 -mx-5 -mt-5 min-h-[290px] overflow-hidden xl:-mx-7 xl:min-h-[330px]">
+    <div className={monthly ? "relative space-y-2" : "relative space-y-6"}>
+      <section className="group/hero wl-animate-fade relative z-10 -mx-5 -mt-5 overflow-hidden xl:-mx-7">
         <img
           src={bannerUrl}
           alt=""
           draggable={false}
-          className="absolute inset-0 h-full w-full object-cover object-center brightness-[0.96]"
+          decoding="async"
+          className="absolute inset-0 h-full w-full object-cover object-center opacity-[0.96]"
         />
 
         {/* Gentle side framing preserving artwork clarity */}
@@ -683,7 +683,9 @@ export function HomeView({
         />
 
         {/* Hero Content */}
-        <div className="relative z-10 flex min-h-[290px] w-full flex-col justify-between gap-6 px-5 pt-5 pb-7 xl:min-h-[330px] xl:px-7">
+        <div className={`relative z-10 flex w-full flex-col justify-between px-5 xl:px-7 ${
+          monthly ? "gap-1 py-3" : "min-h-[290px] gap-6 pt-5 pb-7 xl:min-h-[330px]"
+        }`}>
           {/* Top-right quiet ghost banner chip & minimal icon-only refresh */}
           <div className="flex items-center justify-end gap-1.5">
             <button
@@ -696,7 +698,7 @@ export function HomeView({
               }}
               title={isEs ? "Editar portada" : "Edit banner"}
               aria-label={isEs ? "Editar portada" : "Edit banner"}
-              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#09090B]/65 px-2.5 text-[11.5px] font-medium text-zinc-200 opacity-60 transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100"
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-white/[0.12] bg-[#09090B]/65 px-2.5 text-[11.5px] font-medium text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100"
             >
               <ImageIcon className="h-3 w-3 text-zinc-300" />
               <span>{isEs ? "Editar portada" : "Edit banner"}</span>
@@ -708,7 +710,7 @@ export function HomeView({
               onClick={() => void handleQuickRefresh()}
               title={t.homeSyncBtn}
               aria-label={t.homeSyncBtn}
-              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.12] bg-[#09090B]/65 text-zinc-200 opacity-70 transition-all duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-white/[0.12] bg-[#09090B]/65 text-zinc-200 opacity-90 transition-opacity duration-150 group-hover/hero:opacity-100 hover:border-white/[0.22] hover:bg-[#161619]/90 hover:text-white hover:opacity-100 focus-visible:opacity-100 disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${syncingPlayer ? "animate-spin" : ""}`}
@@ -723,13 +725,13 @@ export function HomeView({
                 type="button"
                 onClick={onOpenAvatarPicker}
                 title={isEs ? "Cambiar avatar y marco" : "Change avatar & frame"}
-                className="group relative h-[116px] w-[116px] shrink-0 overflow-visible rounded-full bg-transparent transition-transform duration-200 hover:scale-[1.035] focus:outline-none xl:h-[132px] xl:w-[132px]"
+                className="group relative size-[120px] shrink-0 overflow-visible rounded-full bg-transparent wl-slide shadow-[0_8px_24px_#0008] hover:scale-[1.035] focus-visible:outline-white"
               >
                 <PlayerAvatar
                   src={avatarSrc}
                   playerName={displayName}
                   frame={avatarFrame}
-                  className="h-full w-full"
+                  className={avatarFrame !== "none" ? "h-full w-full scale-[1.08]" : "h-full w-full"}
                 />
                 <div className="absolute inset-3 flex items-center justify-center rounded-full bg-[#09090B]/65 opacity-0 transition-opacity group-hover:opacity-100">
                   <ImageIcon className="h-5 w-5 text-zinc-100" />
@@ -906,7 +908,7 @@ export function HomeView({
       {/* ====================================================================
           CONTENT STAGE ABOVE AMBIENT WALLPAPER
          ==================================================================== */}
-      <div className="relative z-10 space-y-6">
+      <div className={monthly ? "relative z-10 space-y-3" : "relative z-10 space-y-6"}>
         {syncError && (
           <div
             role="alert"
@@ -930,7 +932,6 @@ export function HomeView({
           </div>
         )}
 
-        {/* Sub-Tabs: Resumen & Trayectoria */}
         <SubTabBar<HomeSubTab>
           activeTab={subTab}
           onChange={setSubTab}
@@ -945,6 +946,7 @@ export function HomeView({
               label: isEs ? "Trayectoria" : "Progression",
               icon: Trophy,
             },
+            { id: "profit", label: isEs ? "Profit Mensual" : "Monthly profit", icon: Coins },
           ]}
           right={
             playerSnapshot ? (
@@ -958,7 +960,9 @@ export function HomeView({
           }
         />
 
-        {subTab === "summary" ? (
+        {monthly ? (
+          <MonthlyProfit key={activeServer + displayName} server={activeServer} player={displayName} language={language} />
+        ) : subTab === "summary" ? (
           <div className="space-y-6">
             {/* ==============================================================
                 1. ARMAS PRINCIPALES — BIG SIGNATURE ARSENAL STRIP
@@ -1004,7 +1008,7 @@ export function HomeView({
                     return (
                       <div
                         key={weapon.familyKey}
-                        className={`${GLASS_PANEL} group flex flex-col justify-between gap-3.5 p-4 transition-colors hover:border-white/[0.16] hover:bg-[#161619]/88`}
+                        className={`${GLASS_PANEL} group flex flex-col justify-between gap-3.5 p-4 wl-slide hover:-translate-y-0.5 hover:border-white/[0.16] hover:bg-[#161619]/88`}
                       >
                         <div className="flex items-center gap-3.5">
                           <div className="relative shrink-0">
@@ -1013,7 +1017,7 @@ export function HomeView({
                               quality={weapon.quality}
                               size={68}
                               alt={shortName}
-                              className="!h-[68px] !w-[68px] transition-transform duration-200 group-hover:scale-[1.04]"
+                              className="!h-[68px] !w-[68px] wl-slide group-hover:scale-[1.04]"
                             />
                             {idx === 0 && (
                               <span className="tabular-nums absolute -top-1.5 -left-1.5 rounded border border-[#D4B475]/35 bg-[#09090B]/92 px-1.5 py-0.5 text-[10px] font-bold leading-none text-[#D4B475]">
@@ -1113,7 +1117,7 @@ export function HomeView({
                     </div>
 
                     <div className="relative">
-                      <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-500" />
+                      <Search className="pointer-events-none absolute top-2 left-2.5 h-3.5 w-3.5 text-zinc-400" />
                       <input
                         value={pvpQuery}
                         onChange={(e) => setPvpQuery(e.target.value)}
@@ -1129,7 +1133,7 @@ export function HomeView({
                           type="button"
                           onClick={() => setPvpQuery("")}
                           aria-label={isEs ? "Limpiar" : "Clear"}
-                          className="absolute top-2 right-2 text-zinc-500 hover:text-zinc-200"
+                          className="absolute top-2 right-2 text-zinc-400 hover:text-zinc-200"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -1226,7 +1230,7 @@ export function HomeView({
                                   {combat.opponent_name}
                                 </span>
                                 {isSoloDuel(combat) && (
-                                  <span className="shrink-0 text-[11px] font-medium text-zinc-500">
+                                  <span className="shrink-0 text-[11px] font-medium text-zinc-400">
                                     · 1v1
                                   </span>
                                 )}
@@ -1246,7 +1250,7 @@ export function HomeView({
                                       ? "Muerte"
                                       : "Death"}
                                 </span>
-                                <span className="text-zinc-600">·</span>
+                                <span className="text-zinc-400">·</span>
                                 <span
                                   title={combatTime.exactUtc}
                                   className="shrink-0 text-zinc-400"
@@ -1255,8 +1259,8 @@ export function HomeView({
                                 </span>
                                 {oppGuild && (
                                   <>
-                                    <span className="text-zinc-600">·</span>
-                                    <span className="truncate text-zinc-500">
+                                    <span className="text-zinc-400">·</span>
+                                    <span className="truncate text-zinc-400">
                                       {oppGuild}
                                     </span>
                                   </>
@@ -1316,7 +1320,7 @@ export function HomeView({
                                     ? "Muerte"
                                     : "Death"}
                               </span>
-                              <span className="text-zinc-600">·</span>
+                              <span className="text-zinc-400">·</span>
                               <span
                                 title={inspectorDetails.timeInfo.exactUtc}
                                 className="font-medium text-zinc-300"
@@ -1325,7 +1329,7 @@ export function HomeView({
                               </span>
                               {isSoloDuel(activeCombat) && (
                                 <>
-                                  <span className="text-zinc-600">·</span>
+                                  <span className="text-zinc-400">·</span>
                                   <span className="text-[12.5px] font-medium text-zinc-400">
                                     {isEs ? "Duelo 1v1" : "1v1 duel"}
                                   </span>
@@ -1343,7 +1347,7 @@ export function HomeView({
                               >
                                 {inspectorDetails.killerName}
                               </span>
-                              <span className="text-[15px] font-normal text-zinc-500">
+                              <span className="text-[15px] font-normal text-zinc-400">
                                 vs
                               </span>
                               <span
@@ -1429,7 +1433,7 @@ export function HomeView({
 
                             {inspectorDetails.participants > 1 && (
                               <span className="inline-flex items-center gap-1.5 text-[12px] text-zinc-400">
-                                <Users className="h-3.5 w-3.5 text-zinc-500" />
+                                <Users className="h-3.5 w-3.5 text-zinc-400" />
                                 <span>
                                   {inspectorDetails.participants}{" "}
                                   {isEs ? "participantes" : "participants"} ·{" "}
@@ -1522,7 +1526,7 @@ export function HomeView({
                         </div>
 
                         {inspectorDetails.inventory.length === 0 ? (
-                          <div className="text-[12.5px] text-zinc-500">
+                          <div className="text-[12.5px] text-zinc-400">
                             {isEs ? "Inventario vacío" : "Empty inventory"}
                           </div>
                         ) : (
@@ -1617,7 +1621,7 @@ export function HomeView({
                           </div>
                           <span
                             className={`truncate text-[13.5px] font-medium ${
-                              zone.value > 0 ? "text-zinc-100" : "text-zinc-500"
+                              zone.value > 0 ? "text-zinc-100" : "text-zinc-400"
                             }`}
                           >
                             {zone.label}
@@ -1640,13 +1644,13 @@ export function HomeView({
 
                         <span
                           className={`font-display tabular-nums text-right text-[14.5px] font-semibold leading-none ${
-                            zone.value > 0 ? "text-zinc-100" : "text-zinc-600"
+                            zone.value > 0 ? "text-zinc-100" : "text-zinc-400"
                           }`}
                         >
                           {formatCompactFame(zone.value)}
                         </span>
 
-                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-500">
+                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-400">
                           {zone.pctLabel}
                         </span>
                       </div>
@@ -1698,7 +1702,7 @@ export function HomeView({
                           </div>
                           <span
                             className={`truncate text-[13.5px] font-medium ${
-                              row.value > 0 ? "text-zinc-100" : "text-zinc-500"
+                              row.value > 0 ? "text-zinc-100" : "text-zinc-400"
                             }`}
                           >
                             {row.label}
@@ -1721,13 +1725,13 @@ export function HomeView({
 
                         <span
                           className={`font-display tabular-nums text-right text-[14.5px] font-semibold leading-none ${
-                            row.value > 0 ? "text-zinc-100" : "text-zinc-600"
+                            row.value > 0 ? "text-zinc-100" : "text-zinc-400"
                           }`}
                         >
                           {formatCompactFame(row.value)}
                         </span>
 
-                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-500">
+                        <span className="tabular-nums text-right text-[12px] font-medium text-zinc-400">
                           {row.pctLabel}
                         </span>
                       </div>

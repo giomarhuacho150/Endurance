@@ -106,6 +106,17 @@ export interface FarmingBestDrop {
   date_utc: string;
 }
 
+interface FarmingTotals {
+  estimated_silver: number;
+  fame: number | null;
+  chests: number;
+  loot_bags: number | null;
+}
+
+export interface FarmingMonth extends FarmingTotals {
+  days: (FarmingTotals & { date_utc: string })[];
+}
+
 export interface DailyFarmingPoint {
   date_utc: string;
   estimated_silver: number;

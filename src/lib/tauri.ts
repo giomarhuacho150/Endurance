@@ -31,6 +31,7 @@ import type {
   ExternalLootParseResult,
   FarmingRange,
   FarmingSummary,
+  FarmingMonth,
   GuildMemberEntry,
   GuildProfile,
   GuildSearchHit,
@@ -291,6 +292,14 @@ export const api = {
       combat_loot: CombatLootLiveUpdate;
       listener_status: ListenerStatusPayload;
     }>("cmd_reset_live_session"),
+
+  getAuditSprite: (itemId: string, quality: number) =>
+    invoke<ArrayBuffer>("cmd_get_audit_sprite", { itemId, quality }),
+
+  saveAuditCard: (png: ArrayBuffer) => invoke<void>("cmd_save_audit_card", png),
+
+  getFarmingMonth: (server: AlbionServer, playerName: string, month: string) =>
+    invoke<FarmingMonth>("cmd_get_farming_month", { server, playerName, month }),
 
   getFarmingSummary: (
     server: AlbionServer,

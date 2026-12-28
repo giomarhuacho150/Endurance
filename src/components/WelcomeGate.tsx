@@ -2,10 +2,10 @@ import { useDismissLayer } from "../lib/shortcuts";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
   Plus,
   RefreshCw,
-  Swords,
   User,
   X,
 } from "lucide-react";
@@ -14,14 +14,8 @@ import {
   DiagonalServerSelector,
   serverArtworkPath,
 } from "./ServerSelectorModal";
-import { PandoraShieldMark } from "./TopNav";
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
-import { CardArt } from "./BannerArt";
-import {
-  BUILTIN_PROFILE_BANNERS,
-  loadPlayerShowcase,
-} from "../lib/profileShowcase";
-import { serverLabel, formatCompactFame, TEXT } from "../lib/i18n";
+import { serverLabel, TEXT } from "../lib/i18n";
 import type { SavedPlayerProfile } from "../lib/savedProfiles";
 import type { AlbionServer, AppConfig, Language } from "../types/pandora";
 
@@ -63,9 +57,9 @@ function ProfileIdentity({ children }: { children: ReactNode }) {
       {!ready && (
         <span
           aria-hidden
-          className="absolute inset-x-0 top-0 bottom-24 grid place-items-center"
+          className="absolute top-0 grid size-[var(--portrait)] place-items-center"
         >
-          <span className="size-[178px] rounded-full bg-canvas/90 2xl:size-[208px]" />
+          <span className="size-2/3 rounded-full bg-canvas/80" />
         </span>
       )}
       <span
@@ -103,13 +97,7 @@ export function WelcomeGate({
     () =>
       savedProfiles
         .filter((p) => p.server === selectedServer)
-        .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs)
-        .map((profile, i) => ({
-          ...profile,
-          artwork:
-            loadPlayerShowcase(profile.playerName).bannerUrl ||
-            BUILTIN_PROFILE_BANNERS[i % BUILTIN_PROFILE_BANNERS.length],
-        })),
+        .sort((a, b) => b.lastUsedAtMs - a.lastUsedAtMs),
     [savedProfiles, selectedServer],
   );
 
@@ -169,6 +157,7 @@ export function WelcomeGate({
           language={language}
           activeServer={selectedServer}
           regionSessions={config.region_sessions ?? {}}
+          savedProfiles={savedProfiles}
           onboardingMode
           onSelectServer={handleChooseServer}
         />
@@ -176,109 +165,56 @@ export function WelcomeGate({
     );
   }
 
-  const regions: AlbionServer[] = ["americas", "europe", "asia"];
   const activeArtwork = serverArtworkPath(selectedServer);
 
   return (
     <div className="relative isolate h-screen w-screen overflow-y-auto bg-canvas">
       <img
         key={activeArtwork}
-        className="wl-animate-fade pointer-events-none fixed inset-0 -z-20 h-full w-full origin-top scale-[1.32] object-cover object-top"
+        className="wl-animate-fade pointer-events-none fixed inset-0 -z-20 h-full w-full object-cover"
         src={activeArtwork}
         alt=""
       />
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-0 -z-10 bg-[linear-gradient(180deg,#12141Bc9,#12141B99_25%,#12141Bce_60%,#12141B_98%)]"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,#161B2666,#161B26D9),linear-gradient(transparent_35%,#161B2680)]"
       />
-      <header className="flex h-[74px] items-center justify-between border-b border-white/[0.08] px-8">
-        <div className="font-display flex items-center gap-2 text-[22px] font-bold">
-          <PandoraShieldMark size={36} />
-          Pandora
-        </div>
-        <button
-          type="button"
-          disabled={verifying}
-          className="text-[13px] text-zinc-400 hover:text-white"
-          onClick={() => setStep("server")}
-        >
-          {isEs ? "Ver servidores" : "View servers"}
-        </button>
-      </header>
-      <main className="flex min-h-[calc(100vh-74px)] flex-col items-center justify-center gap-7 px-6 pt-8 pb-16 2xl:gap-10">
-        <h1 className="text-center text-[clamp(40px,3vw,60px)] leading-tight font-bold drop-shadow-md">
-          {isEs ? "¿Quién juega hoy?" : "Who's playing today?"}
-        </h1>
-        <div
-          role="group"
-          aria-label={isEs ? "Región" : "Region"}
-          className="flex gap-8 border-b border-white/[0.12] px-4"
-        >
-          {regions.map((server) => (
-            <button
-              type="button"
-              key={server}
-              disabled={verifying}
-              aria-pressed={selectedServer === server}
-              className="relative px-3 pb-3 font-semibold text-zinc-400 hover:text-white aria-pressed:text-white"
-              onClick={() => handleChooseServer(server)}
-            >
-              {serverLabel(server, language)}
-              {server === selectedServer && (
-                <span className="wl-animate-fade absolute inset-x-0 bottom-0 h-0.5 bg-zinc-100" />
-              )}
-            </button>
-          ))}
-        </div>
+      <button
+        type="button"
+        disabled={verifying}
+        className="absolute top-5 left-6 flex items-center gap-2 py-2 text-[13px] font-medium text-zinc-300 drop-shadow-md hover:text-white"
+        onClick={() => setStep("server")}
+      >
+        <ArrowLeft size={16} />
+        {isEs ? "Servidores" : "Servers"}
+      </button>
+      <main
+        aria-label={serverLabel(selectedServer, language)}
+        className="flex min-h-screen items-center justify-center px-6 py-20"
+      >
         <div
           key={selectedServer}
-          className="wl-animate-card flex w-full flex-wrap justify-center gap-5"
+          className="wl-animate-card flex w-full flex-wrap items-center justify-center gap-x-8 gap-y-12 [--portrait:clamp(184px,16vw,248px)]"
         >
-          {serverProfiles.map(({ artwork, ...profile }) => {
+          {serverProfiles.map((profile) => {
             return (
-              <div
-                key={profile.key}
-                className="show-card group relative h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)]"
-              >
+              <div key={profile.key} className="group relative w-[var(--portrait)]">
                 <button
                   type="button"
                   disabled={verifying}
                   onClick={() => void onEnterSavedProfile(profile)}
-                  className="relative flex h-full w-full flex-col items-center justify-center px-4 pb-5 text-center disabled:opacity-60"
+                  className="profile-choice flex w-full flex-col items-center disabled:opacity-60"
                 >
-                  <CardArt src={artwork} className="show-art opacity-75" />
-                  <span className="absolute inset-0 bg-linear-to-t from-surface from-25% via-surface/70 to-transparent" />
                   <ProfileIdentity>
-                    <span className="relative flex grow items-center">
-                      <PlayerAvatar
-                        alt=""
-                        src={resolvePlayerAvatar(config, profile.playerName)}
-                        frame={resolvePlayerAvatarFrame(
-                          config,
-                          profile.playerName,
-                        )}
-                        playerName={profile.playerName}
-                        className="size-[178px] 2xl:size-[208px]"
-                      />
-                    </span>
-                    <span className="font-display relative w-full truncate text-2xl font-bold">
+                    <PlayerAvatar
+                      alt=""
+                      src={resolvePlayerAvatar(config, profile.playerName)}
+                      frame={resolvePlayerAvatarFrame(config, profile.playerName)}
+                      playerName={profile.playerName}
+                      className="size-[var(--portrait)]"
+                    />
+                    <span className="font-display mt-4 w-full truncate text-2xl leading-8 font-semibold text-white drop-shadow-lg">
                       {profile.playerName}
-                    </span>
-                    <span className="relative mt-1 w-full truncate text-[13px] text-zinc-400">
-                      {profile.allianceName && `[${profile.allianceName}] `}
-                      {profile.guildName || t.homeNoGuild}
-                    </span>
-                    <span className="relative mt-4 flex w-full items-center justify-center gap-2 border-t border-white/[0.08] pt-3 text-xs text-zinc-400">
-                      {profile.killFame > 0 && (
-                        <>
-                          <Swords size={14} />
-                          <strong className="font-display text-sm text-[#D4B475]">
-                            {formatCompactFame(profile.killFame)}
-                          </strong>
-                          {isEs ? "de fama PvP" : "PvP fame"}
-                        </>
-                      )}
-                      {!profile.killFame && (isEs ? "Jugar" : "Play")}
                     </span>
                   </ProfileIdentity>
                 </button>
@@ -289,7 +225,7 @@ export function WelcomeGate({
                   aria-label={
                     (isEs ? "Quitar " : "Remove ") + profile.playerName
                   }
-                  className="absolute top-3 right-3 rounded-md bg-black/60 p-1.5 opacity-0 transition-opacity group-hover:opacity-100 hover:text-[#D9535F] focus-visible:opacity-100"
+                  className="pointer-events-none absolute top-0 right-0 rounded-full bg-canvas/80 p-2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:text-[#D9535F] focus-visible:pointer-events-auto focus-visible:opacity-100 motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-[var(--wl-ease)]"
                 >
                   <X size={15} />
                 </button>
@@ -299,7 +235,7 @@ export function WelcomeGate({
           {addingAccount ? (
             <form
               onSubmit={handleSubmitAddAccount}
-              className="wl-animate-card relative flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-surface p-5"
+              className="wl-animate-card relative flex min-h-[var(--portrait)] w-72 flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-surface p-5"
             >
               <button
                 type="button"
@@ -364,12 +300,14 @@ export function WelcomeGate({
                 setAddingAccount(true);
                 setErrorMsg(null);
               }}
-              className="show-card group flex h-[clamp(316px,38vh,400px)] w-[clamp(236px,18vw,292px)] flex-col items-center justify-center gap-9 text-zinc-300 hover:text-white"
+              className="profile-choice flex w-[var(--portrait)] flex-col items-center text-zinc-300 hover:text-white"
             >
-              <span className="wl-slide grid size-[78px] rotate-45 place-items-center rounded-xl border border-white/[0.16] bg-elevated motion-safe:group-hover:scale-105">
-                <Plus className="-rotate-45" strokeWidth={1.4} size={34} />
+              <span className="grid size-[var(--portrait)] place-items-center">
+                <span className="grid size-3/5 place-items-center rounded-full border border-white/30 bg-canvas/40">
+                  <Plus strokeWidth={1.4} size={44} />
+                </span>
               </span>
-              <span className="font-display text-lg font-semibold">
+              <span className="mt-4 text-[15px] leading-8 font-medium drop-shadow-lg">
                 {isEs ? "Añadir personaje" : "Add character"}
               </span>
             </button>

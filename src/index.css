@@ -3,10 +3,10 @@
 @import "@fontsource-variable/space-grotesk";
 
 @theme {
-  --color-canvas: #12141B;
-  --color-surface: #1A1E28;
-  --color-elevated: #232836;
-  --color-inset: #161923;
+  --color-canvas: #161B26;
+  --color-surface: #1E2534;
+  --color-elevated: #273044;
+  --color-inset: #1B2130;
   --color-zinc-400: #a1a1aa;
   --color-zinc-300: #d4d4d8;
 }
@@ -31,6 +31,25 @@
     --font-ui: "Plus Jakarta Sans Variable", sans-serif;
     --font-display: "Space Grotesk Variable", sans-serif;
     --wl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  html,
+  body,
+  button {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  .selectable-text {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    user-drag: none;
   }
 
   html {
@@ -364,24 +383,69 @@
   cursor: not-allowed;
 }
 
-/* Slanted server artwork panels */
+/* Keep adjacent cuts aligned as the strips change width. */
+.server-strip {
+  --slant: 3.2vw;
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.server-strip + .server-strip {
+  margin-left: calc(-1 * var(--slant) - 1px);
+}
+
+.server-strip img {
+  opacity: 0.88;
+}
+
+.server-strips:has(:hover, :focus-visible) .server-strip img {
+  opacity: 0.62;
+}
+
+.server-strips .server-strip:hover,
+.server-strips:not(:hover) .server-strip:focus-visible {
+  flex-grow: 2;
+}
+
+.server-strips .server-strip:hover img,
+.server-strips:not(:hover) .server-strip:focus-visible img {
+  opacity: 1;
+}
+
 .riot-panel-left {
-  clip-path: polygon(0 0, 100% 0, 91% 100%, 0 100%);
+  clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
 }
 
 .riot-panel-center {
-  clip-path: polygon(9% 0, 100% 0, 91% 100%, 0 100%);
+  clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
 }
 
 .riot-panel-right {
-  clip-path: polygon(9% 0, 100% 0, 100% 100%, 0 100%);
+  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
 }
 
-@media (max-width: 768px) {
-  .riot-panel-left,
-  .riot-panel-center,
-  .riot-panel-right {
-    clip-path: none;
+@media (prefers-reduced-motion: no-preference) {
+  .server-strip {
+    transition: flex-grow 500ms var(--wl-ease);
+  }
+
+  .server-strip img {
+    transition:
+      transform 500ms var(--wl-ease),
+      opacity 500ms var(--wl-ease);
+  }
+
+  .server-strip:hover img,
+  .server-strips:not(:hover) .server-strip:focus-visible img {
+    transform: scale(1.05);
+  }
+
+  .profile-choice {
+    transition: transform 200ms var(--wl-ease);
+  }
+
+  .profile-choice:is(:hover, :focus-visible) {
+    transform: translateY(-4px) scale(1.035);
   }
 }
 

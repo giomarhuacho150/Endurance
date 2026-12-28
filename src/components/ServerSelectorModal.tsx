@@ -1,8 +1,7 @@
 import { useDismissLayer } from "../lib/shortcuts";
-import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, User, X } from "lucide-react";
-import { PandoraShieldMark } from "./TopNav";
+import type { SavedPlayerProfile } from "../lib/savedProfiles";
 import type {
   AlbionServer,
   Language,
@@ -13,6 +12,7 @@ interface DiagonalServerSelectorProps {
   language: Language;
   activeServer: AlbionServer;
   regionSessions?: Record<string, RegionPlayerSession>;
+  savedProfiles?: SavedPlayerProfile[];
   onboardingMode?: boolean;
   onSelectServer: (server: AlbionServer) => void;
   onClose?: () => void;
@@ -74,128 +74,82 @@ export function DiagonalServerSelector({
   language,
   activeServer,
   regionSessions = {},
+  savedProfiles = [],
   onboardingMode = false,
   onSelectServer,
   onClose,
 }: DiagonalServerSelectorProps) {
   const isEs = language === "es";
-  const [hovered, setHovered] = useState<AlbionServer | null>(null);
 
   return (
     <div className="wl-animate-fade flex h-full w-full flex-col bg-canvas">
-      {/* Slim Clean Top Bar */}
-      <div className="relative z-20 flex items-center justify-between px-5 py-3.5 sm:px-7">
-        {onboardingMode ? (
-          <div className="flex items-center gap-3">
-            <PandoraShieldMark size={30} />
-            <span className="font-display text-[17px] font-semibold tracking-tight text-zinc-100">
-              Pandora
-            </span>
-            <span className="text-zinc-600">·</span>
-            <span className="text-[13.5px] font-medium text-zinc-400">
-              {isEs ? "Elige tu servidor" : "Choose your server"}
-            </span>
-          </div>
-        ) : (
+      {!onboardingMode && (
+        <div className="flex items-center justify-between px-5 py-3.5 sm:px-7">
           <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
             {isEs ? "Seleccionar servidor" : "Select region"}
           </h2>
-        )}
-
-        {!onboardingMode && onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px]"
-          >
-            <span className="code-mono text-[11px] text-zinc-400">ESC</span>
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-
-      {/* Full-Bleed 3-Panel Slanted Artwork Showcase */}
-      <div className="relative flex flex-1 overflow-hidden px-2 pb-2 sm:px-3 sm:pb-3">
-        <div className="relative z-10 flex h-full w-full flex-col gap-2 md:flex-row md:gap-0">
-          {SERVER_PANELS.map((panel, idx) => {
-            const isActive = !onboardingMode && activeServer === panel.id;
-            const isHovered = hovered === panel.id;
-            const someOtherHovered = hovered !== null && hovered !== panel.id;
-            const linkedSession = regionSessions[panel.id] ?? null;
-
-            return (
-              <button
-                key={panel.id}
-                type="button"
-                onMouseEnter={() => setHovered(panel.id)}
-                onMouseLeave={() => setHovered(null)}
-                onFocus={() => setHovered(panel.id)}
-                onBlur={() => setHovered(null)}
-                onClick={() => {
-                  onSelectServer(panel.id);
-                  if (!onboardingMode) onClose?.();
-                }}
-                aria-pressed={isActive}
-                className={`group relative flex-1 basis-0 overflow-hidden text-left focus:outline-none ${panel.clipClass} ${
-                  idx > 0 ? "md:-ml-[3.2%]" : ""
-                } ${isHovered ? "z-20" : isActive ? "z-10" : "z-0"}`}
-              >
-                {/* Full-bleed HD region artwork — bright & vivid even at rest */}
-                <img
-                  src={panel.artwork}
-                  alt={isEs ? panel.titleEs : panel.titleEn}
-                  draggable={false}
-                  className={`absolute inset-0 h-full w-full object-cover motion-safe:transition-[transform,opacity] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${panel.objectPosition} ${isHovered ? "motion-safe:[transform:scale(1.06)]" : someOtherHovered ? "opacity-60" : "opacity-90"}`}
-                />
-
-                {/* Clean bottom-only gradient strictly behind the region title for readability */}
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-x-0 bottom-0 h-[44%]"
-                  style={{
-                    background:
-                      "linear-gradient(180deg, rgba(18,20,27,0) 0%, rgba(18,20,27,0.52) 55%, rgba(18,20,27,0.92) 100%)",
-                  }}
-                />
-
-                {/* Subtle neutral perimeter border */}
-                <div
-                  aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 border-y ${
-                    isHovered || isActive
-                      ? "border-white/25"
-                      : "border-white/[0.08]"
-                  }`}
-                />
-
-                {/* Region and linked character */}
-                <div className="relative z-10 flex h-full flex-col justify-end p-8 md:px-14 md:py-12">
-                  <div className="space-y-3">
-                    <h3
-                      className={`flex items-center gap-3 text-[36px] font-bold leading-none tracking-tight md:text-[46px] ${
-                        isHovered || isActive
-                          ? "text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.88)]"
-                          : "text-zinc-100 drop-shadow-[0_3px_14px_rgba(0,0,0,0.8)]"
-                      }`}
-                    >
-                      {isEs ? panel.titleEs : panel.titleEn}
-                      {isActive && <Check size={24} />}
-                    </h3>
-
-                    {linkedSession && (
-                      <div className="inline-flex items-center gap-2 text-[14px] text-zinc-100 drop-shadow-md">
-                        <User className="h-3.5 w-3.5 text-zinc-400" />
-                        <span className="font-medium">
-                          {linkedSession.player_name}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-[12px]"
+            >
+              <span className="code-mono text-[11px] text-zinc-400">ESC</span>
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
+      )}
+
+      <div
+        role="group"
+        aria-label={isEs ? "Elige tu servidor" : "Choose your server"}
+        className="server-strips flex flex-1 overflow-hidden"
+      >
+        {SERVER_PANELS.map((panel) => {
+          const isActive = !onboardingMode && activeServer === panel.id;
+          const playerName = regionSessions[panel.id]?.player_name ||
+            savedProfiles.find((profile) => profile.server === panel.id)?.playerName;
+
+          return (
+            <button
+              key={panel.id}
+              type="button"
+              onClick={() => {
+                onSelectServer(panel.id);
+                if (!onboardingMode) onClose?.();
+              }}
+              aria-pressed={onboardingMode ? undefined : isActive}
+              className={`server-strip relative overflow-hidden bg-canvas text-left focus:outline-none ${panel.clipClass}`}
+            >
+              <img
+                src={panel.artwork}
+                alt=""
+                draggable={false}
+                className={`absolute inset-0 h-full w-full object-cover ${panel.objectPosition}`}
+              />
+              <div
+                aria-hidden
+                className="pointer-events-none absolute inset-0 bg-linear-to-t from-canvas/95 via-canvas/40 via-25% to-transparent to-55%"
+              />
+
+              <div className="relative flex h-full flex-col justify-end px-[4vw] pb-[6vh]">
+                <h3 className="flex items-center gap-2 text-[clamp(16px,3.4vw,46px)] leading-none font-semibold text-white drop-shadow-lg">
+                  {isEs ? panel.titleEs : panel.titleEn}
+                  {isActive && <Check size={24} />}
+                </h3>
+                <span className="mt-3 flex h-5 items-center gap-2 text-sm font-medium text-zinc-100 drop-shadow-md">
+                  {playerName && (
+                    <>
+                      <User className="size-3.5 shrink-0 text-zinc-300" />
+                      <span className="truncate">{playerName}</span>
+                    </>
+                  )}
+                </span>
+              </div>
+            </button>
+          );
+        })}
       </div>
     </div>
   );

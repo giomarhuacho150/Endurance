@@ -74,7 +74,7 @@ export function PartyWorkspace({
               <Coins size={15} />
               {es ? "Botín total del grupo" : "Total party loot"}
             </dt>
-            <dd className={figure + " text-[#D4B475]"}>{fmt(silver)}</dd>
+            <dd className={figure + " text-white"}>{fmt(silver)}</dd>
           </div>
           <div>
             <dt className={label}>
@@ -104,7 +104,7 @@ export function PartyWorkspace({
           className="wl-gold-action inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-7"
         >
           <Coins size={17} />
-          {es ? "Repartir botín" : "Split loot"}
+          {es ? "Repartir Loot" : "Split loot"}
         </button>
       </section>
 
@@ -147,14 +147,14 @@ export function PartyWorkspace({
                 >
                   <span
                     aria-hidden
-                    className={`wl-bar-smooth absolute inset-y-0 left-0 border-r transition-[width] duration-200 ${leader ? "border-[#D4B475]/50 bg-[#D4B475]/[0.13]" : "border-white/20 bg-white/[0.085]"}`}
+                    className={`wl-bar-smooth absolute inset-y-0 left-0 border-r transition-[width] duration-200 ${leader ? "border-white/40 bg-white/[0.14]" : "border-white/20 bg-white/[0.085]"}`}
                     style={{
                       width: first ? (100 * value) / first + "%" : 0,
                       borderRightWidth: value ? 1 : 0,
                     }}
                   />
                   <span
-                    className={`font-display relative w-8 text-center text-sm font-bold ${leader ? "text-[#D4B475]" : "text-zinc-400"}`}
+                    className={`font-display relative w-8 text-center text-sm font-bold ${leader ? "text-white" : "text-zinc-400"}`}
                   >
                     #{i + 1}
                   </span>
@@ -263,7 +263,7 @@ export function PartyWorkspace({
                       </div>
                     </div>
                     <div className="text-right">
-                      <div className="font-display text-[15px] font-semibold text-[#D4B475]">
+                      <div className="font-display text-[15px] font-semibold text-white">
                         {fmt(item.total_price)}
                       </div>
                       <time

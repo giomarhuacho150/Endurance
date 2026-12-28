@@ -3,15 +3,11 @@ import {
   Backpack,
   Castle,
   Gem,
-  Clock,
   MapPin,
   PackageOpen,
-  Swords,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { ChestIcon } from "./ChestIcon";
-import { FameIcon } from "./icons/FameIcon";
-import { SilverIcon } from "./icons/SilverIcon";
 import { api } from "../lib/tauri";
 import { formatCompactFame, formatSilver } from "../lib/i18n";
 import {
@@ -57,8 +53,8 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
               <dt className="flex items-center gap-2 text-zinc-300">
                 <span
                   className={
-                    "size-2 rounded-full " +
-                    (i ? "bg-[#9CB6CF]" : "bg-[#D4B475]")
+                    "h-0.5 w-3 rounded " +
+                    (i ? "bg-[#9CB6CF]" : "bg-[#F4F4F5]")
                   }
                 />
                 {i ? (es ? "Fama/h" : "Fame/h") : es ? "Plata/h" : "Silver/h"}
@@ -98,7 +94,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
                 )
                 .join(" ")}
               fill="none"
-              stroke={i ? "#9CB6CF" : "#D4B475"}
+              stroke={i ? "#9CB6CF" : "#F4F4F5"}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
@@ -156,14 +152,12 @@ export function CombatLootSession({
   const metrics = [
     {
       label: es ? "Tiempo" : "Time",
-      icon: <Clock size={16} />,
       value: time,
       zone: session.zoneName,
       playerFallback: session.detectedPlayerName,
     },
     {
       label: es ? "Plata estimada" : "Estimated silver",
-      icon: <SilverIcon />,
       currency: true,
       value: number(session.estimatedSilver),
       detail: es ? "Plata/h" : "Silver/h",
@@ -171,14 +165,12 @@ export function CombatLootSession({
     },
     {
       label: es ? "Fama" : "Fame",
-      icon: <FameIcon />,
       value: number(session.totalFame),
       detail: es ? "Fama/h" : "Fame/h",
       rate: fameRate,
     },
     {
       label: es ? "Daño" : "Damage",
-      icon: <Swords size={16} />,
       value: number(session.damageDealt),
       detail: "DPS",
       combat: true,
@@ -191,7 +183,6 @@ export function CombatLootSession({
         {metrics.map(
           ({
             label,
-            icon,
             value,
             detail,
             rate,
@@ -205,11 +196,10 @@ export function CombatLootSession({
               className="min-w-0 px-4 first:pl-1 last:pr-0 xl:px-7"
             >
               <dt className="flex h-5 items-center gap-2 text-[13px] font-medium text-zinc-400">
-                {icon}
                 {label}
               </dt>
               <dd
-                className={`font-display my-2 text-2xl font-semibold leading-none xl:text-3xl ${currency ? "text-[#D4B475]" : "text-zinc-100"}`}
+                className={`font-display my-2 tabular-nums leading-none ${currency ? "text-3xl font-bold text-white xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
               >
                 {value}
               </dd>
@@ -273,7 +263,7 @@ export function CombatLootSession({
                   type="button"
                   aria-pressed={byValue === value}
                   onClick={() => setByValue(value)}
-                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 aria-pressed:bg-[#252529] aria-pressed:text-zinc-100"
+                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 aria-pressed:bg-elevated aria-pressed:text-zinc-100"
                 >
                   {value
                     ? es
@@ -346,7 +336,7 @@ export function CombatLootSession({
                           {sources[item.source]}
                           {rarity && ` · ${rarity[es ? 1 : 2]}`}
                         </td>
-                        <td className="font-display text-right text-sm font-medium text-[#D4B475]">
+                        <td className="font-display text-right text-[15px] font-semibold text-white">
                           {item.estimatedSilver > 0
                             ? number(item.estimatedSilver)
                             : "—"}
@@ -384,14 +374,14 @@ export function CombatLootSession({
           </div>
         </section>
 
-        <aside className="flex min-h-0 flex-col gap-2.5 overflow-y-auto 2xl:gap-5">
+        <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto 2xl:gap-5 [&>section]:shrink-0">
           <Pace
             key={session.startedAt}
             session={session}
             elapsedMs={elapsedMs}
             language={language}
           />
-          <section className="flex flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
+          <section className="flex flex-col rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
             <h3 className="mb-1 text-[15px] font-semibold tracking-tight 2xl:text-lg">
               {es ? "Los 3 objetos más valiosos" : "Top 3 drops"}
             </h3>
@@ -399,10 +389,10 @@ export function CombatLootSession({
               <ol className="flex flex-1 flex-col divide-y divide-white/[0.08]">
                 {session.highlightedLoot.slice(0, 3).map((item, i) => (
                   <li
-                    className="flex flex-1 items-center gap-3 py-1 text-[13px] 2xl:py-3 2xl:text-sm"
+                    className="flex min-h-14 items-center gap-3 py-1 text-[13px] 2xl:py-3 2xl:text-sm"
                     key={item.id}
                   >
-                    <span className={i ? "text-zinc-400" : "text-[#D4B475]"}>
+                    <span className={i ? "text-zinc-400" : "text-zinc-100"}>
                       {i + 1}
                     </span>
                     <AlbionItemIcon
@@ -415,14 +405,14 @@ export function CombatLootSession({
                       {es ? item.nameEs : item.nameEn}
                     </span>
                     <span className="text-zinc-400">×{item.quantity}</span>
-                    <strong className="font-display ml-auto text-sm font-semibold text-[#D4B475]">
+                    <strong className="font-display ml-auto text-sm font-semibold text-zinc-100">
                       {number(item.estimatedSilver)}
                     </strong>
                   </li>
                 ))}
               </ol>
             ) : (
-              <div className="flex min-h-16 flex-1 flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
+              <div className="flex min-h-[clamp(72px,10vh,120px)] items-center justify-center gap-3 text-[13px] text-zinc-400">
                 <Gem size={24} strokeWidth={1.4} />
                 {es ? "Sin objetos valorados todavía" : "No valued drops yet"}
               </div>

@@ -167,17 +167,6 @@ function shiftUtcHHMM(hhmm: string, deltaHours: number): string {
   return `${String(nextH).padStart(2, "0")}:${String(Math.min(59, Math.max(0, m))).padStart(2, "0")}`;
 }
 
-function buildDefaultSessionTitle(
-  act: ActivityProfile,
-  lang: Language,
-  utcHHMM: string,
-  note?: string,
-): string {
-  const base = `${partyActivityLabel(act, lang)} · ${utcHHMM} UTC`;
-  const cleanNote = (note ?? "").trim();
-  return cleanNote ? `${base} · ${cleanNote}` : base;
-}
-
 export function CombatLootView({
   language,
   server,
@@ -327,7 +316,6 @@ export function CombatLootView({
   const initialUtcHHMM = useMemo(() => currentUtcHourHHMM(), []);
   const [activity, setActivity] = useState<ActivityProfile>(initialActivity);
   const [sessionUtcHHMM, setSessionUtcHHMM] = useState<string>(initialUtcHHMM);
-  const [sessionNote, setSessionNote] = useState<string>("");
   const [timePreset, setTimePreset] = useState<AuditPeriod>("session");
   const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
   const [detail, setDetail] = useState<"audit" | "history" | null>(null);
@@ -376,11 +364,7 @@ export function CombatLootView({
   useDismissLayer(!!viewingPing, () => setViewingPing(null));
   const [copiedPingId, setCopiedPingId] = useState<string | null>(null);
 
-  const contentTitle = useMemo(
-    () =>
-      buildDefaultSessionTitle(activity, language, sessionUtcHHMM, sessionNote),
-    [activity, language, sessionUtcHHMM, sessionNote],
-  );
+  const contentTitle = `${partyActivityLabel(activity, language)} · ${sessionUtcHHMM} UTC`;
 
   function applySessionUtcHour(nextHHMM: string) {
     const clean = nextHHMM.trim();
@@ -682,7 +666,6 @@ export function CombatLootView({
     setDetail(null);
     setTimePreset("session");
     setManualSinceUtc(freshHHMM);
-    setSessionNote("");
     setRawChestLog("");
     setChestPreview(null);
     setDeathLosses([]);
@@ -1055,7 +1038,7 @@ export function CombatLootView({
                 onClick={() => openSplit(true)}
               >
                 <Coins size={14} />
-                {isEs ? "Repartir botín" : "Split loot"}
+                {isEs ? "Repartir Loot" : "Split loot"}
               </button>
             )}
             {inParty && !detail && (
@@ -1119,14 +1102,14 @@ export function CombatLootView({
               <span
                 className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1 text-[12px] font-medium ${
                   isSessionActive
-                    ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
+                    ? "border-white/30 bg-white/10 text-zinc-100"
                     : "border-white/[0.08] bg-surface text-zinc-400"
                 }`}
               >
                 <span
                   className={`inline-flex h-2 w-2 rounded-full ${
                     isSessionActive
-                      ? "bg-[#52B788] ring-2 ring-[#52B788]/25"
+                      ? "bg-white ring-2 ring-white/25"
                       : isListenerDisabled
                         ? "bg-zinc-600"
                         : "bg-zinc-400"
@@ -1166,7 +1149,7 @@ export function CombatLootView({
       !isListenerDisabled &&
       (liveCombatLoot?.connected ?? isSessionActive);
     return (
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] gap-5 pt-5">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1.45fr)_minmax(380px,0.85fr)] gap-5 pt-5">
         <section className="relative flex flex-col justify-end overflow-hidden rounded-xl border border-white/[0.08] bg-surface p-[clamp(24px,3vw,60px)]">
           <img
             alt=""
@@ -1177,7 +1160,7 @@ export function CombatLootView({
           <div className="relative mb-auto flex items-center justify-between gap-4 text-xs font-medium text-zinc-100">
             <span className="inline-flex shrink-0 items-center gap-2 rounded-full bg-canvas/85 px-3 py-2">
               <span
-                className={`h-2 w-2 rounded-full ${connected ? "bg-[#52B788]" : "bg-zinc-500"}`}
+                className={`h-2 w-2 rounded-full ${connected ? "bg-white" : "bg-zinc-500"}`}
               />
               {connected
                 ? t.homeInMatch
@@ -1230,21 +1213,21 @@ export function CombatLootView({
       <section
         className={
           expanded
-            ? "flex flex-col justify-center gap-[clamp(24px,4vh,52px)] rounded-xl border border-white/[0.08] bg-surface p-[clamp(24px,3vw,60px)]"
+            ? "flex flex-col justify-center gap-7 px-5 2xl:px-10"
             : "flex shrink-0 items-center gap-3 pt-4"
         }
       >
         {expanded && (
-          <div className="border-b border-white/[0.08] pb-6">
+          <div className="space-y-2">
             <h2 className="text-[clamp(22px,1.7vw,32px)] font-semibold leading-tight">
               {isEs
-                ? "Reparto y revisión rápida de cofre"
-                : "Loot split and quick chest review"}
+                ? "Reparto manual"
+                : "Manual loot split"}
             </h2>
             <p className="mt-2 text-[13px] text-zinc-400 2xl:text-sm">
               {isEs
-                ? "Pega el registro del cofre o prepara un reparto manual."
-                : "Paste a chest log or set up a manual split."}
+                ? "Elige la actividad y la hora. Podrás añadir participantes y revisar el cofre en el reparto."
+                : "Choose the activity and start time. You can add players and review the chest in the split."}
             </p>
           </div>
         )}
@@ -1307,54 +1290,38 @@ export function CombatLootView({
               </button>
             </div>
           </div>
-          <label className={field + " col-span-full flex-1"}>
-            {expanded && (isEs ? "Nota opcional" : "Optional note")}
-            <input
-              value={sessionNote}
-              onChange={(e) => setSessionNote(e.target.value)}
-              placeholder={
-                expanded
-                  ? isEs
-                    ? "Ej. Salida de Lymhurst"
-                    : "e.g. Lymhurst run"
-                  : isEs
-                    ? "Nota opcional"
-                    : "Optional note"
-              }
-              aria-label={isEs ? "Nota opcional" : "Optional note"}
-              className={`wl-input w-full rounded-lg px-3 ${height}`}
-            />
-          </label>
         </div>
         <div className="flex items-center gap-3 text-[13px]">
-          <div
-            className={`flex items-stretch rounded-lg border border-white/[0.08] bg-white/[0.05] ${height} ${expanded ? "flex-1" : ""}`}
-          >
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleQuickPasteChest()}
-              className="flex flex-1 items-center justify-center gap-2 rounded-l-lg px-3 font-semibold whitespace-nowrap hover:bg-white/[0.05] disabled:opacity-50"
+          {detail === "audit" && auditReport && (
+            <div
+              className={`flex items-stretch rounded-lg border border-white/[0.08] bg-white/[0.05] ${height}`}
             >
-              <ClipboardPaste size={15} />
-              {pasteLabel}
-              <kbd className="rounded border border-white/10 bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-zinc-400">
-                Ctrl+V
-              </kbd>
-            </button>
-            <button
-              type="button"
-              onClick={() => setChestModalOpen(true)}
-              title={
-                isEs
-                  ? "Editar cofre y periodo UTC"
-                  : "Edit chest and UTC window"
-              }
-              className="rounded-r-lg border-l border-white/[0.08] px-2.5 text-zinc-400 hover:text-white"
-            >
-              <Clock size={15} />
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleQuickPasteChest()}
+                className="flex flex-1 items-center justify-center gap-2 rounded-l-lg px-3 font-semibold whitespace-nowrap hover:bg-white/[0.05] disabled:opacity-50"
+              >
+                <ClipboardPaste size={15} />
+                {pasteLabel}
+                <kbd className="rounded border border-white/10 bg-surface px-1.5 py-0.5 font-sans text-[11px] font-medium text-zinc-400">
+                  Ctrl+V
+                </kbd>
+              </button>
+              <button
+                type="button"
+                onClick={() => setChestModalOpen(true)}
+                title={
+                  isEs
+                    ? "Editar cofre y periodo UTC"
+                    : "Edit chest and UTC window"
+                }
+                className="rounded-r-lg border-l border-white/[0.08] px-2.5 text-zinc-400 hover:text-white"
+              >
+                <Clock size={15} />
+              </button>
+            </div>
+          )}
           {(expanded || chestPreview) && (
             <button
               type="button"
@@ -1365,8 +1332,8 @@ export function CombatLootView({
               <Coins size={16} />
               {expanded
                 ? isEs
-                  ? "Abrir Repartir Loot"
-                  : "Open Split Loot"
+                  ? "Repartir Loot"
+                  : "Split loot"
                 : isEs
                   ? "Repartir cofre"
                   : "Split chest"}
@@ -1385,7 +1352,7 @@ export function CombatLootView({
             <h3 className="text-[15px] font-semibold text-zinc-100">
               {isEs ? "Revisión del cofre" : "Chest audit"}
             </h3>
-            <span className="font-display text-sm text-[#D4B475]">
+            <span className="font-display text-sm text-zinc-100">
               {formatSilver(activeChestSilver, language)}{" "}
               {isEs ? "plata" : "silver"}
             </span>
@@ -1413,9 +1380,7 @@ export function CombatLootView({
                     onClick={() => setRowFilter(key)}
                     className={`tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold ${
                       rowFilter === key
-                        ? key === "missing" && missingPlayersAlert.length > 0
-                          ? "bg-[#D9535F] text-white"
-                          : "bg-zinc-50 text-canvas"
+                        ? "bg-zinc-50 text-canvas"
                         : "text-zinc-300 hover:text-zinc-50"
                     }`}
                   >
@@ -1431,7 +1396,7 @@ export function CombatLootView({
               onClick={() => void handleCopyPartySummary()}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                 copiedSummary
-                  ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
+                  ? "border-white/35 bg-white/12 text-zinc-100"
                   : "border-white/[0.08] bg-white/[0.05] text-zinc-200 hover:border-white/[0.14] hover:bg-white/[0.1] hover:text-white"
               }`}
             >
@@ -1556,7 +1521,7 @@ export function CombatLootView({
                       <td className="py-3 pr-5 pl-3">
                         {!row.hasIssue ? (
                           <span className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.09] bg-white/[0.04] px-2 py-1 text-[12px] font-medium text-zinc-300">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#52B788]" />
+                            <CheckCircle2 className="h-3.5 w-3.5 text-zinc-100" />
                             <span>{t.allClearLabel}</span>
                           </span>
                         ) : (
@@ -1598,7 +1563,7 @@ export function CombatLootView({
                                         ? "Marcar como devuelto"
                                         : "Mark as returned"
                                     }
-                                    className="rounded-md border border-[#52B788]/30 bg-[#52B788]/12 p-1 text-[#52B788] hover:bg-[#52B788]/22"
+                                    className="rounded-md border border-white/30 bg-white/12 p-1 text-zinc-100 hover:bg-white/22"
                                   >
                                     <CheckCircle2 className="h-3.5 w-3.5" />
                                   </button>
@@ -1649,8 +1614,8 @@ export function CombatLootView({
 
   function renderPartyHistoryCard() {
     return (
-      <div className="relative flex flex-1 flex-col">
-        <div className="space-y-3 border-b border-white/[0.08] px-5 py-3.5">
+      <div className="flex min-h-0 flex-1 flex-col gap-4">
+        <div className="shrink-0 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 text-zinc-400" />
@@ -1668,7 +1633,7 @@ export function CombatLootView({
                   ? "pagos"
                   : "payouts"}{" "}
               ·{" "}
-              <span className="font-semibold text-[#D4B475]">
+              <span className="font-semibold text-zinc-100">
                 {formatCompactSilver(totalFilteredPingSilver, language)}{" "}
                 {isEs ? "plata" : "silver"}
               </span>
@@ -1717,7 +1682,7 @@ export function CombatLootView({
             }
           />
         ) : (
-          <div className="max-h-[620px] divide-y divide-white/[0.07] overflow-y-auto">
+          <div className="grid min-h-0 content-start gap-3 overflow-y-auto pr-1 pb-4 motion-safe:scroll-smooth xl:grid-cols-2">
             {filteredPings.map((ping) => {
               const pingOverCap =
                 ping.party_cap !== null &&
@@ -1734,73 +1699,53 @@ export function CombatLootView({
                 );
               }
 
+              if (ping.bank_repair_silver > 0) {
+                extraParts.push(
+                  `${isEs ? "Reparación" : "Repair"} −${formatCompactSilver(ping.bank_repair_silver, language)}`,
+                );
+              }
+              const activityName = partyActivityLabel(ping.activity_type, language);
+              const title = ping.title || activityName;
               return (
-                <div
+                <article
                   key={ping.id}
-                  className="space-y-2.5 px-5 py-3.5 hover:bg-white/[0.025]"
+                  className="flex min-w-0 flex-col gap-3 rounded-xl border border-white/[0.08] bg-surface px-5 py-4 transition-colors hover:border-white/[0.14]"
                 >
-                  {/* Row 1: Activity + Title + Actions */}
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[11px] font-semibold text-zinc-200">
-                          {partyActivityLabel(ping.activity_type, language)}
-                        </span>
-                        <span className="truncate text-[13.5px] font-semibold text-zinc-50">
-                          {ping.title}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px] text-zinc-400">
-                        <span className="tabular-nums text-zinc-400">
-                          {ping.utc_stamp}
-                        </span>
-                        {extraParts.length > 0 ? (
-                          <span className="tabular-nums">
-                            · {extraParts.join(" · ")}
-                          </span>
-                        ) : (
-                          <span>
-                            · {isEs ? "Reparto directo" : "Direct split"}
-                          </span>
-                        )}
-                        {ping.bank_repair_silver > 0 && (
-                          <span className="tabular-nums text-zinc-400">
-                            · −
-                            {formatCompactSilver(
-                              ping.bank_repair_silver,
-                              language,
-                            )}{" "}
-                            {isEs ? "reparación" : "repair"}
-                          </span>
-                        )}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-lg font-semibold text-zinc-100 tabular-nums" title={title}>
+                        {title}
+                      </h3>
+                      <div className="mt-1 text-xs text-zinc-400">
+                        {!title.startsWith(activityName) && `${activityName} · `}
+                        <time className="font-display text-base font-semibold text-zinc-100 tabular-nums">{ping.utc_stamp}</time>
                       </div>
                     </div>
-
                     <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
                         onClick={() => setViewingPing(ping)}
                         title={isEs ? "Ver comprobante" : "View receipt"}
                         aria-label={isEs ? "Ver comprobante" : "View receipt"}
-                        className="rounded-lg border border-white/[0.09] bg-white/[0.05] p-1.5 text-zinc-300 hover:border-white/[0.14] hover:bg-white/[0.1] hover:text-white"
+                        className="rounded-md p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
                       >
-                        <Eye className="h-3.5 w-3.5" />
+                        <Eye className="size-4" />
                       </button>
                       <button
                         type="button"
                         onClick={() => void handleCopyPingText(ping)}
                         title={t.copyTextBtn}
                         aria-label={t.copyTextBtn}
-                        className={`rounded-lg border p-1.5 ${
+                        className={`rounded-md p-2 ${
                           copiedPingId === ping.id
-                            ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
-                            : "border-white/[0.1] bg-elevated text-zinc-200 hover:border-white/[0.14] hover:text-zinc-50"
+                            ? "bg-white/10 text-white"
+                            : "text-zinc-400 hover:bg-white/10 hover:text-white"
                         }`}
                       >
                         {copiedPingId === ping.id ? (
-                          <Check className="h-3.5 w-3.5" />
+                          <Check className="size-4" />
                         ) : (
-                          <Copy className="h-3.5 w-3.5" />
+                          <Copy className="size-4" />
                         )}
                       </button>
                       <button
@@ -1808,58 +1753,44 @@ export function CombatLootView({
                         onClick={() => void handleDeletePing(ping.id)}
                         title={isEs ? "Eliminar" : "Delete"}
                         aria-label={isEs ? "Eliminar" : "Delete"}
-                        className="rounded-lg border border-white/[0.1] bg-elevated p-1.5 text-zinc-300 hover:border-[#D9535F]/40 hover:bg-[#D9535F]/12 hover:text-[#D9535F]"
+                        className="rounded-md p-2 text-zinc-400 hover:bg-white/10 hover:text-white"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="size-4" />
                       </button>
                     </div>
                   </div>
 
-                  {/* Row 2: Hairline-aligned payout metrics */}
-                  <div className="grid grid-cols-3 divide-x divide-white/[0.07] border-t border-white/[0.06] pt-2.5">
-                    <div className="pr-3">
-                      <div className="text-[11px] font-medium text-zinc-400">
-                        {isEs ? "Grupo" : "Party"}
-                      </div>
-                      <div
-                        className={`tabular-nums mt-0.5 inline-flex items-center gap-1 text-[13px] font-semibold ${
-                          pingOverCap ? "text-[#D9535F]" : "text-zinc-100"
-                        }`}
-                      >
-                        <Users className="h-3.5 w-3.5 text-zinc-400" />
+                  <div className="mt-auto flex flex-wrap items-end justify-between gap-3">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-zinc-400">
+                        <span className="inline-flex items-center gap-1.5">
+                          <Users size={15} aria-hidden />
+                          <span className="sr-only">{isEs ? "Participantes" : "Participants"}</span>
+                          <span className={pingOverCap ? "font-bold text-white" : "font-medium text-zinc-200"}>
+                            {ping.party_cap !== null
+                              ? `${ping.participants_count}/${ping.party_cap}`
+                              : ping.participants_count}
+                          </span>
+                        </span>
                         <span>
-                          {ping.party_cap !== null
-                            ? `${ping.participants_count}/${ping.party_cap}`
-                            : ping.participants_count}
+                          {isEs ? "Cofre neto" : "Net chest"}{" "}
+                          <strong className="font-semibold text-zinc-100">
+                            {formatCompactSilver(ping.distributable_silver, language)}
+                          </strong>
                         </span>
                       </div>
+                      {!!extraParts.length && (
+                        <p className="text-xs text-zinc-400">{extraParts.join(" · ")}</p>
+                      )}
                     </div>
-
-                    <div className="px-3">
-                      <div className="text-[11px] font-medium text-zinc-400">
-                        {isEs ? "Cofre neto" : "Net chest"}
-                      </div>
-                      <div className="tabular-nums mt-0.5 text-[13px] font-semibold text-zinc-100">
-                        {formatCompactSilver(
-                          ping.distributable_silver,
-                          language,
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="pl-3 text-right">
-                      <div className="text-[11px] font-medium text-zinc-400">
-                        {isEs ? "Pago base" : "Base pay"}
-                      </div>
-                      <div
-                        title={formatSilver(ping.per_person_silver, language)}
-                        className="font-display tabular-nums mt-0.5 text-[14.5px] font-semibold text-[#D4B475]"
-                      >
+                    <dl className="shrink-0 text-right">
+                      <dt className="text-xs text-zinc-400">{isEs ? "Pago base" : "Base pay"}</dt>
+                      <dd className="font-display mt-1 text-2xl leading-none font-bold text-white tabular-nums 2xl:text-3xl">
                         {formatSilver(ping.per_person_silver, language)}
-                      </div>
-                    </div>
+                      </dd>
+                    </dl>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>
@@ -1901,8 +1832,8 @@ export function CombatLootView({
           language={language}
         />
       ) : detail === "history" ? (
-        <div className="mt-4 min-h-0 overflow-y-auto">
-          <Panel>{renderPartyHistoryCard()}</Panel>
+        <div className="mt-4 flex min-h-0 flex-1 flex-col">
+          {renderPartyHistoryCard()}
         </div>
       ) : detail === "audit" && auditReport ? (
         <>

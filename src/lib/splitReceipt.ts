@@ -1,7 +1,4 @@
-import { createElement } from "react";
-import { createRoot } from "react-dom/client";
-import { flushSync } from "react-dom";
-import { GuildCrest } from "../components/GuildCrest";
+import pandoraLogo from "../assets/pandora-logo.webp";
 import { activityLabel, formatSilver, serverLabel } from "./i18n";
 import type {
   ActivityProfile,
@@ -304,16 +301,17 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
       amount: -(data.penaltiesToGuildBank ?? 0),
     },
   ];
+  const redistributed = {
+    label: es ? "Multas redistribuidas" : "Redistributed fines",
+    amount: data.penaltiesRedistributed ?? 0,
+  };
   const bonuses = [
     { label: es ? "Para Caller" : "Caller bonus", amount: data.callerSilver },
     {
       label: es ? "Para Scouts" : "Scout bonus",
       amount: data.scoutsTotalSilver,
     },
-    {
-      label: es ? "Multas redistribuidas" : "Redistributed fines",
-      amount: data.penaltiesRedistributed ?? 0,
-    },
+    redistributed,
   ];
   const total = {
     label: es ? "Total de pagos" : "Total payouts",
@@ -327,13 +325,13 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
     label: es ? "Reparaciones sin cubrir" : "Uncovered repairs",
     amount: data.uncoveredExpenses ?? 0,
   };
-  return { ledger, bonuses, total, remainder, deficit };
+  return { ledger, bonuses, redistributed, total, remainder, deficit };
 }
 
-export function formatParticipantAdjustment(
+function adjustmentLines(
   p: SplitParticipantPayout,
   language: Language,
-): string {
+) {
   const parts: string[] = [];
   if (p.roleBonusSilver)
     parts.push("+" + formatSilver(p.roleBonusSilver, language));
@@ -348,7 +346,14 @@ export function formatParticipantAdjustment(
   }
   if (p.bonusSilver)
     parts.push("+" + formatSilver(p.bonusSilver, language) + ` (${fine})`);
-  return parts.join(" · ") || "—";
+  return parts.length ? parts : ["—"];
+}
+
+export function formatParticipantAdjustment(
+  p: SplitParticipantPayout,
+  language: Language,
+): string {
+  return adjustmentLines(p, language).join(" · ");
 }
 
 export function formatReceiptDiscordText(
@@ -358,10 +363,8 @@ export function formatReceiptDiscordText(
   const es = language === "es";
   const money = (n: number) => formatSilver(n, language);
   const title = data.title || activityLabel(data.activity, language);
-  const { ledger, bonuses, total, remainder, deficit } = receiptBreakdown(
-    data,
-    language,
-  );
+  const { ledger, bonuses, redistributed, total, remainder, deficit } =
+    receiptBreakdown(data, language);
   const lines = [
     `**Pandora · ${title} · ${data.folioId ?? generateFolioId(title)}**`,
     [
@@ -379,7 +382,10 @@ export function formatReceiptDiscordText(
       ...bonuses,
       ...(data.remainder === undefined ? [] : [remainder]),
       ...(deficit.amount ? [deficit] : []),
-    ].map((line) => line.label.padEnd(27) + money(line.amount).padStart(17)),
+    ].map((line) => {
+      const sign = line === redistributed && line.amount > 0 ? "+" : "";
+      return line.label.padEnd(27) + (sign + money(line.amount)).padStart(17);
+    }),
     "",
     es
       ? "Jugador · Rol · Pago final · Ajustes"
@@ -426,21 +432,14 @@ function truncateText(
   return `${cut}...`;
 }
 
-// Reuse the same deterministic SVG as the on-screen guild identity. Only mount
-// it during export so saved receipts can also render without an open preview.
-async function guildImage(name: string) {
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  flushSync(() => root.render(createElement(GuildCrest, { name, size: 96 })));
-  const svg = new XMLSerializer().serializeToString(
-    container.firstElementChild!,
-  );
-  root.unmount();
-  const image = new Image();
-  image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-  await image.decode();
-  return image;
-}
+export const activityBanners: Record<ActivityProfile, string> = {
+  world_boss: "/assets/banners/banner-21.jpg",
+  avalonian: "/assets/banners/banner-19.jpg",
+  ganking: "/assets/banners/banner-07.jpg",
+  tracking: "/assets/banners/banner-01.jpg",
+  static_dungeon: "/assets/banners/banner-17.jpg",
+  zvz: "/assets/banners/banner-05.jpg",
+};
 
 export async function renderReceiptToCanvas(
   data: SplitReceiptData,
@@ -450,24 +449,32 @@ export async function renderReceiptToCanvas(
   const money = (n: number) => formatSilver(n, language);
   const ui = '"Plus Jakarta Sans Variable", sans-serif';
   const display = '"Space Grotesk Variable", sans-serif';
-  const [crest] = await Promise.all([
-    data.guildName ? guildImage(data.guildName) : null,
+  const logo = new Image();
+  logo.src = pandoraLogo;
+  const banner = new Image();
+  banner.src = activityBanners[data.activity];
+  const [hasBanner] = await Promise.all([
+    banner.decode().then(() => true, () => false),
+    logo.decode(),
     document.fonts.load(`600 16px ${ui}`, "Reparación"),
     document.fonts.load(`700 48px ${display}`, "Pago 0123456789"),
   ]);
   const rows = data.participants ?? [];
-  const { ledger, bonuses, total, remainder, deficit } = receiptBreakdown(
-    data,
-    language,
-  );
-  const width = 840;
-  const rowHeight = 42;
-  const tableY = 434 + (deficit.amount ? 32 : 0);
+  const { ledger, bonuses, redistributed, total, remainder, deficit } =
+    receiptBreakdown(data, language);
+  const width = 880;
+  const tableY = 480 + (deficit.amount ? 32 : 0);
+  // Keep the fine bonus on its own line even after a long penalty reason.
+  const payouts = rows.map((player) => {
+    const adjustments = adjustmentLines(player, language);
+    const lines = adjustments.length + (player.unpaidDebt ? 1 : 0);
+    return { player, adjustments, lines, height: Math.max(64, lines * 20 + 20) };
+  });
   const footerY =
     tableY +
-    (rows.length ? 40 + rows.length * rowHeight : 0) +
+    (rows.length ? 40 + payouts.reduce((sum, row) => sum + row.height, 0) : 0) +
     (data.missingPlayers.length ? 44 : 0);
-  const height = footerY + 68;
+  const height = footerY + 56;
   // Bound memory for large guild rosters while keeping normal receipts at 2×.
   const scale = Math.min(
     2,
@@ -485,15 +492,13 @@ export async function renderReceiptToCanvas(
   ctx.scale(scale, scale);
   ctx.textBaseline = "middle";
   const ink = "#F4F4F5",
-    muted = "#A1A1AA",
-    gold = "#D4B475";
+    muted = "#D4D4D8";
   const left = 36,
     right = width - left;
   const rect = (y: number, h: number, color: string) => {
     ctx.fillStyle = color;
     ctx.fillRect(0, y, width, h);
   };
-  const rule = (y: number) => rect(y, 1, "rgba(255,255,255,0.08)");
   const text = (
     value: string,
     x: number,
@@ -509,140 +514,121 @@ export async function renderReceiptToCanvas(
     ctx.fillStyle = color;
     ctx.fillText(truncateText(ctx, value, maxWidth), x, y);
   };
-  rect(0, height, "#09090B");
-  rect(0, 94, "#111114");
-  if (crest) ctx.drawImage(crest, left - 4, 20, 50, 54);
-  const headingX = left + (crest ? 60 : 0);
+  // Canvas has no font-variant-numeric property. Give every digit the same advance.
+  const figure = (
+    value: string,
+    x: number,
+    y: number,
+    size: number,
+    maxWidth: number,
+    align: "right" | "left" = "right",
+    color = ink,
+  ) => {
+    ctx.font = `700 ${size}px ${display}`;
+    const digit = ctx.measureText("0").width;
+    const advances = Array.from(value, (c) =>
+      /[0-9]/.test(c) ? digit : ctx.measureText(c).width,
+    );
+    const span = advances.reduce((sum, advance) => sum + advance, 0);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(Math.min(1, maxWidth / span), 1);
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    let offset = align === "right" ? -span : 0;
+    advances.forEach((advance, i) => {
+      ctx.fillText(value[i], offset + advance / 2, 0);
+      offset += advance;
+    });
+    ctx.restore();
+  };
+  rect(0, height, "#161B26");
+  if (hasBanner) {
+    const cover = Math.max(width / banner.naturalWidth, height / banner.naturalHeight);
+    const w = banner.naturalWidth * cover;
+    const h = banner.naturalHeight * cover;
+    ctx.drawImage(banner, (width - w) / 2, (height - h) / 2, w, h);
+
+    // Anchor the fade to the hero, independent of the roster length.
+    const headerEnd = 226 / height;
+    const scrim = ctx.createLinearGradient(0, 0, 0, height);
+    scrim.addColorStop(0, "#161B2699");
+    scrim.addColorStop(headerEnd * 0.45, "#161B267A");
+    scrim.addColorStop(headerEnd * 0.82, "#161B2699");
+    scrim.addColorStop(headerEnd, "#161B26DB");
+    scrim.addColorStop(1, "#161B26E6");
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+  }
+  ctx.save();
+  ctx.shadowColor = "#161B26";
+  ctx.shadowBlur = 3 * scale;
+  ctx.shadowOffsetY = scale;
+  ctx.drawImage(logo, left, 28, 54, 54);
+  const headingX = left + 70;
+  const title = data.title || activityLabel(data.activity, language);
   text(
-    data.title || activityLabel(data.activity, language),
-    headingX,
-    35,
-    22,
-    ink,
-    true,
-    "left",
-    right - headingX - 220,
+    ["Pandora", data.guildName, data.server && serverLabel(data.server, language)]
+      .filter(Boolean).join(" · "),
+    headingX, 40, 15, "#E4E4E7", false, "left", 510,
   );
-  text(
-    [data.guildName, data.server && serverLabel(data.server, language)]
-      .filter(Boolean)
-      .join(" · ") || (es ? "Reparto de botín" : "Loot split"),
-    headingX,
-    64,
-    15,
-    muted,
-    false,
-    "left",
-    475,
-  );
-  text(
-    data.folioId ?? generateFolioId(data.title),
-    right,
-    35,
-    18,
-    ink,
-    true,
-    "right",
-  );
-  text(data.utcStamp, right, 64, 14, muted, false, "right");
-  rule(94);
-  text(es ? "Pago por persona" : "Pay per player", left, 130, 17, ink);
-  text(money(data.perPerson), left, 181, 54, gold, true);
-  text(
-    es ? "Participantes" : "Participants",
-    right,
-    130,
-    15,
-    muted,
-    false,
-    "right",
-  );
-  text(String(data.players), right, 181, 36, ink, true, "right");
-  rule(219);
+  text(title, headingX, 70, 25, ink, true, "left", 510);
+  text(data.folioId ?? generateFolioId(data.title), right, 40, 18, ink, true, "right");
+  text(data.utcStamp, right, 70, 14, "#E4E4E7", false, "right");
+  text(es ? "Pago por persona · plata" : "Pay per player · silver", left, 124, 17, ink);
+  figure(money(data.perPerson), left, 177, 60, 630, "left", "#FFFFFF");
+  text(es ? "Participantes" : "Participants", right, 124, 15, "#E4E4E7", false, "right");
+  figure(String(data.players), right, 177, 36, 140);
+  ctx.restore();
+
   const renderColumn = (lines: typeof ledger, x: number) => {
     lines.forEach((line, i) => {
-      const y = 247 + i * 29;
+      const y = 262 + i * 34;
       text(line.label, x, y, 15, muted);
-      text(money(line.amount), x + 360, y, 17, ink, true, "right");
+      const sign = line === redistributed && line.amount > 0 ? "+" : "";
+      figure(sign + money(line.amount), x + 378, y, 18, 194);
     });
   };
   renderColumn(ledger, left);
   renderColumn(
     data.remainder === undefined ? bonuses : [...bonuses, remainder],
-    right - 360,
+    right - 378,
   );
-  rule(361);
-  text(total.label, left, 396, 19, ink, true);
-  text(money(total.amount), right, 396, 23, ink, true, "right");
+  rect(398, tableY - 414, "rgba(255,255,255,0.06)");
+  text(total.label, left, 431, 19, ink, true);
+  figure(money(total.amount), right, 431, 26, 420);
   if (deficit.amount) {
-    text(deficit.label, left, 430, 15, "#D9535F");
-    text(money(deficit.amount), right, 430, 16, "#D9535F", true, "right");
+    text(deficit.label, left, 463, 15, "#D9535F");
+    figure(money(deficit.amount), right, 463, 16, 420, "right", "#D9535F");
   }
   let y = tableY;
   if (rows.length) {
-    rect(y, 40, "#16161A");
     text(es ? "Jugador" : "Player", left, y + 20, 14, muted);
-    text(es ? "Rol" : "Role", 239, y + 20, 14, muted);
-    text(es ? "Ajustes" : "Adjustments", 348, y + 20, 14, muted);
-    text(
-      es ? "Pago final" : "Final payout",
-      right,
-      y + 20,
-      14,
-      muted,
-      false,
-      "right",
-    );
+    text(es ? "Ajustes" : "Adjustments", 300, y + 20, 14, muted);
+    text(es ? "Pago final" : "Final payout", right, y + 20, 14, muted, false, "right");
     y += 40;
-    for (const p of rows) {
-      const mid = y + rowHeight / 2;
-      rule(y);
-      text(p.name, left, mid, 17, ink, true, "left", 191);
-      text(participantRoleLabel(p.role, language), 239, mid, 14, muted);
-      text(
-        formatParticipantAdjustment(p, language),
-        348,
-        mid - (p.unpaidDebt ? 8 : 0),
-        14,
-        muted,
-        false,
-        "left",
-        271,
-      );
-      if (p.unpaidDebt)
+    payouts.forEach(({ player, adjustments, lines, height }, index) => {
+      const mid = y + height / 2;
+      if (index % 2) rect(y, height, "rgba(255,255,255,0.025)");
+      text(player.name, left, mid - 10, 18, ink, true, "left", 244);
+      text(participantRoleLabel(player.role, language), left, mid + 12, 14, muted);
+      const first = mid - (lines - 1) * 10;
+      adjustments.forEach((line, i) => {
+        text(line, 300, first + i * 20, 14, "#D4D4D8", false, "left", 320);
+      });
+      if (player.unpaidDebt)
         text(
-          (es ? "Deuda · " : "Debt · ") + money(p.unpaidDebt),
-          348,
-          mid + 9,
-          12,
-          "#D9535F",
+          (es ? "Deuda · " : "Debt · ") + money(player.unpaidDebt),
+          300, first + adjustments.length * 20, 14, "#D9535F",
         );
-      text(money(p.finalPayout), right, mid, 18, ink, true, "right");
-      y += rowHeight;
-    }
+      figure(money(player.finalPayout), right, mid, 20, 208);
+      y += height;
+    });
   }
   if (data.missingPlayers.length)
-    text(
-      pendingReturns(data, language),
-      left,
-      y + 22,
-      14,
-      muted,
-      false,
-      "left",
-      right - left,
-    );
-  rule(footerY);
-  text("P A N D O R A", left, footerY + 34, 15, muted, true);
-  text(
-    es ? "Importes en plata" : "Amounts in silver",
-    right,
-    footerY + 34,
-    14,
-    muted,
-    false,
-    "right",
-  );
+    text(pendingReturns(data, language), left, y + 22, 14, muted, false, "left", right - left);
+  text(es ? "Comprobante de reparto" : "Loot split receipt", left, footerY + 28, 14, muted);
+  text(es ? "Importes en plata" : "Amounts in silver", right, footerY + 28, 14, muted, false, "right");
   return canvas;
 }
 

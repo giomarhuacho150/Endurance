@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Coins,
+  Crown,
+  Eye,
+  User,
+  UserMinus,
   LockKeyhole,
   Plus,
   ReceiptText,
@@ -12,7 +16,7 @@ import {
 import { SplitChest, type SplitChestSnapshot } from "./SplitChest";
 import { SilverIcon } from "./icons/SilverIcon";
 import { SilverInput } from "./SilverInput";
-import { ReceiptExportActions, SplitSummaryCard } from "./SplitReceiptPreview";
+import { ActivityBackdrop, ReceiptExportActions, SplitSummaryCard } from "./SplitReceiptPreview";
 import { ACTIVITY_PARTY_CAP, formatSilver } from "../lib/i18n";
 import {
   buildSavePayload,
@@ -98,6 +102,7 @@ const field =
   "flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-zinc-400";
 const control =
   "font-display h-full w-full min-w-0 flex-1 bg-transparent px-2.5 text-[16px] font-semibold text-zinc-100 outline-none placeholder:text-zinc-400";
+const roleIcons = { member: User, caller: Crown, scout: Eye, excluded: UserMinus };
 const roles: SplitParticipantRole[] = ["member", "caller", "scout", "excluded"];
 
 function Percentage({
@@ -207,14 +212,14 @@ function Money({
 }) {
   return (
     <div
-      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-inset px-3 focus-within:border-[#D4B475] focus-within:ring-2 focus-within:ring-[#D4B475]/20 ${hero ? "h-12 border-[#D4B475]/35" : "h-11 border-white/[0.1]"}`}
+      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-inset px-3 focus-within:border-white focus-within:ring-2 focus-within:ring-white/20 ${hero ? "h-11 border-white/35" : "h-11 border-white/[0.1]"}`}
     >
       <SilverIcon className="shrink-0" />
       {locked ? (
         <>
           <output
             aria-label={label}
-            className="font-display flex-1 truncate px-2 text-[22px] font-semibold text-[#D4B475]"
+            className="font-display flex-1 truncate px-2 text-[22px] font-semibold text-white"
           >
             {formatSilver(value, language)}
           </output>
@@ -230,7 +235,7 @@ function Money({
           onChange={onChange}
           autoFocus={hero}
           ariaLabel={label}
-          className={control + (hero ? " !text-[22px] !text-[#D4B475]" : "")}
+          className={control + (hero ? " !text-[22px] !text-white" : "")}
         />
       )}
       <span className="rounded-full bg-white/[0.07] px-2 py-1 text-[11px] text-zinc-300">
@@ -331,6 +336,7 @@ export function LootSplitStudio({
     initialChestSilver > 0 && chest.members.length > 0,
   );
   const [bankRepair, setBankRepair] = useState(0);
+  const [showTax, setShowTax] = useState(false);
   const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: 0 });
   const fixedTax = tax.kind === "fixed" ? tax.amount_silver : 0;
   const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
@@ -598,6 +604,9 @@ export function LootSplitStudio({
   }
   const grossLabel = es ? "Total del cofre" : "Gross chest silver";
   const repairLabel = es ? "Reparaciones" : "Repairs";
+  const taxSummary = tax.kind === "percent"
+    ? tax.bps ? `${tax.bps / 100}%` : ""
+    : fixedTax ? `${formatSilver(fixedTax, language)} ${es ? "plata" : "silver"}` : "";
   const taxLabel = es ? "Impuesto del gremio" : "Guild tax";
   const addLabel = es ? "Añadir" : "Add";
   const busy = saving || exporting;
@@ -605,7 +614,7 @@ export function LootSplitStudio({
     (p) => p.penaltyValue > 0 && p.role !== "excluded",
   );
   const grid =
-    "grid grid-cols-[minmax(0,1fr)_auto_minmax(174px,0.95fr)_26px] items-center gap-2 2xl:gap-4";
+    "grid grid-cols-[minmax(124px,1fr)_116px_minmax(174px,0.8fr)_28px] @[650px]:grid-cols-[minmax(150px,1fr)_266px_minmax(174px,0.8fr)_28px] items-center gap-3";
   return (
     <dialog
       ref={dialog}
@@ -614,10 +623,21 @@ export function LootSplitStudio({
         event.preventDefault();
         if (!busy) onClose();
       }}
-      className="wl-animate-card m-auto h-[calc(100vh-40px)] max-h-none w-[calc(100vw-48px)] max-w-none overflow-hidden rounded-xl border border-white/[0.08] bg-canvas text-zinc-100 backdrop:bg-black/80"
+      className="wl-animate-card tabular-nums m-auto h-[calc(100vh-40px)] max-h-none w-[calc(100vw-48px)] max-w-none overflow-hidden rounded-xl border border-white/[0.08] bg-canvas text-zinc-100 backdrop:bg-black/80"
     >
-      <div className="flex h-full flex-col">
-        <header className="flex shrink-0 items-center gap-4 border-b border-white/[0.08] px-5 py-3 2xl:px-7 2xl:py-4">
+      <div className="flex h-full flex-col [&_#studio-panel-1_span.font-display]:text-white">
+        <style>{`
+          #studio-panel-1 > section:last-child > p.flex-1:not([role]) {
+            background: radial-gradient(ellipse at center, #1e2534, #161b26 72%);
+            color: #d4d4d8;
+            font-size: 15px;
+            line-height: 1.65;
+            padding-inline: 15%;
+            text-wrap: balance;
+          }
+        `}</style>
+        <header className="relative isolate flex shrink-0 items-center gap-4 border-b border-white/[0.08] px-5 py-3 2xl:px-7 2xl:py-4">
+          {!review && <ActivityBackdrop activity={activity} />}
           <h1
             id="split-title"
             className="flex shrink-0 items-center gap-2 text-[21px] font-semibold"
@@ -661,10 +681,10 @@ export function LootSplitStudio({
               </button>
             ))}
           </div>
-          <span className="min-w-0 truncate text-[13px] text-zinc-400">
+          <span className="min-w-0 truncate text-[13px] text-zinc-200">
             {contentTitle}
           </span>
-          <span className="ml-auto text-xs text-[#D9535F]" role="status">
+          <span className="ml-auto text-xs text-zinc-300" role="status">
             {notice}
           </span>
           {!review && (
@@ -708,10 +728,23 @@ export function LootSplitStudio({
             className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto p-4 2xl:p-6"
           >
             <section className="shrink-0 rounded-xl border border-white/[0.08] bg-surface px-5 py-4 2xl:p-6">
-              <h2 className="mb-3 text-[17px] font-semibold 2xl:mb-5 2xl:text-[19px]">
-                {es ? "Caja y reglas" : "Chest and rules"}
-              </h2>
-              <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_minmax(0,1fr)] items-start gap-5">
+              <div className="mb-3 flex items-center justify-between gap-3 2xl:mb-5">
+                <h2 className="text-[17px] font-semibold 2xl:text-[19px]">
+                  {es ? "Caja y reglas" : "Chest and rules"}
+                </h2>
+                <button
+                  type="button"
+                  aria-expanded={showTax}
+                  aria-controls="guild-tax-options"
+                  onClick={() => setShowTax((open) => !open)}
+                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-400 hover:text-white aria-expanded:text-white"
+                >
+                  {showTax ? <X size={14} /> : <Plus size={14} />}
+                  {taxLabel}
+                  {taxSummary && <strong className="text-zinc-100">{taxSummary}</strong>}
+                </button>
+              </div>
+              <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
                 <div className={field}>
                   <div className="flex items-center justify-between gap-1">
                     {grossLabel}
@@ -746,6 +779,45 @@ export function LootSplitStudio({
                     onChange={setBankRepair}
                   />
                 </label>
+                {(["Caller", "Scout"] as const).map((role) => {
+                  const bonus = role === "Caller" ? callerBonus : scoutBonus;
+                  const unit = bonus.kind === "percent" ? "%" : es ? "Plata" : "Silver";
+                  const label = `${unit} ${role === "Caller" ? "Caller" : "Scouts"}`;
+                  const unassigned =
+                    (bonus.kind === "percent"
+                      ? bonus.bps
+                      : bonus.amount_silver) > 0 &&
+                    !roster.some((p) => p.role === role.toLowerCase());
+                  return (
+                    <div key={role} className={field}>
+                      {label}
+                      <Amount
+                        language={language}
+                        label={label}
+                        value={bonus}
+                        onChange={
+                          role === "Caller" ? setCallerBonus : setScoutBonus
+                        }
+                      />
+                      {unassigned && (
+                        <p
+                          role="status"
+                          className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
+                        >
+                          {es
+                            ? `Marca un ${role} abajo para aplicarlo`
+                            : `Mark a ${role} below to apply it`}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <div
+                id="guild-tax-options"
+                hidden={!showTax}
+                className="mt-4 grid grid-cols-2 items-start gap-5 [&[hidden]]:hidden"
+              >
                 <div className={field}>
                   {taxLabel}
                   <Amount
@@ -787,45 +859,9 @@ export function LootSplitStudio({
                     ))}
                   </div>
                 </div>
-                {(["Caller", "Scout"] as const).map((role) => {
-                  const label = es
-                    ? role === "Caller"
-                      ? "Para Caller"
-                      : "Para Scouts"
-                    : role + " bonus";
-                  const bonus = role === "Caller" ? callerBonus : scoutBonus;
-                  const unassigned =
-                    (bonus.kind === "percent"
-                      ? bonus.bps
-                      : bonus.amount_silver) > 0 &&
-                    !roster.some((p) => p.role === role.toLowerCase());
-                  return (
-                    <div key={role} className={field}>
-                      {label}
-                      <Amount
-                        language={language}
-                        label={label}
-                        value={bonus}
-                        onChange={
-                          role === "Caller" ? setCallerBonus : setScoutBonus
-                        }
-                      />
-                      {unassigned && (
-                        <p
-                          role="status"
-                          className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
-                        >
-                          {es
-                            ? `Marca un ${role} abajo para aplicarlo`
-                            : `Mark a ${role} below to apply it`}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
               </div>
             </section>
-            <section className="flex min-h-[220px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-5 pb-2 2xl:px-6">
+            <section className="flex min-h-[280px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 items-center gap-2 py-3 2xl:py-5">
                 <h2 className="mr-auto flex items-center gap-2 text-[17px] font-semibold 2xl:text-[19px]">
                   {es ? "Participantes" : "Participants"}
@@ -883,15 +919,15 @@ export function LootSplitStudio({
                   </select>
                 </label>
               )}
-              <div className="min-h-0 flex-1 overflow-y-auto">
+              <div className="@container min-h-0 flex-1 overflow-auto scroll-pt-11 motion-safe:scroll-smooth [scrollbar-gutter:stable]">
                 <div
                   className={
                     grid +
-                    " sticky top-0 z-10 rounded-md bg-elevated py-2 text-[11px] font-medium text-zinc-400"
+                    " sticky top-0 z-10 rounded-md bg-inset py-2.5 text-xs font-medium text-zinc-400"
                   }
                 >
                   <span className="pl-2">{es ? "Jugador" : "Player"}</span>
-                  <span className="w-[239px] pl-2 2xl:w-[276px]">
+                  <span className="pl-2">
                     {es ? "Rol" : "Role"}
                   </span>
                   <span>{es ? "Multa" : "Fine"}</span>
@@ -937,71 +973,89 @@ export function LootSplitStudio({
                     </div>
                   </div>
                 )}
-                <ul className="divide-y divide-white/[0.08]">
-                  {roster.map((p) => (
-                    <li
-                      key={p.id}
-                      className="wl-defer [contain-intrinsic-block-size:auto_48px] py-0.5"
-                    >
-                      <div className={grid + " min-h-11"}>
-                        <span
-                          className="truncate pl-2 text-[13px] font-semibold 2xl:text-sm"
-                          title={p.name}
-                        >
-                          {p.name}
-                        </span>
-                        <div
-                          role="group"
-                          aria-label={p.name}
-                          className="flex w-[239px] justify-between gap-0.5 2xl:w-[276px]"
-                        >
-                          {roles.map((role) => (
-                            <button
-                              key={role}
-                              type="button"
-                              aria-pressed={p.role === role}
-                              onClick={() => update(p.id, { role })}
-                              className="flex-1 rounded-full border border-transparent px-1 py-1.5 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-white aria-pressed:border-white/[0.08] aria-pressed:bg-white/10 aria-pressed:text-white 2xl:px-2 2xl:text-[12px]"
-                            >
-                              {participantRoleLabel(role, language)}
-                            </button>
-                          ))}
+                <ul className="divide-y divide-white/[0.06]">
+                  {roster.map((p) => {
+                    const RoleIcon = roleIcons[p.role];
+                    return (
+                      <li
+                        key={p.id}
+                        className="wl-defer [contain-intrinsic-block-size:auto_64px] hover:bg-white/[0.025]"
+                      >
+                        <div className={grid + " min-h-16"}>
+                          <span
+                            className="flex min-w-0 items-center gap-2.5 pl-2 text-[15px] font-semibold"
+                            title={p.name}
+                          >
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-elevated text-zinc-200">
+                              <RoleIcon size={17} aria-hidden />
+                            </span>
+                            <span className="truncate">{p.name}</span>
+                          </span>
+                          <select
+                            className="wl-input h-9 rounded-lg px-2 text-[13px] @[650px]:hidden"
+                            aria-label={(es ? "Rol de " : "Role of ") + p.name}
+                            value={p.role}
+                            onChange={(e) => update(p.id, { role: e.target.value as SplitParticipantRole })}
+                          >
+                            {roles.map((role) => (
+                              <option key={role} value={role}>
+                                {participantRoleLabel(role, language)}
+                              </option>
+                            ))}
+                          </select>
+                          <div
+                            role="group"
+                            aria-label={p.name}
+                            className="hidden items-center gap-0.5 rounded-lg bg-inset p-1 @[650px]:flex"
+                          >
+                            {roles.map((role) => (
+                              <button
+                                key={role}
+                                type="button"
+                                aria-pressed={p.role === role}
+                                onClick={() => update(p.id, { role })}
+                                className="grow rounded-md border border-transparent px-1 py-2 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-white aria-pressed:border-white/[0.08] aria-pressed:bg-white/10 aria-pressed:text-white 2xl:text-[12px]"
+                              >
+                                {participantRoleLabel(role, language)}
+                              </button>
+                            ))}
+                          </div>
+                          {p.role === "excluded" ? (
+                            <span className="pl-2 text-zinc-400">—</span>
+                          ) : (
+                            <Fine
+                              player={p}
+                              language={language}
+                              onChange={(patch) => update(p.id, patch)}
+                            />
+                          )}
+                          <button
+                            type="button"
+                            aria-label={(es ? "Quitar " : "Remove ") + p.name}
+                            className="rounded-md p-1 text-zinc-400 hover:text-zinc-100"
+                            onClick={() =>
+                              setRoster(roster.filter((row) => row.id !== p.id))
+                            }
+                          >
+                            <Trash2 size={14} />
+                          </button>
                         </div>
-                        {p.role === "excluded" ? (
-                          <span className="pl-2 text-zinc-400">—</span>
-                        ) : (
-                          <Fine
-                            player={p}
-                            language={language}
-                            onChange={(patch) => update(p.id, patch)}
+                        {p.role !== "excluded" && p.penaltyValue > 0 && (
+                          <input
+                            className="wl-input my-2 h-11 w-full rounded-md px-3"
+                            aria-label={(es ? "Motivo · " : "Reason · ") + p.name}
+                            placeholder={
+                              es ? "Motivo opcional" : "Optional reason"
+                            }
+                            value={p.penaltyReason}
+                            onChange={(e) =>
+                              update(p.id, { penaltyReason: e.target.value })
+                            }
                           />
                         )}
-                        <button
-                          type="button"
-                          aria-label={(es ? "Quitar " : "Remove ") + p.name}
-                          className="rounded-md p-1 text-zinc-400 hover:text-zinc-100"
-                          onClick={() =>
-                            setRoster(roster.filter((row) => row.id !== p.id))
-                          }
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </div>
-                      {p.role !== "excluded" && p.penaltyValue > 0 && (
-                        <input
-                          className="wl-input my-2 h-11 w-full rounded-md px-3"
-                          aria-label={(es ? "Motivo · " : "Reason · ") + p.name}
-                          placeholder={
-                            es ? "Motivo opcional" : "Optional reason"
-                          }
-                          value={p.penaltyReason}
-                          onChange={(e) =>
-                            update(p.id, { penaltyReason: e.target.value })
-                          }
-                        />
-                      )}
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             </section>

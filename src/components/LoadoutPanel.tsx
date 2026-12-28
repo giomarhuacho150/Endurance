@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  Backpack,
   ChevronDown,
   HeartPulse,
   Shield,
@@ -82,7 +81,7 @@ function GearSlot({
       tabIndex={id ? 0 : undefined}
       onFocus={resolve}
       onMouseEnter={resolve}
-      className="wl-animate-card gear-slot"
+      className="wl-animate-card gear-slot aspect-square h-auto! w-full! min-w-0 grid-cols-1 grid-rows-1"
       style={{
         borderColor: borders[enchantment],
         animationDelay: index * 14 + "ms",
@@ -93,9 +92,9 @@ function GearSlot({
           <AlbionItemIcon
             itemId={id}
             quality={slot?.Quality}
-            size={58}
+            size={90}
             alt={name || label}
-            className="!border-0 !bg-transparent"
+            className="size-full! border-0! bg-transparent!"
           />
           {slot && slot.Count > 1 && (
             <span className="gear-quantity">×{slot.Count}</span>
@@ -135,7 +134,10 @@ function PaperDoll({
           {killer ? (es ? "Asesino" : "Killer") : es ? "Víctima" : "Victim"}
         </span>
       </div>
-      <h3 className="truncate text-[22px] font-bold" title={player.name}>
+      <h3
+        className="font-display truncate text-xl font-bold tracking-[-0.02em] xl:text-2xl 2xl:text-[28px]"
+        title={player.name}
+      >
         {player.name}
       </h3>
       <p
@@ -144,7 +146,7 @@ function PaperDoll({
       >
         {player.guild}
       </p>
-      <div className="relative mx-auto grid w-fit grid-cols-3 gap-x-4 gap-y-3">
+      <div className="relative mx-auto grid w-full max-w-[316px] grid-cols-3 gap-3 xl:gap-4 2xl:max-w-[340px] 2xl:gap-5">
         <svg
           aria-hidden="true"
           viewBox="0 0 250 270"
@@ -359,7 +361,6 @@ export function KillDuel({
       ? participants
       : groupMembers.length;
   const both = killer.ip > 0 && victim.ip > 0;
-  const count = inventory.reduce((total, row) => total + row.count, 0);
   return (
     <div className="wl-animate-fade tabular-nums">
       <div className="duel-grid">
@@ -426,52 +427,36 @@ export function KillDuel({
         </div>
         <PaperDoll killer={false} player={victim} language={language} />
       </div>
-      <div className="flex items-center justify-end gap-4 border-t border-white/[0.08] bg-inset px-5 py-3">
-        <div className="mr-auto shrink-0">
-          <h4 className="flex items-center gap-2 text-[13px] font-semibold">
-            <Backpack size={16} />
-            {es ? "Inventario de la víctima" : "Victim inventory"}
-          </h4>
-          {count > 0 && (
-            <p className="mt-1 text-xs text-zinc-400">
-              {count}{" "}
-              {es
-                ? count === 1
-                  ? "objeto"
-                  : "objetos"
-                : count === 1
-                  ? "item"
-                  : "items"}
-            </p>
-          )}
-        </div>
+      <div
+        role="group"
+        aria-label={es ? "Inventario de la víctima" : "Victim inventory"}
+        className="flex w-full flex-wrap items-center justify-start gap-2 border-t border-white/[0.08] bg-inset px-5 py-3"
+      >
         {inventory.length === 0 ? (
           <span className="text-xs text-zinc-400">
             {es ? "Inventario vacío" : "Empty inventory"}
           </span>
         ) : (
-          <div className="flex max-h-28 flex-wrap justify-end gap-2 overflow-y-auto">
-            {inventory.map((item) => {
-              const name = (es ? item.name_es : item.name_en) || item.type_id;
-              return (
-                <div
-                  key={item.type_id + ":" + item.quality}
-                  className="relative"
-                  title={name + " ×" + item.count}
-                >
-                  <AlbionItemIcon
-                    itemId={item.type_id}
-                    quality={item.quality}
-                    size={48}
-                    alt={name}
-                  />
-                  {item.count > 1 && (
-                    <span className="gear-quantity">×{item.count}</span>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+          inventory.map((item) => {
+            const name = (es ? item.name_es : item.name_en) || item.type_id;
+            return (
+              <div
+                key={item.type_id + ":" + item.quality}
+                className="relative"
+                title={name + " ×" + item.count}
+              >
+                <AlbionItemIcon
+                  itemId={item.type_id}
+                  quality={item.quality}
+                  size={48}
+                  alt={name}
+                />
+                {item.count > 1 && (
+                  <span className="gear-quantity">×{item.count}</span>
+                )}
+              </div>
+            );
+          })
         )}
       </div>
     </div>

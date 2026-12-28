@@ -1,11 +1,16 @@
 import { DEFAULT_PROFILE_BANNER, normalizeAvatarKey } from "./avatar";
 
 export const BUILTIN_PROFILE_BANNERS: readonly string[] = [
-  DEFAULT_PROFILE_BANNER,
   "/assets/banners/banner-04.jpg",
+  "/assets/banners/banner-07.jpg",
   "/assets/banners/banner-09.jpg",
+  "/assets/banners/banner-12.jpg",
   "/assets/banners/banner-17.jpg",
   "/assets/banners/banner-19.jpg",
+  "/assets/banners/banner-21.jpg",
+  "/assets/banners/banner-23.jpg",
+  "/assets/banners/banner-25.jpg",
+  "/assets/banners/banner-26.jpg",
 ];
 
 export const CENTER_FRAME = { x: 50, y: 50, zoom: 1 };
@@ -89,14 +94,13 @@ function sanitizePrefs(
 ): PlayerShowcasePrefs {
   const bannerUrl =
     typeof raw?.bannerUrl === "string" &&
-    (raw.bannerUrl.startsWith("data:image/") ||
-      raw.bannerUrl.startsWith("/assets/"))
+    BUILTIN_PROFILE_BANNERS.includes(raw.bannerUrl)
       ? raw.bannerUrl
       : null;
 
   return {
     bannerUrl,
-    frame: clampFrame(raw?.frame),
+    frame: raw?.bannerUrl && !bannerUrl ? CENTER_FRAME : clampFrame(raw?.frame),
     discord: sanitizeHandle(raw?.discord),
     twitch: sanitizeHandle(raw?.twitch),
     social: sanitizeHandle(raw?.social),

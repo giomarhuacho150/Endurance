@@ -988,7 +988,22 @@ export interface BattlePlayerMvp {
   kill_fame: number;
 }
 
+export interface BattleWeapon {
+  name: string;
+  guild: string | null;
+  alliance: string | null;
+  weapon: string;
+  quality: number;
+}
+
+export interface BattleKillDetail {
+  summary: BattleNotableKill;
+  killer_equipment: KillboardEquipment;
+  victim_equipment: KillboardEquipment;
+}
+
 export interface BattleDetail {
+  weapons: BattleWeapon[];
   id: number;
   server: AlbionServer;
   start_time: string;
@@ -1008,6 +1023,7 @@ export interface BattleDetail {
 }
 
 export interface BattleNotableKill {
+  weapons: BattleWeapon[];
   event_id: number;
   timestamp: string;
   killer_name: string;

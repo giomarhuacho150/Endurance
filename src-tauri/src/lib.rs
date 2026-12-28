@@ -18,7 +18,7 @@ use crate::api::aodp::{
     MarketHistoryResponse, MarketPriceRequest, MarketQueryResponse,
 };
 use crate::api::battles::{
-    BattleDetail, BattleListResponse, BattleNotableKillsResponse, BattlesClient,
+    BattleDetail, BattleKillDetail, BattleListResponse, BattleNotableKillsResponse, BattlesClient,
 };
 use crate::api::catalog::{
     CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
@@ -1400,6 +1400,15 @@ async fn cmd_fetch_battle_detail(
 }
 
 #[tauri::command]
+async fn cmd_fetch_kill_detail(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    event_id: i64,
+) -> Result<BattleKillDetail, String> {
+    state.battles.fetch_kill_detail(server, event_id).await
+}
+
+#[tauri::command]
 async fn cmd_fetch_battle_notable_kills(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -1589,6 +1598,7 @@ pub fn run() {
             cmd_fetch_battles,
             cmd_fetch_battle_detail,
             cmd_fetch_battle_notable_kills,
+            cmd_fetch_kill_detail,
             cmd_fetch_supporters,
             cmd_open_external_url,
         ])

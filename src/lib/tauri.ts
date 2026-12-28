@@ -11,6 +11,7 @@ import type {
   AuditReport,
   AuditSessionRecord,
   BattleDetail,
+  BattleKillDetail,
   BattleListResponse,
   BattleNotableKillsResponse,
   BattleScope,
@@ -373,6 +374,9 @@ export const api = {
       server,
       battleId,
     }),
+
+  fetchKillDetail: (server: AlbionServer, eventId: number) =>
+    invoke<BattleKillDetail>("cmd_fetch_kill_detail", { server, eventId }),
 
   fetchBattleNotableKills: (server: AlbionServer, battleId: number) =>
     invoke<BattleNotableKillsResponse>("cmd_fetch_battle_notable_kills", {

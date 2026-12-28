@@ -9,6 +9,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { SplitChest, type SplitChestSnapshot } from "./SplitChest";
 import { SilverInput } from "./SilverInput";
 import { ReceiptExportActions, SplitSummaryCard } from "./SplitReceiptPreview";
 import { ACTIVITY_PARTY_CAP, formatSilver } from "../lib/i18n";
@@ -37,6 +38,7 @@ import type {
 
 interface LootSplitStudioProps {
   locked: boolean;
+  chest: SplitChestSnapshot;
   guildName?: string;
   language: Language;
   server?: AlbionServer;
@@ -186,12 +188,15 @@ export function LootSplitStudio({
   activity,
   initialChestSilver,
   initialParticipantNames,
-  missingPlayers,
+  missingPlayers: initialMissing,
+  chest,
   locked,
   onClose,
   onSplitSaved,
 }: LootSplitStudioProps) {
   const es = language === "es";
+  const [review, setReview] = useState(false);
+  const [missingPlayers, setMissingPlayers] = useState(initialMissing);
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const modal = dialog.current!;
@@ -201,6 +206,9 @@ export function LootSplitStudio({
   const [recordId] = useState(createSplitId);
   const [utcStamp] = useState(() => formatUtcStamp(new Date()));
   const [chestSilver, setChestSilver] = useState(initialChestSilver);
+  const [fromSession, setFromSession] = useState(
+    initialChestSilver > 0 && chest.members.length > 0,
+  );
   const [bankRepair, setBankRepair] = useState(0);
   const [guildTaxPct, setGuildTaxPct] = useState(0);
   const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
@@ -209,8 +217,8 @@ export function LootSplitStudio({
     bps: 0,
   });
   const [scoutBonus, setScoutBonus] = useState<RoleBonus>({
-    kind: "fixed",
-    amount_silver: 0,
+    kind: "percent",
+    bps: 0,
   });
   const [fineDestination, setFineDestination] =
     useState<FineDestinationMode>("redistribute");
@@ -228,6 +236,7 @@ export function LootSplitStudio({
   const included = roster.filter((p) => p.role !== "excluded").length;
   const [response, setResponse] = useState<{
     input: SplitInput;
+    missingPlayers: ReceiptMissingPlayer[];
     receipt?: SplitReceiptData;
     error?: string;
   }>();
@@ -343,12 +352,14 @@ export function LootSplitStudio({
     }
     api.calculateSplit(input, language, false).then(
       ({ result }) => {
-        if (active) setResponse({ input, receipt: toReceipt(result) });
+        if (active)
+          setResponse({ input, missingPlayers, receipt: toReceipt(result) });
       },
       (error) => {
         if (active)
           setResponse({
             input,
+            missingPlayers,
             error: es
               ? String(error)
               : "Check the available silver and role bonuses.",
@@ -378,7 +389,8 @@ export function LootSplitStudio({
 
   // Keep the preview stable while IPC is pending. Only the exact request
   // currently on screen can be saved or exported.
-  const current = response?.input === input;
+  const current =
+    response?.input === input && response.missingPlayers === missingPlayers;
   const preview = included ? response?.receipt : null;
   const data = current && preview ? preview : null;
   const valid = !!data && data.gross > 0;
@@ -432,7 +444,7 @@ export function LootSplitStudio({
       roster.map((row) => (row.id === id ? { ...row, ...patch } : row)),
     );
   }
-  const grossLabel = es ? "Plata bruta del cofre" : "Gross chest silver";
+  const grossLabel = es ? "Total del cofre" : "Gross chest silver";
   const repairLabel = es ? "Reparaciones" : "Repairs";
   const taxLabel = es ? "Impuesto del gremio (%)" : "Guild tax (%)";
   const addLabel = es ? "Añadir" : "Add";
@@ -461,23 +473,61 @@ export function LootSplitStudio({
             <Coins size={20} className="text-zinc-400" />
             {es ? "Repartir Loot" : "Split Loot"}
           </h1>
+          <div
+            className="flex shrink-0 rounded-lg border border-white/[0.08] bg-[#111114] p-0.5"
+            role="tablist"
+            aria-labelledby="split-title"
+          >
+            {[
+              es ? "Reparto" : "Split",
+              es ? "Ítems y cofre" : "Items and chest",
+            ].map((label, index) => (
+              <button
+                type="button"
+                key={label}
+                role="tab"
+                id={"studio-tab-" + index}
+                tabIndex={review === !!index ? 0 : -1}
+                aria-selected={review === !!index}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const next =
+                      dialog.current?.querySelector<HTMLButtonElement>(
+                        "#studio-tab-" + (1 - index),
+                      );
+                    next?.focus();
+                    next?.click();
+                  }
+                }}
+                aria-controls={"studio-panel-" + index}
+                disabled={busy}
+                onClick={() => setReview(!!index)}
+                className="rounded-md px-4 py-1.5 text-[12px] font-semibold text-zinc-400 hover:text-white aria-selected:bg-white/10 aria-selected:text-white"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <span className="min-w-0 truncate text-[13px] text-zinc-400">
             {contentTitle}
           </span>
           <span className="ml-auto text-xs text-[#D9535F]" role="status">
             {notice}
           </span>
-          <button
-            type="button"
-            className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs"
-            disabled={!valid || busy}
-            onClick={async () => {
-              if (data && (await save(data))) onClose();
-            }}
-          >
-            <Save size={14} />
-            {es ? "Guardar y cerrar" : "Save and close"}
-          </button>
+          {!review && (
+            <button
+              type="button"
+              className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs"
+              disabled={!valid || busy}
+              onClick={async () => {
+                if (data && (await save(data))) onClose();
+              }}
+            >
+              <Save size={14} />
+              {es ? "Guardar y cerrar" : "Save and close"}
+            </button>
+          )}
           <button
             type="button"
             className="rounded-md p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
@@ -488,14 +538,43 @@ export function LootSplitStudio({
             <X size={19} />
           </button>
         </header>
-        <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,58fr)_minmax(0,42fr)]">
+        <SplitChest
+          language={language}
+          active={review}
+          chest={chest}
+          onReturn={(pending) => {
+            if (pending) setMissingPlayers(pending);
+            setReview(false);
+            dialog.current
+              ?.querySelector<HTMLButtonElement>("#studio-tab-0")
+              ?.focus();
+          }}
+        />
+        <div
+          id="studio-panel-0"
+          role="tabpanel"
+          aria-labelledby="studio-tab-0"
+          hidden={review}
+          className="grid min-h-0 flex-1 grid-cols-[minmax(0,58fr)_minmax(0,42fr)]"
+        >
           <fieldset
             disabled={busy}
             className="flex min-h-0 min-w-0 flex-col px-5 py-4 2xl:px-7 2xl:py-6"
           >
             <div className="grid shrink-0 grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_minmax(0,1fr)] gap-x-3 gap-y-3 border-b border-white/[0.08] pb-5 2xl:gap-5 2xl:pb-6">
               <div className={field}>
-                {grossLabel}
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  {grossLabel}
+                  <span className="rounded-full bg-white/[0.06] px-2 text-[10px] leading-[18px] font-medium text-zinc-400">
+                    {fromSession
+                      ? es
+                        ? "Desde sesión en vivo"
+                        : "From live session"
+                      : es
+                        ? "Monto manual"
+                        : "Manual amount"}
+                  </span>
+                </div>
                 {locked ? (
                   <output
                     aria-label={grossLabel}
@@ -512,7 +591,10 @@ export function LootSplitStudio({
                   <SilverInput
                     language={language}
                     value={chestSilver}
-                    onChange={setChestSilver}
+                    onChange={(value) => {
+                      setChestSilver(value);
+                      setFromSession(false);
+                    }}
                     className={control}
                     ariaLabel={grossLabel}
                     autoFocus
@@ -568,18 +650,36 @@ export function LootSplitStudio({
                 </div>
               </div>
               {(["Caller", "Scout"] as const).map((role) => {
-                const label = es ? "Bono " + role : role + " bonus";
+                const label = es
+                  ? role === "Caller"
+                    ? "Para Caller"
+                    : "Para Scouts"
+                  : role + " bonus";
+                const bonus = role === "Caller" ? callerBonus : scoutBonus;
+                const unassigned =
+                  (bonus.kind === "percent" ? bonus.bps : bonus.amount_silver) >
+                    0 && !roster.some((p) => p.role === role.toLowerCase());
                 return (
                   <div key={role} className={field}>
                     {label}
                     <Amount
                       language={language}
                       label={label}
-                      value={role === "Caller" ? callerBonus : scoutBonus}
+                      value={bonus}
                       onChange={
                         role === "Caller" ? setCallerBonus : setScoutBonus
                       }
                     />
+                    {unassigned && (
+                      <p
+                        role="status"
+                        className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
+                      >
+                        {es
+                          ? `Marca un ${role} abajo para aplicarlo`
+                          : `Mark a ${role} below to apply it`}
+                      </p>
+                    )}
                   </div>
                 );
               })}

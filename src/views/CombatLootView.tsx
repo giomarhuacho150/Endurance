@@ -24,6 +24,8 @@ import {
   CombatLootSession,
   EndSessionButton,
 } from "../components/CombatLootSession";
+import { auditPendingReturns, reviewPartyChest } from "../lib/partyAudit";
+import type { SplitChestSnapshot } from "../components/SplitChest";
 import { LootSplitStudio } from "../components/LootSplitStudio";
 import {
   ReceiptExportActions,
@@ -57,12 +59,10 @@ import type {
   AlbionServer,
   AuditItemRecord,
   AuditReport,
-  CallerLootBatch,
   ChestParseResult,
   ChestTimeFilter,
   CombatLootLiveUpdate,
   DeathLossEntry,
-  ExternalLootEvent,
   GuildProfile,
   Language,
   ListenerStatusPayload,
@@ -345,6 +345,7 @@ export function CombatLootView({
     names: string[];
     silver: number;
     locked: boolean;
+    chest: SplitChestSnapshot;
     missing: ReceiptMissingPlayer[];
   } | null>(null);
   const studioOpen = split !== null;
@@ -431,40 +432,21 @@ export function CombatLootView({
     liveCombatLoot?.party_total_loot_silver ??
     partyRows.reduce((sum, row) => sum + row.silver, 0);
 
-  const liveLootEvents = useMemo<ExternalLootEvent[]>(() => {
-    if (!partyRows.length) return [];
-    const sourceLabel = isEs ? "En vivo" : "Live";
-    const events: ExternalLootEvent[] = [];
-    for (const { member } of partyRows) {
-      for (const item of member.looted_items) {
-        events.push({
-          timestamp: item.timestamp_utc,
-          epoch_secs: null,
-          player: member.player_name,
-          player_guild: null,
-          player_alliance: null,
-          item_id: item.item_id,
-          item_name: isEs ? item.name_es : item.name_en,
-          enchantment: item.enchantment,
-          quantity: item.quantity,
-          looted_from: null,
-          estimated_value: item.estimated_unit_value,
-          caller_source: sourceLabel,
-        });
-      }
-    }
-    return events;
-  }, [partyRows, isEs]);
-
+  const partyMembers = useMemo(
+    () => partyRows.map(({ member }) => member),
+    [partyRows],
+  );
   const liveLootSignature = useMemo(
     () =>
-      liveLootEvents
-        .map(
-          (e) =>
-            `${e.player}:${e.item_id ?? e.item_name}:${e.quantity}:${e.estimated_value}`,
+      partyMembers
+        .flatMap((member) =>
+          member.looted_items.map(
+            (item) =>
+              `${member.player_name}:${item.item_id}:${item.quality}:${item.quantity}:${item.estimated_unit_value}`,
+          ),
         )
         .join("\n"),
-    [liveLootEvents],
+    [partyMembers],
   );
 
   const activeTimeFilter = useMemo<ChestTimeFilter>(() => {
@@ -488,10 +470,8 @@ export function CombatLootView({
       deaths: DeathLossEntry[];
       manualRes: ManualResolution[];
       filter: ChestTimeFilter;
-      liveEvents?: ExternalLootEvent[];
     }) => {
       const hasChest = params.chestRaw.trim().length > 0;
-      const liveEvs = params.liveEvents ?? liveLootEvents;
       if (!hasChest) {
         setChestPreview(null);
         setAuditReport(null);
@@ -506,23 +486,16 @@ export function CombatLootView({
         );
         setChestPreview(chestRes);
 
-        const parsedBatches: CallerLootBatch[] = [];
-        if (liveEvs.length > 0) {
-          parsedBatches.push({
-            caller_name: isEs ? "En vivo" : "Live",
-            events: liveEvs,
-          });
-        }
-
-        const report = await api.runAudit({
-          caller_batches: parsedBatches,
-          chest_entries: chestRes.entries,
-          death_losses: params.deaths,
-          resolutions: params.manualRes,
-          guild_members: activeProfile?.members ?? [],
-          price_overrides: {},
-          dedupe_window_secs: 5,
-        });
+        const report = await reviewPartyChest(
+          chestRes,
+          {
+            members: partyMembers,
+            deaths: params.deaths,
+            resolutions: params.manualRes,
+            guild: activeProfile?.members ?? [],
+          },
+          language,
+        );
         setAuditReport(report);
         if (report.players.length > 0 && onAuditReady) {
           const missingPlayers = report.players.filter(
@@ -539,7 +512,7 @@ export function CombatLootView({
         setBusy(false);
       }
     },
-    [activeProfile?.members, onAuditReady, onNotify, liveLootEvents, isEs],
+    [activeProfile?.members, onAuditReady, onNotify, partyMembers, language],
   );
 
   useEffect(() => {
@@ -553,7 +526,6 @@ export function CombatLootView({
         deaths: deathLosses,
         manualRes: resolutions,
         filter: activeTimeFilter,
-        liveEvents: liveLootEvents,
       });
     }, 150);
     return () => clearTimeout(timer);
@@ -812,17 +784,10 @@ export function CombatLootView({
     return 0;
   }, [auditReport]);
 
-  const missingPlayersAlert = useMemo<ReceiptMissingPlayer[]>(() => {
-    return playerRows
-      .filter((r) => r.hasIssue)
-      .map((r) => ({
-        playerName: r.playerName,
-        missingCount:
-          r.totalMissing +
-          r.withdrawals.reduce((sum, w) => sum + w.net_withdrawn, 0),
-        missingSilver: r.missingSilver,
-      }));
-  }, [playerRows]);
+  const missingPlayersAlert = useMemo(
+    () => (auditReport ? auditPendingReturns(auditReport, partyMembers) : []),
+    [auditReport, partyMembers],
+  );
 
   const filterSummary = chestPreview?.time_filter ?? null;
   const filteredPings = useMemo(() => {
@@ -969,11 +934,20 @@ export function CombatLootView({
 
   function openSplit(fromParty: boolean) {
     // Freeze the handoff so later pickups or departures cannot edit an open split.
-    const names = fromParty
-      ? partyRows.map(({ member }) => member.player_name)
-      : playerRows.map((row) => row.playerName);
+    const names =
+      fromParty || partyMembers.length
+        ? partyMembers.map((member) => member.player_name)
+        : playerRows.map((row) => row.playerName);
     setSplit({
       names,
+      chest: {
+        members: partyMembers,
+        raw: rawChestLog,
+        filter: activeTimeFilter,
+        deaths: deathLosses,
+        resolutions,
+        guild: activeProfile?.members ?? [],
+      },
       locked: fromParty && partySilver > 0,
       silver: fromParty ? partySilver : activeChestSilver,
       missing: fromParty
@@ -1396,7 +1370,7 @@ export function CombatLootView({
                     ],
                     [
                       "clear",
-                      `${t.allClearLabel} (${playerRows.length - missingPlayersAlert.length})`,
+                      `${t.allClearLabel} (${playerRows.filter((row) => !row.hasIssue).length})`,
                     ],
                   ] as const
                 ).map(([key, label]) => (
@@ -2098,6 +2072,7 @@ export function CombatLootView({
           activity={activity}
           initialChestSilver={split.silver}
           locked={split.locked}
+          chest={split.chest}
           guildName={
             playerSnapshot?.guild_name ||
             (activeProfile &&

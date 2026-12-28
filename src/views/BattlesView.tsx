@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  ChevronRight,
   Clock,
   Crown,
   Play,
@@ -16,11 +17,9 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { BattleRoles, KillInspector } from "../components/BattleInsights";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import {
-  GuildCrest,
-  resolveClashCrestPair,
-} from "../components/GuildCrest";
+import { GuildCrest, resolveClashCrestPair } from "../components/GuildCrest";
 import { InlineEmptyState, Panel } from "../components/ui";
 import {
   formatCompactFame,
@@ -202,6 +201,7 @@ export function BattlesView({
   } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
+  const [inspecting, setInspecting] = useState<number | null>(null);
   const [notableKills, setNotableKills] = useState<BattleNotableKill[]>([]);
   const [killsLoading, setKillsLoading] = useState(false);
   const [showAllKills, setShowAllKills] = useState(false);
@@ -310,6 +310,7 @@ export function BattlesView({
     }
 
     const cacheKey = `${server}:${effectiveBattleId}`;
+    setInspecting(null);
     const cachedDetail = battleDetailSessionCache.get(cacheKey);
     const cachedKills = battleKillsSessionCache.get(cacheKey);
 
@@ -369,6 +370,7 @@ export function BattlesView({
 
     // If detail is cached, render it immediately and debounce only the killfeed fetch
     if (cachedDetail) {
+      setNotableKills([]);
       setDetail(cachedDetail);
       setDetailLoading(false);
       setKillsLoading(true);
@@ -505,7 +507,10 @@ export function BattlesView({
   }
 
   function isPlayerGuild(g: BattleGuildStat): boolean {
-    if (playerGuildId && g.guild_id.toLowerCase() === playerGuildId.toLowerCase()) {
+    if (
+      playerGuildId &&
+      g.guild_id.toLowerCase() === playerGuildId.toLowerCase()
+    ) {
       return true;
     }
     if (
@@ -531,9 +536,7 @@ export function BattlesView({
     barMetric === "fame" ? (sideB?.kill_fame ?? 0) : (sideB?.players ?? 0);
   const sideTotal = sideAVal + sideBVal;
   const sideAPct =
-    sideTotal > 0
-      ? Math.min(92, Math.max(8, Math.round((sideAVal / sideTotal) * 100)))
-      : 50;
+    sideTotal > 0 ? Math.round((sideAVal / sideTotal) * 100) : 50;
   const sideBPct = 100 - sideAPct;
   const sideALeading = sideAVal > sideBVal;
   const sideBLeading = sideBVal > sideAVal;
@@ -550,14 +553,24 @@ export function BattlesView({
 
   const showDetailSkeleton =
     !detail &&
-    ((listLoading && !listError) || (effectiveBattleId !== null && !detailError));
+    ((listLoading && !listError) ||
+      (effectiveBattleId !== null && !detailError));
 
   return (
     <div className="pb-8">
+      {inspecting !== null && (
+        <KillInspector
+          key={inspecting}
+          eventId={inspecting}
+          server={server}
+          language={language}
+          onClose={() => setInspecting(null)}
+        />
+      )}
       {/* Edge-to-Edge Master-Detail Tactical Layout */}
-      <div className="flex flex-col items-start gap-6 lg:flex-row">
+      <div className="flex flex-col items-start gap-4 2xl:gap-6 lg:flex-row">
         {/* LEFT COLUMN (360–410px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
-        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.4)] lg:sticky lg:top-0 lg:max-h-[calc(100vh-100px)] lg:w-[360px] xl:w-[410px]">
+        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111114] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.4)] lg:sticky lg:top-0 lg:max-h-[calc(100vh-100px)] lg:w-[310px] xl:w-[336px] 2xl:w-[410px]">
           {/* Scope Tabs, Search & Refresh */}
           <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10]/75 p-3.5">
             <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
@@ -568,7 +581,7 @@ export function BattlesView({
                     key={tab.id}
                     type="button"
                     onClick={() => setScope(tab.id)}
-                    className={`rounded px-2 py-1.5 text-[12px] font-semibold transition-colors ${
+                    className={`rounded px-2 py-1.5 text-[12px] font-semibold ${
                       active
                         ? "bg-zinc-100 text-zinc-950"
                         : "text-zinc-400 hover:text-zinc-100"
@@ -614,7 +627,7 @@ export function BattlesView({
                 className="wl-btn-secondary inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 text-zinc-400 ${listLoading ? "animate-spin" : ""}`}
+                  className={`h-3.5 w-3.5 text-zinc-400 ${listLoading ? "wl-animate-fade" : ""}`}
                 />
               </button>
             </div>
@@ -646,7 +659,7 @@ export function BattlesView({
                 {Array.from({ length: 8 }, (_, i) => (
                   <div
                     key={`bsk-${i}`}
-                    className="h-[68px] animate-pulse rounded-lg border border-white/[0.05] bg-[#161619]"
+                    className="h-[68px] wl-animate-fade rounded-lg border border-white/[0.05] bg-[#16161A]"
                   />
                 ))}
               </div>
@@ -699,8 +712,8 @@ export function BattlesView({
                     key={battle.id}
                     type="button"
                     onClick={() => setSelectedBattleId(battle.id)}
-                    className={`relative flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors ${
-                      selected ? "bg-[#161619]/95" : "hover:bg-white/[0.03]"
+                    className={`relative flex w-full flex-col gap-1.5 px-4 py-3 text-left ${
+                      selected ? "bg-[#16161A]/95" : "hover:bg-white/[0.03]"
                     }`}
                   >
                     {selected && (
@@ -710,9 +723,10 @@ export function BattlesView({
                       />
                     )}
 
-                    <div className="flex items-start justify-between gap-2">
+                    <div className="flex w-full items-start justify-between gap-2">
                       <span
-                        className={`line-clamp-1 text-[14px] font-semibold tracking-tight ${
+                        title={battle.matchup_label}
+                        className={`min-w-0 line-clamp-2 wrap-anywhere text-[14px] font-semibold tracking-tight ${
                           selected ? "text-white" : "text-zinc-100"
                         }`}
                       >
@@ -743,7 +757,7 @@ export function BattlesView({
                         {battle.total_kills} {isEs ? "bajas" : "kills"}
                       </span>
                       <span className="text-zinc-600">·</span>
-                      <span className="font-semibold text-[#D4B475]">
+                      <span className="font-semibold text-zinc-200">
                         {formatCompactFame(battle.total_fame)}{" "}
                         {isEs ? "fama" : "fame"}
                       </span>
@@ -771,13 +785,13 @@ export function BattlesView({
           {detailStatusBanner && (
             <div
               role="status"
-              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D4B475]/25 bg-[#161619]/92 px-4 py-2.5 text-[12.5px] text-zinc-200"
+              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.08] bg-[#16161A]/92 px-4 py-2.5 text-[12.5px] text-zinc-200"
             >
               <div className="flex items-center gap-2.5">
                 {detailStatusBanner.retrying ? (
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#D4B475]" />
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 wl-animate-fade text-zinc-400" />
                 ) : (
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-[#D4B475]" />
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                 )}
                 <span>{detailStatusBanner.message}</span>
               </div>
@@ -797,35 +811,35 @@ export function BattlesView({
           {showDetailSkeleton ? (
             <div className="space-y-6">
               {/* Unified Clash Hero Skeleton */}
-              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
                 <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#0D0D10]/60 px-5 py-3">
-                  <div className="h-4 w-44 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-4 w-56 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-6 w-28 animate-pulse rounded bg-white/[0.06]" />
+                  <div className="h-4 w-44 wl-animate-fade rounded bg-white/[0.06]" />
+                  <div className="h-4 w-56 wl-animate-fade rounded bg-white/[0.06]" />
+                  <div className="h-6 w-28 wl-animate-fade rounded bg-white/[0.06]" />
                 </div>
                 <div className="space-y-5 p-6">
                   <div className="flex items-center justify-between gap-6">
                     <div className="flex items-center gap-3.5">
-                      <div className="h-12 w-11 animate-pulse rounded-lg bg-white/[0.06]" />
+                      <div className="h-12 w-11 wl-animate-fade rounded-lg bg-white/[0.06]" />
                       <div className="space-y-2">
-                        <div className="h-6 w-48 animate-pulse rounded bg-white/[0.07]" />
-                        <div className="h-3.5 w-36 animate-pulse rounded bg-white/[0.05]" />
+                        <div className="h-6 w-48 wl-animate-fade rounded bg-white/[0.07]" />
+                        <div className="h-3.5 w-36 wl-animate-fade rounded bg-white/[0.05]" />
                       </div>
                     </div>
                     <div className="flex items-center gap-3.5">
                       <div className="space-y-2 text-right">
-                        <div className="ml-auto h-6 w-48 animate-pulse rounded bg-white/[0.07]" />
-                        <div className="ml-auto h-3.5 w-36 animate-pulse rounded bg-white/[0.05]" />
+                        <div className="ml-auto h-6 w-48 wl-animate-fade rounded bg-white/[0.07]" />
+                        <div className="ml-auto h-3.5 w-36 wl-animate-fade rounded bg-white/[0.05]" />
                       </div>
-                      <div className="h-12 w-11 animate-pulse rounded-lg bg-white/[0.06]" />
+                      <div className="h-12 w-11 wl-animate-fade rounded-lg bg-white/[0.06]" />
                     </div>
                   </div>
-                  <div className="h-3.5 w-full animate-pulse rounded-full bg-white/[0.06]" />
+                  <div className="h-3.5 w-full wl-animate-fade rounded-full bg-white/[0.06]" />
                 </div>
               </div>
               <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                <div className="h-80 animate-pulse rounded-lg border border-white/[0.07] bg-[#111113]/84" />
-                <div className="h-80 animate-pulse rounded-lg border border-white/[0.07] bg-[#111113]/84" />
+                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-[#111114]" />
+                <div className="h-80 wl-animate-fade rounded-lg border border-white/[0.07] bg-[#111114]" />
               </div>
             </div>
           ) : !detail && detailError ? (
@@ -870,23 +884,23 @@ export function BattlesView({
             </Panel>
           ) : (
             <div
-              className={`space-y-6 transition-opacity duration-150 ${
+              className={`space-y-4 2xl:space-y-6 motion-safe:transition-opacity duration-150 ease-[var(--wl-ease)] ${
                 detailLoading && detail.id !== effectiveBattleId
                   ? "opacity-75"
                   : "opacity-100"
               }`}
             >
               {/* UNIFIED "LESS IS MORE" CLASH HEADER (Zero Duplication) */}
-              <section className="wl-animate-card overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)]">
+              <section className="wl-animate-card overflow-hidden rounded-xl border border-white/[0.08] bg-[#111114] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)]">
                 {/* Top Metadata & Controls Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border-b border-white/[0.07] bg-[#0D0D10]/65 px-5 py-3 xl:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-white/[0.07] bg-[#0D0D10]/65 px-5 py-3 xl:px-6">
                   {/* Left: ID, Timestamp & Duration */}
                   <div className="tabular-nums flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
                     <span className="code-mono font-medium text-zinc-300">
                       #{detail.id}
                     </span>
                     {detailLoading && detail.id !== effectiveBattleId && (
-                      <RefreshCw className="h-3 w-3 animate-spin text-zinc-400" />
+                      <RefreshCw className="h-3 w-3 wl-animate-fade text-zinc-400" />
                     )}
                     <span className="text-zinc-600">·</span>
                     <span
@@ -910,7 +924,7 @@ export function BattlesView({
                   </div>
 
                   {/* Center: Battle Totals */}
-                  <div className="tabular-nums flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
+                  <div className="tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
                     <span className="text-zinc-400">
                       <strong className="font-display font-semibold text-zinc-100">
                         {detail.total_players}
@@ -952,8 +966,8 @@ export function BattlesView({
                               ? "Abriendo..."
                               : "Opening..."
                             : isEs
-                              ? "Buscar POV en YouTube"
-                              : "Search YouTube POV"}
+                              ? "Ver POV"
+                              : "Find POV"}
                         </span>
                       </button>
                     )}
@@ -963,7 +977,7 @@ export function BattlesView({
                         <button
                           type="button"
                           onClick={() => setBarMetric("fame")}
-                          className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
+                          className={`rounded px-2.5 py-0.5 font-semibold ${
                             barMetric === "fame"
                               ? "bg-zinc-100 text-zinc-950"
                               : "text-zinc-400 hover:text-zinc-100"
@@ -974,7 +988,7 @@ export function BattlesView({
                         <button
                           type="button"
                           onClick={() => setBarMetric("players")}
-                          className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
+                          className={`rounded px-2.5 py-0.5 font-semibold ${
                             barMetric === "players"
                               ? "bg-zinc-100 text-zinc-950"
                               : "text-zinc-400 hover:text-zinc-100"
@@ -988,7 +1002,7 @@ export function BattlesView({
                 </div>
 
                 {/* Face-Off Body */}
-                <div className="px-5 py-5 xl:px-6 xl:py-6">
+                <div className="px-5 py-4 2xl:p-6">
                   {sideA && sideB && clashCrests ? (
                     <div className="space-y-5">
                       {/* Leading Faction 1 vs Leading Faction 2 (Displayed ONCE) */}
@@ -1006,7 +1020,7 @@ export function BattlesView({
                               <div
                                 className={`mb-1 inline-flex items-center gap-1 text-[11.5px] font-semibold leading-none tracking-tight ${
                                   barMetric === "fame"
-                                    ? "text-[#52B788]"
+                                    ? "text-zinc-100"
                                     : "text-zinc-300"
                                 }`}
                               >
@@ -1018,8 +1032,8 @@ export function BattlesView({
                                 <span>
                                   {barMetric === "fame"
                                     ? isEs
-                                      ? "Victoria"
-                                      : "Victory"
+                                      ? "Más fama"
+                                      : "Most fame"
                                     : isEs
                                       ? "Mayoría"
                                       : "Leading"}
@@ -1055,7 +1069,7 @@ export function BattlesView({
                               <span className="text-zinc-600">·</span>
                               <span
                                 title={formatSilver(sideA.kill_fame, language)}
-                                className="font-semibold text-[#D4B475]"
+                                className="font-semibold text-zinc-200"
                               >
                                 {formatCompactFame(sideA.kill_fame)}
                               </span>
@@ -1077,7 +1091,7 @@ export function BattlesView({
                               <div
                                 className={`mb-1 inline-flex items-center gap-1 text-[11.5px] font-semibold leading-none tracking-tight ${
                                   barMetric === "fame"
-                                    ? "text-[#52B788]"
+                                    ? "text-zinc-100"
                                     : "text-zinc-300"
                                 }`}
                               >
@@ -1089,8 +1103,8 @@ export function BattlesView({
                                 <span>
                                   {barMetric === "fame"
                                     ? isEs
-                                      ? "Victoria"
-                                      : "Victory"
+                                      ? "Más fama"
+                                      : "Most fame"
                                     : isEs
                                       ? "Mayoría"
                                       : "Leading"}
@@ -1114,7 +1128,7 @@ export function BattlesView({
                             <div className="tabular-nums mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-zinc-400 md:justify-end">
                               <span
                                 title={formatSilver(sideB.kill_fame, language)}
-                                className="font-semibold text-[#D4B475]"
+                                className="font-semibold text-zinc-200"
                               >
                                 {formatCompactFame(sideB.kill_fame)}
                               </span>
@@ -1142,47 +1156,18 @@ export function BattlesView({
                         </div>
                       </div>
 
-                      {/* Horizontal "Clash" Power Bar (Deterministic Crest Colors Colliding) */}
+                      {/* Share of the two leading sides */}
                       <div className="space-y-2">
-                        <div className="relative h-3.5 w-full rounded-full bg-[#09090B]/90 p-[2px] ring-1 ring-white/[0.08]">
-                          <div className="flex h-full w-full overflow-hidden rounded-full">
-                            <div
-                              className="wl-bar-smooth h-full"
-                              style={{
-                                width: `${sideAPct}%`,
-                                background: `linear-gradient(90deg, ${clashCrests.left.palette.barFrom} 0%, ${clashCrests.left.palette.barTo} 100%)`,
-                              }}
-                            />
-                            <div
-                              className="h-full flex-1"
-                              style={{
-                                background: `linear-gradient(90deg, ${clashCrests.right.palette.barTo} 0%, ${clashCrests.right.palette.barFrom} 100%)`,
-                              }}
-                            />
-                          </div>
-
-                          {/* Luminous center collision seam */}
+                        <div className="flex h-2 w-full overflow-hidden rounded-full bg-zinc-600">
                           <div
-                            aria-hidden="true"
-                            className="wl-clash-seam pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
-                            style={{ left: `${sideAPct}%` }}
-                          >
-                            <div
-                              className="absolute top-1/2 left-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[5px]"
-                              style={{
-                                background: `radial-gradient(circle, rgba(255,255,255,0.85) 0%, ${clashCrests.left.palette.accent}66 45%, ${clashCrests.right.palette.accent}44 75%, transparent 100%)`,
-                              }}
-                            />
-                            <div className="relative h-[18px] w-[2.5px] rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
-                          </div>
+                            className="wl-bar-smooth h-full rounded-l-full bg-zinc-300"
+                            style={{ width: sideAPct + "%" }}
+                          />
                         </div>
 
                         <div className="tabular-nums flex items-center justify-between gap-3 text-[12px]">
                           <div className="flex items-baseline gap-2">
-                            <span
-                              className="font-display text-[14px] font-bold"
-                              style={{ color: clashCrests.left.palette.accent }}
-                            >
+                            <span className="font-display text-[14px] font-bold">
                               {sideAPct}%
                             </span>
                             <span className="text-zinc-500">
@@ -1211,12 +1196,7 @@ export function BattlesView({
                                 ? formatCompactFame(sideB.kill_fame)
                                 : `${sideB.players} ${isEs ? "jug." : "pl."}`}
                             </span>
-                            <span
-                              className="font-display text-[14px] font-bold"
-                              style={{
-                                color: clashCrests.right.palette.accent,
-                              }}
-                            >
+                            <span className="font-display text-[14px] font-bold">
                               {sideBPct}%
                             </span>
                           </div>
@@ -1226,9 +1206,7 @@ export function BattlesView({
                   ) : (
                     <div className="flex items-center gap-3.5">
                       <GuildCrest
-                        name={
-                          sideA?.primary_guild_name || detail.matchup_label
-                        }
+                        name={sideA?.primary_guild_name || detail.matchup_label}
                         allianceTag={sideA?.alliance_name}
                         size={46}
                       />
@@ -1246,8 +1224,14 @@ export function BattlesView({
                 </div>
               </section>
 
+              <BattleRoles
+                detail={detail}
+                kills={notableKills}
+                language={language}
+              />
+
               {/* WIDE 2-COLUMN TACTICAL GRID BELOW HERO */}
-              <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-[minmax(0,1.08fr)_minmax(0,1fr)] 2xl:gap-6">
                 {/* LEFT TACTICAL COLUMN: Spacious Guilds & Alliances Sortable Table */}
                 <Panel className="min-w-0 overflow-hidden">
                   <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
@@ -1269,7 +1253,7 @@ export function BattlesView({
                     />
                   ) : (
                     <div className="max-h-[680px] overflow-x-auto overflow-y-auto">
-                      <table className="w-full text-left text-[13px]">
+                      <table className="w-full text-left text-[12px] 2xl:text-[13px] max-2xl:[&_th]:px-1.5 max-2xl:[&_td]:px-1.5 max-2xl:[&_tr>:first-child]:pl-3 max-2xl:[&_tr>:last-child]:pr-3">
                         <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#0D0D10] text-[11.5px] font-semibold text-zinc-400">
                           <tr>
                             <th className="px-5 py-3">
@@ -1293,7 +1277,7 @@ export function BattlesView({
                                   <button
                                     type="button"
                                     onClick={() => toggleSort(key)}
-                                    className={`inline-flex items-center gap-1 transition-colors ${
+                                    className={`inline-flex items-center gap-1 ${
                                       active
                                         ? "text-zinc-100"
                                         : "text-zinc-400 hover:text-zinc-200"
@@ -1317,14 +1301,14 @@ export function BattlesView({
                             const ownGuild = isPlayerGuild(g);
                             const matchesShiftedRight = Boolean(
                               clashCrests?.rightColorShifted &&
-                                sideB &&
-                                g.guild_name.toLowerCase() ===
-                                  sideB.primary_guild_name.toLowerCase(),
+                              sideB &&
+                              g.guild_name.toLowerCase() ===
+                                sideB.primary_guild_name.toLowerCase(),
                             );
                             return (
                               <tr
                                 key={`${g.guild_id}-${g.guild_name}`}
-                                className={`transition-colors ${
+                                className={` ${
                                   ownGuild
                                     ? "bg-white/[0.06]"
                                     : "hover:bg-white/[0.025]"
@@ -1337,7 +1321,7 @@ export function BattlesView({
                                       className="absolute top-0 bottom-0 left-0 w-[2px] bg-zinc-100"
                                     />
                                   )}
-                                  <div className="flex items-center gap-2.5">
+                                  <div className="flex min-w-0 items-center gap-2 2xl:gap-2.5">
                                     <GuildCrest
                                       name={g.guild_name}
                                       allianceTag={g.alliance_name}
@@ -1348,14 +1332,16 @@ export function BattlesView({
                                       }
                                       size={22}
                                     />
-                                    <span className="text-[14.5px] font-semibold text-zinc-100">
-                                      {g.guild_name}
-                                    </span>
-                                    {g.alliance_name && (
-                                      <span className="shrink-0 text-[12.5px] font-medium text-zinc-400">
-                                        [{g.alliance_name}]
+                                    <div className="min-w-0">
+                                      <span className="text-[12px] wrap-anywhere 2xl:text-[14.5px] font-semibold text-zinc-100">
+                                        {g.guild_name}
                                       </span>
-                                    )}
+                                      {g.alliance_name && (
+                                        <span className="block text-[11px] font-medium text-zinc-400 2xl:ml-2 2xl:inline 2xl:text-[12.5px]">
+                                          [{g.alliance_name}]
+                                        </span>
+                                      )}
+                                    </div>
                                     {ownGuild && (
                                       <span className="shrink-0 text-[11.5px] font-semibold text-zinc-300">
                                         · {isEs ? "Tú" : "You"}
@@ -1377,7 +1363,7 @@ export function BattlesView({
                                 </td>
                                 <td
                                   title={formatSilver(g.kill_fame, language)}
-                                  className="tabular-nums whitespace-nowrap py-3.5 pr-5 pl-3.5 text-right font-semibold text-[#D4B475]"
+                                  className="tabular-nums whitespace-nowrap py-3.5 pr-5 pl-3.5 text-right font-semibold text-zinc-100"
                                 >
                                   {formatCompactFame(g.kill_fame)}
                                 </td>
@@ -1392,6 +1378,162 @@ export function BattlesView({
 
                 {/* RIGHT TACTICAL COLUMN: MVPs + Bajas destacadas (Killfeed) */}
                 <div className="min-w-0 space-y-5">
+                  {/* Tactical Killfeed: Bajas destacadas */}
+                  <Panel className="overflow-hidden">
+                    <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <Swords className="h-3.5 w-3.5 text-zinc-400" />
+                        <h4 className="text-[14px] font-semibold tracking-tight text-zinc-100">
+                          {isEs ? "Bajas destacadas" : "Notable kills"}
+                        </h4>
+                      </div>
+                      <span className="tabular-nums text-[11.5px] text-zinc-500">
+                        {killsLoading
+                          ? isEs
+                            ? "Cargando..."
+                            : "Loading..."
+                          : `${notableKills.length} ${isEs ? "bajas" : "kills"}`}
+                      </span>
+                    </div>
+
+                    {killsLoading && notableKills.length === 0 ? (
+                      <div className="space-y-2 p-4">
+                        {Array.from({ length: 4 }, (_, i) => (
+                          <div
+                            key={`ksk-${i}`}
+                            className="h-12 wl-animate-fade rounded-md bg-[#16161A]"
+                          />
+                        ))}
+                      </div>
+                    ) : notableKills.length === 0 ? (
+                      <InlineEmptyState
+                        message={
+                          isEs
+                            ? "Sin eventos de bajas disponibles para esta batalla."
+                            : "No kill events available for this battle."
+                        }
+                      />
+                    ) : (
+                      <>
+                        <div className="max-h-[460px] divide-y divide-white/[0.06] overflow-y-auto">
+                          {(showAllKills
+                            ? notableKills
+                            : notableKills.slice(0, 8)
+                          ).map((ev) => (
+                            <button
+                              key={ev.event_id}
+                              type="button"
+                              aria-haspopup="dialog"
+                              aria-label={
+                                (isEs
+                                  ? "Ver equipo de "
+                                  : "Inspect gear for ") +
+                                ev.killer_name +
+                                " vs " +
+                                ev.victim_name
+                              }
+                              onClick={() => setInspecting(ev.event_id)}
+                              className="wl-slide group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left hover:bg-[#16161A] focus-visible:bg-[#16161A] focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
+                            >
+                              {/* Killer and victim */}
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <AlbionItemIcon
+                                  itemId={ev.killer_weapon ?? ""}
+                                  quality={ev.killer_weapon_quality}
+                                  size={28}
+                                  alt={ev.killer_name}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-[12.5px]">
+                                    <span className="truncate font-semibold text-zinc-100">
+                                      {ev.killer_name}
+                                    </span>
+                                    {ev.killer_ip > 0 && (
+                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
+                                        {ev.killer_ip}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {ev.killer_guild && (
+                                    <div className="truncate text-[11px] text-zinc-500">
+                                      {ev.killer_alliance
+                                        ? `[${ev.killer_alliance}] `
+                                        : ""}
+                                      {ev.killer_guild}
+                                    </div>
+                                  )}
+                                </div>
+
+                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
+
+                                <AlbionItemIcon
+                                  itemId={ev.victim_weapon ?? ""}
+                                  quality={ev.victim_weapon_quality}
+                                  size={28}
+                                  alt={ev.victim_name}
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5 text-[12.5px]">
+                                    <span className="truncate font-medium text-zinc-300">
+                                      {ev.victim_name}
+                                    </span>
+                                    {ev.victim_ip > 0 && (
+                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
+                                        {ev.victim_ip}
+                                      </span>
+                                    )}
+                                  </div>
+                                  {ev.victim_guild && (
+                                    <div className="truncate text-[11px] text-zinc-500">
+                                      {ev.victim_alliance
+                                        ? `[${ev.victim_alliance}] `
+                                        : ""}
+                                      {ev.victim_guild}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Kill Fame + Participants */}
+                              <div className="tabular-nums shrink-0 text-right">
+                                <div
+                                  title={formatSilver(ev.kill_fame, language)}
+                                  className="font-display text-[13px] font-semibold text-zinc-100"
+                                >
+                                  {formatCompactFame(ev.kill_fame)}
+                                </div>
+                                <div className="text-[11px] text-zinc-500">
+                                  {ev.participants} {isEs ? "jug." : "pl."}
+                                </div>
+                              </div>
+                              <ChevronRight
+                                className="wl-slide shrink-0 text-zinc-500 group-hover:text-white motion-safe:group-hover:[transform:translateX(2px)]"
+                                size={15}
+                              />
+                            </button>
+                          ))}
+                        </div>
+
+                        {notableKills.length > 8 && (
+                          <div className="border-t border-white/[0.07] px-4 py-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setShowAllKills((prev) => !prev)}
+                              className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
+                            >
+                              {showAllKills
+                                ? isEs
+                                  ? "Mostrar menos"
+                                  : "Show less"
+                                : isEs
+                                  ? `Ver todas (${notableKills.length})`
+                                  : `Show all (${notableKills.length})`}
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </Panel>
                   {/* MVPs / Jugadores destacados */}
                   {(detail.top_killers.length > 0 ||
                     detail.top_fame.length > 0) && (
@@ -1502,148 +1644,6 @@ export function BattlesView({
                       </div>
                     </Panel>
                   )}
-
-                  {/* Tactical Killfeed: Bajas destacadas */}
-                  <Panel className="overflow-hidden">
-                    <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <Swords className="h-3.5 w-3.5 text-zinc-400" />
-                        <h4 className="text-[14px] font-semibold tracking-tight text-zinc-100">
-                          {isEs ? "Bajas destacadas" : "Notable kills"}
-                        </h4>
-                      </div>
-                      <span className="tabular-nums text-[11.5px] text-zinc-500">
-                        {killsLoading
-                          ? isEs
-                            ? "Cargando..."
-                            : "Loading..."
-                          : `${notableKills.length} ${isEs ? "bajas" : "kills"}`}
-                      </span>
-                    </div>
-
-                    {killsLoading && notableKills.length === 0 ? (
-                      <div className="space-y-2 p-4">
-                        {Array.from({ length: 4 }, (_, i) => (
-                          <div
-                            key={`ksk-${i}`}
-                            className="h-12 animate-pulse rounded-md bg-[#161619]"
-                          />
-                        ))}
-                      </div>
-                    ) : notableKills.length === 0 ? (
-                      <InlineEmptyState
-                        message={
-                          isEs
-                            ? "Sin eventos de bajas disponibles para esta batalla."
-                            : "No kill events available for this battle."
-                        }
-                      />
-                    ) : (
-                      <>
-                        <div className="max-h-[460px] divide-y divide-white/[0.06] overflow-y-auto">
-                          {(showAllKills
-                            ? notableKills
-                            : notableKills.slice(0, 8)
-                          ).map((ev) => (
-                            <div
-                              key={ev.event_id}
-                              className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.02]"
-                            >
-                              {/* Killer -> Victim with real weapon icons & IP */}
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <AlbionItemIcon
-                                  itemId={ev.killer_weapon ?? ""}
-                                  quality={ev.killer_weapon_quality}
-                                  size={28}
-                                  alt={ev.killer_name}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 text-[12.5px]">
-                                    <span className="truncate font-semibold text-zinc-100">
-                                      {ev.killer_name}
-                                    </span>
-                                    {ev.killer_ip > 0 && (
-                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
-                                        {ev.killer_ip}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {ev.killer_guild && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {ev.killer_alliance
-                                        ? `[${ev.killer_alliance}] `
-                                        : ""}
-                                      {ev.killer_guild}
-                                    </div>
-                                  )}
-                                </div>
-
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
-
-                                <AlbionItemIcon
-                                  itemId={ev.victim_weapon ?? ""}
-                                  quality={ev.victim_weapon_quality}
-                                  size={28}
-                                  alt={ev.victim_name}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 text-[12.5px]">
-                                    <span className="truncate font-medium text-zinc-300">
-                                      {ev.victim_name}
-                                    </span>
-                                    {ev.victim_ip > 0 && (
-                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
-                                        {ev.victim_ip}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {ev.victim_guild && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {ev.victim_alliance
-                                        ? `[${ev.victim_alliance}] `
-                                        : ""}
-                                      {ev.victim_guild}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Kill Fame + Participants */}
-                              <div className="tabular-nums shrink-0 text-right">
-                                <div
-                                  title={formatSilver(ev.kill_fame, language)}
-                                  className="font-display text-[13px] font-semibold text-[#D4B475]"
-                                >
-                                  {formatCompactFame(ev.kill_fame)}
-                                </div>
-                                <div className="text-[11px] text-zinc-500">
-                                  {ev.participants} {isEs ? "jug." : "pl."}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-
-                        {notableKills.length > 8 && (
-                          <div className="border-t border-white/[0.07] px-4 py-2.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setShowAllKills((prev) => !prev)}
-                              className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
-                            >
-                              {showAllKills
-                                ? isEs
-                                  ? "Mostrar menos"
-                                  : "Show less"
-                                : isEs
-                                  ? `Ver todas (${notableKills.length})`
-                                  : `Show all (${notableKills.length})`}
-                            </button>
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </Panel>
                 </div>
               </div>
             </div>

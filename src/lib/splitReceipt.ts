@@ -297,7 +297,7 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   ];
   if (data.repairsOrder === "after_tax") costs.reverse();
   const ledger = [
-    { label: es ? "Cofre bruto" : "Gross chest", amount: data.gross },
+    { label: es ? "Total del cofre" : "Gross chest", amount: data.gross },
     ...costs,
     {
       label: es ? "Multas al gremio" : "Fines to guild",
@@ -305,9 +305,9 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
     },
   ];
   const bonuses = [
-    { label: es ? "Bono Caller" : "Caller bonus", amount: data.callerSilver },
+    { label: es ? "Para Caller" : "Caller bonus", amount: data.callerSilver },
     {
-      label: es ? "Bono Scout" : "Scout bonus",
+      label: es ? "Para Scouts" : "Scout bonus",
       amount: data.scoutsTotalSilver,
     },
     {

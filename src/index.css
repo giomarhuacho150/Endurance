@@ -198,10 +198,6 @@
   transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.wl-clash-seam {
-  transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
 .wl-animate-pop {
   animation: wl-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -414,7 +410,6 @@
     animation: none !important;
   }
   .wl-bar-smooth,
-  .wl-clash-seam,
   .wl-panel-interactive,
   .wl-btn-primary,
   .wl-btn-secondary {
@@ -470,4 +465,31 @@
     grid-template-columns: 1fr;
     gap: 0;
   }
+}
+
+.companion-phone {
+  position: relative;
+  height: clamp(524px, calc(100vh - 174px), 724px);
+  aspect-ratio: 0.495;
+  padding: 3px;
+  border-radius: 44px;
+  background: linear-gradient(115deg, #85858b, #252529 24%, #494950 52%, #17171b 74%, #66666d);
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 22px 40px #0008;
+}
+.companion-phone::before,
+.companion-phone::after {
+  content: "";
+  position: absolute;
+  top: 24%;
+  right: -2px;
+  height: 12%;
+  width: 3px;
+  border-radius: 2px;
+  background: #505056;
+}
+.companion-phone::before {
+  top: 19%;
+  left: -2px;
+  height: 8%;
+  box-shadow: 0 64px #505056;
 }

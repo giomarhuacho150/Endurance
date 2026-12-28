@@ -7,6 +7,7 @@ use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::api::killboard::KillboardEquipment;
 use crate::core::config::AlbionServer;
 
 const LIST_CACHE_TTL: Duration = Duration::from_secs(60);
@@ -125,11 +126,29 @@ pub struct BattleDetail {
     pub guilds: Vec<BattleGuildStat>,
     pub top_killers: Vec<BattlePlayerMvp>,
     pub top_fame: Vec<BattlePlayerMvp>,
+    pub weapons: Vec<BattleWeapon>,
     pub cached: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattleWeapon {
+    pub name: String,
+    pub guild: Option<String>,
+    pub alliance: Option<String>,
+    pub weapon: String,
+    pub quality: u8,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BattleKillDetail {
+    pub summary: BattleNotableKill,
+    pub killer_equipment: KillboardEquipment,
+    pub victim_equipment: KillboardEquipment,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BattleNotableKill {
+    pub weapons: Vec<BattleWeapon>,
     pub event_id: i64,
     pub timestamp: String,
     pub killer_name: String,
@@ -603,6 +622,30 @@ impl BattlesClient {
 
         self.write_detail_cache(cache_key, detail.clone());
         Ok(detail)
+    }
+
+    pub async fn fetch_kill_detail(
+        &self,
+        server: AlbionServer,
+        event_id: i64,
+    ) -> Result<BattleKillDetail, String> {
+        if event_id <= 0 {
+            return Err("ID de baja inválido.".into());
+        }
+        self.polite_wait().await?;
+        let url = format!("{}/events/{}", server.killboard_base_url(), event_id);
+        let response = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        if response.status() == StatusCode::TOO_MANY_REQUESTS {
+            self.record_rate_limit();
+            return Err("rate_limited".into());
+        }
+        let event = response
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json::<Value>()
+            .await
+            .map_err(|e| e.to_string())?;
+        parse_kill_detail(&event, event_id).ok_or_else(|| "No se pudo leer la baja.".to_string())
     }
 
     /// Fetches and caches up to 20 notable kills (`/api/gameinfo/events/battle/{id}`, limit 20,
@@ -1202,20 +1245,126 @@ pub fn parse_battle_detail_json(
         guilds: core.guilds,
         top_killers,
         top_fame,
+        weapons: collect_object_entries(obj.get("players"))
+            .into_iter()
+            .filter_map(|(_, player)| battle_weapon(player))
+            .collect(),
         cached: false,
     })
 }
 
 fn extract_actor_weapon(actor: &serde_json::Map<String, Value>) -> (Option<String>, u8) {
-    let Some(eq) = actor.get("Equipment").and_then(Value::as_object) else {
+    let Some(eq) = actor
+        .get("Equipment")
+        .or_else(|| actor.get("equipment"))
+        .and_then(Value::as_object)
+    else {
         return (None, 1);
     };
-    let Some(main_hand) = eq.get("MainHand").and_then(Value::as_object) else {
+    let Some(main_hand) = eq
+        .get("MainHand")
+        .or_else(|| eq.get("mainHand"))
+        .and_then(Value::as_object)
+    else {
         return (None, 1);
     };
     let weapon = val_opt_str(main_hand, &["Type", "type"]);
     let quality = (val_i64(main_hand, &["Quality", "quality"]).clamp(1, 5)) as u8;
     (weapon, quality)
+}
+
+fn battle_weapon(actor: &serde_json::Map<String, Value>) -> Option<BattleWeapon> {
+    let (weapon, quality) = extract_actor_weapon(actor);
+    Some(BattleWeapon {
+        name: val_opt_str(actor, &["Name", "name"])?,
+        guild: val_opt_str(actor, &["GuildName", "guildName"]),
+        alliance: val_opt_str(
+            actor,
+            &[
+                "AllianceTag",
+                "allianceTag",
+                "AllianceName",
+                "allianceName",
+                "alliance",
+            ],
+        ),
+        weapon: weapon?,
+        quality,
+    })
+}
+
+fn parse_kill_detail(event: &Value, id: i64) -> Option<BattleKillDetail> {
+    let summary = parse_notable_kill(event)?;
+    if summary.event_id != id {
+        return None;
+    }
+    let equipment = |actor: &str| {
+        serde_json::from_value::<KillboardEquipment>(event[actor]["Equipment"].clone()).ok()
+    };
+    Some(BattleKillDetail {
+        summary,
+        killer_equipment: equipment("Killer")?,
+        victim_equipment: equipment("Victim")?,
+    })
+}
+
+fn parse_notable_kill(entry: &Value) -> Option<BattleNotableKill> {
+    let obj = entry.as_object()?;
+    let event_id = val_i64(obj, &["EventId", "eventId"]);
+    let killer = obj.get("Killer")?.as_object()?;
+    let victim = obj.get("Victim")?.as_object()?;
+    let killer_name = val_str(killer, &["Name", "name"]);
+    let victim_name = val_str(victim, &["Name", "name"]);
+    if event_id <= 0 || killer_name.is_empty() || victim_name.is_empty() {
+        return None;
+    }
+
+    let (killer_weapon, killer_weapon_quality) = extract_actor_weapon(killer);
+    let (victim_weapon, victim_weapon_quality) = extract_actor_weapon(victim);
+    let killer_ip = val_i64(killer, &["AverageItemPower", "averageItemPower"]).max(0);
+    let victim_ip = val_i64(victim, &["AverageItemPower", "averageItemPower"]).max(0);
+    let kill_fame = val_i64(obj, &["TotalVictimKillFame", "totalVictimKillFame"]).max(0);
+    let participants_list = obj.get("Participants").and_then(Value::as_array);
+    let participants_arr_len = participants_list.map_or(0, Vec::len) as u32;
+    let participants = val_u32(obj, &["numberOfParticipants"])
+        .max(participants_arr_len)
+        .max(1);
+
+    let weapons = [killer, victim]
+        .into_iter()
+        .chain(
+            participants_list
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_object),
+        )
+        .filter_map(battle_weapon)
+        .collect();
+    Some(BattleNotableKill {
+        weapons,
+        event_id,
+        timestamp: val_str(obj, &["TimeStamp", "timestamp"]),
+        killer_name,
+        killer_guild: val_opt_str(killer, &["GuildName", "guildName"]),
+        killer_alliance: val_opt_str(
+            killer,
+            &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
+        ),
+        killer_weapon,
+        killer_weapon_quality,
+        killer_ip,
+        victim_name,
+        victim_guild: val_opt_str(victim, &["GuildName", "guildName"]),
+        victim_alliance: val_opt_str(
+            victim,
+            &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
+        ),
+        victim_weapon,
+        victim_weapon_quality,
+        victim_ip,
+        kill_fame,
+        participants,
+    })
 }
 
 /// Parses Albion Gameinfo `/events/battle/{id}` JSON array into top notable kills
@@ -1231,63 +1380,10 @@ pub fn parse_battle_notable_kills_json(
     let mut out: Vec<BattleNotableKill> = Vec::with_capacity(arr.len());
     let mut seen = std::collections::HashSet::new();
 
-    for entry in arr {
-        let Some(obj) = entry.as_object() else {
-            continue;
-        };
-        let event_id = val_i64(obj, &["EventId", "eventId"]);
-        if event_id <= 0 || !seen.insert(event_id) {
-            continue;
+    for kill in arr.iter().filter_map(parse_notable_kill) {
+        if seen.insert(kill.event_id) {
+            out.push(kill);
         }
-        let Some(killer) = obj.get("Killer").and_then(Value::as_object) else {
-            continue;
-        };
-        let Some(victim) = obj.get("Victim").and_then(Value::as_object) else {
-            continue;
-        };
-        let killer_name = val_str(killer, &["Name", "name"]);
-        let victim_name = val_str(victim, &["Name", "name"]);
-        if killer_name.is_empty() || victim_name.is_empty() {
-            continue;
-        }
-
-        let (killer_weapon, killer_weapon_quality) = extract_actor_weapon(killer);
-        let (victim_weapon, victim_weapon_quality) = extract_actor_weapon(victim);
-        let killer_ip = val_i64(killer, &["AverageItemPower", "averageItemPower"]).max(0);
-        let victim_ip = val_i64(victim, &["AverageItemPower", "averageItemPower"]).max(0);
-        let kill_fame = val_i64(obj, &["TotalVictimKillFame", "totalVictimKillFame"]).max(0);
-        let participants_arr_len = obj
-            .get("Participants")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len) as u32;
-        let participants = val_u32(obj, &["numberOfParticipants"])
-            .max(participants_arr_len)
-            .max(1);
-
-        out.push(BattleNotableKill {
-            event_id,
-            timestamp: val_str(obj, &["TimeStamp", "timestamp"]),
-            killer_name,
-            killer_guild: val_opt_str(killer, &["GuildName", "guildName"]),
-            killer_alliance: val_opt_str(
-                killer,
-                &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
-            ),
-            killer_weapon,
-            killer_weapon_quality,
-            killer_ip,
-            victim_name,
-            victim_guild: val_opt_str(victim, &["GuildName", "guildName"]),
-            victim_alliance: val_opt_str(
-                victim,
-                &["AllianceTag", "allianceTag", "AllianceName", "allianceName"],
-            ),
-            victim_weapon,
-            victim_weapon_quality,
-            victim_ip,
-            kill_fame,
-            participants,
-        });
     }
 
     out.sort_by(|a, b| {
@@ -1426,6 +1522,55 @@ mod tests {
         assert!(client
             .read_detail_cache(&(AlbionServer::Americas, detail.id), false)
             .is_none());
+    }
+
+    #[test]
+    fn battle_weapons_skip_absent_equipment_and_read_player_main_hands() {
+        let detail = parse_battle_detail_json(SAMPLE_BATTLE_JSON, AlbionServer::Asia).unwrap();
+        assert!(detail.weapons.is_empty());
+        let mut raw: Value = serde_json::from_str(SAMPLE_BATTLE_JSON).unwrap();
+        raw["players"]["p1"]["equipment"] = serde_json::json!({
+            "mainHand": {"type": "T7_MAIN_NATURESTAFF@1", "quality": 3}
+        });
+        let detail = parse_battle_detail_json(&raw.to_string(), AlbionServer::Asia).unwrap();
+        assert_eq!(detail.weapons.len(), 1);
+        assert_eq!(detail.weapons[0].name, "Kaelen");
+        assert_eq!(detail.weapons[0].quality, 3);
+        assert_eq!(detail.weapons[0].weapon, "T7_MAIN_NATURESTAFF@1");
+        assert_eq!(detail.weapons[0].alliance.as_deref(), Some("COAL"));
+    }
+
+    #[test]
+    fn kill_detail_checks_event_and_keeps_real_slots_and_assists() {
+        let event = serde_json::json!({
+            "EventId": 123, "TotalVictimKillFame": 90500,
+            "Killer": { "Name": "A", "GuildName": "One", "Equipment": {
+                "MainHand": { "Type": "T8_MAIN_AXE@3", "Quality": 4 },
+                "Potion": { "Type": "T6_POTION_HEAL", "Count": 2 }
+            }},
+            "Victim": { "Name": "B", "AverageItemPower": 1349.7, "Equipment": {
+                "OffHand": null, "Head": { "Type": "T7_HEAD_PLATE_SET1" }
+            }},
+            "Participants": [
+                { "Name": "C", "AllianceTag": "ALLY", "Equipment": {
+                    "MainHand": { "Type": "T6_MAIN_HOLYSTAFF" }
+                }},
+                { "Name": "D", "Equipment": null }
+            ]
+        });
+        assert!(parse_kill_detail(&event, 122).is_none());
+        let kill = parse_kill_detail(&event, 123).unwrap();
+        assert_eq!(kill.summary.weapons.len(), 2);
+        assert_eq!(kill.summary.weapons[1].alliance.as_deref(), Some("ALLY"));
+        assert_eq!(kill.summary.participants, 2);
+        assert_eq!(kill.summary.victim_ip, 1350);
+        assert_eq!(kill.killer_equipment.potion.unwrap().count, 2);
+        assert_eq!(kill.killer_equipment.main_hand.unwrap().quality, 4);
+        assert!(kill.victim_equipment.off_hand.is_none());
+        assert_eq!(
+            kill.victim_equipment.head.unwrap().item_type,
+            "T7_HEAD_PLATE_SET1"
+        );
     }
 
     #[test]

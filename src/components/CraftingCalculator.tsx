@@ -1,3 +1,4 @@
+import { useDismissLayer } from "../lib/shortcuts";
 import {
   useCallback,
   useEffect,
@@ -8,6 +9,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  Castle,
+  Tent,
+  TreePalm,
   ChevronDown,
   Minus,
   Plus,
@@ -29,7 +33,7 @@ import {
   replaceItemTier,
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
-import { formatSilver } from "../lib/i18n";
+import { formatCompactSilver, formatSilver } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type {
   AlbionServer,
@@ -79,34 +83,33 @@ const HIDEOUT_LOCATION_ID = "Hideout";
 const HO_BIOMES = [
   {
     city: "Thetford",
-    labelEs: "Pantano / Thetford",
-    labelEn: "Swamp / Thetford",
+    labelEs: "Pantano",
+    labelEn: "Swamp",
   },
   {
     city: "Lymhurst",
-    labelEs: "Bosque / Lymhurst",
-    labelEn: "Forest / Lymhurst",
+    labelEs: "Bosque",
+    labelEn: "Forest",
   },
   {
     city: "Bridgewatch",
-    labelEs: "Estepa / Bridgewatch",
-    labelEn: "Steppe / Bridgewatch",
+    labelEs: "Estepa",
+    labelEn: "Steppe",
   },
   {
     city: "Martlock",
-    labelEs: "Tierras Altas / Martlock",
-    labelEn: "Highlands / Martlock",
+    labelEs: "Tierras Altas",
+    labelEn: "Highlands",
   },
   {
     city: "Fort Sterling",
-    labelEs: "Montaña / Fort Sterling",
-    labelEn: "Mountain / Fort Sterling",
+    labelEs: "Montaña",
+    labelEn: "Mountain",
   },
 ] as const;
 
 const HO_POWER_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 const HO_ZONE_QUALITIES = [1, 2, 3, 4, 5, 6] as const;
-const DAILY_BONUS_OPTIONS = [0, 10, 20] as const;
 
 const SELL_CITIES = [
   "Black Market",
@@ -129,7 +132,6 @@ interface CraftingPrefs {
   hoPowerLevel: number;
   hoZoneQuality: number;
   hoBiome: string;
-  dailyBonusPct: number;
   stationFeePer100: number;
   sellCity: string;
   premiumTax: boolean;
@@ -143,7 +145,6 @@ const DEFAULT_CRAFTING_PREFS: CraftingPrefs = {
   hoPowerLevel: 5,
   hoZoneQuality: 3,
   hoBiome: "Lymhurst",
-  dailyBonusPct: 0,
   stationFeePer100: 400,
   sellCity: "Black Market",
   premiumTax: true,
@@ -162,11 +163,6 @@ function loadCraftingPrefs(): CraftingPrefs {
     ];
     const validBiomes: readonly string[] = HO_BIOMES.map((b) => b.city);
     const validSell: readonly string[] = SELL_CITIES;
-    const daily =
-      typeof parsed.dailyBonusPct === "number" &&
-      Number.isFinite(parsed.dailyBonusPct)
-        ? Math.min(50, Math.max(0, Math.round(parsed.dailyBonusPct)))
-        : 0;
     return {
       island:
         parsed.island === true && parsed.craftingCity !== HIDEOUT_LOCATION_ID,
@@ -190,7 +186,6 @@ function loadCraftingPrefs(): CraftingPrefs {
         validBiomes.includes(parsed.hoBiome)
           ? parsed.hoBiome
           : DEFAULT_CRAFTING_PREFS.hoBiome,
-      dailyBonusPct: daily,
       stationFeePer100:
         typeof parsed.stationFeePer100 === "number" &&
         Number.isFinite(parsed.stationFeePer100)
@@ -403,9 +398,9 @@ const field =
 const control =
   "wl-input no-spinners h-9 w-full min-w-0 rounded-lg px-2.5 tabular-nums";
 const segment =
-  "flex min-w-0 items-center gap-0.5 rounded-lg bg-surface p-0.5";
+  "flex min-w-0 items-center gap-0.5 rounded-lg bg-inset p-0.5";
 const choice =
-  "flex-1 rounded-md px-2 py-1 text-[12px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/10 aria-pressed:text-white disabled:opacity-30";
+  "flex-1 rounded-md px-2 py-1 text-[12px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-30";
 const panel =
   "min-w-0 overflow-hidden rounded-xl border border-white/[0.08] bg-surface";
 const heading = "font-display text-[16px] font-semibold 2xl:text-[19px]";
@@ -439,6 +434,7 @@ export function CraftingCalculator({
   const [selectedNameEn, setSelectedNameEn] = useState(firstItem.nameEn ?? "");
   const [enchantment, setEnchantment] = useState(firstItem.enchantment ?? 0);
   const [expanded, setExpanded] = useState(false);
+  useDismissLayer(expanded, () => setExpanded(false), false);
   const [qtyDraft, setQtyDraft] = useState<string | null>(null);
 
   // Crafting parameters (persisted cleanly in localStorage)
@@ -454,16 +450,6 @@ export function CraftingCalculator({
     initialPrefs.hoZoneQuality,
   );
   const [hoBiome, setHoBiome] = useState<string>(initialPrefs.hoBiome);
-  const [dailyBonusPct, setDailyBonusPct] = useState<number>(
-    initialPrefs.dailyBonusPct,
-  );
-  const [customDailyBonusStr, setCustomDailyBonusStr] = useState<string>(() =>
-    initialPrefs.dailyBonusPct === 0 ||
-    initialPrefs.dailyBonusPct === 10 ||
-    initialPrefs.dailyBonusPct === 20
-      ? ""
-      : String(initialPrefs.dailyBonusPct),
-  );
   const [island, setIsland] = useState(initialPrefs.island);
   const [totalFce, setTotalFce] = useState(0);
   const [journalTier, setJournalTier] = useState(0);
@@ -491,7 +477,6 @@ export function CraftingCalculator({
       hoPowerLevel,
       hoZoneQuality,
       hoBiome,
-      dailyBonusPct,
       stationFeePer100,
       sellCity,
       premiumTax,
@@ -504,7 +489,6 @@ export function CraftingCalculator({
     hoPowerLevel,
     hoZoneQuality,
     hoBiome,
-    dailyBonusPct,
     stationFeePer100,
     sellCity,
     premiumTax,
@@ -816,9 +800,11 @@ export function CraftingCalculator({
               : `Prices updated (${ids.length} items).`,
           );
         }
-      } catch (err) {
+      } catch {
         if (seq === priceFetchSeqRef.current) {
-          onNotifyRef.current(String(err));
+          onNotifyRef.current(
+            isEs ? "No se pudieron actualizar los precios." : "Could not refresh prices.",
+          );
         }
       } finally {
         if (seq === priceFetchSeqRef.current) {
@@ -930,6 +916,7 @@ export function CraftingCalculator({
       return;
     }
     if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape" && dropdownOpen) e.preventDefault();
       setSearchQuery("");
       setDropdownOpen(false);
       return;
@@ -945,19 +932,20 @@ export function CraftingCalculator({
   }
 
   async function handleSyncFullRecipes() {
+    const failure = tr("No se pudieron actualizar las recetas.", "Could not update recipes.");
     setSyncingRecipes(true);
     try {
       const st = await api.ensureCraftingRecipes(true);
       setRecipesVersion((v) => v + 1);
       onNotify(
-        st.warning
-          ? st.warning
+        st.warning || !st.total_recipes
+          ? failure
           : isEs
-            ? `Catálogo oficial sincronizado (${st.total_recipes.toLocaleString()} recetas).`
-            : `Official recipe catalog synced (${st.total_recipes.toLocaleString()} recipes).`,
+            ? `Catálogo actualizado (${st.total_recipes.toLocaleString()} recetas).`
+            : `Recipe catalog updated (${st.total_recipes.toLocaleString()} recipes).`,
       );
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(failure);
     } finally {
       setSyncingRecipes(false);
     }
@@ -1069,7 +1057,7 @@ export function CraftingCalculator({
         ho_power_level: hoPowerLevel,
         ho_zone_quality: hoZoneQuality,
         ho_biome: hoBiome,
-        daily_bonus_pct: dailyBonusPct,
+        daily_bonus_pct: 0,
         use_focus: useFocus,
         rrr_override_pct: parsedRrrOverride,
         station_fee_per_100: stationFeePer100,
@@ -1115,7 +1103,6 @@ export function CraftingCalculator({
     hoPowerLevel,
     hoZoneQuality,
     hoBiome,
-    dailyBonusPct,
     useFocus,
     parsedRrrOverride,
     stationFeePer100,
@@ -1168,7 +1155,7 @@ export function CraftingCalculator({
               left: dropdownRect.left,
               width: dropdownRect.width,
             }}
-            className="wl-modal-surface z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
+            className="wl-modal-surface tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
           >
             {!searchQuery.trim() ? (
               <>
@@ -1226,13 +1213,13 @@ export function CraftingCalculator({
                       alt={primary}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium">
+                      <div className="wrap-anywhere text-[13px] font-medium">
                         {primary}
                       </div>
                       {secondary &&
                         secondary !== primary &&
                         !isRawAlbionItemId(secondary) && (
-                          <div className="truncate text-[11px] text-zinc-400">
+                          <div className="wrap-anywhere text-[11px] text-zinc-400">
                             {secondary}
                           </div>
                         )}
@@ -1257,229 +1244,6 @@ export function CraftingCalculator({
     if (next === "ho") setCraftingCity(HIDEOUT_LOCATION_ID);
     else if (isHideoutMode) setCraftingCity(hoBiome);
   }
-  const commandBar = (
-    <div className="grid items-center gap-5 border-b border-white/[0.08] pb-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,1fr)_minmax(282px,0.9fr)] lg:divide-x lg:divide-white/[0.08] 2xl:gap-9 2xl:pb-6">
-      <div className="flex min-w-0 items-center gap-3 lg:pr-5 2xl:gap-5 2xl:pr-9">
-        <AlbionItemIcon itemId={targetItemId} size={68} alt={displayTitle} />
-        <div className="min-w-0 flex-1 space-y-2">
-          <div ref={searchInputWrapRef} className="relative">
-            <Search
-              className="pointer-events-none absolute top-2.5 left-3 text-zinc-400"
-              size={15}
-            />
-            <input
-              className={
-                control +
-                " truncate pr-9 pl-9 font-semibold" +
-                (dropdownOpen ? "" : " placeholder:text-zinc-100!")
-              }
-              value={searchQuery}
-              placeholder={
-                dropdownOpen
-                  ? tr("Buscar objeto…", "Search items…")
-                  : displayTitle
-              }
-              aria-label={tr("Buscar objeto", "Search items")}
-              title={displayTitle}
-              autoComplete="off"
-              onKeyDown={handleSearchKeyDown}
-              onFocus={() => {
-                setDropdownOpen(true);
-                setHighlightIdx(0);
-              }}
-              onClick={() => setDropdownOpen(true)}
-              onChange={(event) => {
-                setSearchQuery(event.target.value);
-                setDropdownOpen(true);
-                setHighlightIdx(0);
-              }}
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                aria-label={tr("Limpiar búsqueda", "Clear search")}
-                className="absolute top-2.5 right-3 text-zinc-400"
-                onClick={() => {
-                  setSearchQuery("");
-                  setDropdownOpen(false);
-                }}
-              >
-                <X size={15} />
-              </button>
-            )}
-            {autocompletePortal}
-          </div>
-          <div className="flex gap-2">
-            <div className={segment + " flex-1"} role="group" aria-label="Tier">
-              {TIERS.map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  className={choice + " px-0.5"}
-                  aria-pressed={t === activeTier}
-                  onClick={() => handleTierSwitch(t)}
-                >
-                  T{t}
-                </button>
-              ))}
-            </div>
-            <div
-              className={segment + " flex-1"}
-              role="group"
-              aria-label={tr("Encantamiento", "Enchantment")}
-            >
-              {ENCHANTS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  className={choice + " px-0.5"}
-                  disabled={n > maxEnchant}
-                  aria-pressed={n === effectiveEnchantment}
-                  onClick={() => setEnchantment(n)}
-                >
-                  .{n}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
-      <div className="space-y-2 lg:pr-5 2xl:pr-9">
-        <div
-          role="group"
-          aria-label={tr("Lugar de crafteo", "Crafting location")}
-          className={segment + " h-9"}
-        >
-          {[
-            ["city", tr("Ciudad real", "Royal city")],
-            ["island", tr("Isla", "Island")],
-            ["ho", tr("Escondite HO", "Hideout")],
-          ].map(([key, label]) => (
-            <button
-              key={key}
-              type="button"
-              className={choice + " flex-auto whitespace-nowrap"}
-              aria-pressed={location === key}
-              onClick={() => changeLocation(key)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        {isHideoutMode ? (
-          <select
-            aria-label={tr("Bioma", "Biome")}
-            value={hoBiome}
-            className={control}
-            onChange={(e) => setHoBiome(e.target.value)}
-          >
-            {HO_BIOMES.map((b) => (
-              <option key={b.city} value={b.city}>
-                {isEs ? b.labelEs : b.labelEn}
-              </option>
-            ))}
-          </select>
-        ) : (
-          <select
-            aria-label={tr("Ciudad de crafteo", "Crafting city")}
-            value={craftingCity}
-            className={control}
-            onChange={(e) => setCraftingCity(e.target.value)}
-          >
-            {CRAFTING_CITIES.map((city) => (
-              <option key={city} value={city}>
-                {city}
-                {recipe?.bonus_city === city && " · +" + recipe.bonus_pct + "%"}
-              </option>
-            ))}
-          </select>
-        )}
-      </div>
-      <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2 text-[13px] font-medium">
-        <span>{tr("Foco", "Focus")}</span>
-        <button
-          type="button"
-          role="switch"
-          aria-label={tr("Foco", "Focus")}
-          aria-checked={useFocus}
-          onClick={() => setUseFocus(!useFocus)}
-          className="flex h-9 items-center justify-end gap-3"
-        >
-          <span className="text-xs text-zinc-400">
-            {profitReport && !profitReport.has_returnable_materials
-              ? tr("Sin retorno", "No returns")
-              : useFocus && profitReport
-                ? fmt(profitReport.total_focus_used) + tr(" de foco", " focus")
-                : tr("Sin foco", "No focus")}
-          </span>
-          <span
-            className={
-              "flex h-5 w-9 items-center rounded-full p-0.5 " +
-              (useFocus ? "bg-white" : "bg-zinc-700")
-            }
-          >
-            <span
-              className={
-                "wl-slide size-4 rounded-full bg-canvas " +
-                (useFocus ? "[transform:translateX(1rem)]" : "")
-              }
-            />
-          </span>
-        </button>
-        <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
-        <div className="flex h-9 min-w-0 items-center justify-end gap-2">
-          <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-inset">
-            <button
-              type="button"
-              aria-label={tr("Restar", "Decrease")}
-              className="p-2 text-zinc-400 hover:text-white"
-              disabled={craftsQty <= 1}
-              onClick={() => setCraftsQty(craftsQty - 1)}
-            >
-              <Minus size={13} />
-            </button>
-            <input
-              id="crafts"
-              type="number"
-              min={1}
-              max={9999}
-              value={qtyDraft ?? craftsQty}
-              className="no-spinners min-w-0 w-12 text-center font-semibold"
-              onBlur={() => setQtyDraft(null)}
-              onChange={(e) => {
-                const qty = integer(e.target.value, 9999, 1);
-                setQtyDraft(e.target.value ? String(qty) : "");
-                setCraftsQty(qty);
-              }}
-            />
-            <button
-              type="button"
-              aria-label={tr("Sumar", "Increase")}
-              className="p-2 text-zinc-400 hover:text-white"
-              disabled={craftsQty >= 9999}
-              onClick={() => setCraftsQty(craftsQty + 1)}
-            >
-              <Plus size={13} />
-            </button>
-          </div>
-          <div className={segment + " h-full shrink-0"}>
-            {QUICK_QUANTITIES.map((q) => (
-              <button
-                key={q}
-                type="button"
-                className={choice}
-                aria-pressed={craftsQty === q}
-                onClick={() => setCraftsQty(q)}
-              >
-                {q}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-
   const syncRecipes = (
     <button
       type="button"
@@ -1494,13 +1258,284 @@ export function CraftingCalculator({
     </button>
   );
 
-  if (!recipe || !profitReport || recipeLoading) {
+  const toggle = (label: string, value: boolean, update: (next: boolean) => void, note: string) => (
+    <button type="button" role="switch" aria-checked={value} onClick={() => update(!value)}
+      className="group flex items-center gap-2 text-left">
+      <span className="flex h-5 w-9 shrink-0 items-center rounded-full bg-white/15 p-1 group-aria-checked:bg-white">
+        <span className="size-3 rounded-full bg-white motion-safe:transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-slate-950" />
+      </span>
+      <span className="font-semibold text-zinc-100">
+        {label}
+        <span className="block text-xs font-medium text-zinc-400">{note}</span>
+      </span>
+    </button>
+  );
+
+  const r = recipeLoading ? null : profitReport;
+  const controls = (
+    <section className="grid gap-5 border-b border-white/[0.08] pb-4 text-[13px] lg:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <AlbionItemIcon itemId={targetItemId} size={56} className="border-0! bg-transparent!" alt={displayTitle} />
+          <div className="grid min-w-0 flex-1 items-center gap-1">
+            <h2 className="font-display truncate text-lg leading-tight font-semibold text-white">
+              {displayTitle}
+            </h2>
+            <div ref={searchInputWrapRef} className="relative">
+              <Search
+                className="pointer-events-none absolute top-2.5 left-3 text-zinc-400"
+                size={15}
+              />
+              <input
+                className={control + " block pr-9 pl-9 text-[15px] font-medium"}
+                value={searchQuery}
+                placeholder={tr("Buscar un objeto para craftear…", "Search for an item to craft…")}
+                aria-label={tr("Buscar objeto", "Search items")}
+                title={displayTitle}
+                autoComplete="off"
+                onKeyDown={handleSearchKeyDown}
+                onFocus={() => {
+                  setDropdownOpen(true);
+                  setHighlightIdx(0);
+                }}
+                onClick={() => setDropdownOpen(true)}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
+                  setDropdownOpen(true);
+                  setHighlightIdx(0);
+                }}
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label={tr("Limpiar búsqueda", "Clear search")}
+                  className="absolute top-2.5 right-3 text-zinc-400"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setDropdownOpen(false);
+                  }}
+                >
+                  <X size={15} />
+                </button>
+              )}
+              {autocompletePortal}
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <span>Tier</span>
+            <div className={segment + " h-9"} role="group" aria-label="Tier">
+              {TIERS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={choice + " px-1!"}
+                  aria-pressed={t === activeTier}
+                  onClick={() => handleTierSwitch(t)}
+                >
+                  T{t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <span>{tr("Encantamiento", "Enchantment")}</span>
+            <div
+              className={segment + " h-9"}
+              role="group"
+              aria-label={tr("Encantamiento", "Enchantment")}
+            >
+              {ENCHANTS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={choice + " px-1!"}
+                  disabled={n > maxEnchant}
+                  aria-pressed={n === effectiveEnchantment}
+                  onClick={() => setEnchantment(n)}
+                >
+                  .{n}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
+          <div className="flex h-9 min-w-0 items-center justify-end gap-1">
+            <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-inset">
+              <button
+                type="button"
+                aria-label={tr("Restar", "Decrease")}
+                className="p-2 text-zinc-400 hover:text-white"
+                disabled={craftsQty <= 1}
+                onClick={() => setCraftsQty(craftsQty - 1)}
+              >
+                <Minus size={13} />
+              </button>
+              <input
+                id="crafts"
+                type="number"
+                min={1}
+                max={9999}
+                value={qtyDraft ?? craftsQty}
+                className="no-spinners min-w-0 w-12 text-center font-semibold"
+                onBlur={() => setQtyDraft(null)}
+                onChange={(e) => {
+                  const qty = integer(e.target.value, 9999, 1);
+                  setQtyDraft(e.target.value ? String(qty) : "");
+                  setCraftsQty(qty);
+                }}
+              />
+              <button
+                type="button"
+                aria-label={tr("Sumar", "Increase")}
+                className="p-2 text-zinc-400 hover:text-white"
+                disabled={craftsQty >= 9999}
+                onClick={() => setCraftsQty(craftsQty + 1)}
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+            <div className={segment + " h-full shrink-0"}>
+              {QUICK_QUANTITIES.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className={choice}
+                  aria-pressed={craftsQty === q}
+                  onClick={() => setCraftsQty(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {toggle(tr("Usar Foco", "Use Focus"), useFocus, setUseFocus,
+            !r ? "—" : !r.has_returnable_materials ? tr("Sin retorno", "No returns")
+              : (parsedRrrOverride === null ? tr("Retorno", "Return") : "Manual") +
+                " · " + pct(r.effective_rrr_pct) + (useFocus ? " · " + fmt(r.total_focus_used) + tr(" de Foco", " Focus") : ""))}
+          {toggle("Premium", premiumTax, setPremiumTax,
+            r ? tr("Impuesto", "Tax") + " · " + pct(r.market_tax_pct) : "—")}
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              className="wl-btn-primary inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-semibold"
+              disabled={!recipe || recipeLoading || fetchingPrices || !!cooldownRemaining}
+              onClick={() => recipe && void fetchBatchedPrices(recipe, server, true)}
+            >
+              <RefreshCw size={15} />
+              {tr("Actualizar precios", "Refresh prices")}
+              {cooldownRemaining > 0 && ` · ${cooldownRemaining} s`}
+            </button>
+            <span className="text-xs text-zinc-400" role="status">
+              {fetchingPrices
+                ? tr("Consultando precios…", "Checking prices…")
+                : lastUpdatedLabel}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <span>{tr("Lugar", "Location")}</span>
+          <div className={segment + " flex-1"} role="group" aria-label={tr("Lugar", "Location")}>
+            {([
+              ["city", tr("Ciudad real", "Royal city"), Castle],
+              ["island", tr("Isla", "Island"), TreePalm],
+              ["ho", tr("Escondite (HO)", "Hideout (HO)"), Tent],
+            ] as const).map(([key, label, Icon]) => (
+              <button type="button" key={key} aria-pressed={location === key}
+                onClick={() => changeLocation(key)}
+                className={choice + " flex h-8 items-center justify-center gap-1 whitespace-nowrap"}>
+                <Icon size={14} />{label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {isHideoutMode ? (
+          <div className="grid grid-cols-3 items-end gap-3">
+            <label className={field}>
+              {tr("Bioma", "Biome")}
+              <select
+                aria-label={tr("Bioma", "Biome")}
+                value={hoBiome}
+                className={control}
+                onChange={(e) => setHoBiome(e.target.value)}
+              >
+                {HO_BIOMES.map((b) => (
+                  <option key={b.city} value={b.city}>
+                    {isEs ? b.labelEs : b.labelEn}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className={field}>
+              {tr("Poder del escondite", "Hideout power")}
+              <select
+                className={control}
+                value={hoPowerLevel}
+                onChange={(e) => setHoPowerLevel(+e.target.value)}
+              >
+                {HO_POWER_LEVELS.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+            <label className={field}>
+              {tr("Calidad de zona", "Zone quality")}
+              <select
+                className={control}
+                value={hoZoneQuality}
+                onChange={(e) => setHoZoneQuality(+e.target.value)}
+              >
+                {HO_ZONE_QUALITIES.map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        ) : (
+          <label className={field}>
+            <span className="flex justify-between gap-2">
+              {tr("Ciudad", "City")}
+              {recipe?.bonus_city && recipe.bonus_pct > 0 && !recipeLoading && (
+                <span>{tr("Bono de crafteo", "Crafting bonus")} · {recipe.bonus_city} +{pct(recipe.bonus_pct)}</span>
+              )}
+            </span>
+            <select
+              aria-label={tr("Ciudad de crafteo", "Crafting city")}
+              value={craftingCity}
+              className={control}
+              onChange={(e) => setCraftingCity(e.target.value)}
+            >
+              {CRAFTING_CITIES.map((city) => (
+                <option key={city} value={city}>
+                  {city}
+                  {recipe?.bonus_city === city && recipe.bonus_pct > 0 &&
+                    " · +" + recipe.bonus_pct + "%"}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {isHideoutMode && (
+          <p className="text-xs text-zinc-400">{tr("Según el mapa de tu zona negra", "Check your Black Zone map")}</p>
+        )}
+      </div>
+    </section>
+  );
+
+  if (!recipe || !r) {
     return (
-      <div>
-        {commandBar}
+      <div className="space-y-5 tabular-nums">
+        {controls}
         <div
           role="status"
-          className="flex min-h-[45vh] flex-col items-center justify-center gap-4 text-zinc-400"
+          className="flex flex-col items-center justify-center gap-3 py-10 text-zinc-400"
         >
           {recipeLoading || (recipe && !calculationFailed) ? (
             tr("Cargando receta…", "Loading recipe…")
@@ -1528,329 +1563,384 @@ export function CraftingCalculator({
     );
   }
 
-  const r = profitReport;
+  const configRow = "grid grid-cols-2 gap-4 lg:grid-cols-4";
   const priced = r.materials.every((m) => m.unit_price_silver > 0);
   const ready = priced && !missingSellPrice;
-  const tone =
-    !ready || !r.net_profit
-      ? "text-zinc-100"
-      : r.net_profit > 0
-        ? "text-[#D4B475]"
-        : "text-[#D9535F]";
+  const profitTone = (value: number) =>
+    value > 0 ? "text-[#52B788]" : value < 0 ? "text-[#D9535F]" : "text-zinc-100";
+  const tone = profitTone(ready ? r.net_profit : 0);
   const profit = ready ? fmt(r.net_profit) : "—";
-  const kpis = [
-    [
-      tr("Ganancia neta", "Net profit"),
-      profit,
-      ready
-        ? fmt(r.net_profit_per_item) + tr(" por unidad", " per unit")
-        : !priced
-          ? tr("Faltan precios de materiales", "Missing material prices")
-          : tr("Falta el precio de venta", "Missing sell price"),
-    ],
-    [
-      "ROI",
-      ready && r.total_cost_silver ? pct(r.roi_percent) : "—",
-      tr("Sobre la inversión", "Return on investment"),
-    ],
-    [
-      tr("Plata / Foco", "Silver / Focus"),
-      priced && r.silver_per_focus !== null ? decimal(r.silver_per_focus) : "—",
-      useFocus
-        ? fmt(r.total_focus_used) + tr(" de foco", " focus")
-        : tr("Foco desactivado", "Focus off"),
-    ],
-    [
-      tr("Precio de equilibrio", "Break-even price"),
-      priced ? fmt(r.break_even_sell_price) : "—",
-      tr("Por unidad", "Per unit"),
-    ],
+  const markets = [
+    ...sellCityComparisons,
+    ...SELL_CITIES.filter((city) => !sellCityComparisons.some((q) => q.city === city))
+      .map((city) => ({ city, unitPrice: null, netProfit: null })),
   ];
   const breakdown = [
-    [
-      tr("Venta bruta", "Gross sales") +
-        " · " +
-        fmt(r.total_output_units) +
-        " " +
-        tr("uds.", "units"),
-      missingSellPrice ? "—" : fmt(r.gross_revenue_silver),
-    ],
-    [
-      tr("Materiales tras retorno", "Materials after returns"),
-      priced ? fmt(-r.materials_cost_silver) : "—",
-    ],
-    [
-      tr("Nutrición de la estación", "Station nutrition fee"),
-      fmt(-r.station_fee_silver),
-    ],
-    ...(r.recipe_silver_total
-      ? [[tr("Coste de la receta", "Recipe cost"), fmt(-r.recipe_silver_total)]]
-      : []),
-    [
-      (premiumTax
-        ? tr("Impuesto Premium", "Premium tax")
-        : tr("Impuesto sin Premium", "Non-Premium tax")) +
-        " · " +
-        pct(r.market_tax_pct) +
-        (r.setup_fee_pct
-          ? tr(" + orden ", " + setup ") + pct(r.setup_fee_pct)
-          : ""),
-      missingSellPrice ? "—" : fmt(-r.tax_and_setup_silver),
-    ],
-    [
-      journalTier
-        ? tr("Diarios llenos", "Filled journals") + " · " + fmt(r.journal_yield)
-        : tr("Sin diarios", "No journals"),
-      journalTier ? fmt(r.journal_profit) : "—",
-    ],
+    [tr("Venta estimada", "Estimated sales") + " · " + fmt(r.total_output_units) + tr(" uds.", " units"),
+      missingSellPrice ? "—" : fmt(r.gross_revenue_silver)],
+    [tr("Coste real tras devolución", "Cost after returns"), priced ? fmt(-r.total_cost_silver) : "—"],
+    [tr("Impuesto de mercado", "Market tax") + " · " + pct(r.market_tax_pct) +
+      (r.setup_fee_pct ? tr(" + orden ", " + setup ") + pct(r.setup_fee_pct) : ""),
+      missingSellPrice ? "—" : fmt(-r.tax_and_setup_silver)],
   ];
-  const tableGrid =
-    "grid grid-cols-[minmax(0,1fr)_72px_85px_132px_minmax(95px,0.42fr)] items-center gap-3 px-4 text-right 2xl:grid-cols-[minmax(0,1fr)_100px_130px_165px_minmax(110px,0.4fr)] 2xl:px-6";
+  const tableGrid = "grid grid-cols-[minmax(0,1fr)_70px_120px_100px] items-center gap-3 px-4 text-right 2xl:px-6";
   const buttonTitle = tr("Recuperar precio de mercado", "Restore market price");
-  const configRow = "grid grid-cols-4 gap-4 2xl:gap-6";
   return (
-    <div className="tabular-nums">
-      {commandBar}
-      <dl className="grid grid-cols-[1.25fr_0.85fr_1fr_1fr] items-end divide-x divide-white/[0.08] py-4 2xl:py-7">
-        {kpis.map(([label, value, note], index) => (
-          <div key={label} className="min-w-0 px-6 first:pl-0 2xl:px-10">
-            <dt className="text-xs font-medium text-zinc-400">{label}</dt>
-            <dd
-              title={value}
-              className={
-                "font-display mt-1.5 truncate leading-none font-semibold " +
-                (index
-                  ? "text-[clamp(26px,2.1vw,36px)]"
-                  : "text-[clamp(34px,2.8vw,42px)] " + tone)
-              }
-            >
-              {value}
-            </dd>
-            <p className="mt-1.5 text-[11px] text-zinc-500 2xl:text-xs">
-              {note}
-            </p>
-          </div>
-        ))}
-      </dl>
-      <div className="flex items-center gap-3 border-t border-white/[0.08] py-3 text-xs 2xl:py-4">
-        <label className="flex shrink-0 items-center gap-3 font-semibold">
-          {tr("Venta en ", "Sell in ")}
-          {sellCity}
-          <SilverInput
-            language={language}
-            value={effectiveSellUnitPrice}
-            onChange={setSellPriceOverride}
-            ariaLabel={tr("Precio de venta unitario", "Unit sell price")}
-            className="wl-input h-9 w-40 rounded-lg px-3 text-right font-semibold"
-            placeholder={tr("Precio por unidad", "Unit price")}
-          />
-        </label>
-        {sellPriceOverride !== null && (
-          <button
-            type="button"
-            className="text-zinc-400 hover:text-white"
-            title={buttonTitle}
-            aria-label={buttonTitle}
-            onClick={() => setSellPriceOverride(null)}
-          >
-            <RotateCcw size={14} />
-          </button>
-        )}
-        <span className="min-w-0 truncate text-zinc-400">
-          {missingSellPrice
-            ? tr(
-                "Añade un precio para calcular la ganancia.",
-                "Enter a price to calculate profit.",
-              )
-            : tr("plata por unidad", "silver per unit")}
-        </span>
-        {missingSellPrice && alternativeSellCityValid && (
-          <button
-            type="button"
-            className="shrink-0 text-zinc-200 underline underline-offset-4"
-            onClick={() => setMarket(autoSellInfo.alternativeCity!)}
-          >
-            {autoSellInfo.alternativeCity} ·{" "}
-            {fmt(autoSellInfo.alternativePrice)}
-          </button>
-        )}
-        <span className="ml-auto shrink-0 text-[11px] text-zinc-500">
-          {fetchingPrices
-            ? tr("Consultando precios…", "Checking prices…")
-            : lastUpdatedLabel}
-        </span>
-        <button
-          type="button"
-          className="wl-btn-secondary flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
-          disabled={fetchingPrices || !!cooldownRemaining}
-          title={tr("Actualizar precios", "Refresh prices")}
-          aria-label={tr("Actualizar precios", "Refresh prices")}
-          onClick={() => void fetchBatchedPrices(recipe, server, true)}
-        >
-          <RefreshCw size={14} />
-          {cooldownRemaining > 0 && cooldownRemaining + "s"}
-        </button>
-        <button
-          type="button"
-          className="wl-btn-secondary flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
-          aria-controls="craft-settings"
-          aria-expanded={expanded}
-          onClick={() => setExpanded(!expanded)}
-        >
-          <SlidersHorizontal size={14} />
-          {tr("Ajustes avanzados", "Advanced settings")}
-          <ChevronDown
-            className={
-              "wl-slide " + (expanded ? "[transform:rotate(180deg)]" : "")
-            }
-            size={14}
-          />
-        </button>
-      </div>
-      <div
-        id="craft-settings"
-        hidden={!expanded}
-        className="wl-animate-card mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
-      >
-        <div className={configRow}>
-          <label className={field}>
-            {tr(
-              "Especialización · FCE total",
-              "Total focus cost efficiency (FCE)",
-            )}
-            <input
-              type="number"
-              min={0}
-              max={1000000}
-              className={control}
-              value={totalFce || ""}
-              placeholder="0"
-              onChange={(e) => {
-                setTotalFce(integer(e.target.value, 1000000));
-                setFocusOverrideStr(null);
-              }}
-            />
-          </label>
-          <label className={field}>
-            {tr("Foco por crafteo", "Focus per craft")}
-            <input
-              type="number"
-              min={0}
-              max={50000}
-              className={control}
-              value={focusOverrideStr ?? ""}
-              placeholder={fmt(r.focus_per_craft)}
-              onChange={(e) =>
-                setFocusOverrideStr(
-                  e.target.value
-                    ? String(integer(e.target.value, 50000))
-                    : null,
-                )
-              }
-            />
-          </label>
-          <label className={field}>
-            {tr(
-              "Estación · plata por 100 de nutrición",
-              "Station · silver per 100 nutrition",
-            )}
-            <input
-              type="number"
-              min={0}
-              max={9999}
-              className={control}
-              value={stationFeePer100 || ""}
-              placeholder="0"
-              onChange={(e) =>
-                setStationFeePer100(integer(e.target.value, 9999))
-              }
-            />
-          </label>
-          <div className={field}>
-            {tr("Bono diario", "Daily bonus")}
-            <div className="flex items-center gap-2">
-              {DAILY_BONUS_OPTIONS.map((n) => (
+    <div className="space-y-5 pb-5 tabular-nums">
+      {controls}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="min-w-0 space-y-5 xl:col-span-7">
+          <section className={panel + " grid gap-4 p-4 sm:grid-cols-[1fr_auto]"}>
+            <div>
+              <h3 className={heading}>{tr("Ganancia neta", "Net profit")} · {sellCity}</h3>
+              <div title={profit} className={"font-display my-3 text-3xl font-bold xl:text-4xl " + tone}>
+                {ready && Math.abs(r.net_profit) >= 1000000000 ? formatCompactSilver(r.net_profit, language) : profit}
+              </div>
+              <span className="text-sm text-zinc-400">
+                {ready ? fmt(r.net_profit_per_item) + tr(" plata por unidad", " silver per unit")
+                  : !priced ? tr("Faltan precios de materiales", "Missing material prices")
+                  : tr("Falta el precio de venta", "Missing sell price")}
+              </span>
+            </div>
+            <dl className="min-w-56 space-y-2">
+              {[
+                [tr("Rentabilidad", "Return"), ready && r.total_cost_silver ? pct(r.roi_percent) : "—"],
+                [tr("Precio de equilibrio", "Break-even price"), priced ? fmt(r.break_even_sell_price) : "—"],
+                ...(useFocus && ready && r.silver_per_focus !== null
+                  ? [[tr("Plata por Foco", "Silver per Focus"), decimal(r.silver_per_focus)]] : []),
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-sm text-zinc-400">{label}</dt>
+                  <dd className="font-display text-lg font-semibold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-white/[0.08] pt-3 text-xs">
+              <label className="flex shrink-0 items-center gap-3 font-semibold">
+                {tr("Venta en ", "Sell in ")}
+                {sellCity}
+                <SilverInput
+                  language={language}
+                  value={effectiveSellUnitPrice}
+                  onChange={setSellPriceOverride}
+                  ariaLabel={tr("Precio de venta unitario", "Unit sell price")}
+                  className="wl-input h-9 w-40 rounded-lg px-3 text-right font-semibold"
+                  placeholder={tr("Precio por unidad", "Unit price")}
+                />
+              </label>
+              {sellPriceOverride !== null && (
                 <button
                   type="button"
-                  key={n}
-                  className={choice + " h-9"}
-                  aria-pressed={n === dailyBonusPct}
-                  onClick={() => {
-                    setDailyBonusPct(n);
-                    setCustomDailyBonusStr("");
-                  }}
+                  className="text-zinc-400 hover:text-white"
+                  title={buttonTitle}
+                  aria-label={buttonTitle}
+                  onClick={() => setSellPriceOverride(null)}
                 >
-                  {n ? "+" + n + "%" : "0%"}
+                  <RotateCcw size={14} />
+                </button>
+              )}
+              <span className="text-zinc-400">
+                {missingSellPrice
+                  ? tr(
+                      "Añade un precio para calcular la ganancia.",
+                      "Enter a price to calculate profit.",
+                    )
+                  : tr("plata por unidad", "silver per unit")}
+              </span>
+              {missingSellPrice && alternativeSellCityValid && (
+                <button
+                  type="button"
+                  className="shrink-0 text-zinc-200 underline underline-offset-4"
+                  onClick={() => setMarket(autoSellInfo.alternativeCity!)}
+                >
+                  {autoSellInfo.alternativeCity} ·{" "}
+                  {fmt(autoSellInfo.alternativePrice)}
+                </button>
+              )}
+            </div>
+          </section>
+          <section className={panel + " flex flex-col"}>
+            <header className="flex items-center justify-between gap-3 px-4 py-3 2xl:px-6 2xl:py-5">
+              <h3 className={heading}>
+                {tr("Materiales a comprar", "Materials to buy")}
+              </h3>
+              <span
+                className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-zinc-200"
+                title={String(r.effective_rrr_pct) + "%"}
+              >
+                {parsedRrrOverride !== null
+                  ? tr("Retorno manual", "Manual return")
+                  : tr("Retorno", "Return")}{" "}
+                · {pct(r.effective_rrr_pct)}
+              </span>
+            </header>
+            <div
+              className={
+                tableGrid +
+                " bg-inset py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
+              }
+            >
+              <span aria-hidden="true" />
+              <span>{tr("Cantidad", "Quantity")}</span>
+              <span>{tr("Precio unitario", "Unit price")}</span>
+              <span>Subtotal</span>
+            </div>
+            <ul className="flex flex-col divide-y divide-white/[0.08]">
+              {r.materials.map((m, i) => {
+                const mat = recipe.materials[i];
+                const label = isEs ? mat.name_es : mat.name_en;
+                // The bundled catalog falls back to a humanized ID for some artifacts.
+                const name = /^T[4-8] Artefact /i.test(label)
+                  ? tr("Artefacto T", "Artifact T") + parseItemTier(m.item_id)
+                  : label;
+                const manual = materialPriceOverrides[m.item_id] !== undefined;
+                const city = resolvedMaterialsPricing.hints[m.item_id];
+                return (
+                  <li
+                    key={m.item_id + i}
+                    className={
+                      tableGrid + " py-2 text-[13px] 2xl:py-3 2xl:text-sm"
+                    }
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5 text-left">
+                      <AlbionItemIcon size={56} itemId={m.item_id} alt={name} />
+                      <div className="min-w-0">
+                        <div className="leading-snug font-semibold wrap-anywhere" title={name}>
+                          {name}
+                        </div>
+                        <span className="text-[11px] text-zinc-400">
+                          {manual
+                            ? "Manual"
+                            : city || tr("Sin precio", "No price")}
+                          {!m.returnable && tr(" · Sin retorno", " · No returns")}
+                        </span>
+                      </div>
+                    </div>
+                    <span>
+                    {fmt(m.raw_total_qty)}
+                    <span className="block text-[11px] text-zinc-400">
+                      {tr("Uso", "Used")} · {decimal(m.effective_qty)}
+                    </span>
+                  </span>
+                  <div className="flex min-w-0 items-center gap-1">
+                      {manual && (
+                        <button
+                          type="button"
+                          title={buttonTitle}
+                          aria-label={buttonTitle + " · " + name}
+                          className="text-zinc-400 hover:text-white"
+                          onClick={() =>
+                            setMaterialPriceOverrides((prev) => {
+                              const next = { ...prev };
+                              delete next[m.item_id];
+                              return next;
+                            })
+                          }
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                      <SilverInput
+                        language={language}
+                        value={resolvedMaterialsPricing.prices[m.item_id] ?? 0}
+                        ariaLabel={tr("Precio de ", "Price of ") + name}
+                        placeholder={tr("Añadir", "Add")}
+                        className={control + " text-right"}
+                        onChange={(v) =>
+                          setMaterialPriceOverrides((prev) => ({
+                            ...prev,
+                            [m.item_id]: v,
+                          }))
+                        }
+                      />
+                    </div>
+                    <span className="font-display font-semibold">
+                      {m.unit_price_silver ? fmt(m.subtotal_silver) : "—"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-3 text-[13px] 2xl:px-6 2xl:py-5">
+              <span className="text-zinc-300">
+                {tr("Coste de materiales tras devolución", "Cost after returns")}
+              </span>
+              <strong className="font-display text-[17px]">
+                {priced ? fmt(r.materials_cost_silver) : "—"}
+              </strong>
+            </div>
+          </section>
+        </div>
+        <div className="min-w-0 space-y-5 xl:col-span-5">
+          <section className={panel + " p-4"}>
+            <h3 className={heading}>{tr("Mejores ciudades para vender", "Best cities to sell in")}</h3>
+            <div className="flex items-center gap-2 px-2 py-2 text-xs text-zinc-400">
+              <span>{includeSetupFee ? tr("Orden de venta", "Sell order") : tr("Venta instantánea", "Instant sale")}</span>
+              <span className="ml-auto">{tr("Precio unitario", "Unit price")}</span>
+              <span className="min-w-24 text-right">{tr("Ganancia", "Profit")}</span>
+            </div>
+            <div className="divide-y divide-white/[0.06]">
+              {markets.map((c, i) => (
+                <button type="button" key={c.city} onClick={() => setMarket(c.city)}
+                  aria-pressed={sellPriceOverride === null && c.city === sellCity}
+                  className={"flex w-full items-center gap-2 px-2 hover:bg-elevated aria-pressed:bg-white/10 aria-pressed:text-white " +
+                    (i === 0 && priced && c.netProfit !== null
+                      ? "rounded-lg bg-white/[0.06] py-3 text-base font-semibold text-white"
+                      : "py-1.5 text-[13px] text-zinc-300")}>
+                  <span className="w-5 font-display">{priced && c.netProfit !== null ? "#" + (i + 1) : "—"}</span>
+                  {c.city}
+                  <span className="ml-auto text-zinc-400">{c.unitPrice ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}</span>
+                  <strong className={"min-w-24 text-right " + profitTone(priced && c.netProfit !== null ? c.netProfit : 0)}>
+                    {priced && c.netProfit !== null ? fmt(c.netProfit) : "—"}
+                  </strong>
                 </button>
               ))}
+            </div>
+          </section>
+          <section className={panel + " flex flex-col px-4 2xl:px-6"}>
+            <header className="flex items-center justify-between gap-3 border-b border-white/[0.08] py-3 2xl:py-3">
+              <h3 className={heading}>
+                {tr("Resumen económico", "Economic summary")}
+              </h3>
+              <span className="text-xs text-zinc-400">{sellCity}</span>
+            </header>
+            <dl className="flex flex-1 flex-col justify-between gap-2 py-3 text-[13px] 2xl:gap-2 2xl:text-sm">
+              {breakdown.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex items-baseline justify-between gap-3"
+                >
+                  <dt className="text-zinc-400">{label}</dt>
+                  <dd className="font-semibold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex items-center justify-between border-t border-white/[0.08] py-4 font-semibold">
+              {tr("Ganancia neta", "Net profit")}
+              <span className={"font-display text-xl " + tone}>{profit}</span>
+            </div>
+            {journalTier > 0 && (
+              <p className="pb-3 text-xs text-zinc-400">
+                {tr("Diarios llenos", "Filled journals")} · {fmt(r.journal_yield)} · {fmt(r.journal_profit)} {tr("plata", "silver")}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+      <section>
+        <div className="flex items-center border-t border-white/[0.08] py-1 text-xs">
+          <button
+            type="button"
+            className="text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
+            aria-controls="craft-settings"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <SlidersHorizontal size={14} />
+            {tr("Opciones avanzadas", "Advanced settings")}
+            <ChevronDown
+              className={
+                "wl-slide " + (expanded ? "[transform:rotate(180deg)]" : "")
+              }
+              size={14}
+            />
+          </button>
+        </div>
+        <div
+          id="craft-settings"
+          hidden={!expanded}
+          className="wl-animate-card mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
+        >
+          <div className="grid grid-cols-3 gap-4 2xl:gap-6">
+            <label className={field}>
+              {tr(
+                "Eficiencia total del foco",
+                "Total focus cost efficiency",
+              )}
               <input
-                aria-label={tr(
-                  "Otro bono diario (%)",
-                  "Custom daily bonus (%)",
-                )}
-                className="wl-input no-spinners h-9 w-20 rounded-lg px-2"
-                placeholder={tr("Otro %", "Other %")}
                 type="number"
                 min={0}
-                max={50}
-                value={customDailyBonusStr}
+                max={1000000}
+                className={control}
+                value={totalFce || ""}
+                placeholder="0"
                 onChange={(e) => {
-                  const v = integer(e.target.value, 50);
-                  setCustomDailyBonusStr(e.target.value ? String(v) : "");
-                  setDailyBonusPct(v);
+                  setTotalFce(integer(e.target.value, 1000000));
+                  setFocusOverrideStr(null);
                 }}
               />
-            </div>
+            </label>
+            <label className={field}>
+              {tr("Foco por crafteo", "Focus per craft")}
+              <input
+                type="number"
+                min={0}
+                max={50000}
+                className={control}
+                value={focusOverrideStr ?? ""}
+                placeholder={fmt(r.focus_per_craft)}
+                onChange={(e) =>
+                  setFocusOverrideStr(
+                    e.target.value
+                      ? String(integer(e.target.value, 50000))
+                      : null,
+                  )
+                }
+              />
+            </label>
+            <label className={field}>
+              {tr(
+                "Estación · plata por 100 de nutrición",
+                "Station · silver per 100 nutrition",
+              )}
+              <input
+                type="number"
+                min={0}
+                max={9999}
+                className={control}
+                value={stationFeePer100 || ""}
+                placeholder="0"
+                onChange={(e) =>
+                  setStationFeePer100(integer(e.target.value, 9999))
+                }
+              />
+            </label>
           </div>
-        </div>
-        <div className={configRow}>
-          <label className={field}>
-            {tr("Retorno manual (RRR %)", "Manual return rate (RRR %)")}
-            <input
-              type="number"
-              min={0}
-              max={80}
-              step={0.01}
-              disabled={!r.has_returnable_materials}
-              value={rrrOverrideStr ?? ""}
-              placeholder={
-                tr("Automático", "Automatic") + " · " + pct(r.effective_rrr_pct)
-              }
-              className={control}
-              onChange={(e) =>
-                setRrrOverrideStr(
-                  e.target.value
-                    ? String(Math.min(80, Math.max(0, +e.target.value)))
-                    : null,
-                )
-              }
-            />
-          </label>
-          <label className={field}>
-            {tr("Ciudad de venta", "Sell city")}
-            <select
-              className={control}
-              value={sellCity}
-              onChange={(e) => setMarket(e.target.value)}
-            >
-              {SELL_CITIES.map((c) => (
-                <option key={c}>{c}</option>
-              ))}
-            </select>
-          </label>
-          <label className={field}>
-            {tr("Impuesto de venta", "Sales tax")}
-            <select
-              value={premiumTax ? "premium" : "standard"}
-              className={control}
-              onChange={(e) => setPremiumTax(e.target.value === "premium")}
-            >
-              <option value="premium">Premium · 4%</option>
-              <option value="standard">
-                {tr("Sin Premium · 8%", "No Premium · 8%")}
-              </option>
-            </select>
-          </label>
+          <div className="grid grid-cols-3 gap-4">
+            <label className={field}>
+              {tr("Retorno manual (%)", "Manual return rate (%)")}
+              <input
+                type="number"
+                min={0}
+                max={80}
+                step={0.01}
+                disabled={!r.has_returnable_materials}
+                value={rrrOverrideStr ?? ""}
+                placeholder={
+                  tr("Automático", "Automatic") + " · " + pct(r.effective_rrr_pct)
+                }
+                className={control}
+                onChange={(e) =>
+                  setRrrOverrideStr(
+                    e.target.value
+                      ? String(Math.min(80, Math.max(0, +e.target.value)))
+                      : null,
+                  )
+                }
+              />
+            </label>
+            <label className={field}>
+              {tr("Ciudad de venta", "Sell city")}
+              <select
+                className={control}
+                value={sellCity}
+                onChange={(e) => setMarket(e.target.value)}
+              >
+                {SELL_CITIES.map((c) => (
+                  <option key={c}>{c}</option>
+                ))}
+              </select>
+            </label>
           <label className={field}>
             {tr("Tipo de venta", "Sale type")}
             <select
@@ -1871,298 +1961,92 @@ export function CraftingCalculator({
           </label>
         </div>
         {isHideoutMode && (
+          <div className="col-span-2 flex self-end gap-6 pb-2.5 text-xs text-zinc-400">
+            <span>Base · {pct(r.ho_generalist_pct)}</span>
+            <span>
+              {tr("Especialidad", "Specialty")} · {pct(r.ho_specialist_pct)}
+            </span>
+            <span>
+              {tr("Calidad", "Quality")} · {pct(r.ho_quality_pct)}
+            </span>
+          </div>
+          )}
           <div className={configRow}>
             <label className={field}>
-              {tr("Poder del escondite", "Hideout power")}
+              {tr("Diario de trabajador", "Laborer journal")}
               <select
                 className={control}
-                value={hoPowerLevel}
-                onChange={(e) => setHoPowerLevel(+e.target.value)}
+                value={journalTier}
+                onChange={(e) => {
+                  setJournalTier(+e.target.value);
+                  setEmptyPrice(0);
+                  setFilledPrice(0);
+                }}
               >
-                {HO_POWER_LEVELS.map((n) => (
-                  <option key={n}>{n}</option>
+                <option value={0}>{tr("Sin diario", "No journal")}</option>
+                {TIERS.map((t) => (
+                  <option key={t} value={t}>
+                    T{t}
+                  </option>
                 ))}
               </select>
             </label>
-            <label className={field}>
-              {tr("Calidad de zona", "Zone quality")}
-              <select
-                className={control}
-                value={hoZoneQuality}
-                onChange={(e) => setHoZoneQuality(+e.target.value)}
-              >
-                {HO_ZONE_QUALITIES.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
-            </label>
-            <div className="col-span-2 flex self-end gap-6 pb-2.5 text-xs text-zinc-400">
-              <span>Base · {pct(r.ho_generalist_pct)}</span>
-              <span>
-                {tr("Especialidad", "Specialty")} · {pct(r.ho_specialist_pct)}
-              </span>
-              <span>
-                {tr("Calidad", "Quality")} · {pct(r.ho_quality_pct)}
-              </span>
-            </div>
-          </div>
-        )}
-        <div className={configRow}>
-          <label className={field}>
-            {tr("Diario de trabajador", "Laborer journal")}
-            <select
-              className={control}
-              value={journalTier}
-              onChange={(e) => {
-                setJournalTier(+e.target.value);
-                setEmptyPrice(0);
-                setFilledPrice(0);
-              }}
-            >
-              <option value={0}>{tr("Sin diario", "No journal")}</option>
-              {TIERS.map((t) => (
-                <option key={t} value={t}>
-                  T{t}
-                </option>
-              ))}
-            </select>
-          </label>
-          {journalTier > 0 ? (
-            <>
-              <label className={field}>
-                {tr("Fama del diario por crafteo", "Journal fame per craft")}
-                <input
-                  type="number"
-                  min={0}
-                  className={control}
-                  value={journalFame || ""}
-                  placeholder="0"
-                  onChange={(e) =>
-                    setJournalFame(integer(e.target.value, 1000000000))
-                  }
-                />
-              </label>
-              <label className={field}>
-                {tr("Precio del diario vacío", "Empty journal price")}
-                <SilverInput
-                  language={language}
-                  value={emptyPrice}
-                  className={control}
-                  onChange={setEmptyPrice}
-                />
-              </label>
-              <label className={field}>
-                {tr("Precio del diario lleno", "Filled journal price")}
-                <SilverInput
-                  language={language}
-                  value={filledPrice}
-                  className={control}
-                  onChange={setFilledPrice}
-                />
-              </label>
-            </>
-          ) : (
-            <span className="col-span-3 self-end pb-2.5 text-xs text-zinc-400">
-              {tr(
-                "Elige un tier para incluir la ganancia de los diarios.",
-                "Choose a journal tier to include journal income.",
-              )}
-            </span>
-          )}
-        </div>
-        <div className="flex items-center justify-between gap-4 text-xs text-zinc-400">
-          <span>
-            {tr("Bono de producción", "Production bonus")} ·{" "}
-            {pct(r.total_production_bonus_pct)}
-            {recipe.bonus_city &&
-              " · " +
-                tr("Especialidad de ", "Specialty in ") +
-                recipe.bonus_city}
-          </span>
-          {syncRecipes}
-        </div>
-      </div>
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] 2xl:gap-6">
-        <section className={panel + " flex flex-col"}>
-          <header className="flex items-center justify-between gap-3 px-4 py-3 2xl:px-6 2xl:py-5">
-            <h3 className={heading}>
-              {tr("Materiales necesarios", "Required materials")}
-            </h3>
-            <span
-              className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-zinc-200"
-              title={String(r.effective_rrr_pct) + "%"}
-            >
-              {parsedRrrOverride !== null
-                ? tr("RRR manual", "Manual RRR")
-                : "RRR"}{" "}
-              · {pct(r.effective_rrr_pct)}
-            </span>
-          </header>
-          <div
-            className={
-              tableGrid +
-              " bg-inset py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
-            }
-          >
-            <span className="text-left">Material</span>
-            <span>{tr("Cantidad", "Quantity")}</span>
-            <span>{tr("Consumo", "Used")}</span>
-            <span>{tr("Precio unitario", "Unit price")}</span>
-            <span>Subtotal</span>
-          </div>
-          <ul className="flex flex-1 flex-col justify-evenly divide-y divide-white/[0.08]">
-            {r.materials.map((m, i) => {
-              const mat = recipe.materials[i];
-              const label = isEs ? mat.name_es : mat.name_en;
-              // The bundled catalog falls back to a humanized ID for some artifacts.
-              const name = /^T[4-8] Artefact /i.test(label)
-                ? tr("Artefacto T", "Artifact T") + parseItemTier(m.item_id)
-                : label;
-              const manual = materialPriceOverrides[m.item_id] !== undefined;
-              const city = resolvedMaterialsPricing.hints[m.item_id];
-              return (
-                <li
-                  key={m.item_id + i}
-                  className={
-                    tableGrid + " py-2 text-[13px] 2xl:py-4 2xl:text-sm"
-                  }
-                >
-                  <div className="flex min-w-0 items-center gap-2.5 text-left">
-                    <AlbionItemIcon size={36} itemId={m.item_id} alt={name} />
-                    <div className="min-w-0">
-                      <div className="truncate font-semibold" title={label}>
-                        {name}
-                      </div>
-                      <span className="text-[11px] text-zinc-400">
-                        {manual
-                          ? "Manual"
-                          : city || tr("Sin precio", "No price")}
-                        {!m.returnable && tr(" · Sin retorno", " · No returns")}
-                      </span>
-                    </div>
-                  </div>
-                  <span>{fmt(m.raw_total_qty)}</span>
-                  <span className="text-zinc-400">
-                    {decimal(m.effective_qty)}
-                  </span>
-                  <div className="flex min-w-0 items-center gap-1">
-                    {manual && (
-                      <button
-                        type="button"
-                        title={buttonTitle}
-                        aria-label={buttonTitle + " · " + name}
-                        className="text-zinc-400 hover:text-white"
-                        onClick={() =>
-                          setMaterialPriceOverrides((prev) => {
-                            const next = { ...prev };
-                            delete next[m.item_id];
-                            return next;
-                          })
-                        }
-                      >
-                        <RotateCcw size={13} />
-                      </button>
-                    )}
-                    <SilverInput
-                      language={language}
-                      value={resolvedMaterialsPricing.prices[m.item_id] ?? 0}
-                      ariaLabel={tr("Precio de ", "Price of ") + name}
-                      placeholder={tr("Añadir", "Add")}
-                      className={control + " text-right"}
-                      onChange={(v) =>
-                        setMaterialPriceOverrides((prev) => ({
-                          ...prev,
-                          [m.item_id]: v,
-                        }))
-                      }
-                    />
-                  </div>
-                  <span className="font-display font-semibold">
-                    {m.unit_price_silver ? fmt(m.subtotal_silver) : "—"}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-3 text-[13px] 2xl:px-6 2xl:py-5">
-            <span className="text-zinc-300">
-              {tr("Coste tras el retorno", "Cost after returns")}
-            </span>
-            <strong className="font-display text-[17px]">
-              {priced ? fmt(r.materials_cost_silver) : "—"}
-            </strong>
-          </div>
-        </section>
-        <section className={panel + " flex flex-col px-4 2xl:px-6"}>
-          <header className="flex items-center justify-between gap-3 border-b border-white/[0.08] py-3 2xl:py-5">
-            <h3 className={heading}>
-              {tr("Desglose económico", "Cost breakdown")}
-            </h3>
-            <span className="text-xs text-zinc-400">{sellCity}</span>
-          </header>
-          <dl className="flex flex-1 flex-col justify-between gap-2 py-3 text-[13px] 2xl:gap-4 2xl:py-5 2xl:text-sm">
-            {breakdown.map(([label, value]) => (
-              <div
-                key={label}
-                className="flex items-baseline justify-between gap-3"
-              >
-                <dt className="text-zinc-400">{label}</dt>
-                <dd className="font-semibold">{value}</dd>
-              </div>
-            ))}
-            {journalTier > 0 && (
-              <p className="text-[11px] text-zinc-400">
-                {fmt(r.journal_remaining_fame)} /{" "}
-                {fmt(r.journal_fame_threshold)}{" "}
+            {journalTier > 0 ? (
+              <>
+                <label className={field}>
+                  {tr("Fama del diario por crafteo", "Journal fame per craft")}
+                  <input
+                    type="number"
+                    min={0}
+                    className={control}
+                    value={journalFame || ""}
+                    placeholder="0"
+                    onChange={(e) =>
+                      setJournalFame(integer(e.target.value, 1000000000))
+                    }
+                  />
+                </label>
+                <label className={field}>
+                  {tr("Precio del diario vacío", "Empty journal price")}
+                  <SilverInput
+                    language={language}
+                    value={emptyPrice}
+                    className={control}
+                    onChange={setEmptyPrice}
+                  />
+                </label>
+                <label className={field}>
+                  {tr("Precio del diario lleno", "Filled journal price")}
+                  <SilverInput
+                    language={language}
+                    value={filledPrice}
+                    className={control}
+                    onChange={setFilledPrice}
+                  />
+                </label>
+              </>
+            ) : (
+              <span className="col-span-3 self-end pb-2.5 text-xs text-zinc-400">
                 {tr(
-                  "de fama en el siguiente diario",
-                  "fame in the next journal",
+                  "Elige un tier para incluir la ganancia de los diarios.",
+                  "Choose a journal tier to include journal income.",
                 )}
-              </p>
+              </span>
             )}
-          </dl>
-          <div className="flex items-center justify-between border-t border-white/[0.08] py-3 text-[13px] font-semibold 2xl:py-5">
-            {tr("Ganancia neta", "Net profit")}
-            <span className={"font-display text-xl " + tone}>{profit}</span>
           </div>
-        </section>
-      </div>
-      {priced && sellCityComparisons.length > 0 && (
-        <section className="mt-5 border-t border-white/[0.08] pt-4 2xl:mt-7 2xl:pt-6">
-          <div className="mb-3 flex items-center justify-between text-[12px] text-zinc-400">
-            <h3 className={heading + " text-zinc-100"}>
-              {tr("Ganancia por ciudad", "Profit by city")}
-            </h3>
+          <div className="flex items-center justify-between gap-4 text-xs text-zinc-400">
             <span>
-              {includeSetupFee
-                ? tr("Orden de venta", "Sell order")
-                : tr("Venta instantánea", "Instant sale")}{" "}
-              · {tr("Precios de mercado", "Market prices")}
+              {tr("Bono de producción", "Production bonus")} ·{" "}
+              {pct(r.total_production_bonus_pct)}
+              {!isHideoutMode && recipe.bonus_pct > 0 && recipe.bonus_city &&
+                " · " +
+                  tr("Especialidad de ", "Specialty in ") +
+                  recipe.bonus_city}
             </span>
+            {syncRecipes}
           </div>
-          <div className="grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] divide-x divide-white/[0.08]">
-            {sellCityComparisons.map((c) => (
-              <button
-                key={c.city}
-                type="button"
-                className="px-3 py-2 text-left text-xs text-zinc-400 hover:bg-elevated aria-pressed:bg-surface"
-                aria-pressed={sellPriceOverride === null && sellCity === c.city}
-                onClick={() => setMarket(c.city)}
-              >
-                {c.city}
-                <span
-                  className={
-                    "font-display mt-1 block truncate text-base font-semibold " +
-                    (c.netProfit < 0 ? "text-[#D9535F]" : "text-zinc-100")
-                  }
-                >
-                  {fmt(c.netProfit)}
-                </span>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
+        </div>
+      </section>
     </div>
   );
 }

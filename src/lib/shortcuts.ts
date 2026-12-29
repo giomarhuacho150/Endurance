@@ -6,7 +6,6 @@ const tabs: ActiveTab[] = [
   "combatloot",
   "battles",
   "market",
-  "marketplace",
   "news",
   "mobileqr",
 ];
@@ -72,10 +71,12 @@ export function useShellShortcuts(
       } else {
         if (!enabled || editing || layers.some((l) => l.modal)) return;
         const digit =
-          /^(?:Digit|Numpad)([1-7])$/.exec(event.code)?.[1] ?? event.key;
-        if (!/^[1-7]$/.test(digit)) return;
+          /^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1] ?? event.key;
+        if (!/^[1-9]$/.test(digit)) return;
+        const next = tabs[Number(digit) - 1];
+        if (!next) return;
         layer?.dismiss();
-        startTransition(() => select(tabs[Number(digit) - 1]));
+        startTransition(() => select(next));
       }
       event.preventDefault();
     }

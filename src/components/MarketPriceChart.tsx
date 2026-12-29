@@ -70,9 +70,9 @@ interface LegendSnapshot {
 }
 
 const CHART_HEIGHT = 276;
-const PRIMARY_COLOR = "#E4E4E7";
+const PRIMARY_COLOR = "#F4F4F5";
 const COMPARE_CITY_COLOR = "#A1A1AA";
-const COMPARE_BM_COLOR = "#D4B475";
+const COMPARE_BM_COLOR = "#FFFFFF";
 
 const MONTHS_ES = [
   "Ene",
@@ -299,7 +299,7 @@ export function MarketPriceChart({
       width: Math.max(260, container.clientWidth),
       height: CHART_HEIGHT,
       layout: {
-        background: { type: ColorType.Solid, color: "#1A1E28" },
+        background: { type: ColorType.Solid, color: "#1E2534" },
         textColor: "#A1A1AA",
         fontFamily: getComputedStyle(container).fontFamily,
         fontSize: 11,
@@ -315,13 +315,13 @@ export function MarketPriceChart({
           color: "rgba(255, 255, 255, 0.24)",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#232327",
+          labelBackgroundColor: "#273044",
         },
         horzLine: {
           color: "rgba(255, 255, 255, 0.22)",
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#232327",
+          labelBackgroundColor: "#273044",
         },
       },
       rightPriceScale: {
@@ -392,7 +392,7 @@ export function MarketPriceChart({
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4,
-      crosshairMarkerBorderColor: "#12141B",
+      crosshairMarkerBorderColor: "#161B26",
       crosshairMarkerBackgroundColor: PRIMARY_COLOR,
       priceLineVisible: true,
       priceLineColor: "rgba(244, 244, 245, 0.28)",
@@ -403,9 +403,10 @@ export function MarketPriceChart({
     const compareSeries = chart.addSeries(LineSeries, {
       color: COMPARE_CITY_COLOR,
       lineWidth: 2,
+      lineStyle: LineStyle.Dashed,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 3.5,
-      crosshairMarkerBorderColor: "#12141B",
+      crosshairMarkerBorderColor: "#161B26",
       crosshairMarkerBackgroundColor: COMPARE_CITY_COLOR,
       priceLineVisible: false,
       lastValueVisible: true,
@@ -549,15 +550,12 @@ export function MarketPriceChart({
     }
   }, [primaryPoints, comparePoints, compareColor, language, timeframe]);
 
-  const primaryLabel =
-    selectedCity === "avg" ? (isEs ? "Media" : "Average") : selectedCity;
-
-  const compareLabel =
-    effectiveCompareCity === "avg"
-      ? isEs
-        ? "Media"
-        : "Average"
-      : effectiveCompareCity;
+  const cityLabel = (city: string) => {
+    if (city === "avg") return isEs ? "Media de ciudades" : "City average";
+    return isEs && city === "Black Market" ? "Mercado negro" : city;
+  };
+  const primaryLabel = cityLabel(selectedCity);
+  const compareLabel = cityLabel(effectiveCompareCity);
 
   const availableCities = useMemo(() => {
     const cities = (historyData?.series ?? [])
@@ -567,43 +565,31 @@ export function MarketPriceChart({
     return Array.from(new Set(cities));
   }, [historyData]);
 
-  const compareOptions = useMemo(() => {
-    const opts: { value: string; label: string }[] = [];
-    if (selectedCity !== "avg" && (historyData?.aggregated.length ?? 0) > 0) {
-      opts.push({ value: "avg", label: isEs ? "Media" : "Average" });
-    }
-    for (const city of availableCities) {
-      if (city !== selectedCity) {
-        opts.push({ value: city, label: city });
-      }
-    }
-    return opts;
-  }, [availableCities, selectedCity, historyData?.aggregated.length, isEs]);
+  const compareOptions = availableCities.filter((city) => city !== selectedCity);
+  if (selectedCity !== "avg" && historyData?.aggregated.length) {
+    compareOptions.unshift("avg");
+  }
 
   const legendPrice = hovered?.primaryPrice ?? stats?.last ?? null;
   const legendVolume = hovered?.volume ?? stats?.lastVolume ?? null;
-  const legendDelta = hovered ? hovered.deltaPct : stats?.deltaPct ?? null;
+  const legendDelta = hovered?.deltaPct ?? null;
   const legendTime = hovered?.timeSec ?? stats?.lastTime ?? null;
   const legendComparePrice = hovered
     ? hovered.comparePrice
     : latestComparePrice;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex min-w-0 flex-col tabular-nums">
       {/* Chart Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] px-4 py-3 sm:px-5">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <h3 className="text-[15px] font-semibold tracking-tight text-zinc-50">
-            {isEs ? "Tendencia de precio" : "Price trend"}
+            {isEs ? "Evolución del precio" : "Price trend"}
           </h3>
 
           {stats && stats.deltaPct !== null && (
             <span
-              className={`tabular-nums inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11.5px] font-semibold ${
-                stats.deltaPct >= 0
-                  ? "border-[#52B788]/30 bg-[#52B788]/10 text-[#52B788]"
-                  : "border-[#D9535F]/30 bg-[#D9535F]/10 text-[#D9535F]"
-              }`}
+              className="inline-flex items-center gap-1 rounded-md bg-elevated px-2 py-0.5 text-[11.5px] font-semibold text-zinc-100"
             >
               {stats.deltaPct >= 0 ? (
                 <TrendingUp className="h-3 w-3" />
@@ -622,7 +608,7 @@ export function MarketPriceChart({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {availableCities.length > 0 && (
             <select
               value={selectedCity}
@@ -636,10 +622,10 @@ export function MarketPriceChart({
               aria-label={isEs ? "Ciudad principal" : "Primary city"}
               className="wl-input rounded-lg px-2 py-1 text-[12px]"
             >
-              <option value="avg">{isEs ? "Media" : "Average"}</option>
+              <option value="avg">{cityLabel("avg")}</option>
               {availableCities.map((city) => (
                 <option key={city} value={city}>
-                  {city}
+                  {cityLabel(city)}
                 </option>
               ))}
             </select>
@@ -651,15 +637,15 @@ export function MarketPriceChart({
               <select
                 value={effectiveCompareCity}
                 onChange={(e) => onChangeCompareCity(e.target.value)}
-                aria-label={isEs ? "Comparar ciudad" : "Compare city"}
+                aria-label={isEs ? "Comparar con otra ciudad" : "Compare with another city"}
                 className="wl-input rounded-lg py-1 pr-2 pl-6 text-[12px]"
               >
                 <option value="">
-                  {isEs ? "Comparar..." : "Compare..."}
+                  {isEs ? "Comparar con…" : "Compare with…"}
                 </option>
-                {compareOptions.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                {compareOptions.map((city) => (
+                  <option key={city} value={city}>
+                    {cityLabel(city)}
                   </option>
                 ))}
               </select>
@@ -678,7 +664,7 @@ export function MarketPriceChart({
                     : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
-                {tf.id}
+                {tf.id === "24H" ? "24 h" : tf.days + (isEs ? " días" : " days")}
               </button>
             ))}
           </div>
@@ -688,14 +674,14 @@ export function MarketPriceChart({
       {/* Compact Top Legend Bar (60 FPS crosshair readout) */}
       {hasChartData && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-white/[0.06] bg-inset/80 px-4 py-2 text-[12px] sm:px-5">
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1 text-[13px]">
             <span className="inline-flex items-center gap-1.5">
               <span
-                className="h-2 w-2 rounded-full"
+                className="h-0.5 w-4"
                 style={{ backgroundColor: PRIMARY_COLOR }}
               />
               <span className="font-medium text-zinc-300">{primaryLabel}</span>
-              <span className="tabular-nums font-bold text-[#D4B475]">
+              <span className="tabular-nums font-bold text-zinc-100">
                 {legendPrice !== null
                   ? formatSilver(legendPrice, language)
                   : "—"}
@@ -703,11 +689,7 @@ export function MarketPriceChart({
             </span>
 
             {legendDelta !== null && (
-              <span
-                className={`tabular-nums text-[11.5px] font-semibold ${
-                  legendDelta >= 0 ? "text-[#52B788]" : "text-[#D9535F]"
-                }`}
-              >
+              <span className="text-[11.5px] font-semibold text-zinc-100">
                 {legendDelta >= 0 ? "+" : ""}
                 {legendDelta.toFixed(1)}%
               </span>
@@ -715,7 +697,7 @@ export function MarketPriceChart({
 
             {legendVolume !== null && (
               <span className="tabular-nums text-[11.5px] text-zinc-400">
-                {isEs ? "Vol:" : "Vol:"}{" "}
+                {isEs ? "Unidades" : "Units"}{" "}
                 <strong className="font-semibold text-zinc-200">
                   {formatSilver(legendVolume, language)}
                 </strong>
@@ -725,8 +707,8 @@ export function MarketPriceChart({
             {effectiveCompareCity && (
               <span className="inline-flex items-center gap-1.5">
                 <span
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: compareColor }}
+                  className="w-4 border-t-2 border-dashed"
+                  style={{ borderColor: compareColor }}
                 />
                 <span className="font-medium text-zinc-300">
                   {compareLabel}
@@ -751,7 +733,7 @@ export function MarketPriceChart({
       {/* TradingView Lightweight-Charts Stage */}
       <div
         className="relative w-full select-none"
-        style={{ height: CHART_HEIGHT }}
+        style={{ height: hasChartData ? CHART_HEIGHT : 112 }}
       >
         {hasChartData ? (
           <div
@@ -762,21 +744,11 @@ export function MarketPriceChart({
           />
         ) : (
           <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 text-center">
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-6 inset-y-8 flex flex-col justify-between opacity-35"
-            >
-              <div className="border-t border-dashed border-white/[0.09]" />
-              <div className="border-t border-dashed border-white/[0.09]" />
-              <div className="border-t border-dashed border-white/[0.09]" />
-              <div className="border-t border-white/[0.12]" />
-            </div>
-
             {loading || !requested ? (
               <div className="relative z-10 flex items-center gap-2 text-[13px] text-zinc-300">
                 <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
                 <span>
-                  {isEs ? "Cargando histórico..." : "Loading price history..."}
+                  {isEs ? "Cargando precios…" : "Loading price history..."}
                 </span>
               </div>
             ) : (
@@ -784,10 +756,10 @@ export function MarketPriceChart({
                 <p className="text-[12.5px] text-zinc-400">
                   {historyData?.rate_limited
                     ? isEs
-                      ? "Pausa breve en histórico. Reintenta en unos segundos."
-                      : "Brief pause on history. Retry in a few seconds."
+                      ? "Vuelve a consultar los precios en unos segundos."
+                      : "Try loading prices again in a few seconds."
                     : isEs
-                      ? "Sin registros históricos recientes."
+                      ? "No hay precios recientes."
                       : "No recent price history."}
                 </p>
                 <button
@@ -808,13 +780,13 @@ export function MarketPriceChart({
       {stats && hasChartData && (
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-4 py-2.5 text-[12px] text-zinc-400 sm:px-5">
           <div className="tabular-nums">
-            {isEs ? "Media del periodo:" : "Period avg:"}{" "}
+            {isEs ? "Precio medio ·" : "Average price ·"}{" "}
             <span className="font-semibold text-zinc-100">
               {formatSilver(stats.avgPrice, language)}
             </span>
           </div>
           <div className="tabular-nums">
-            {isEs ? "Volumen total:" : "Total volume:"}{" "}
+            {isEs ? "Volumen total ·" : "Total volume ·"}{" "}
             <span className="font-semibold text-zinc-200">
               {formatSilver(stats.totalVol, language)}{" "}
               {isEs ? "uds." : "units"}

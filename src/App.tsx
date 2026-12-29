@@ -2,7 +2,6 @@ import { BannerArt } from "./components/BannerArt";
 import { useShellShortcuts } from "./lib/shortcuts";
 import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
-import { MarketplaceBoard } from "./components/MarketplaceBoard";
 import { ServerSelectorModal } from "./components/ServerSelectorModal";
 import { TopNav, type ActiveTab } from "./components/TopNav";
 import { WelcomeGate } from "./components/WelcomeGate";
@@ -868,14 +867,6 @@ export default function App() {
                   onNotify={notify}
                 />
               </Activity>
-              {activeTab === "marketplace" && (
-                <MarketplaceBoard
-                  language={config.language}
-                  server={activeServer}
-                  playerName={playerSnapshot?.name ?? activePlayerName ?? null}
-                  onNotify={notify}
-                />
-              )}
               <Activity mode={activeTab === "news" ? "visible" : "hidden"}>
                 <NewsWorkspace key={config.language} language={config.language} />
               </Activity>

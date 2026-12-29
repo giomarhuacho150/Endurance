@@ -20,7 +20,6 @@ import {
   QrCode,
   Settings,
   Shield,
-  Store,
   Swords,
   Trash2,
   TrendingUp,
@@ -46,7 +45,6 @@ export type ActiveTab =
   | "combatloot"
   | "battles"
   | "market"
-  | "marketplace"
   | "news"
   | "mobileqr"
   | "settings";
@@ -170,7 +168,6 @@ export const TopNav = memo(function TopNav({
       { id: "combatloot", label: t.navCombatLoot, icon: Swords },
       { id: "battles", label: t.navBattles, icon: Shield },
       { id: "market", label: t.navMarket, icon: TrendingUp },
-      { id: "marketplace", label: t.navMarketplace, icon: Store },
       { id: "news", label: t.navNews, icon: Newspaper },
       { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
     ],
@@ -179,7 +176,6 @@ export const TopNav = memo(function TopNav({
       t.navCombatLoot,
       t.navBattles,
       t.navMarket,
-      t.navMarketplace,
       t.navNews,
       t.navMobileQr,
     ],

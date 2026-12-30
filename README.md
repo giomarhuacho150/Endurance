@@ -1,6 +1,6 @@
 # ENDURANCE
 
-si lees esto eres gay - instalador listo en 24 hrs
+si lees esto eres gay - subire el instalador listo en 24 hrs
 
 Aplicación de escritorio gratuita, de código abierto (`GPL-3.0`) y multiplataforma (Windows, Linux y macOS) para jugadores y gremios de **Albion Online**.
 

@@ -691,7 +691,8 @@ fn tracker_syncs_party_and_tracks_combat_damage_healing_and_loot() {
     }
     let after_disband = tracker.build_combat_loot_update(46_500);
     assert!(!after_disband.in_party);
-    assert!(after_disband.party_members.is_empty());
+    assert_eq!(after_disband.party_member_count, 0);
+    assert!(after_disband.party_members.iter().all(|m| m.departed));
 }
 
 #[test]
@@ -1333,10 +1334,10 @@ fn looted_by_is_key_two_and_party_loot_never_increases_individual_totals() {
             .process_message(&pickup(local, ally), 22, &catalog, &db)
             .loot_changed
     );
-    assert!(tracker
-        .build_combat_loot_update(23)
-        .party_members
-        .is_empty());
+    let after = tracker.build_combat_loot_update(23);
+    assert_eq!(after.party_member_count, 0);
+    assert_eq!(after.party_total_loot_silver, group.party_total_loot_silver);
+    assert!(after.party_members.iter().all(|member| member.departed));
 }
 
 #[test]
@@ -1742,7 +1743,7 @@ fn party_lifecycle_uses_confirmed_guids_and_keeps_solo_combat_separate() {
         let update = tracker.build_combat_loot_update(2000);
         assert_eq!(update.in_party, count > 0);
         assert_eq!(update.party_member_count, count);
-        assert_eq!(update.party_members.len(), count);
+        assert_eq!(update.party_members.iter().filter(|m| !m.departed).count(), count);
         update.party_members
     };
     for msg in [&hit, &heal] {
@@ -2807,8 +2808,8 @@ async fn world_boss_async_quotes_reconcile_every_member_and_feed_without_solo_le
         &db,
     );
     let next = tracker.build_combat_loot_update(104);
-    assert_eq!(next.party_total_loot_silver, 0);
-    assert!(next.party_loot_feed.is_empty());
+    assert_eq!(next.party_total_loot_silver, group.party_total_loot_silver);
+    assert_eq!(next.party_loot_feed, group.party_loot_feed);
 }
 
 #[test]
@@ -3109,17 +3110,18 @@ fn party_departures_and_delayed_updates_cannot_revive_old_loot_or_rosters() {
     }
     let live = tracker.build_combat_loot_update(100);
     assert_eq!(live.party_member_count, 3);
-    assert_eq!(live.party_loot_feed.len(), 1);
-    assert_eq!(live.party_total_loot_silver, 120);
+    assert_eq!(live.party_loot_feed.len(), 2);
+    assert_eq!(live.party_total_loot_silver, 720);
     tracker.process_message(&roster(71, &["eldrinsilver", "Nova"]), 200, &catalog, &db);
-    assert!(tracker.build_combat_loot_update(201).party_loot_feed.is_empty());
+    assert_eq!(tracker.build_combat_loot_update(201).party_loot_feed.len(), 2);
     tracker.process_message(&event(231, [(1, Int(71))]), 210, &catalog, &db);
     tracker.process_message(&update(238), 212, &catalog, &db);
     assert!(!tracker.is_in_party());
     tracker.process_message(&roster(72, &["eldrinsilver", "Luna"]), 300, &catalog, &db);
     let fresh = tracker.build_combat_loot_update(310);
-    assert_eq!(fresh.party_started_at_ms, Some(300));
-    assert_eq!(fresh.party_total_loot_silver, 0);
+    assert_eq!(fresh.party_started_at_ms, Some(10));
+    assert_eq!(fresh.party_member_count, 2);
+    assert_eq!(fresh.party_total_loot_silver, 720);
 }
 
 #[test]
@@ -3479,4 +3481,122 @@ fn zvz_full_guild_and_other_allied_parties_survive_scope_round_trip_without_capp
     }
     assert!(tracker.build_combat_loot_update(377).party_members.is_empty());
     assert!(tracker.build_live_session_payload(377).recent_pickups.is_empty());
+}
+
+#[test]
+fn heals_follow_the_caster_and_damage_follows_the_target_across_clusters() {
+    use Protocol16Value::{Int, IntArray, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    let character = |id, name: &str| event(29, [(0, Int(id)), (1, String(name.into()))]);
+    let change = encode_albion_op_response(41, 0, &[(0, String("4314".into()))]);
+    for msg in [
+        local_join(),
+        event(232, [(2, String("Tank".into()))]),
+        event(232, [(2, String("Healer".into()))]),
+        character(10, "Tank"), character(11, "Healer"),
+        event(6, [(0, Int(10)), (2, Int(700)), (6, Int(11))]),
+        event(6, [(0, Int(10)), (2, Int(-500)), (6, Int(99))]),
+        super::photon::decode_photon_message(&change).unwrap(),
+        character(21, "Healer"), local_join(), character(20, "Tank"),
+        event(7, [
+            (0, IntArray(vec![20, 20, 20, 20])),
+            (2, IntArray(vec![300, -900, 50, 200])),
+            (6, IntArray(vec![21, 99, 11, 0])),
+        ]),
+        event(6, [(0, Int(37439)), (2, Int(-125))]),
+    ] {
+        tracker.process_message(&msg, 100, &catalog, &db);
+    }
+    let party = tracker.build_combat_loot_update(200);
+    let member = |name| party.party_members.iter().find(|m| m.player_name == name).unwrap();
+    assert_eq!(member("Healer").healing, 1000);
+    assert_eq!(member("Tank").healing, 0);
+    assert_eq!(member("Tank").damage_taken, 1400);
+    assert_eq!(member("eldrinsilver").damage_taken, 125);
+    assert_eq!(tracker.build_live_session_payload(200).damage_taken, 125);
+}
+
+#[test]
+fn departed_loot_survives_repricing_disband_and_rejoin_until_reset() {
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let joined = event(232, [(2, String("FZE".into()))]);
+    let left = event(234, [(2, String("FZE".into()))]);
+    for msg in [local_join(), joined.clone(), world_drop("FZE", "Boss", Int(601), 2)] {
+        tracker.process_message(&msg, 10, &catalog, &db);
+    }
+    let key = tracker.due_prices(10).pop().unwrap();
+    tracker.process_message(&left, 11, &catalog, &db);
+    assert!(tracker.apply_price(AlbionServer::Americas, key, 1_000_000));
+    tracker.process_message(&joined, 12, &catalog, &db);
+    assert_eq!(tracker.build_combat_loot_update(12).party_total_loot_silver, 2_000_000);
+    tracker.process_message(&left, 13, &catalog, &db);
+    let snapshot = tracker.build_combat_loot_update(13);
+    assert_eq!(snapshot.party_total_loot_silver, 2_000_000);
+    assert_eq!(snapshot.party_member_count, 0);
+    assert!(snapshot.party_members[0].departed);
+    assert_eq!(snapshot.party_members[0].player_name, "FZE");
+    assert_eq!(snapshot.party_members[0].looted_items[0].quantity, 2);
+    tracker.reset_session(14);
+    assert!(tracker.build_combat_loot_update(14).party_members.is_empty());
+}
+
+#[test]
+fn confirmed_green_chest_counts_once_for_solo_and_zvz_before_and_after_bursts() {
+    use Protocol16Value::Int;
+    let (catalog, db) = build_test_catalog_and_db();
+    for before in [true, false] {
+        let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+        let loot = zvz_pickup("Carrier", "TREASURE_CHEST", "T4_RUNE");
+        tracker.zvz.guild.roster.insert("carrier".into());
+        if before {
+            tracker.process_message(&loot, 10, &catalog, &db);
+        }
+        let revision = tracker.zvz.snapshot().revision;
+        tracker.process_message(&event(393, [(0, Int(42)), (1, Int(7))]), 20, &catalog, &db);
+        if !before {
+            assert_ne!(tracker.zvz.snapshot().revision, revision);
+            tracker.process_message(&loot, 30, &catalog, &db);
+        }
+        tracker.process_message(&event(394, [(0, Int(42))]), 40, &catalog, &db);
+        assert_eq!(tracker.build_live_session_payload(50).chests.green, 1);
+        assert_eq!(tracker.zvz.snapshot().chests_opened, 1);
+    }
+}
+
+#[test]
+fn offline_loot_names_cover_mount_aliases_tomes_and_journals() {
+    let cold = ItemCatalog::with_item_indices(vec![], HashMap::new(), CatalogSource::Fallback);
+    for id in ["T5_MOUNT_COUGAR_KEEPER", "T5_MOUNT_COUGAR_KEEPER@1"] {
+        assert_eq!(cold.resolve_display_names(id), ("Swiftclaw".into(), "Garrapresta".into()));
+    }
+    assert_eq!(cold.resolve_display_names("T6_MOUNT_DIREWOLF").1, "Huargo");
+    assert_eq!(cold.resolve_display_names("T4_SKILLBOOK_STANDARD").1, "Tomo de conocimiento del iniciado");
+    assert_eq!(cold.resolve_display_names("T5_JOURNAL_WARRIOR_FULL").1, "Diario del herrero experto (lleno)");
+    assert_eq!(cold.resolve_display_names("OvergivenTomeMeta").1, "Tomo");
+}
+
+#[test]
+fn live_prices_wait_for_a_burst_and_flush_at_forty_distinct_ids() {
+    use Protocol16Value::String;
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    let pickup = |i| world_drop("eldrinsilver", "Boss", String(format!("T6_BAG_{i}")), 1);
+    for (time, id) in [(100, 1), (250, 2), (350, 1), (690, 3)] {
+        tracker.process_message(&pickup(id), time, &catalog, &db);
+        assert_eq!(tracker.price_batch_delay_ms(time), 800 - time);
+    }
+    assert_eq!(tracker.price_batch_delay_ms(800), 0);
+    assert_eq!(tracker.due_prices(800).len(), 3);
+    for i in 0..39 {
+        tracker.process_message(&pickup(100 + i), 900, &catalog, &db);
+    }
+    assert_eq!(tracker.price_batch_delay_ms(900), 700);
+    tracker.process_message(&pickup(139), 901, &catalog, &db);
+    assert_eq!(tracker.price_batch_delay_ms(901), 0);
+    assert_eq!(tracker.due_prices(901).len(), 40);
+    assert!(tracker.due_prices(902).is_empty());
 }

@@ -41,6 +41,7 @@ export interface LiveSessionState {
   estimatedSilver: number;
   totalFame: number;
   famePerHour: number | null;
+  damageTaken: number;
   damageDealt: number;
   healingDone: number;
   dps: number;
@@ -67,6 +68,7 @@ export function createIdleLiveSession(): LiveSessionState {
     estimatedSilver: 0,
     totalFame: 0,
     famePerHour: null,
+    damageTaken: 0,
     damageDealt: 0,
     healingDone: 0,
     dps: 0,
@@ -194,6 +196,7 @@ export function normalizeLiveSession(
     totalFame: clampNonNegInt(raw.totalFame),
     famePerHour:
       raw.famePerHour == null ? null : clampNonNegInt(raw.famePerHour),
+    damageTaken: clampNonNegInt(raw.damageTaken),
     damageDealt: clampNonNegInt(raw.damageDealt),
     healingDone: clampNonNegInt(raw.healingDone),
     dps: clampNonNegInt(raw.dps),
@@ -219,6 +222,31 @@ export function normalizeLiveSession(
         ? raw.detectedPlayerName.trim()
         : null,
   };
+}
+
+// Keep the cached table mounted on combat-only ticks. The local clock
+// already extrapolates elapsed time, fame per hour and damage per second.
+export function mergeSession(previous: LiveSessionState, next: LiveSessionState): LiveSessionState {
+  const reuse = (a: LiveLootHighlight[], b: LiveLootHighlight[]) =>
+    a.length === b.length && a.every((item, i) => {
+      const other = b[i];
+      return item.id === other.id && item.itemId === other.itemId &&
+        item.quality === other.quality && item.quantity === other.quantity &&
+        item.estimatedSilver === other.estimatedSilver && item.source === other.source &&
+        item.nameEs === other.nameEs && item.nameEn === other.nameEn &&
+        item.pickedAtMs === other.pickedAtMs && item.chestRarity === other.chestRarity;
+    }) ? a : b;
+  const recentPickups = reuse(previous.recentPickups, next.recentPickups);
+  const highlightedLoot = reuse(previous.highlightedLoot, next.highlightedLoot);
+  if (recentPickups === previous.recentPickups && highlightedLoot === previous.highlightedLoot &&
+      previous.status === next.status && previous.startedAt === next.startedAt &&
+      previous.detectedPlayerName === next.detectedPlayerName && previous.zoneName === next.zoneName &&
+      previous.damageTaken === next.damageTaken && previous.damageDealt === next.damageDealt &&
+      previous.healingDone === next.healingDone && previous.totalFame === next.totalFame &&
+      previous.dungeonsCompleted === next.dungeonsCompleted && previous.estimatedSilver === next.estimatedSilver &&
+      JSON.stringify(previous.chests) === JSON.stringify(next.chests) &&
+      JSON.stringify(previous.lootBags) === JSON.stringify(next.lootBags)) return previous;
+  return { ...next, recentPickups, highlightedLoot };
 }
 
 export function loadLiveSession(): LiveSessionState {
@@ -250,6 +278,7 @@ export function hasLiveSessionActivity(session: LiveSessionState): boolean {
     session.dungeonsCompleted > 0 ||
     session.estimatedSilver > 0 ||
     session.totalFame > 0 ||
+    session.damageTaken > 0 ||
     session.damageDealt > 0 ||
     session.healingDone > 0 ||
     totalChests > 0 ||

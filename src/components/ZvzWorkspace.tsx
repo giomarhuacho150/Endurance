@@ -1,3 +1,4 @@
+import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Minus, Plus } from "lucide-react";
 import { liveLootDisplay } from "../lib/albionItems";
@@ -32,7 +33,7 @@ function useOfficerLedger(active: boolean) {
         const result = await api.getZvzState(last?.session_id ?? null, last?.revision ?? null);
         if (disposed || generation.current !== token) return;
         setOffline(false);
-        if (result) {
+        if (result && (result.session_id !== last?.session_id || result.revision !== last.revision)) {
           current.current = result;
           setSnapshot(result);
         }
@@ -75,8 +76,10 @@ function useOfficerLedger(active: boolean) {
         ? await api.updateZvz({ session_id: snapshot.session_id, ...controls })
         : await api.getZvzState(snapshot.session_id, snapshot.revision) ?? snapshot;
       if (token !== generation.current) return;
-      current.current = result;
-      setSnapshot(result);
+      if (result.session_id !== snapshot.session_id || result.revision !== snapshot.revision) {
+        current.current = result;
+        setSnapshot(result);
+      }
       setOffline(false);
       if (snapshot.session_id === result.session_id) return result;
     } catch {
@@ -142,8 +145,9 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
         </span>
         <ChevronDown size={15} className={open ? "rotate-180" : ""} />
       </button>
-      {open && <ul className="pb-3 text-xs text-zinc-300">
-        {row.events.map((event, index) => {
+      {open && <LootList language={language} items={row.events} className="pb-3 text-xs text-zinc-300"
+        searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}>
+        {(event, index) => {
           const item = liveLootDisplay(event.item_id, language === "es" ? event.name_es : event.name_en, language === "es");
           return (
             <li key={index} className="flex items-center gap-3 py-1">
@@ -160,8 +164,8 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
               </span>
             </li>
           );
-        })}
-      </ul>}
+        }}
+      </LootList>}
     </li>
   );
 }
@@ -188,7 +192,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   }
 
   return (
-    <section className="pandora-glass mt-4 min-h-0 flex-1 overflow-y-auto rounded-2xl tabular-nums">
+    <section className="pandora-glass loot-surface mt-4 min-h-0 flex-1 overflow-y-auto rounded-2xl tabular-nums">
       <header className="relative isolate flex min-h-[clamp(200px,28vh,360px)] flex-col justify-between gap-6 overflow-hidden px-6 pb-6 pt-3 xl:px-9 2xl:pb-9">
         <BannerArt src="/assets/banners/banner-39.jpg" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />
@@ -239,8 +243,8 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
                 onClick={() => void change({ scope: value })}>{value === "guild" ? t.scopeGuild : t.scopeAlliance}</button>
             ))}
           </div>
-          {!cta && <ObjectiveCounter count={snapshot?.objectives ?? 0} language={language} disabled={disabled}
-            onChange={(objective_delta) => void change({ objective_delta })} />}
+          <ObjectiveCounter count={snapshot?.chests_opened ?? 0} language={language} disabled={disabled}
+            onChange={(objective_delta) => void change({ objective_delta })} />
           <div className="flex items-center gap-5">
             <label className="flex cursor-pointer items-center gap-2" title={t.officerPhaseHint}>
               <input type="checkbox" className="accent-zinc-200" checked={snapshot?.loot_phase_open ?? false} disabled={disabled}
@@ -270,8 +274,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
         </div>
         {showExternal && <section aria-label={t.officerRats} className="mb-4 border-y border-white/10 py-2">
           <p className="pb-2 text-xs text-zinc-400">{t.officerRatsNote}</p>
-          <ul className="max-h-64 overflow-y-auto">{external.rows.map((row) =>
-            <Looter key={row.name} row={row} language={language} />)}</ul>
+          <LootList language={language} items={external.rows} className="max-h-64 overflow-y-auto">
+            {row => <Looter key={row.name} row={row} language={language} />}
+          </LootList>
         </section>}
         {guild.rows.length > 0 && (
           <div className="grid grid-cols-[minmax(0,1.3fr)_1fr_1fr_15px] gap-4 py-2 text-right text-xs text-zinc-400">
@@ -280,9 +285,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             <span>{t.nontradable}</span>
           </div>
         )}
-        <ul className="text-zinc-200">
-          {guild.rows.map((row) => <Looter key={row.name} row={row} language={language} />)}
-        </ul>
+        <LootList language={language} items={guild.rows} className="text-zinc-200">
+          {row => <Looter key={row.name} row={row} language={language} />}
+        </LootList>
         {!guild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
           {!snapshot ? t.officerWaiting : snapshot.guild_name || snapshot.roster_count ? t.officerNoLoot : t.officerNoGuild}
         </p>}

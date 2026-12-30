@@ -114,3 +114,9 @@ export function playerSummary(row: PlayerReview, es: boolean) {
     row.resolved && (es ? "Devuelto " : "Returned ") + row.resolved,
   ].filter(Boolean).join(" · ");
 }
+
+// Preserve clipboard order. Only identical lines overlap between Albion pages.
+export function appendChestPage(previous: string, page: string) {
+  const rows = (previous + "\n" + page).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  return [...new Set(rows)].join("\n");
+}

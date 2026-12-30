@@ -54,6 +54,7 @@ pub struct ZvzSnapshot {
     pub roster_count: usize,
     pub loot_phase_open: bool,
     pub anti_trash: bool,
+    pub chests_opened: u32,
     pub objectives: u32,
     pub guild_loot: Vec<ZvzLoot>,
     pub external_loot: Vec<ZvzLoot>,
@@ -189,7 +190,7 @@ pub(super) struct ZvzLedger {
     last_combat_ms: Option<i64>,
     last_chest_ms: Option<i64>,
     inferred_chest: bool,
-    objectives: u32,
+    chests_opened: u32,
     pickups: Vec<Pickup>,
 }
 
@@ -209,7 +210,7 @@ impl Default for ZvzLedger {
             last_combat_ms: None,
             last_chest_ms: None,
             inferred_chest: false,
-            objectives: 0,
+            chests_opened: 0,
             pickups: Vec::new(),
         }
     }
@@ -295,7 +296,7 @@ impl ZvzLedger {
             self.anti_trash = enabled;
         }
         if let Some(delta) = update.objective_delta {
-            self.objectives = self.objectives.saturating_add_signed(delta);
+            self.chests_opened = self.chests_opened.saturating_add_signed(delta);
         }
         self.changed();
     }
@@ -399,7 +400,7 @@ impl ZvzLedger {
             .last_chest_ms
             .is_some_and(|t| (0..=CHEST_BURST_MS).contains(&(now.saturating_sub(t))));
         if !recent || (explicit && !self.inferred_chest) {
-            self.objectives = self.objectives.saturating_add(1);
+            self.chests_opened = self.chests_opened.saturating_add(1);
             self.changed();
         }
         if explicit || !recent {
@@ -557,7 +558,8 @@ impl ZvzLedger {
             roster_count: self.guild.roster.len(),
             loot_phase_open: self.loot_phase_open,
             anti_trash: self.anti_trash,
-            objectives: self.objectives,
+            chests_opened: self.chests_opened,
+            objectives: self.chests_opened,
             guild_loot,
             external_loot,
         }

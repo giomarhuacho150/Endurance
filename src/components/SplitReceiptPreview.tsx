@@ -1,3 +1,4 @@
+import { TEXT, formatSilver } from "../lib/i18n";
 import { exportFolderNotice } from "../lib/tauri";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Check, Copy, Download, Image as ImageIcon, X } from "lucide-react";
@@ -41,6 +42,7 @@ export function SplitSummaryCard({
   const es = language === "es";
   const enlarged = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<(ReceiptPreview & { data: SplitReceiptData; language: Language }) | null>(null);
+  const [loaded, setLoaded] = useState<string>();
   const [error, setError] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -52,7 +54,8 @@ export function SplitSummaryCard({
     }
     let active = true;
     setError(false);
-    // Coalesce edits. The previous image stays visible but cannot transfer stale amounts.
+    setLoaded(undefined);
+    // Show calculated payouts while the new foreground is being rasterized.
     const timer = setTimeout(() => {
       void previewReceipt(data, language).then(result => {
         if (active) setPreview({ ...result, data, language });
@@ -71,6 +74,7 @@ export function SplitSummaryCard({
     [data, language],
   );
   const current = preview?.data === data && preview?.language === language;
+  const ready = current && preview?.png === loaded && !error;
   const layout = (current && preview?.layout) ? preview.layout : sharedLayout;
   const label = es ? "Ampliar comprobante" : "Enlarge receipt";
   const tallPoster = !!layout && layout.height > layout.width * 1.8;
@@ -80,35 +84,47 @@ export function SplitSummaryCard({
         editor && !tallPoster ? "mx-auto w-full" : "w-full"
       }`}
       style={{ aspectRatio: layout ? layout.width + " / " + layout.height : "1000 / 820" }}
-      aria-busy={!!data && !current && !error}
+      aria-busy={!!data && !ready && !error}
     >
       {art && <BannerArt {...art} />}
-      {preview && !error ? (
+      {current && preview && !error && (
         <img
-          className="pointer-events-none absolute inset-0 size-full"
+          className="pointer-events-none absolute inset-0 z-10 size-full"
           alt={formatReceiptDiscordText(preview.data, preview.language)}
           src={"data:image/png;base64," + preview.png}
           draggable={false}
+          onLoad={() => setLoaded(preview.png)}
+          onError={() => setError(true)}
         />
-      ) : (
-        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-slate-950/60">
+      )}
+      {data && !ready && (
+        <div className="absolute inset-0 z-10 overflow-y-auto bg-slate-950/80 p-4 text-sm text-white">
+          <h3 className="font-display font-semibold">{data.title}</h3>
+          <strong>{formatSilver(data.distributable, language)}</strong>
           {error && (
-            <button type="button" className="wl-btn-secondary pointer-events-auto rounded-lg px-4 py-2 text-sm"
+            <button type="button" className="wl-btn-secondary ml-3 rounded-lg px-4 py-2 text-sm"
               onClick={() => setAttempt(n => n + 1)}>
-              {es ? "Reintentar vista" : "Retry preview"}
+              {TEXT[language].retryReceipt}
             </button>
           )}
+          <ol className="mt-3 divide-y divide-white/10">
+            {data.participants?.map(player => (
+              <li key={player.name} className="flex justify-between gap-2 py-1">
+                <span>{player.name}</span><span>{formatSilver(player.finalPayout, language)}</span>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
-      {!large && !editor && preview && !error && (
+      {!large && !editor && ready && (
         <button type="button" aria-label={label} title={label}
-          className="absolute inset-0 cursor-zoom-in rounded-xl focus-visible:ring-2 focus-visible:ring-inset"
+          className="absolute inset-0 z-20 cursor-zoom-in rounded-xl focus-visible:ring-2 focus-visible:ring-inset"
           onClick={() => {
             setZoomed(true);
             enlarged.current?.showModal();
           }} />
       )}
-      {!editor && !error && current && layout && layout.rows > 0 && renderPayout &&
+      {!editor && ready && layout && layout.rows > 0 && renderPayout &&
         data?.participants?.map((player, index, list) => {
           const { column, row } = receiptCell(index, list.length, layout.columns);
           const right = layout.edge + layout.columnWidth +
@@ -116,7 +132,7 @@ export function SplitSummaryCard({
           const y = layout.bodyY + row * layout.rowHeight;
           const hitWidth = Math.min(290, layout.columnWidth * 0.46);
           return (
-            <div key={index} className="group absolute rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-zinc-200"
+            <div key={index} className="group absolute z-20 rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-zinc-200"
               title={formatParticipantAdjustment(player, language)}
               style={{
                 left: (right - hitWidth) * 100 / layout.width + "%",

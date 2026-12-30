@@ -46,7 +46,7 @@ const DEBUG_LOG_FILENAME: &str = "pandora_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
-const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 200;
+const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 800;
 
 #[derive(Default)]
 struct WorkerSignal {
@@ -289,7 +289,7 @@ impl CaptureManager {
         self.emit_all();
     }
 
-    // Keep large officer logs out of the 5 Hz combat and LAN telemetry paths.
+    // Keep large officer logs out of the combat and LAN telemetry paths.
     pub fn zvz_snapshot(&self, session_id: Option<&str>, revision: Option<u64>) -> Option<ZvzSnapshot> {
         let tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
         let ledger = &tracker.zvz;
@@ -319,18 +319,31 @@ impl CaptureManager {
     /// and in-flight deduplication. Never wait for HTTP on the capture thread.
     pub fn start_loot_pricing(self: &Arc<Self>, aodp: Arc<AodpClient>) {
         let weak = Arc::downgrade(self);
+        let wake = self.tracker.lock().unwrap_or_else(|e| e.into_inner()).price_wake.clone();
         tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let Some(manager) = weak.upgrade() else { break };
-                let upgraded = {
+            let mut next_catalog_check = tokio::time::Instant::now();
+            while let Some(manager) = weak.upgrade() {
+                let (upgraded, delay_ms) = {
                     let now_ms = Utc::now().timestamp_millis();
                     let mut guard = manager.tracker.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.upgrade_unresolved_numeric_items(&manager.catalog, &manager.db, now_ms)
+                    let upgraded = if tokio::time::Instant::now() >= next_catalog_check {
+                        next_catalog_check = tokio::time::Instant::now() + Duration::from_secs(2);
+                        guard.upgrade_unresolved_numeric_items(&manager.catalog, &manager.db, now_ms)
+                    } else {
+                        false
+                    };
+                    (upgraded, guard.price_batch_delay_ms(now_ms))
                 };
-                let repriced = refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
+                let repriced = delay_ms == 0 &&
+                    refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
                 if upgraded || repriced {
                     manager.emit_all();
+                }
+                drop(manager);
+                if delay_ms > 0 {
+                    let until_catalog = next_catalog_check.saturating_duration_since(tokio::time::Instant::now());
+                    let wait = until_catalog.min(Duration::from_millis(delay_ms as u64));
+                    let _ = tokio::time::timeout(wait, wake.notified()).await;
                 }
             }
         });
@@ -894,12 +907,10 @@ fn run_capture_loop_with_source(
                         || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
                 };
 
-                // Throttle high-frequency combat/loot UI emissions to 5 Hz (200ms) so ZvZ bursts
-                // never stall the WebView while keeping immediate transition responsiveness.
+                // Status heartbeats must not bypass the combat burst limit.
                 let telemetry_due = (pending_session_emit || pending_combat_emit)
-                    && (status_changed
-                        || now_ms.saturating_sub(last_telemetry_emit_ms)
-                            >= UI_TELEMETRY_EMIT_INTERVAL_MS);
+                    && now_ms.saturating_sub(last_telemetry_emit_ms)
+                        >= UI_TELEMETRY_EMIT_INTERVAL_MS;
 
                 if telemetry_due || status_changed {
                     let snap = build_snapshot_now(&tracker, &status, now_ms);
@@ -923,7 +934,7 @@ fn run_capture_loop_with_source(
             }
             Ok(None) => {
                 // Idle polls are now much faster than the UI refresh interval.
-                // Keep the 5 Hz limit even when packets arrive in short bursts.
+                // Keep the same limit even when packets arrive in short bursts.
                 let now_ms = Utc::now().timestamp_millis();
                 if (pending_session_emit || pending_combat_emit)
                     && now_ms.saturating_sub(last_telemetry_emit_ms)
@@ -992,6 +1003,9 @@ async fn refresh_loot_prices(
     let now_ms = Utc::now().timestamp_millis();
     let (server, generation, keys) = {
         let mut guard = tracker.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.price_batch_delay_ms(now_ms) != 0 {
+            return false;
+        }
         (guard.server(), guard.generation(), guard.due_prices(now_ms))
     };
     if keys.is_empty() {
@@ -999,10 +1013,11 @@ async fn refresh_loot_prices(
     }
     // A concurrent market request may have already populated a usable quote.
     // Live loot estimates need one price, not a complete city/quality matrix.
-    let ids: Vec<_> = keys.iter()
+    let mut ids: Vec<_> = keys.iter()
         .filter(|(id, quality)| aodp.resolve_unit_price(db, server, id, *quality) <= 0)
         .map(|(id, _)| id.clone())
         .collect();
+    ids.dedup();
     // Even on HTTP errors another concurrent market request may have populated SQLite.
     let fetch_res = aodp
         .fetch_catalog_slice_prices(

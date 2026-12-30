@@ -1,3 +1,4 @@
+import { LootList } from "./LootList";
 import { exportFolderNotice } from "../lib/tauri";
 import { pickupsSince } from "../lib/partyHistory";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -18,6 +19,7 @@ import {
   liveLootDisplay,
 } from "../lib/albionItems";
 import {
+  appendChestPage,
   lootOverview,
   resolveAuditIconId,
   reviewPlayers,
@@ -61,6 +63,7 @@ import { SlidingIndicator } from "./TopNav";
 export interface SplitChestSnapshot extends PartyAuditSource {
   sample?: boolean;
   officer?: boolean;
+  activeParty?: string[];
   guildName?: string;
   initialReview?: boolean;
   objectives?: number;
@@ -261,6 +264,7 @@ function ChestPanel({
   const paste = useRef<HTMLTextAreaElement>(null);
   const [detail, setDetail] = useState<string>();
   const [raw, setRaw] = useState(chest.raw);
+  const [appending, setAppending] = useState(false);
   const [selection, setSelection] = useState<WindowSelection>({ kind: "auto" });
   const [showCustomRange, setShowCustomRange] = useState(false);
   const [customStart, setCustomStart] = useState("");
@@ -396,30 +400,34 @@ function ChestPanel({
     if (!active || chest.sample) return;
     paste.current?.focus({ preventScroll: true });
     paste.current?.select();
-  }, [active, chest.sample]);
+  }, [active, chest.sample, appending]);
+
+  function updateLog(text: string, append = false) {
+    setAppending(false);
+    const next = append ? appendChestPage(raw, text) : text;
+    if (next === raw) return;
+    userChoseTabRef.current = false;
+    if (!append || selection.kind === "window") {
+      setSelection({ kind: "auto" });
+      setShowCustomRange(false);
+    }
+    setResult(undefined);
+    setRaw(next);
+  }
 
   useEffect(() => {
     if (!active || detail || chest.sample) return;
     function onPaste(event: ClipboardEvent) {
-      if (
-        event.target instanceof HTMLInputElement ||
-        event.target === paste.current
-      )
-        return;
+      if (event.target instanceof HTMLInputElement ||
+          (event.target instanceof HTMLTextAreaElement && event.target !== paste.current)) return;
       const text = event.clipboardData?.getData("text/plain");
       if (!text?.trim()) return;
       event.preventDefault();
-      if (text !== raw) {
-        userChoseTabRef.current = false;
-        setSelection({ kind: "auto" });
-        setShowCustomRange(false);
-        setResult(undefined);
-        setRaw(text);
-      }
+      updateLog(text, appending);
     }
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [active, raw, detail, chest.sample]);
+  }, [active, raw, detail, chest.sample, appending, selection]);
 
   useEffect(() => {
     if (!active || invalidCustomRange || !hasLog) return;
@@ -816,7 +824,7 @@ function ChestPanel({
       className="grid min-h-0 flex-1 grid-cols-[minmax(0,38fr)_minmax(0,62fr)] grid-rows-[minmax(0,1fr)] gap-4 pt-4"
     >
       {/* LEFT PANE: Party loot summary + Raw chest log + Inline Window Selector */}
-      <section className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto p-5 2xl:gap-5 2xl:p-6 [&>*]:shrink-0">
+      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto p-5 2xl:gap-5 2xl:p-6 [&>*]:shrink-0">
         <header className="shrink-0 border-b border-white/[0.08] pb-3.5">
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
@@ -861,8 +869,7 @@ function ChestPanel({
               </span>
               {totals.unpriced > 0 && (
                 <span className="w-full text-xs text-amber-200">
-                  {totals.unpriced}{" "}
-                  {es ? "sin precio · total parcial" : "unpriced · partial total"}
+                  {formatSilver(totals.unpriced, language)} {t.chestUnpriced}
                 </span>
               )}
             </div>
@@ -902,18 +909,12 @@ function ChestPanel({
         <div className={field}>
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="chest-log-textarea">
-              {es ? "Registro del cofre (Ctrl+V completo)" : "Chest log (full Ctrl+V)"}
+              {t.chestLogLabel}
             </label>
             {hasLog && !chest.sample && (
               <button
                 type="button"
-                onClick={() => {
-                  userChoseTabRef.current = false;
-                  setRaw("");
-                  setSelection({ kind: "auto" });
-                  setShowCustomRange(false);
-                  setResult(undefined);
-                }}
+                onClick={() => updateLog("")}
                 className="text-[11.5px] font-medium text-zinc-300 hover:text-white"
               >
                 {es ? "Limpiar" : "Clear"}
@@ -925,24 +926,22 @@ function ChestPanel({
             ref={paste}
             readOnly={chest.sample}
             spellCheck={false}
-            value={raw}
-            aria-label={es ? "Registro del cofre" : "Chest log"}
+            value={appending ? "" : raw}
+            aria-label={appending ? t.pasteNextChestPage : t.chestLogLabel}
             className="wl-input h-[clamp(62px,10vh,104px)] resize-none rounded-lg p-2.5 text-xs leading-relaxed"
-            placeholder={
-              es
-                ? "Pega todo el historial del cofre de Albion sin recortar fechas"
-                : "Paste the full Albion guild chest log without trimming dates"
-            }
-            onChange={(e) => {
-              if (e.target.value !== raw) {
-                userChoseTabRef.current = false;
-                setSelection({ kind: "auto" });
-                setShowCustomRange(false);
-                setResult(undefined);
-                setRaw(e.target.value);
-              }
-            }}
+            placeholder={appending ? t.pasteNextChestPage : t.chestLogPaste}
+            onChange={(e) => updateLog(e.target.value, appending)}
           />
+          {hasLog && !chest.sample && (
+            <button type="button" className="self-start py-1 text-zinc-200 hover:text-white"
+              onClick={() => setAppending(!appending)}>
+              {appending ? t.cancelChestPage : t.appendChestPage}
+            </button>
+          )}
+          {(result?.parsed?.time_filter?.total_entries ?? result?.parsed?.entries.length ?? 0) >= 90 &&
+            !!report?.counts_by_status.missing && (
+              <p className="text-xs leading-relaxed text-zinc-300">{t.chestPageHint}</p>
+            )}
         </div>
 
         {/* Single Sleek Inline Window Dropdown + Subtle Expandable Time Adjust */}
@@ -1030,9 +1029,10 @@ function ChestPanel({
             )}
           </div>
         ) : (
-          <ul className="min-h-24 flex-1 divide-y divide-white/[0.07] overflow-y-auto">
-            {active &&
-              rows.map((row, i) => (
+          <LootList language={language} items={active ? rows : []}
+            searchText={row => [row.name, row.name_en, row.name_es, row.item_id, row.player].join(" ")}
+            className="min-h-24 flex-1 divide-y divide-white/[0.07] overflow-y-auto">
+            {(row, i) => (
                 <li
                   className="wl-defer flex items-center gap-3 py-2.5 text-[13px] [contain-intrinsic-block-size:auto_58px]"
                   key={i}
@@ -1042,7 +1042,7 @@ function ChestPanel({
                     alt={row.name}
                     quality={row.quality}
                     size={42}
-                    className="border-0! bg-transparent! drop-shadow-[0_4px_8px_rgba(0,0,0,0.3)]"
+                    className="border-0! bg-transparent!"
                   />
                   <div className="min-w-0 flex-1">
                     <div
@@ -1061,13 +1061,13 @@ function ChestPanel({
                     {row.silver ? formatSilver(row.silver, language) : "—"}
                   </strong>
                 </li>
-              ))}
-          </ul>
+              )}
+          </LootList>
         )}
       </section>
 
       {/* RIGHT PANE: Framable Single-Surface Player Review */}
-      <section className="flex min-h-0 min-w-0 flex-col gap-3.5 p-5 2xl:gap-4 2xl:p-6">
+      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-3.5 p-5 2xl:gap-4 2xl:p-6">
         <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2.5 border-b border-white/[0.08] pb-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
@@ -1390,7 +1390,7 @@ function ChestPanel({
                                     alt={thumb.name}
                                     quality={thumb.quality}
                                     size={54}
-                                    className="border-0! bg-transparent! drop-shadow-[0_4px_10px_rgba(0,0,0,0.34)]"
+                                    className="border-0! bg-transparent!"
                                   />
                                   {thumb.enchantment > 0 && (
                                     <span className="tabular-nums absolute bottom-0.5 left-0.5 rounded bg-black/80 px-1 text-[10px] leading-tight font-bold text-zinc-100">

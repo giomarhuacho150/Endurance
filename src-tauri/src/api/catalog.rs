@@ -572,7 +572,12 @@ impl ItemCatalog {
         if let Some(trash_names) = trash_display_names(&upper) {
             return trash_names;
         }
-        if upper.starts_with("TREASURE_") || upper.ends_with("_SILVERBAG_NONTRADABLE") {
+        if upper == "OVERGIVENTOMEMETA" {
+            return ("Tome".into(), "Tomo".into());
+        }
+        if upper.starts_with("TREASURE_") || upper.ends_with("_SILVERBAG_NONTRADABLE")
+            || upper.contains("_MOUNT_") || upper.contains("_JOURNAL_") || upper.contains("_SKILLBOOK_")
+        {
             if let Some(names) = crate::economy::chest_items::localized_loot_names(&upper) {
                 return names;
             }
@@ -615,7 +620,20 @@ impl ItemCatalog {
         if upper.ends_with("_SKILLBOOK_NONTRADABLE") {
             return ("Tome of Insight".into(), "Tomo de conocimiento".into());
         }
-        let fallback = humanize_item_id(&upper);
+        let fallback = if !item_id.contains('_') && item_id.chars().any(|c| c.is_ascii_lowercase()) {
+            let mut spaced = String::new();
+            let mut lower = false;
+            for c in item_id.trim().chars() {
+                if lower && c.is_ascii_uppercase() {
+                    spaced.push(' ');
+                }
+                lower = c.is_ascii_lowercase();
+                spaced.push(c);
+            }
+            spaced
+        } else {
+            humanize_item_id(&upper)
+        };
         (fallback.clone(), fallback)
     }
 
@@ -2192,7 +2210,7 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_OFF_CENSER_AVALON", "Elder's Celestial Censer", "Incensario celestial del anciano", "Off-Hand", 8),
         ("T8_OFF_DEMONSKULL_HELL", "Elder's Muisak", "Muisak del anciano", "Off-Hand", 8),
         ("T6_MOUNT_DIREWOLF", "Saddled Direwolf", "Huargo ensillado", "Mount", 6),
-        ("T5_MOUNT_COUGAR_KEEPER", "Saddled Swiftclaw", "Garra veloz ensillada", "Mount", 5),
+        ("T5_MOUNT_COUGAR_KEEPER", "Swiftclaw", "Garrapresta", "Mount", 5),
         ("T4_MOUNT_HORSE", "Adept's Riding Horse", "Caballo de montar del adepto", "Mount", 4),
         ("T6_MOUNT_OX", "Master's Transport Ox", "Buey de transporte del maestro", "Mount", 6),
         ("T7_MOUNT_DIREBOAR", "Grandmaster's Saddled Direboar", "Jabalí temible ensillado", "Mount", 7),

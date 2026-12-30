@@ -10,7 +10,8 @@ export function isUnlockNotification(id: string): boolean {
 export function liveLootDisplay(id: string, name: string, es: boolean) {
   const lang = es ? "es" : "en";
   const key = (id.trim() || name.trim()).toUpperCase().replace(/\s+/g, "_").replace(/_RARITY_(\d+)$/, "_RARITY$1");
-  const localized = LOOT_NAMES[key]?.[lang];
+  const base = key.replace(/@[0-4]$/, "");
+  const localized = LOOT_NAMES[base]?.[lang];
   if (localized) return { icon: key, name: localized };
   if (key.endsWith("_SKILLBOOK_NONTRADABLE") && /SKILLBOOK/i.test(name)) {
     return { icon: id, name: TEXT[lang].itemBoundTome };
@@ -18,7 +19,12 @@ export function liveLootDisplay(id: string, name: string, es: boolean) {
   if (/^ITEM_\d+$/i.test(id.trim())) {
     return { icon: "", name: TEXT[lang].itemUnknown };
   }
-  return { icon: id, name };
+  const label = name.trim() || id;
+  if (/^overgiven[ _]?tome[ _]?meta$/i.test(label)) {
+    return { icon: "", name: LOOT_NAMES.OVERGIVENTOMEMETA[lang] };
+  }
+  const clean = label.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_+/g, " ");
+  return { icon: id, name: clean || TEXT[lang].itemUnknown };
 }
 
 const ENCHANTABLE_RESOURCE_STEMS = new Set([

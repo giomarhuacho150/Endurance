@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 import { LOOT_NAMES, TEXT, activityLabel } from "../src/lib/i18n.ts";
 import { ACTIVITIES, PRESETS, addUnnamedPlayers, buildInitialRoster } from "../src/lib/presets.ts";
 import { freezeOfficerLoot, personalLoot, summarizeLoot } from "../src/lib/zvz.ts";
-import { lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
-import { pickupsSince } from "../src/lib/partyHistory.ts";
+import { appendChestPage, lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
+import { sameParty, pickupsSince } from "../src/lib/partyHistory.ts";
 import { auditPendingReturns } from "../src/lib/partyAudit.ts";
 import {
   auditReceiptSpec, buildSavePayload, computeReceiptLayoutFromData, formatReceiptDiscordText,
@@ -119,6 +119,10 @@ test("351 players and offsets survive history, text, receipt and audit projectio
   assert.equal(loaded.missingPlayers.length, count);
   const spec = receiptSpec(loaded, "es");
   assert.equal(spec.subtitle, "3 cofres de castillo");
+  for (const language of ["es", "en"]) {
+    const label = activityLabel("castles", language);
+    assert.equal(receiptSpec({ ...loaded, title: label + " · 22:40 UTC" }, language).title, label);
+  }
   assert.equal(spec.payouts[count - 1].amount, 50);
   assert.equal(spec.payouts[count - 1].attention, false);
   assert.equal(spec.summary.find(e => e.label === TEXT.es.boundRetained).amount, -100);
@@ -174,4 +178,27 @@ test("the receipt distinguishes World Boss guard bonuses, regear and guild-bank 
     }, language);
     assert.equal(cta.summary.find(e => e.label === t.presetBank).amount, -100000);
   }
+});
+
+test("chest pages preserve earlier rows and ignore exact overlaps", () => {
+  const one = "Date\tPlayer\tItem\n10:00\tMara\tHuargo";
+  const two = one + "\n10:01\tMara\tHuargo";
+  const combined = appendChestPage(one, two.replaceAll("\n", "\r\n"));
+  assert.equal(combined, two);
+  assert.equal(appendChestPage(combined, one), two);
+});
+
+test("large party snapshots ignore ticks and retain late changes outside the feed", () => {
+  const { members } = freezeOfficerLoot({
+    guild_loot: Array.from({ length: 412 }, (_, i) => pickup("P" + i % 19, "T5_BAG_" + i, 1, i)),
+  });
+  const first = { party_members: members, updated_at_ms: 100 };
+  const next = structuredClone(first);
+  next.updated_at_ms += 850;
+  assert.equal(sameParty(first, next), true);
+  next.party_members[18].looted_items.at(-1).estimated_unit_value++;
+  assert.equal(sameParty(first, next), false);
+  next.party_members[18].looted_items.at(-1).estimated_unit_value--;
+  next.party_members[0].damage_taken = 500;
+  assert.equal(sameParty(first, next), false);
 });

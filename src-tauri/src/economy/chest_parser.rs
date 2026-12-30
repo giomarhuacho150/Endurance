@@ -1066,7 +1066,12 @@ fn parse_chest_rows(raw: &str) -> ChestParseResult {
     let mut total_deposits = 0i64;
     let mut total_withdrawals = 0i64;
 
+    let mut movements = HashSet::new();
     for &(line_no, line) in non_empty_lines.iter().skip(start_idx) {
+        let line = line.trim_start_matches('\u{feff}');
+        if header_map.is_some() && line == first_line {
+            continue;
+        }
         let cols = split_delimited_fields(line, delim);
 
         let (timestamp, player, item_name, enchantment, quality, raw_amount, action_str) =
@@ -1126,7 +1131,9 @@ fn parse_chest_rows(raw: &str) -> ChestParseResult {
             }
         }
 
-        if amount == 0 {
+        // Overlapping clipboard pages repeat whole lines. Keep distinct times,
+        // signs and qualities, and retain every malformed line for diagnostics.
+        if amount == 0 || !movements.insert(line) {
             continue;
         }
 
@@ -1889,5 +1896,17 @@ sin-fecha\tB\tBag\t0\t1\t1
             recommend_window_for_session(&res.detected_windows, dec4_epoch).as_deref(),
             Some(res.detected_windows[0].id.as_str())
         );
+    }
+
+    #[test]
+    fn overlapping_chest_pages_count_only_exact_movements_once() {
+        let header = "Fecha\tJugador\tObjeto\tEncantamiento\tCalidad\tCantidad";
+        let row = "2026-12-30 20:10:00\tMara\tHuargo\t0\t1\t2";
+        let next = row.replace("10:00", "10:01");
+        let withdrawal = row.replace("\t2", "\t-2");
+        let log = parse_chest_log(&format!("{header}\n{row}\r\n{header}\n{row}\n{next}\n{header}\n{next}\n{withdrawal}"));
+        assert!(log.warnings.is_empty());
+        assert_eq!(log.entries.len(), 3);
+        assert_eq!((log.total_deposits, log.total_withdrawals), (4, 2));
     }
 }

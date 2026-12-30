@@ -1337,4 +1337,19 @@ mod tests {
         assert_eq!(with_excluded.base_per_person_silver, 10_250_000);
         assert_eq!(with_excluded.payouts[10].net_payout_silver, 0);
     }
+
+    #[test]
+    fn nineteen_player_world_boss_ignores_unassigned_percentages() {
+        let mut input = equal_split(19);
+        input.valuation = ValuationMode::ManualClosedPrice { closed_silver: 34_600_000 };
+        input.guild_tax_bps = 1000;
+        let baseline = calculate_split(&input).unwrap();
+        input.caller_bonus = RoleBonus::Percent { bps: 1000 };
+        input.scout_bonus = RoleBonus::Percent { bps: 2000 };
+        let result = calculate_split(&input).unwrap();
+        assert_eq!(result.payouts.len(), 19);
+        assert_eq!(result.payouts, baseline.payouts);
+        assert_eq!((result.caller_bonus_silver, result.scout_bonus_silver), (0, 0));
+        assert_balanced(&result);
+    }
 }

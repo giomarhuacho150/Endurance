@@ -181,6 +181,17 @@ pub struct PersonalLoot {
     pub silver: i64,
 }
 
+fn trash_item(id: Option<&str>, name: &str) -> bool {
+    if crate::api::catalog::trash_display_names(id.unwrap_or(name)).is_some() {
+        return true;
+    }
+    let label = normalize_key(name);
+    let tier = |s: &str| matches!(s.as_bytes(), [b't', b'1'..=b'8']);
+    label == "basura" || label == "trash"
+        || label.strip_prefix("basura ").is_some_and(tier)
+        || label.strip_suffix(" trash").is_some_and(tier)
+}
+
 fn personal_item(id: Option<&str>, name: &str) -> Option<Nontradable> {
     if let Some(id) = id.filter(|id| !id.trim().is_empty() && !id.starts_with("ITEM_")) {
         return nontradable(id);
@@ -367,6 +378,9 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
     let mut grades = HashMap::<(String, String), HashSet<u8>>::new();
     for ev in &merged_events {
         let p_key = normalize_key(&ev.player);
+        if trash_item(ev.item_id.as_deref(), &ev.item_name) {
+            continue;
+        }
         if let Some(bound) = personal_item(ev.item_id.as_deref(), &ev.item_name) {
             let row = personal.entry(p_key).or_insert_with(|| PersonalLoot {
                 player_name: ev.player.trim().to_owned(), ..Default::default()
@@ -380,7 +394,9 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
             }
             continue;
         }
-        let base = make_item_key(&ev.item_name, ev.enchantment);
+        let known = ev.item_id.as_deref().and_then(super::chest_items::localized_loot_names);
+        let name = known.as_ref().map_or(ev.item_name.as_str(), |(_, es)| es.as_str());
+        let base = make_item_key(name, ev.enchantment);
         let i_key = graded_key(&base, ev.quality);
         grades.entry((p_key.clone(), base)).or_default().insert(ev.quality);
         let bucket = loot_map
@@ -410,7 +426,7 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
     // 2. Aggregate chest log deposits and withdrawals per (player_norm, item_key).
     let mut chest_map: BTreeMap<(String, String), ChestBucket> = BTreeMap::new();
     for entry in &input.chest_entries {
-        if personal_item(None, &entry.item_name).is_some() {
+        if trash_item(None, &entry.item_name) || personal_item(None, &entry.item_name).is_some() {
             continue;
         }
         let p_key = normalize_key(&entry.player);
@@ -1153,5 +1169,57 @@ timestamp,player,item_name,quantity,item_id,enchantment,quality,estimated_value
             .suspicious_withdrawals
             .iter()
             .any(|w| w.item_id.as_deref() == Some("TREASURE_CEREMONIAL_RARITY2")));
+    }
+
+    #[test]
+    fn trash_is_never_a_chest_debt() {
+        let log = "timestamp,player,item_name,quantity,item_id,estimated_value
+2026-12-31 23:56:00,Mara,Basura T5,2,T5_TRASH,999
+2026-12-31 23:56:01,Mara,Trash,1,T6_TRASH,500
+2026-12-31 23:56:02,Mara,T7_TRASH,1,T7_TRASH,800
+2026-12-31 23:56:03,Mara,Other,5,T8_MOB_TRASH,400";
+        let report = run_audit(&AuditInput {
+            caller_batches: vec![CallerLootBatch {
+                caller_name: "A".into(), events: parse_external_loot_log(log, "A").events,
+            }],
+            chest_entries: vec![], death_losses: vec![], resolutions: vec![], guild_members: vec![],
+            price_overrides: HashMap::new(), dedupe_window_secs: 5,
+        });
+        assert!(report.items.is_empty());
+        assert_eq!(report.counts_by_status.missing, 0);
+        assert_eq!(report.total_estimated_missing_silver, 0);
+    }
+
+    #[test]
+    fn spanish_zvz_deposits_match_live_ids_and_separate_grades() {
+        let cases = [
+            ("Huargo", "T6_MOUNT_DIREWOLF", 0, 1),
+            ("Túnica de pureza del maestro", "T6_ARMOR_CLOTH_AVALON@3", 3, 5),
+            ("Armadura de demonio del gran maestro", "T7_ARMOR_PLATE_HELL@2", 2, 4),
+            ("Bastón enraizado del experto", "T5_2H_SHAPESHIFTER_SET2@3", 3, 3),
+            ("Gorro de asesino del maestro", "T6_HEAD_LEATHER_SET3", 0, 2),
+        ];
+        let mut loot = String::from("timestamp,player,item_name,quantity,item_id,enchantment,quality,estimated_value");
+        let mut log = String::from("Fecha	Jugador	Objeto	Encantamiento	Calidad	Cantidad");
+        for (name, id, level, quality) in cases {
+            assert_eq!(chest_item_id(name, level).as_deref(), Some(id));
+            let suffix = if level > 0 { format!(" .{level}") } else { String::new() };
+            loot.push_str(&format!("\n2026-12-30 20:10:00,Mara,{name}{suffix},1,{id},{level},{quality},100"));
+            log.push_str(&format!("\n2026-12-30 20:15:00\tMara\t{name}\t{level}\t{quality}\t1"));
+        }
+        let report = run_audit(&AuditInput {
+            caller_batches: vec![CallerLootBatch {
+                caller_name: "A".into(), events: parse_external_loot_log(&loot, "A").events,
+            }],
+            chest_entries: parse_chest_log(&log).entries,
+            death_losses: vec![], resolutions: vec![], guild_members: vec![],
+            price_overrides: HashMap::new(), dedupe_window_secs: 5,
+        });
+        assert_eq!(report.items.len(), cases.len());
+        for (_, id, level, quality) in cases {
+            let item = report.items.iter().find(|i| i.item_id.as_deref() == Some(id)).unwrap();
+            assert_eq!((item.enchantment, item.quality), (level, quality));
+            assert_eq!((item.quantity_looted, item.quantity_deposited, item.quantity_missing), (1, 1, 0));
+        }
     }
 }

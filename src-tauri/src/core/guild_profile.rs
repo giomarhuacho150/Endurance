@@ -75,8 +75,8 @@ impl ActivityProfile {
             (Self::Tracking, Language::En) => "Tracking",
             (Self::StaticDungeon, Language::Es) => "Estática",
             (Self::StaticDungeon, Language::En) => "Static Dungeon",
-            (Self::Castles, Language::Es) => "Castillos / Puestos avanzados / Roaming",
-            (Self::Castles, Language::En) => "Castles / Outposts / Roaming",
+            (Self::Castles, Language::Es) => "Castillos / Roaming",
+            (Self::Castles, Language::En) => "Castles / Roaming",
             (Self::ZvZ, Language::Es) => "ZvZ / CTA",
             (Self::ZvZ, Language::En) => "ZvZ / CTA",
         }

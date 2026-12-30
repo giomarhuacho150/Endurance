@@ -1,4 +1,4 @@
-import { firstPartyPickup, observeParty, pickupsSince } from "../lib/partyHistory";
+import { firstPartyPickup, observeParty, pickupsSince, sameParty } from "../lib/partyHistory";
 import { useDismissLayer } from "../lib/shortcuts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
@@ -65,6 +65,7 @@ import {
 import {
   hasLiveSessionActivity,
   loadLiveSession,
+  mergeSession,
   normalizeLiveSession,
   saveLiveSession,
   subscribeCombatLootUpdates,
@@ -197,68 +198,89 @@ export function CombatLootView({
     };
   }, []);
 
+  type PartyFrame = { live: CombatLootLiveUpdate; history: ReturnType<typeof observeParty> };
+  const [party, setParty] = useState<PartyFrame>();
+  const latestParty = useRef<PartyFrame | undefined>(undefined);
+  const pending = useRef<{
+    session?: LiveSessionState;
+    sampledAt?: number;
+    party?: PartyFrame;
+    status?: ListenerStatusPayload;
+    clearExample?: boolean;
+  }>({});
+
   useEffect(() => {
+    // One React commit for the clock, packet bursts and late price corrections.
+    // Always consume pickups before coalescing so the history can span rotations.
+    let firstSession = true;
+    function flush() {
+      if (document.hidden) return;
+      const frame = pending.current;
+      pending.current = {};
+      if (frame.clearExample) setExample(null);
+      if (frame.session) {
+        const next = firstSession ? frame.session : mergeSession(sessionRef.current, frame.session);
+        firstSession = false;
+        if (next !== sessionRef.current) {
+          setSampledAt(frame.sampledAt ?? Date.now());
+          setSession(next);
+        }
+      }
+      if (frame.party) {
+        const next = frame.party;
+        setParty(prev => prev?.history === next.history && sameParty(prev.live, next.live) ? prev : next);
+      }
+      if (frame.status) {
+        const next = frame.status;
+        setListenerStatus(prev => prev?.state === next.state && prev.adapter_id === next.adapter_id &&
+          prev.debug_log_enabled === next.debug_log_enabled && prev.diagnostic?.needs_permission === next.diagnostic?.needs_permission &&
+          prev.diagnostic?.os === next.diagnostic?.os ? prev : next);
+      }
+      if ((frame.session ?? sessionRef.current).status === "active") setNowMs(Date.now());
+    }
     const stopSession = listenWithSnapshot(
       subscribeLiveSessionUpdates,
       async () => normalizeLiveSession(await api.getLiveSessionState()),
       (value, event) => {
-        if (event && value.status === "active") setExample(null);
-        setSampledAt(Date.now());
-        setSession(value);
+        pending.current.session = value;
+        pending.current.sampledAt = Date.now();
+        pending.current.clearExample ||= event && value.status === "active";
+        if (!event) flush();
       },
     );
-    const stopStatus = listenWithSnapshot(subscribeListenerStatus, api.getListenerStatus, setListenerStatus);
+    const stopLive = listenWithSnapshot(
+      subscribeCombatLootUpdates, api.getCombatLootLiveState,
+      (live, event) => {
+        latestParty.current = { live, history: observeParty(live) };
+        pending.current.party = latestParty.current;
+        pending.current.clearExample ||= live.in_party || (event && live.connected);
+        if (!event) flush();
+      },
+    );
+    const stopStatus = listenWithSnapshot(subscribeListenerStatus, api.getListenerStatus, (value, event) => {
+      pending.current.status = value;
+      if (!event) flush();
+    });
+    const timer = setInterval(flush, 850);
+    document.addEventListener("visibilitychange", flush);
     return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", flush);
       stopSession();
+      stopLive();
       stopStatus();
     };
   }, []);
 
-  useEffect(() => {
-    if (
-      example ||
-      session.status !== "active" ||
-      !session.startedAt
-    ) {
-      return;
-    }
-    setNowMs(Date.now());
-    let timer: ReturnType<typeof setInterval> | null = null;
-    const startTick = () => {
-      if (timer !== null) return;
-      timer = setInterval(() => setNowMs(Date.now()), 1_000);
-    };
-    const stopTick = () => {
-      if (timer !== null) {
-        clearInterval(timer);
-        timer = null;
-      }
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        setNowMs(Date.now());
-        startTick();
-      } else {
-        stopTick();
-      }
-    };
-    if (document.visibilityState === "visible") {
-      startTick();
-    }
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      stopTick();
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [example, session.status, session.startedAt]);
-
   function handleSessionEnded(
     snap: Awaited<ReturnType<typeof api.resetLiveSession>>,
   ) {
+    pending.current = {};
     setSampledAt(Date.now());
     setSession(normalizeLiveSession(snap.session));
     setListenerStatus(snap.listener_status);
-    setLiveCombatLoot(snap.combat_loot);
+    latestParty.current = { live: snap.combat_loot, history: observeParty(snap.combat_loot) };
+    setParty(latestParty.current);
   }
 
   const isSessionActive =
@@ -293,14 +315,6 @@ export function CombatLootView({
   );
   const [deathLosses, setDeathLosses] = useState<DeathLossEntry[]>([]);
   const [resolutions, setResolutions] = useState<ManualResolution[]>([]);
-  const [party, setParty] = useState<{
-    live: CombatLootLiveUpdate;
-    history: ReturnType<typeof observeParty>;
-  }>();
-  const setLiveCombatLoot = useCallback((live: CombatLootLiveUpdate, event = false) => {
-    if (live.in_party || (event && live.connected)) setExample(null);
-    setParty({ live, history: observeParty(live) });
-  }, []);
   const liveCombatLoot = party?.live ?? null;
   const partyHistory = party?.history;
 
@@ -354,25 +368,19 @@ export function CombatLootView({
         /* ignore outside Tauri */
       });
 
-    const stopLive = listenWithSnapshot(
-      subscribeCombatLootUpdates,
-      api.getCombatLootLiveState,
-      setLiveCombatLoot,
-    );
     return () => {
       active = false;
       auditRequest.current++;
-      stopLive();
     };
-  }, [setLiveCombatLoot]);
+  }, []);
 
   // Photon membership is authoritative. A pasted chest may contain former
   // members or other guild players and must never change this roster.
   const partyRows = useMemo(
-    () => partyRowsFor(liveCombatLoot?.in_party ? liveCombatLoot.party_members : []),
+    () => partyRowsFor(liveCombatLoot?.party_members ?? []),
     [liveCombatLoot],
   );
-  const partyCount = example?.rows.length ?? partyRows.length;
+  const partyCount = example?.rows.length ?? liveCombatLoot?.party_member_count ?? 0;
   const partySilver =
     liveCombatLoot?.party_total_loot_silver ??
     partyRows.reduce((sum, row) => sum + row.silver, 0);
@@ -941,7 +949,8 @@ export function CombatLootView({
       chest: {
         members, feed, activity: mode, raw: "", guild: names, deaths: [], resolutions: [],
         filter: { period: "session", time: sessionUtcHHMM, first: firstPartyPickup(members, feed) },
-        officer: true, objectives: snapshot.objectives, initialReview: review,
+        activeParty: latestParty.current?.live.party_members.filter(m => !m.departed).map(m => m.player_name),
+        officer: true, objectives: snapshot.chests_opened, initialReview: review,
         guildName: snapshot.guild_name ?? undefined,
       },
     });
@@ -987,7 +996,7 @@ export function CombatLootView({
   }
 
   const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
-  const inParty = liveCombatLoot?.in_party === true;
+  const inParty = !!liveCombatLoot?.party_members.length;
 
   function renderLiveStatusCluster(showSessionReset: boolean) {
     return (
@@ -1844,7 +1853,7 @@ export function CombatLootView({
               rows={partyRows}
               silver={partySilver}
               zone={activeZone}
-              feed={liveCombatLoot.party_loot_feed ?? []}
+              feed={partyHistory?.feed ?? []}
               elapsedMs={liveCombatLoot.party_started_at_ms == null ? 0 :
                 Math.max(nowMs, liveCombatLoot.updated_at_ms) - liveCombatLoot.party_started_at_ms}
               onSplit={() => openSplit(true)}

@@ -97,6 +97,7 @@ const field =
   "flex min-w-0 flex-col gap-1.5 text-[12px] font-medium text-zinc-400";
 const control =
   "font-display h-full w-full min-w-0 flex-1 bg-transparent px-2.5 text-[16px] font-semibold text-zinc-100 outline-none placeholder:text-zinc-400";
+const noBonus: RoleBonus = { kind: "percent", bps: 0 };
 const roleIcons = { member: User, caller: Crown, scout: Eye, excluded: UserMinus };
 const roles: SplitParticipantRole[] = ["member", "caller", "scout", "excluded"];
 
@@ -380,6 +381,12 @@ export function LootSplitStudio({
   const [roster, setRoster] = useState(() =>
     buildInitialRoster(initialParticipantNames),
   );
+  const activeParty = useMemo(() => buildInitialRoster(chest.activeParty), [chest.activeParty]);
+  const newMembers = activeParty.filter(p => !roster.some(row => row.id === p.id));
+  // Preserve the draft for when the role is assigned. Only effective shares
+  // cross IPC and travel into the receipt, history and exports.
+  const appliedCaller = roster.some(p => p.role === "caller") ? callerBonus : noBonus;
+  const appliedScout = roster.some(p => p.role === "scout") ? scoutBonus : noBonus;
   const [draft, setDraft] = useState("");
   const [byCount, setByCount] = useState(false);
   const [slots, setSlots] = useState("");
@@ -442,8 +449,8 @@ export function LootSplitStudio({
       ],
       repairs_order: repairsOrder,
       guild_tax_bps: tax.kind === "percent" ? tax.bps : 0,
-      caller_bonus: callerBonus,
-      scout_bonus: scoutBonus,
+      caller_bonus: appliedCaller,
+      scout_bonus: appliedScout,
       deduct_nontradable_silver: deductBags,
       nontradable_silver_by_player: Object.fromEntries(
         roster.filter((p) => p.role !== "excluded" && amounts.get(p.id))
@@ -487,8 +494,8 @@ export function LootSplitStudio({
       repairsOrder,
       tax,
       fixedTax,
-      callerBonus,
-      scoutBonus,
+      appliedCaller,
+      appliedScout,
       fineDestination,
       amounts,
       deductBags,
@@ -545,9 +552,9 @@ export function LootSplitStudio({
         totalDeductions: result.total_deductions_silver,
         netAfterRepair: result.net_after_expenses_silver + fixedTax,
         players: included,
-        callerPct: callerBonus.kind === "percent" ? callerBonus.bps / 100 : 0,
+        callerPct: appliedCaller.kind === "percent" ? appliedCaller.bps / 100 : 0,
         callerSilver: result.caller_bonus_silver,
-        scoutPct: scoutBonus.kind === "percent" ? scoutBonus.bps / 100 : 0,
+        scoutPct: appliedScout.kind === "percent" ? appliedScout.bps / 100 : 0,
         activeScouts: result.scout_count,
         scoutsTotalSilver: result.scout_bonus_silver,
         perScoutSilver: result.per_scout_bonus_silver,
@@ -608,8 +615,8 @@ export function LootSplitStudio({
     missingPlayers,
     repairsOrder,
     included,
-    callerBonus,
-    scoutBonus,
+    appliedCaller,
+    appliedScout,
     roster,
   ]);
 
@@ -1032,7 +1039,9 @@ export function LootSplitStudio({
                           role="status"
                           className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
                         >
-                          {role === "Caller" ? t.presetAssignCaller : t.presetAssignScout}
+                          {bonus.kind === "percent"
+                            ? role === "Caller" ? t.assignCallerPct : t.assignScoutPct
+                            : role === "Caller" ? t.presetAssignCaller : t.presetAssignScout}
                         </p>
                       )}
                     </div>
@@ -1119,7 +1128,14 @@ export function LootSplitStudio({
                 <button type="button" className="pandora-press text-xs font-medium text-zinc-300 hover:text-white"
                   onClick={() => setByCount(!byCount)}>{byCount ? t.rosterByName : t.rosterByCount}</button>
               </div>
-              {chest.officer && <p className="mt-1 text-xs text-zinc-400">{t.officerRosterHint}</p>}
+              {newMembers.length > 0 ? (
+                <button type="button" className="mt-2 self-start rounded-lg border border-white/20 px-3 py-2 text-xs text-zinc-100 hover:bg-white/10"
+                  onClick={() => setRoster([...roster, ...newMembers])}>
+                  {t.importActiveParty} ({activeParty.length})
+                </button>
+              ) : chest.officer && !activeParty.length && (
+                <p className="mt-1 text-xs text-zinc-400">{t.officerRosterHint}</p>
+              )}
               <div className="flex shrink-0 flex-wrap items-center gap-2 py-3">
                 {preset.scouts && (
                   <GlassSelect<SplitParticipantRole>

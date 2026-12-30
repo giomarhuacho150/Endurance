@@ -969,6 +969,7 @@ export interface ZvzSnapshot {
   roster_count: number;
   loot_phase_open: boolean;
   anti_trash: boolean;
+  chests_opened: number;
   objectives: number;
   guild_loot: ZvzLoot[];
   external_loot: ZvzLoot[];
@@ -1005,6 +1006,8 @@ export interface LiveCombatPlayer {
   is_leader: boolean;
   player_name: string;
   weapon_id: string | null;
+  departed?: boolean;
+  damage_taken?: number;
   damage: number;
   healing: number;
   estimated_silver?: number;

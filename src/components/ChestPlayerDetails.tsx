@@ -1,3 +1,4 @@
+import { LootList } from "./LootList";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, X } from "lucide-react";
 import { itemSupportsQuality } from "../lib/albionItems";
@@ -201,8 +202,8 @@ export function ChestPlayerDetails({
           <button type="button" className="pandora-press pandora-sunlight-hover relative rounded-lg p-2 text-zinc-300 hover:text-white" onClick={onClose}
             aria-label={es ? "Cerrar detalle" : "Close details"}><X size={18} /></button>
         </header>
-        <ul className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto overscroll-contain px-6">
-          {items.map(({ missing, record }, i) => {
+        <LootList language={language} items={items} className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto overscroll-contain px-6">
+          {({ missing, record }, i) => {
             const item = card.items[i];
             return (
               <li key={i} className="flex items-center gap-4 py-4">
@@ -211,7 +212,7 @@ export function ChestPlayerDetails({
                   alt={item.name}
                   quality={item.quality}
                   size={54}
-                  className="shrink-0 border-0! bg-transparent! drop-shadow-[0_4px_10px_rgba(0,0,0,0.34)]"
+                  className="shrink-0 border-0! bg-transparent!"
                 />
                 <div className="min-w-0 flex-1">
                   <p className="text-[14px] font-semibold wrap-anywhere text-white">{item.name}</p>
@@ -229,8 +230,8 @@ export function ChestPlayerDetails({
                 )}
               </li>
             );
-          })}
-        </ul>
+          }}
+        </LootList>
         <footer className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-white/[0.12] bg-white/[0.02] px-5 py-3.5 text-xs font-medium text-slate-200 sm:px-6">
           <button
             type="button"

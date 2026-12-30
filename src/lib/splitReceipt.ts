@@ -614,7 +614,10 @@ export function computeReceiptLayoutFromData(
 // live in one place in Rust. Keep exact adjustments in Discord and tooltips.
 export function receiptSpec(data: SplitReceiptData, language: Language) {
   const es = language === "es";
-  const title = data.title.trim() || activityLabel(data.activity, language);
+  const activity = activityLabel(data.activity, language);
+  // The PNG already prints the UTC stamp in the right column.
+  const title = data.activity === "castles" && data.title.startsWith(activity + " · ")
+    ? activity : data.title.trim() || activity;
   const { remainder } = receiptBreakdown(data, language);
   const costs = [
     { label: data.activity === "ganking" ? TEXT[language].presetMounts : TEXT[language].presetRepairs, amount: -data.repair },

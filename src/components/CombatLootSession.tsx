@@ -124,6 +124,7 @@ const SessionLoot = memo(function SessionLoot({
   language: Language;
 }) {
   const [byValue, setByValue] = useState(false);
+  const [limit, setLimit] = useState(50);
   const items = byValue ? highlighted : recent;
   const es = language === "es";
   const number = (value: number) => formatSilver(value, language);
@@ -184,7 +185,7 @@ const SessionLoot = memo(function SessionLoot({
               </tr>
             </thead>
             <tbody className="pandora-rows divide-y divide-white/[0.08]">
-              {items.map((item) => {
+              {items.slice(0, limit).map((item) => {
                 const { icon, name } = liveLootDisplay(item.itemId, es ? item.nameEs : item.nameEn, es);
                 const rarity = chests.find(
                   ([key]) => key === item.chestRarity,
@@ -232,6 +233,14 @@ const SessionLoot = memo(function SessionLoot({
                   </tr>
                 );
               })}
+              {items.length > limit && (
+                <tr><td colSpan={5} className="text-center">
+                  <button type="button" className="w-full py-3 text-xs hover:bg-white/5"
+                    onClick={() => setLimit(n => n + 50)}>
+                    {TEXT[language].lootShowMore.replace("{count}", number(items.length - limit))}
+                  </button>
+                </td></tr>
+              )}
             </tbody>
           </table>
         )}
@@ -499,7 +508,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                     className="flex flex-col items-center gap-1"
                   >
                     {itemId.startsWith("/") ? (
-                      <img src={itemId} width={32} height={32} alt="" className="object-contain 2xl:size-10" />
+                      <img loading="lazy" decoding="async" src={itemId} width={32} height={32} alt="" className="object-contain 2xl:size-10" />
                     ) : <AlbionItemIcon
                       itemId={itemId}
                       quality={1}

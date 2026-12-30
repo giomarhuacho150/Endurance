@@ -22,7 +22,8 @@ pub(crate) fn localized_loot_names(id: &str) -> Option<(String, String)> {
             })
             .collect()
     });
-    let (en, es) = LOOT.get(id)?;
+    let key = id.split('@').next()?;
+    let (en, es) = LOOT.get(key).or_else(|| LOOT.get(key.strip_suffix("_NONTRADABLE")?))?;
     Some(((*en).to_owned(), (*es).to_owned()))
 }
 
@@ -36,6 +37,9 @@ static CHEST_NAMES: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
             }
         }
     }
+    names.insert("gorro de asesino del maestro".into(), "T6_HEAD_LEATHER_SET3");
+    names.insert("huargo ensillado".into(), "T6_MOUNT_DIREWOLF");
+    names.insert("saddled direwolf".into(), "T6_MOUNT_DIREWOLF");
     names
 });
 
@@ -65,8 +69,13 @@ fn strip_trailing_enchant_suffix(key: &str) -> (&str, u8) {
 
 pub(super) fn item_key(name: &str, level: u8) -> String {
     let normalized = normalize_key(name);
+    let level = chest_enchantment(name, level);
     let (key, _) = strip_trailing_enchant_suffix(&normalized);
     let base = resource_grade(key).map_or(key, |(name, _)| name);
+    let id = CHEST_NAMES.get(base).copied().unwrap_or(name);
+    if let Some((_, es)) = localized_loot_names(id) {
+        return format!("{}@{level}", normalize_key(&es));
+    }
     format!("{base}@{level}")
 }
 

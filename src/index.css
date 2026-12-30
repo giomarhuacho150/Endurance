@@ -1528,8 +1528,22 @@ dialog.pandora-scrim.pandora-glass-elevated {
   text-shadow: 0 1px 2px rgba(4, 8, 16, 0.38);
 }
 
-/* The session's static frost is a sibling of the interactive header.
-   No sticky table cell or sort highlight resamples the backdrop. */
+/* WebKitGTK can composite the entire scrolling pane without sampling
+   the scene again for each row or sticky header. */
+.loot-surface,
+.loot-scroll,
+.loot-scroll > li {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.pandora-glass.loot-surface,
+#studio-panel-1 > section.loot-surface,
+.session-loot::before {
+  background: rgba(13, 14, 19, 0.88);
+}
+
+
 .session-loot {
   background: transparent;
   overflow: visible;
@@ -1542,9 +1556,6 @@ dialog.pandora-scrim.pandora-glass-elevated {
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: var(--pandora-glass);
-  -webkit-backdrop-filter: var(--pandora-frost);
-  backdrop-filter: var(--pandora-frost);
 }
 
 .session-loot > header {

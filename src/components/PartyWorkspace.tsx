@@ -1,3 +1,4 @@
+import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
@@ -29,7 +30,7 @@ import type {
 import { SlidingIndicator } from "./TopNav";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
-type Metric = "damage" | "healing" | "silver";
+type Metric = "damage" | "healing" | "damage_taken" | "silver";
 type RoleFilter = "all" | "dps" | "healer" | "tank_support";
 
 interface PartyRow {
@@ -123,6 +124,7 @@ export function PartyWorkspace({
   const modes = [
     { key: "damage", label: es ? "Daño" : "Damage" },
     { key: "healing", label: es ? "Curación" : "Healing" },
+    { key: "damage_taken", label: TEXT[language].partyTaken },
     { key: "silver", label: es ? "Botín" : "Loot" },
   ] as const;
 
@@ -162,7 +164,7 @@ export function PartyWorkspace({
   const ranking = useMemo(() => {
     return filteredRows
       .map((row) => {
-        const value = mode === "silver" ? row.silver : row.member[mode];
+        const value = mode === "silver" ? row.silver : row.member[mode] ?? 0;
         return { ...row, value };
       })
       .sort((a, b) => b.value - a.value || b.silver - a.silver);
@@ -212,7 +214,7 @@ export function PartyWorkspace({
   const header =
     "flex min-h-[clamp(52px,6.5vh,66px)] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 2xl:px-5";
   const panel =
-    "flex min-h-0 flex-col pandora-glass rounded-2xl tabular-nums";
+    "flex min-h-0 flex-col pandora-glass loot-surface rounded-2xl tabular-nums";
   const title = "font-display text-[17px] font-semibold 2xl:text-[18px]";
   const label = "flex items-center gap-1.5 text-xs font-medium text-zinc-400";
   const figure =
@@ -247,7 +249,7 @@ export function PartyWorkspace({
               <Users size={14} />
               {es ? "Integrantes activos" : "Active members"}
             </dt>
-            <dd className={figure}>{rows.length}</dd>
+            <dd className={figure}>{rows.filter(row => !row.member.departed).length}</dd>
           </div>
         </dl>
         <span className="flex min-w-0 max-w-[18%] items-center gap-1.5 text-[13px] text-zinc-300">
@@ -365,7 +367,7 @@ export function PartyWorkspace({
                   }
                   const secondaryText = mode === "silver"
                     ? lootBreakdown
-                    : fmt(perSecond(value, elapsedMs)) + (mode === "damage" ? " DPS" : " HPS");
+                    : fmt(perSecond(value, elapsedMs)) + (mode === "damage_taken" ? " " + TEXT[language].partyPerSecond : mode === "damage" ? " DPS" : " HPS");
 
                   return (
                     <li
@@ -413,6 +415,7 @@ export function PartyWorkspace({
                           >
                             {member.player_name}
                           </span>
+                          {member.departed && <span className="text-xs text-zinc-400">{TEXT[language].partyLeft}</span>}
                           {member.is_leader && (
                             <Crown
                               size={13}
@@ -465,8 +468,8 @@ export function PartyWorkspace({
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="truncate">
                 {es
-                  ? ["Daño total", "Curación total", "Botín total"][selected]
-                  : ["Total damage", "Total healing", "Total loot"][selected]}
+                  ? ["Daño total", "Curación total", TEXT.es.partyTakenTotal, "Botín total"][selected]
+                  : ["Total damage", "Total healing", TEXT.en.partyTakenTotal, "Total loot"][selected]}
               </span>
               <strong className="font-display text-base text-white">
                 {fmt(total)}
@@ -540,8 +543,7 @@ export function PartyWorkspace({
   );
 }
 
-// Combat ticks change the ranking far more often than items. Compare the
-// bounded feed by the fields rendered, including late catalog and price updates.
+// observeParty preserves feed identity across combat-only updates.
 const LootFeed = memo(function LootFeed({
   items,
   language,
@@ -557,8 +559,10 @@ const LootFeed = memo(function LootFeed({
         : "Waiting for the first party drop"}
     </div>
   ) : (
-    <ol className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
-      {feed.map((item) => {
+    <LootList items={feed} language={language}
+      searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}
+      className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
+      {item => {
         const { icon, name } = liveLootDisplay(
           item.item_id,
           (es ? item.name_es : item.name_en) || item.item_name,
@@ -610,17 +614,7 @@ const LootFeed = memo(function LootFeed({
             </div>
           </li>
         );
-      })}
-    </ol>
+      }}
+    </LootList>
   );
-}, (a, b) =>
-  a.language === b.language && a.items.length === b.items.length &&
-  a.items.every((item, index) => {
-    const next = b.items[index];
-    return item.id === next.id && item.player_name === next.player_name &&
-      item.total_price === next.total_price && item.item_id === next.item_id &&
-      item.quality === next.quality && item.quantity === next.quantity &&
-      item.name_es === next.name_es && item.name_en === next.name_en &&
-      item.timestamp === next.timestamp;
-  })
-);
+});

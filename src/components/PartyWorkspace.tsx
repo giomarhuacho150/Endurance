@@ -15,7 +15,7 @@ import {
   Users,
 } from "lucide-react";
 import { equalShare, fraction, perSecond } from "../lib/combatMath";
-import { formatSilver } from "../lib/i18n";
+import { formatSilver, TEXT } from "../lib/i18n";
 import { isUnlockNotification, liveLootDisplay } from "../lib/albionItems";
 import { formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
 import { copyToClipboard } from "../lib/tauri";
@@ -69,10 +69,10 @@ const ROLE_STYLES: Record<
     icon: Swords,
   },
   tank: {
-    color: "#38BDF8",
-    barBg: "rgba(56, 189, 248, 0.16)",
-    accentBg: "#38BDF8",
-    badgeCls: "border-sky-400/35 bg-sky-400/15 text-sky-200",
+    color: "#C9BCE9",
+    barBg: "rgba(201, 188, 233, 0.16)",
+    accentBg: "#C9BCE9",
+    badgeCls: "border-violet-200/30 bg-violet-200/10 text-violet-100",
     es: "Tanque",
     en: "Tank",
     icon: Shield,
@@ -252,14 +252,14 @@ export function PartyWorkspace({
         </dl>
         <span className="flex min-w-0 max-w-[18%] items-center gap-1.5 text-[13px] text-zinc-300">
           <MapPin size={15} className="shrink-0 text-zinc-400" />
-          <span className="truncate" title={zone ?? undefined}>
-            {zone || (es ? "Sin zona" : "No zone")}
+          <span className="truncate" title={zone || TEXT[language].zoneWaiting}>
+            {zone || TEXT[language].zoneWaiting}
           </span>
         </span>
         {onSplit && <button
           type="button"
           onClick={onSplit}
-          className="relative pandora-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
+          className="relative pandora-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/35 hover:bg-white/[0.14] hover:text-zinc-50 font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
         >
           <Coins size={17} />
           {es ? "Repartir Loot" : "Split loot"}
@@ -286,7 +286,7 @@ export function PartyWorkspace({
                       onClick={() => setRoleFilter(rf.key)}
                       className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold motion-safe:transition-colors ${
                         active
-                          ? "border-ice/35 bg-ice-sky/[0.16] text-ice"
+                          ? "border-white/35 bg-white/10 text-zinc-50"
                           : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/[0.18] hover:text-white"
                       }`}
                     >
@@ -309,7 +309,7 @@ export function PartyWorkspace({
                   type="button"
                   aria-pressed={mode === key}
                   onClick={() => setMode(key)}
-                  className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-ice aria-pressed:text-ice 2xl:px-3.5"
+                  className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-zinc-50 aria-pressed:text-zinc-50 2xl:px-3.5"
                 >
                   {label}
                 </button>
@@ -481,13 +481,13 @@ export function PartyWorkspace({
                 onClick={() => void handleCopyPartyMetric("damage")}
                 className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
                   copiedDamage
-                    ? "border-ice/40 bg-ice-sky/[0.16] text-ice"
+                    ? "border-white/40 bg-white/10 text-zinc-50"
                     : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
                 }`}
               >
                 {copiedDamage ? (
                   <>
-                    <Check size={12.5} className="shrink-0 text-ice" />
+                    <Check size={12.5} className="shrink-0 text-zinc-50" />
                     <span>{es ? "Copiado" : "Copied"}</span>
                   </>
                 ) : (
@@ -505,13 +505,13 @@ export function PartyWorkspace({
                 onClick={() => void handleCopyPartyMetric("healing")}
                 className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
                   copiedHealing
-                    ? "border-ice/40 bg-ice-sky/[0.16] text-ice"
+                    ? "border-white/40 bg-white/10 text-zinc-50"
                     : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
                 }`}
               >
                 {copiedHealing ? (
                   <>
-                    <Check size={12.5} className="shrink-0 text-ice" />
+                    <Check size={12.5} className="shrink-0 text-zinc-50" />
                     <span>{es ? "Copiado" : "Copied"}</span>
                   </>
                 ) : (

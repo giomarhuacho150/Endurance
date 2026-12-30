@@ -9,6 +9,23 @@ use crate::api::catalog::{
 
 // Exact ES/EN names from the same formatted/items.json as ItemCatalog. The
 // market index intentionally omits non-tradable items and resource variants.
+pub(crate) fn localized_loot_names(id: &str) -> Option<(String, String)> {
+    static LOOT: LazyLock<HashMap<&str, (&str, &str)>> = LazyLock::new(|| {
+        include_str!("../../assets/chest-items.tsv")
+            .lines()
+            .filter_map(|row| {
+                let mut fields = row.split('\t');
+                let id = fields.next()?;
+                let es = fields.next()?;
+                let en = fields.next()?;
+                Some((id, (en, es)))
+            })
+            .collect()
+    });
+    let (en, es) = LOOT.get(id)?;
+    Some(((*en).to_owned(), (*es).to_owned()))
+}
+
 static CHEST_NAMES: LazyLock<HashMap<String, &'static str>> = LazyLock::new(|| {
     let mut names = HashMap::new();
     for row in include_str!("../../assets/chest-items.tsv").lines().skip(1) {

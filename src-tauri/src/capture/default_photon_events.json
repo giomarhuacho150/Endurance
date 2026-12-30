@@ -9,7 +9,8 @@
     "cluster_id_keys": [8],
     "cluster_name_keys": [9],
     "cluster_type_keys": [58, 59, 60, 62, 63, 68, 69, 70, 71, 72, 74, 75, 103],
-    "guild_name_keys": [57],
+    "guild_name_keys": [58, 57],
+    "alliance_name_keys": [79],
     "equipment_keys": [40]
   },
   "change_cluster": {
@@ -37,6 +38,7 @@
     "object_id_keys": [0],
     "player_name_keys": [1],
     "guild_name_keys": [8],
+    "alliance_name_keys": [51],
     "equipment_keys": [40, 38]
   },
   "character_equipment_changed": {
@@ -50,6 +52,10 @@
     "base_key": 2,
     "premium_key": 5,
     "satchel_key": 10
+  },
+  "combat_death": {
+    "event_codes": [163, 164],
+    "victim_name_keys": [2]
   },
   "health_update": {
     "event_codes": [6],

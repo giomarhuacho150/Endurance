@@ -89,7 +89,12 @@ export function pickupsSince(
         key(member.player_name, item.item_id, item.quality),
       );
       const quantity = Math.min(item.quantity, confirmed ?? 0);
-      return quantity > 0 ? [{ ...item, quantity }] : [];
+      if (quantity <= 0) return [];
+      const personal = item.nontradable_silver;
+      return [{
+        ...item, quantity,
+        ...(personal ? { nontradable_silver: Math.round(personal / item.quantity * quantity) } : {}),
+      }];
     }),
   }));
 }

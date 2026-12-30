@@ -2,6 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { buildAlbionItemIconUrl, buildEnchantedItemId, canonicalItemId, parseItemTier, parseEnchantmentFromItemId, replaceItemTier, stripEnchantmentFromItemId, liveLootDisplay } from "../src/lib/albionItems.ts";
 
+test("TREASURE_TRIBAL_RARITY1 uses localized Albion names in both live and legacy loot", () => {
+  for (const id of ["TREASURE_TRIBAL_RARITY1", "Treasure Tribal Rarity 1", ""]) {
+    const raw = "Treasure Tribal Rarity 1";
+    assert.deepEqual(liveLootDisplay(id, raw, true), { icon: "TREASURE_TRIBAL_RARITY1", name: "Talismán de pluma" });
+    assert.equal(liveLootDisplay(id, raw, false).name, "Feather Talisman");
+  }
+});
+
 test("tier, enchantment and resource identifiers round-trip at all levels", () => {
   for (let tier = 4; tier <= 8; tier++) {
     for (let level = 1; level <= 4; level++) {

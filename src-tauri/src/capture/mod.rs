@@ -4,6 +4,7 @@ pub mod opcodes;
 pub mod photon;
 pub mod source;
 pub mod tracker;
+pub mod zvz;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +23,8 @@ use tokio::sync::broadcast;
 
 use crate::api::aodp::AodpClient;
 use crate::api::catalog::ItemCatalog;
+use crate::api::killboard::KillboardClient;
+use self::zvz::{GuildContext, ZvzControls, ZvzSnapshot};
 use crate::capture::opcodes::PhotonEventsConfig;
 use crate::capture::photon::PhotonDecoder;
 use crate::capture::source::{
@@ -142,6 +145,7 @@ impl CaptureManager {
         let debug_log_path = app_data_dir.join(DEBUG_LOG_FILENAME);
 
         let mut tracker = SessionTracker::new(opcodes, initial_server);
+        tracker.zvz.configure(GuildContext::load(&db, initial_server, initial_player_hint.as_deref()));
         tracker.set_local_player_hint(initial_player_hint);
         tracker.set_local_player_weapon_hint(initial_weapon_hint);
 
@@ -260,9 +264,16 @@ impl CaptureManager {
     }
 
     pub fn select_profile(&self, server: AlbionServer, name: Option<String>, weapon: Option<String>) {
+        let guild = GuildContext::load(&self.db, server, name.as_deref());
         {
             let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
-            if !tracker.select_profile(&self.db, server, name, weapon, Utc::now().timestamp_millis()) {
+            let changed = tracker.select_profile(&self.db, server, name, weapon, Utc::now().timestamp_millis());
+            if tracker.detected_local_player().is_none_or(|(_, live)| {
+                guild.player.as_ref().is_none_or(|p| p.eq_ignore_ascii_case(&live))
+            }) {
+                tracker.zvz.configure(guild);
+            }
+            if !changed {
                 return;
             }
             let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
@@ -276,6 +287,32 @@ impl CaptureManager {
             }
         }
         self.emit_all();
+    }
+
+    // Keep large officer logs out of the 5 Hz combat and LAN telemetry paths.
+    pub fn zvz_snapshot(&self, session_id: Option<&str>, revision: Option<u64>) -> Option<ZvzSnapshot> {
+        let tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        let ledger = &tracker.zvz;
+        (session_id != Some(&ledger.session_id) || revision != Some(ledger.revision))
+            .then(|| ledger.snapshot())
+    }
+
+    pub fn update_zvz(&self, controls: ZvzControls) -> ZvzSnapshot {
+        let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        tracker.zvz.set_controls(controls);
+        tracker.zvz.snapshot()
+    }
+
+    pub async fn sync_zvz_roster(&self, client: &KillboardClient) {
+        let (server, session, guild_id) = {
+            let tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            (tracker.server(), tracker.zvz.session_id.clone(), tracker.zvz.guild.id.clone())
+        };
+        let Some(id) = guild_id else { return };
+        if let Some(roster) = client.guild_roster(&self.db, server, &id).await {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.zvz.install_roster(&session, &id, roster.members);
+        }
     }
 
     /// Coalesce bursts into one request using Mercado's shared cache, rate limit

@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::chest_items::chest_item_id;
+use super::nontradable::{nontradable, Nontradable};
 use crate::economy::chest_parser::{normalize_key, parse_timestamp_epoch, ChestLogEntry, ExternalLootEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -160,11 +161,38 @@ pub struct AuditStatusCounts {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuditReport {
     pub merge_summary: MergeSummary,
+    /// Personal pickups do not change the accounting mode of a chest-only log.
+    #[serde(default)]
+    pub chest_only: bool,
     pub items: Vec<AuditItemRecord>,
     pub players: Vec<PlayerAuditSummary>,
     pub suspicious_withdrawals: Vec<SuspiciousWithdrawal>,
     pub counts_by_status: AuditStatusCounts,
     pub total_estimated_missing_silver: i64,
+    #[serde(default)]
+    pub nontradable_by_player: Vec<PersonalLoot>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalLoot {
+    pub player_name: String,
+    pub bags: i64,
+    pub tomes: i64,
+    pub silver: i64,
+}
+
+fn personal_item(id: Option<&str>, name: &str) -> Option<Nontradable> {
+    if let Some(id) = id.filter(|id| !id.trim().is_empty() && !id.starts_with("ITEM_")) {
+        return nontradable(id);
+    }
+    // Older log formats can put the UniqueName in the item name column.
+    nontradable(name).or_else(|| {
+        let name = normalize_key(name);
+        if name.starts_with("bolsa de plata ") || name.ends_with(" bag of silver") {
+            return chest_item_id(&name, 0).as_deref().and_then(nontradable);
+        }
+        None
+    })
 }
 
 pub fn make_item_key(item_name: &str, enchantment: u8) -> String {
@@ -225,6 +253,12 @@ pub fn merge_caller_logs(
                     .caller_sources
                     .iter()
                     .any(|c| normalize_key(c) == normalize_key(&ev_caller))
+                {
+                    return false;
+                }
+                // Tradable and bound tomes can share a localized display name.
+                if personal_item(existing.item_id.as_deref(), &existing.item_name)
+                    != personal_item(ev.item_id.as_deref(), &ev.item_name)
                 {
                     return false;
                 }
@@ -329,9 +363,23 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
 
     // 1. Aggregate merged loot per (player_norm, item_key).
     let mut loot_map: BTreeMap<(String, String), LootBucket> = BTreeMap::new();
+    let mut personal = BTreeMap::<String, PersonalLoot>::new();
     let mut grades = HashMap::<(String, String), HashSet<u8>>::new();
     for ev in &merged_events {
         let p_key = normalize_key(&ev.player);
+        if let Some(bound) = personal_item(ev.item_id.as_deref(), &ev.item_name) {
+            let row = personal.entry(p_key).or_insert_with(|| PersonalLoot {
+                player_name: ev.player.trim().to_owned(), ..Default::default()
+            });
+            match bound {
+                Nontradable::SilverBag(unit) => {
+                    row.bags = row.bags.saturating_add(ev.quantity);
+                    row.silver = row.silver.saturating_add(unit.saturating_mul(ev.quantity));
+                }
+                Nontradable::Tome => row.tomes = row.tomes.saturating_add(ev.quantity),
+            }
+            continue;
+        }
         let base = make_item_key(&ev.item_name, ev.enchantment);
         let i_key = graded_key(&base, ev.quality);
         grades.entry((p_key.clone(), base)).or_default().insert(ev.quality);
@@ -362,6 +410,9 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
     // 2. Aggregate chest log deposits and withdrawals per (player_norm, item_key).
     let mut chest_map: BTreeMap<(String, String), ChestBucket> = BTreeMap::new();
     for entry in &input.chest_entries {
+        if personal_item(None, &entry.item_name).is_some() {
+            continue;
+        }
         let p_key = normalize_key(&entry.player);
         let base = make_item_key(&entry.item_name, entry.enchantment);
         // Keep pre-quality external logs usable. Never let a cheap quality
@@ -732,6 +783,8 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
 
     AuditReport {
         merge_summary,
+        chest_only: standalone,
+        nontradable_by_player: personal.into_values().collect(),
         items,
         players,
         suspicious_withdrawals,
@@ -744,6 +797,35 @@ pub fn run_audit(input: &AuditInput) -> AuditReport {
 mod tests {
     use super::*;
     use crate::economy::chest_parser::{parse_chest_log, parse_external_loot_log};
+
+    #[test]
+    fn nontradable_stacks_are_deduplicated_per_player_and_never_owed() {
+        let log = "timestamp,player,item_name,quantity,item_id,estimated_value\n\
+            2026-12-31 23:56:00,Mara,Bag,2,T4_SILVERBAG_NONTRADABLE,99999\n\
+            2026-12-31 23:56:10,mara,Tome,1,T4_SKILLBOOK_NONTRADABLE,88888\n\
+            2026-12-31 23:56:20,Tao,T6_SILVERBAG_NONTRADABLE,3,,0\n\
+            2026-12-31 23:56:30,Tao,Bolsa de plata del experto,1,,0\n\
+            2026-12-31 23:56:40,Mara,Tome,1,T4_SKILLBOOK_STANDARD,100";
+        let input = AuditInput {
+            caller_batches: ["A", "B"].into_iter().map(|name| CallerLootBatch {
+                caller_name: name.to_owned(), events: parse_external_loot_log(log, name).events,
+            }).collect(),
+            chest_entries: parse_chest_log("Date\tPlayer\tItem\tEnchantment\tQuality\tAmount\n2026-12-31 23:59:00\tTao\tT6_SILVERBAG_NONTRADABLE\t0\t1\t-3").entries,
+            death_losses: vec![], resolutions: vec![], guild_members: vec![],
+            price_overrides: HashMap::new(), dedupe_window_secs: 5,
+        };
+        let report = run_audit(&input);
+        assert_eq!(report.merge_summary.deduplicated_events, 5);
+        assert_eq!(report.nontradable_by_player, [
+            PersonalLoot { player_name: "Mara".into(), bags: 2, tomes: 1, silver: 20_000 },
+            PersonalLoot { player_name: "Tao".into(), bags: 4, tomes: 0, silver: 170_000 },
+        ]);
+        assert_eq!(report.items.len(), 1);
+        assert_eq!(report.items[0].item_id.as_deref(), Some("T4_SKILLBOOK_STANDARD"));
+        assert_eq!(report.counts_by_status.missing, 1);
+        assert_eq!(report.total_estimated_missing_silver, 100);
+        assert!(report.suspicious_withdrawals.is_empty());
+    }
 
     #[test]
     fn mixed_zvz_grades_net_withdrawals_and_chest_only_names_are_audited_once() {

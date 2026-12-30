@@ -3,9 +3,11 @@ import {
   normalizeBannerUrl,
   type ReceiptBackgroundPref,
 } from "./bannerCatalog.ts";
-import { activityLabel, formatSilver, serverLabel } from "./i18n.ts";
+import { activityLabel, formatSilver, serverLabel, TEXT } from "./i18n.ts";
+import { reviewPlayers } from "./chestReview.ts";
 import type {
   ActivityProfile,
+  AuditReport,
   AlbionServer,
   Language,
   PingSplitRecord,
@@ -36,6 +38,7 @@ export interface SplitParticipantPayout {
   penaltyValue: number;
   penaltyReason: string;
   roleBonusSilver?: number;
+  nontradableDeducted?: number;
   unpaidDebt?: number;
   bonusSilver: number;
   finalPayout: number;
@@ -60,6 +63,8 @@ export interface SplitReceiptData {
   utcStamp: string;
   totalDeductions?: number;
   guildTax?: number;
+  objectives?: number;
+  nontradableToGuild?: number;
   uncoveredExpenses?: number;
   repairsOrder?: "before_tax" | "after_tax";
   scoutPct?: number;
@@ -67,7 +72,6 @@ export interface SplitReceiptData {
   repair: number;
   netAfterRepair: number;
   players: number;
-  partyCap: number | null;
   callerPct: number;
   callerSilver: number;
   activeScouts: number;
@@ -91,6 +95,8 @@ interface ExtendedSplitMetadataV2 {
   roundingDistributed?: number;
   totalDeductions?: number;
   guildTax?: number;
+  objectives?: number;
+  nontradableToGuild?: number;
   uncoveredExpenses?: number;
   repairsOrder?: RepairsOrder;
   scoutPct?: number;
@@ -111,7 +117,7 @@ function silver(value: unknown): number {
 
 function readMissingPlayers(raw: unknown): ReceiptMissingPlayer[] {
   if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 200).flatMap(item =>
+  return raw.flatMap(item =>
     typeof item?.playerName === "string" && item.playerName.trim() && silver(item.missingCount)
       ? [{ playerName: item.playerName.trim(), missingCount: item.missingCount, missingSilver: silver(item.missingSilver) }]
       : []);
@@ -119,7 +125,7 @@ function readMissingPlayers(raw: unknown): ReceiptMissingPlayer[] {
 
 function readPayouts(raw: unknown): SplitParticipantPayout[] {
   if (!Array.isArray(raw)) return [];
-  return raw.slice(0, 200).flatMap(row => {
+  return raw.flatMap(row => {
     if (typeof row?.name !== "string" || !row.name.trim() ||
         !Number.isSafeInteger(row.finalPayout) || row.finalPayout < 0) return [];
     return [{
@@ -127,6 +133,7 @@ function readPayouts(raw: unknown): SplitParticipantPayout[] {
       role: ["caller", "scout", "excluded"].includes(row.role) ? row.role : "member",
       basePayout: silver(row.basePayout),
       roleBonusSilver: silver(row.roleBonusSilver),
+      nontradableDeducted: silver(row.nontradableDeducted),
       penaltySilver: silver(row.penaltySilver),
       unpaidDebt: silver(row.unpaidDebt),
       penaltyKind: ["fixed", "percent"].includes(row.penaltyKind) ? row.penaltyKind : "none",
@@ -173,6 +180,8 @@ function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
         repairsOrder: parsed.repairsOrder === "after_tax" ? "after_tax" : "before_tax",
         uncoveredExpenses: parsed.uncoveredExpenses == null ? undefined : silver(parsed.uncoveredExpenses),
         guildTax: parsed.guildTax == null ? undefined : silver(parsed.guildTax),
+        objectives: silver(parsed.objectives),
+        nontradableToGuild: silver(parsed.nontradableToGuild),
         totalDeductions: parsed.totalDeductions == null ? undefined : silver(parsed.totalDeductions),
         folioId:
           typeof parsed.folioId === "string" ? parsed.folioId : undefined,
@@ -226,8 +235,9 @@ export function pingRecordToCardData(
     gross: silver(record.gross_silver),
     repair: silver(record.bank_repair_silver),
     netAfterRepair: silver(record.net_chest_silver),
-    players: Math.min(200, silver(record.participants_count)),
-    partyCap: record.party_cap,
+    players: silver(record.participants_count),
+    objectives: v2?.objectives,
+    nontradableToGuild: v2?.nontradableToGuild,
     callerPct: record.caller_pct,
     callerSilver: silver(record.caller_silver),
     activeScouts: silver(record.scout_count),
@@ -276,6 +286,8 @@ export function buildSavePayload(
   const metadataEnvelope: ExtendedSplitMetadataV2 = {
     version: 2,
     guildTax: summary.guildTax,
+    objectives: summary.objectives,
+    nontradableToGuild: summary.nontradableToGuild,
     uncoveredExpenses: summary.uncoveredExpenses,
     repairsOrder: summary.repairsOrder,
     scoutPct: summary.scoutPct,
@@ -303,7 +315,7 @@ export function buildSavePayload(
     bank_repair_silver: summary.repair,
     net_chest_silver: summary.netAfterRepair,
     participants_count: summary.players,
-    party_cap: summary.partyCap,
+    party_cap: null,
     caller_pct: summary.callerPct,
     caller_silver: summary.callerSilver,
     scout_count: summary.activeScouts,
@@ -335,16 +347,17 @@ export function generateFolioId(seed?: string): string {
 export function participantRoleLabel(
   role: SplitParticipantRole,
   language: Language,
+  activity?: ActivityProfile,
 ): string {
   switch (role) {
     case "excluded":
-      return language === "es" ? "Excluido" : "Excluded";
+      return TEXT[language].presetExcluded;
     case "caller":
-      return "Caller";
+      return TEXT[language].presetCaller;
     case "scout":
-      return "Scout";
+      return activity === "world_boss" ? TEXT[language].presetBodyguardReceipt : TEXT[language].scoutRole;
     default:
-      return "Normal";
+      return TEXT[language].presetMember;
   }
 }
 
@@ -355,12 +368,19 @@ export function roundingNote(language: Language) {
     : "Larger fractional shares receive the remainder first. Roster order settles ties.";
 }
 
+function allocationLabel(data: SplitReceiptData, language: Language, fallback: string) {
+  const t = TEXT[language];
+  if ((data.activity === "castles" || data.activity === "zvz") && data.guildTax &&
+      data.guildTax === data.gross - data.repair) return t.presetBank;
+  return data.activity === "world_boss" || data.activity === "zvz" ? t.presetReserve : fallback;
+}
+
 export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   const es = language === "es";
   const costs = [
-    { label: es ? "Reparaciones" : "Repairs", amount: -data.repair },
+    { label: data.activity === "ganking" ? TEXT[language].presetMounts : TEXT[language].presetRepairs, amount: -data.repair },
     {
-      label: es ? "Impuesto del gremio" : "Guild tax",
+      label: allocationLabel(data, language, TEXT[language].presetTax),
       amount: -(data.guildTax ?? 0),
     },
   ];
@@ -368,6 +388,7 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   const ledger = [
     { label: es ? "Total del cofre" : "Gross chest", amount: data.gross },
     ...costs,
+    { label: TEXT[language].boundRetained, amount: -(data.nontradableToGuild ?? 0) },
     {
       label: es ? "Multas al gremio" : "Fines to guild",
       amount: -(data.penaltiesToGuildBank ?? 0),
@@ -380,7 +401,7 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   const bonuses = [
     { label: es ? "Para Caller" : "Caller bonus", amount: data.callerSilver },
     {
-      label: es ? "Para Scouts" : "Scout bonus",
+      label: data.activity === "world_boss" ? TEXT[language].presetBodyguard : TEXT[language].scoutPoolLabel,
       amount: data.scoutsTotalSilver,
     },
     redistributed,
@@ -416,6 +437,8 @@ function adjustmentLines(
     );
     if (p.penaltyReason) parts.push(p.penaltyReason);
   }
+  if (p.nontradableDeducted)
+    parts.push("-" + formatSilver(p.nontradableDeducted, language) + " (" + TEXT[language].boundOffset + ")");
   if (p.bonusSilver)
     parts.push("+" + formatSilver(p.bonusSilver, language) + ` (${fine})`);
   return parts.length ? parts : ["—"];
@@ -443,6 +466,7 @@ export function formatReceiptDiscordText(
       data.guildName,
       data.server && serverLabel(data.server, language),
       data.utcStamp,
+      objectiveSubtitle(data.activity, data.objectives, language),
     ]
       .filter(Boolean)
       .join(" · "),
@@ -469,7 +493,7 @@ export function formatReceiptDiscordText(
     lines.push(
       [
         p.name,
-        p.role !== "member" ? participantRoleLabel(p.role, language) : null,
+        p.role !== "member" ? participantRoleLabel(p.role, language, data.activity) : null,
         money(p.finalPayout),
         adjustment === "—" ? null : adjustment,
       ]
@@ -497,7 +521,8 @@ export const activityBanners: Record<ActivityProfile, string> = {
   ganking: "/assets/banners/banner-16.jpg",
   tracking: "/assets/banners/banner-01.jpg",
   static_dungeon: "/assets/banners/banner-17.jpg",
-  zvz: "/assets/banners/banner-05.jpg",
+  castles: "/assets/banners/banner-39.jpg",
+  zvz: "/assets/banners/banner-39.jpg",
 };
 
 export interface ReceiptLayoutGeometry {
@@ -519,12 +544,12 @@ export function computeReceiptLayout(
   summaryCount: number,
   hasPending: boolean,
 ): ReceiptLayoutGeometry {
-  const width = 1000;
   const edge = 52;
   const gap = 44;
   const ledgerY = 276;
-  const count = Math.max(0, Math.min(200, Math.trunc(playerCount)));
-  const columns = count <= 24 ? 1 : 2;
+  const count = silver(Math.trunc(playerCount));
+  const [columns, width] = count <= 20 ? [1, 1000] : count <= 50 ? [2, 1400] :
+    count <= 105 ? [3, 2000] : [4, 2560];
   const rows = Math.ceil(count / columns);
   const columnWidth = Math.floor((width - 2 * edge - (columns - 1) * gap) / columns);
   const summaryRows = Math.ceil(Math.max(0, summaryCount) / 2);
@@ -553,6 +578,25 @@ export function computeReceiptLayout(
   };
 }
 
+// Match Layout::column_span, including the short columns on uneven sheets.
+export function receiptCell(index: number, count: number, columns: number) {
+  const size = Math.floor(count / columns);
+  const extra = count % columns;
+  const longer = (size + 1) * extra;
+  return index < longer
+    ? { column: Math.floor(index / (size + 1)), row: index % (size + 1) }
+    : { column: extra + Math.floor((index - longer) / size), row: (index - longer) % size };
+}
+
+export function objectiveSubtitle(activity: ActivityProfile, count: number | undefined, language: Language) {
+  if (!count) return "";
+  const t = TEXT[language];
+  const unit = activity === "castles"
+    ? count === 1 ? t.oneCastleChest : t.manyCastleChests
+    : count === 1 ? t.oneObjective : t.manyObjectives;
+  return formatSilver(count, language) + " " + unit;
+}
+
 export function computeReceiptLayoutFromData(
   data: SplitReceiptData,
   language: Language,
@@ -573,14 +617,15 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
   const title = data.title.trim() || activityLabel(data.activity, language);
   const { remainder } = receiptBreakdown(data, language);
   const costs = [
-    { label: es ? "Reparaciones" : "Repairs", amount: -data.repair },
-    { label: es ? "Impuesto" : "Guild tax", amount: -(data.guildTax ?? 0) },
+    { label: data.activity === "ganking" ? TEXT[language].presetMounts : TEXT[language].presetRepairs, amount: -data.repair },
+    { label: allocationLabel(data, language, TEXT[language].taxShort), amount: -(data.guildTax ?? 0) },
   ];
   if (data.repairsOrder === "after_tax") costs.reverse();
   const adjustments = [
     ...costs,
+    { label: TEXT[language].boundRetained, amount: -(data.nontradableToGuild ?? 0) },
     { label: "Caller", amount: data.callerSilver },
-    { label: "Scouts", amount: data.scoutsTotalSilver },
+    { label: data.activity === "world_boss" ? TEXT[language].presetBodyguard : TEXT[language].presetScouts, amount: data.scoutsTotalSilver },
     { label: es ? "Multas" : "Fines", amount: -(data.penaltiesToGuildBank ?? 0) },
     { label: es ? "Redistribuido" : "Redistributed", amount: data.penaltiesRedistributed ?? 0 },
     { label: data.remainder ? (es ? "Resto" : "Remainder") : (es ? "Asignado" : "Allocated"),
@@ -604,13 +649,14 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     context: [guild || "Pandora", region].filter(Boolean).join(" · "),
     title,
     stamp: data.utcStamp,
+    subtitle: objectiveSubtitle(data.activity, data.objectives, language),
     folio: data.folioId || generateFolioId(title),
     base: data.perPerson,
     players: data.players,
     total: data.distributable,
     summary,
     payouts: (data.participants ?? []).map((p) => {
-      const role = p.role === "member" ? "" : participantRoleLabel(p.role, language);
+      const role = p.role === "member" ? "" : participantRoleLabel(p.role, language, data.activity);
       const fineAmount = p.penaltySilver + (p.unpaidDebt ?? 0);
       const adjustment = fineAmount > 0
         ? "−" + formatSilver(fineAmount, language)
@@ -618,10 +664,48 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
       return {
         name: p.name,
         amount: Math.max(0, p.finalPayout),
-        badge: [role, adjustment].filter(Boolean).join(" · "),
+        badge: [role, adjustment, p.nontradableDeducted
+          ? TEXT[language].boundBags + " −" + formatSilver(p.nontradableDeducted, language)
+          : ""].filter(Boolean).join(" · "),
         attention: fineAmount > 0,
       };
     }),
     pending: data.missingPlayers.length ? pendingReturns(data, language) : "",
+  };
+}
+
+// A single audit sheet for all reviewed players, independent of the visible
+// search/tab. A chest clearing is informational and never a pending return.
+export function auditReceiptSpec(
+  report: AuditReport,
+  activity: ActivityProfile,
+  language: Language,
+  title: string,
+  guildName: string | undefined,
+  objectives: number,
+  stamp: string,
+) {
+  const t = TEXT[language];
+  const players = reviewPlayers(report);
+  const labels = [t.auditPending, t.auditLosses, t.auditComplete, t.chestClearing];
+  const payouts = players.map((row) => {
+    const amount = row.clearingOnly ? 0 : row.missing + row.withdrawn;
+    return { name: row.name, amount, badge: labels[row.status], attention: amount > 0 };
+  });
+  const pending = payouts.reduce((n, p) => n + p.amount, 0);
+  return {
+    language, audit: true, context: guildName?.trim() || "Pandora",
+    title: title || activityLabel(activity, language),
+    subtitle: objectiveSubtitle(activity, objectives, language),
+    stamp, folio: generateFolioId(title + stamp),
+    base: pending, players: players.length,
+    total: report.items.reduce((sum, item) => sum + (item.clearing_sweep ? 0 : item.estimated_missing_value), 0),
+    summary: [
+      { label: t.auditDeposited, amount: players.reduce((n, p) => n + p.deposited, 0) },
+      { label: t.auditPendingPlayers, amount: payouts.filter((p) => p.attention).length },
+      { label: t.chestClearing, amount: players.filter((p) => p.clearingOnly).length },
+    ],
+    payouts,
+    pending: "",
   };
 }

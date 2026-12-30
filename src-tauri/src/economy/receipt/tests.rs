@@ -52,7 +52,9 @@ fn example(count: usize) -> Receipt {
         stamp: "2026-12-29 · 21:38 UTC".into(),
         folio: "#PND-8042".into(),
         base: 1_245_800,
-        players: count as u16,
+        players: count as u32,
+        subtitle: String::new(),
+        audit: false,
         total,
         summary: [
             ("Cofre", total + 570_000),
@@ -206,10 +208,20 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
 }
 
 #[test]
-fn roster_boundaries_are_vertical_safe_up_to_200_players_and_sanitize_inputs() {
-    for (count, columns) in [(0, 1), (1, 1), (4, 1), (5, 1), (8, 1), (12, 1), (24, 1), (25, 2), (60, 2), (200, 2)] {
+fn roster_boundaries_balance_every_column_and_sanitize_inputs() {
+    for (count, columns) in [(0, 1), (1, 1), (4, 1), (5, 1), (8, 1), (12, 1), (20, 1), (21, 2), (50, 2), (51, 3), (105, 3), (106, 4), (200, 4), (301, 4)] {
         let layout = layout::Layout::new(count, 7, true);
-        assert_eq!(layout.width, 1000);
+        assert_eq!(layout.width == 1000, count <= 20);
+        let mut next = 0;
+        for column in 0..columns {
+            let (start, length) = layout.column_span(count as usize, column);
+            assert_eq!(next, start);
+            assert!(layout.rows.abs_diff(length as u32) <= 1);
+            next += length;
+            assert!(layout.edge * 2 + column * (layout.gap + layout.column_width)
+                + layout.column_width <= layout.width);
+        }
+        assert_eq!(next, count as usize);
         assert_eq!(layout.columns, columns);
         assert!(layout.height <= 6400);
         if layout.rows > 0 {
@@ -233,8 +245,8 @@ fn roster_boundaries_are_vertical_safe_up_to_200_players_and_sanitize_inputs() {
     let (big_fg_a, big_layout) = layout::foreground(&big).unwrap();
     let (big_fg_b, _) = layout::foreground(&big).unwrap();
     assert_eq!(big_fg_a.data(), big_fg_b.data());
-    assert_eq!(big_layout.columns, 2);
-    assert_eq!(big_layout.rows, 100);
+    assert_eq!(big_layout.columns, 4);
+    assert_eq!(big_layout.rows, 50);
     let big_png = composite(
         big_fg_a,
         &Artwork {
@@ -253,11 +265,8 @@ fn roster_boundaries_are_vertical_safe_up_to_200_players_and_sanitize_inputs() {
     )
     .unwrap();
     let decoded_big = Pixmap::decode_png(&big_png).unwrap();
-    assert_eq!(decoded_big.width(), 1000);
+    assert_eq!(decoded_big.width(), big_layout.width);
     assert!(decoded_big.height() <= 6400);
-
-    // >200 players rejected cleanly
-    assert!(layout::foreground(&example(201)).is_err());
 
     let mut data = example(7);
     data.language = Language::En;
@@ -270,4 +279,56 @@ fn roster_boundaries_are_vertical_safe_up_to_200_players_and_sanitize_inputs() {
     assert!(image.data() == same.data());
     assert!(catalog_path("/assets/banners/banner-../../file.jpg").is_err());
     assert!(catalog_path("/assets/banners/banner-40.jpg").is_ok());
+}
+
+#[test]
+fn wide_cta_png_preserves_first_and_last_transfers_in_every_column() {
+    for (count, columns) in [(30, 2), (80, 3), (250, 4)] {
+        let mut receipt = example(count);
+        receipt.subtitle = "3 cofres de castillo".into();
+        receipt.audit = count == 80;
+        receipt.payouts[count - 1].name = "Ángel & <Ana>".repeat(100);
+        receipt.payouts[count - 1].badge = "Guardaespaldas".into();
+        receipt.payouts[count - 1].amount = i64::MAX;
+        let (layer, layout) = layout::foreground(&receipt).unwrap();
+        assert_eq!(layout.columns, columns);
+        assert!(layout.width > 1000);
+        let png = layer.encode_png().unwrap();
+        assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let image = Pixmap::decode_png(&png).unwrap();
+        assert_eq!((image.width(), image.height()), (layout.width, layout.height));
+        for col in 0..columns {
+            let x = layout.edge + col * (layout.column_width + layout.gap);
+            let right = x + layout.column_width;
+            let (_, length) = layout.column_span(count, col);
+            for row in [0, length as u32 - 1] {
+                let top = layout.body_y + row * layout.row_height;
+                let bottom = top + layout.row_height;
+                assert!(bottom < image.height());
+                let glyphs = |left, end| (top..bottom).flat_map(|y| (left..end).map(move |x| (x,y)))
+                    .filter(|&(x,y)| image.pixel(x,y).is_some_and(|p| p.red() > 180)).count();
+                assert!(glyphs(x, x + 150) > 40, "missing name in column {col} row {row}");
+                assert!(glyphs(right - 150, right) > 40, "missing amount in column {col} row {row}");
+                assert_eq!(glyphs(right + 4, right + layout.gap / 2), 0, "overflow");
+            }
+        }
+    }
+}
+
+#[test]
+fn alliance_receipt_over_three_hundred_composites_the_officer_banner() {
+    let mut receipt = example(321);
+    receipt.subtitle = "3 cofres de castillo".into();
+    let png = export_with_safe(
+        &receipt,
+        "/assets/banners/banner-39.jpg",
+        include_bytes!("../../../../public/assets/banners/banner-39.jpg"),
+        0.7,
+    );
+    let decoded = Pixmap::decode_png(&png).unwrap();
+    assert_eq!(decoded.width(), 2560);
+    let summary = receipt.summary.iter().filter(|e| e.amount != 0).count();
+    let layout = layout::Layout::new(321, summary, !receipt.pending.is_empty());
+    assert_eq!(layout.rows, 81);
+    assert_eq!(decoded.height(), layout.height);
 }

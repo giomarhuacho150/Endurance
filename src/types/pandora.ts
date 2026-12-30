@@ -8,6 +8,7 @@ export type ActivityProfile =
   | "ganking"
   | "tracking"
   | "static_dungeon"
+  | "castles"
   | "zvz";
 
 export type FineDestination = "guild_fund" | "redistribute_to_party";
@@ -335,7 +336,16 @@ export interface AuditStatusCounts {
   missing: number;
 }
 
+export interface NontradableTotal {
+  player_name: string;
+  bags: number;
+  tomes: number;
+  silver: number;
+}
+
 export interface AuditReport {
+  chest_only?: boolean;
+  nontradable_by_player?: NontradableTotal[];
   merge_summary: MergeSummary;
   items: AuditItemRecord[];
   players: PlayerAuditSummary[];
@@ -409,6 +419,8 @@ export interface SplitInput {
   scout_bonus?: RoleBonus;
   fine_destination: FineDestination;
   participants: SplitParticipantInput[];
+  nontradable_silver_by_player?: Record<string, number>;
+  deduct_nontradable_silver?: boolean;
 }
 
 export interface ParticipantPayout {
@@ -424,6 +436,7 @@ export interface ParticipantPayout {
   fines_applied_silver: number;
   unpaid_fine_debt_silver: number;
   net_payout_silver: number;
+  nontradable_deducted_silver?: number;
   fine_reasons: string[];
 }
 
@@ -449,6 +462,7 @@ export interface SplitResult {
   weighted_pool_silver: number;
   fines_collected_silver: number;
   fines_to_guild_silver: number;
+  nontradable_to_guild_silver?: number;
   fines_redistributed_silver: number;
   rounding_remainder_silver: number;
   rounding_distributed_silver: number;
@@ -933,8 +947,37 @@ export interface LiveLootedItem {
   quality: number;
   quantity: number;
   estimated_unit_value: number;
+  /** Total redeemable value of this stack, never a market estimate. */
+  nontradable_silver?: number;
   timestamp_utc: string;
 }
+
+export type ZvzScope = "guild" | "alliance";
+export interface ZvzLoot extends LiveLootedItem {
+  player_name: string;
+  source: "pvp" | "chest" | "objective" | "nontradable";
+  looted_from: string | null;
+  looted_in_combat: boolean;
+}
+
+export interface ZvzSnapshot {
+  session_id: string;
+  revision: number;
+  scope: ZvzScope;
+  guild_name: string | null;
+  alliance_name: string | null;
+  roster_count: number;
+  loot_phase_open: boolean;
+  anti_trash: boolean;
+  objectives: number;
+  guild_loot: ZvzLoot[];
+  external_loot: ZvzLoot[];
+}
+
+export type ZvzControls = Partial<Pick<ZvzSnapshot, "scope" | "loot_phase_open" | "anti_trash">> & {
+  session_id: string;
+  objective_delta?: number;
+};
 
 export interface PartyLootFeedItem {
   id: string;

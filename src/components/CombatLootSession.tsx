@@ -13,7 +13,7 @@ import { ChestIcon } from "./ChestIcon";
 import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
 import { liveLootDisplay } from "../lib/albionItems";
-import { formatCompactFame, formatSilver } from "../lib/i18n";
+import { formatCompactFame, formatSilver, TEXT } from "../lib/i18n";
 import {
   computeHourlyRate,
   normalizeLiveSession,
@@ -58,10 +58,10 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
                 <span
                   className={
                     "h-0.5 w-3 rounded " +
-                    (i ? "bg-[#9CB6CF]" : "bg-ice-sky")
+                    (i ? "bg-[#BBADDB]" : "bg-zinc-100")
                   }
                 />
-                {i ? (es ? "Fama/h" : "Fame/h") : es ? "Plata/h" : "Silver/h"}
+                {i ? TEXT[language].sessionRateFame : TEXT[language].sessionRateSilver}
               </dt>
               <dd
                 className="font-display text-sm font-semibold"
@@ -98,7 +98,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
                 )
                 .join(" ")}
               fill="none"
-              stroke={i ? "#9CB6CF" : "#7DD3FC"}
+              stroke={i ? "#BBADDB" : "#F4F4F5"}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
@@ -154,7 +154,7 @@ const SessionLoot = memo(function SessionLoot({
               type="button"
               aria-pressed={byValue === value}
               onClick={() => setByValue(value)}
-              className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-ice aria-pressed:text-ice"
+              className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-zinc-50 aria-pressed:text-zinc-50"
             >
               {value
                 ? es
@@ -224,7 +224,7 @@ const SessionLoot = memo(function SessionLoot({
                       {sources[item.source]}
                       {rarity && ` · ${rarity[es ? 1 : 2]}`}
                     </td>
-                    <td className="font-display text-right text-[15px] font-semibold text-ice wrap-anywhere">
+                    <td className="font-display text-right text-[15px] font-semibold text-zinc-50 wrap-anywhere">
                       {item.estimatedSilver > 0
                         ? number(item.estimatedSilver)
                         : "—"}
@@ -268,6 +268,7 @@ export const CombatLootSession = memo(function CombatLootSession({
 }: SessionProps) {
   const es = language === "es";
   const number = (value: number) => formatSilver(value, language);
+  const t = TEXT[language];
   const bags = session.lootBags;
   const topDrops = session.highlightedLoot.slice(0, 3).map((item) => ({
     ...item,
@@ -276,7 +277,7 @@ export const CombatLootSession = memo(function CombatLootSession({
   const counters = [
     {
       values: [
-        [es ? "Bolsas" : "Bags", bags.bagsOpened, "T4_SILVERBAG_NONTRADABLE", Backpack],
+        [t.sessionMobBags, bags.bagsOpened, "/assets/icons/albion/icon_loot_bag.png", Backpack],
       ],
     },
     {
@@ -315,16 +316,18 @@ export const CombatLootSession = memo(function CombatLootSession({
       playerFallback: session.detectedPlayerName,
     },
     {
-      label: es ? "Plata estimada" : "Estimated silver",
+      label: t.sessionEstSilver,
+      icon: "/assets/icons/albion/icon_module_silver.png",
       currency: true,
       value: number(session.estimatedSilver),
-      detail: es ? "Plata/h" : "Silver/h",
+      detail: t.sessionRateSilver,
       rate: computeHourlyRate(session.estimatedSilver, elapsedMs),
     },
     {
-      label: es ? "Fama" : "Fame",
+      label: t.sessionFame,
+      icon: "/assets/icons/albion/icon_module_fame.png",
       value: number(session.totalFame),
-      detail: es ? "Fama/h" : "Fame/h",
+      detail: t.sessionRateFame,
       rate: fameRate,
     },
     {
@@ -341,6 +344,7 @@ export const CombatLootSession = memo(function CombatLootSession({
         {metrics.map(
           ({
             label,
+            icon,
             value,
             detail,
             rate,
@@ -353,11 +357,12 @@ export const CombatLootSession = memo(function CombatLootSession({
               key={label}
               className="min-w-0 px-4 first:pl-1 last:pr-0 xl:px-7"
             >
-              <dt className="flex h-5 items-center gap-2 text-[13px] font-medium text-zinc-400">
+              <dt className="flex h-6 items-center gap-2 text-[11px] font-semibold tracking-[0.12em] text-zinc-300 uppercase">
+                {icon && <img src={icon} width={24} height={24} alt="" className="shrink-0 object-contain" />}
                 {label}
               </dt>
               <dd
-                className={`font-display my-2 wrap-anywhere tabular-nums leading-tight ${currency ? "text-3xl font-bold text-ice xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
+                className={`font-display my-2 wrap-anywhere tabular-nums leading-tight ${currency ? "text-3xl font-bold text-zinc-50 xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
               >
                 {value}
               </dd>
@@ -440,7 +445,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                       {item.name}
                     </span>
                     <span className="text-zinc-400">×{item.quantity}</span>
-                    <strong className="font-display ml-auto shrink-0 text-sm font-semibold text-ice">
+                    <strong className="font-display ml-auto shrink-0 text-sm font-semibold text-zinc-50">
                       {number(item.estimatedSilver)}
                     </strong>
                   </li>
@@ -493,7 +498,9 @@ export const CombatLootSession = memo(function CombatLootSession({
                     key={title}
                     className="flex flex-col items-center gap-1"
                   >
-                    <AlbionItemIcon
+                    {itemId.startsWith("/") ? (
+                      <img src={itemId} width={32} height={32} alt="" className="object-contain 2xl:size-10" />
+                    ) : <AlbionItemIcon
                       itemId={itemId}
                       quality={1}
                       size={32}
@@ -501,7 +508,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                       hideTitle
                       fallbackIcon={FallbackIcon}
                       className="border-0! bg-transparent! 2xl:!size-10"
-                    />
+                    />}
                     <dt className="text-[11.5px] text-zinc-300">{title}</dt>
                     <dd className="font-display text-base leading-none font-semibold text-zinc-100 2xl:text-xl">
                       {number(n)}
@@ -602,9 +609,7 @@ export function EndSessionButton({
           {es ? "¿Terminar sesión?" : "End session?"}
         </h2>
         <p className="mt-2 text-[13px] text-zinc-400">
-          {es
-            ? "Se pondrán a cero los contadores individuales y del grupo. La detección seguirá como está."
-            : "Personal and party counters will reset. Detection settings will stay the same."}
+          {TEXT[language].sessionResetNote}
           {clearAudit &&
             (es
               ? " También se borrarán los datos del cofre y las notas."

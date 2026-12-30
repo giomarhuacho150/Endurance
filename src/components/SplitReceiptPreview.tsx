@@ -5,6 +5,7 @@ import { BannerArt, CardArt } from "./BannerArt";
 import { resolveReceiptBanner, type BannerFrame } from "../lib/bannerCatalog";
 import {
   activityBanners,
+  receiptCell,
   computeReceiptLayoutFromData,
   formatParticipantAdjustment,
   formatReceiptDiscordText,
@@ -108,13 +109,14 @@ export function SplitSummaryCard({
           }} />
       )}
       {!editor && !error && current && layout && layout.rows > 0 && renderPayout &&
-        data?.participants?.map((player, index) => {
+        data?.participants?.map((player, index, list) => {
+          const { column, row } = receiptCell(index, list.length, layout.columns);
           const right = layout.edge + layout.columnWidth +
-            Math.floor(index / layout.rows) * (layout.columnWidth + layout.gap);
-          const y = layout.bodyY + (index % layout.rows) * layout.rowHeight;
+            column * (layout.columnWidth + layout.gap);
+          const y = layout.bodyY + row * layout.rowHeight;
           const hitWidth = Math.min(290, layout.columnWidth * 0.46);
           return (
-            <div key={index} className="group absolute rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-sky-200"
+            <div key={index} className="group absolute rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-zinc-200"
               title={formatParticipantAdjustment(player, language)}
               style={{
                 left: (right - hitWidth) * 100 / layout.width + "%",
@@ -133,7 +135,8 @@ export function SplitSummaryCard({
       {card(false)}
       {!editor && (
         <dialog ref={enlarged} aria-label={es ? "Comprobante de reparto" : "Loot split receipt"}
-          className="pandora-scrim m-auto max-h-[94vh] w-[min(92vw,880px)] overflow-y-auto rounded-xl bg-transparent p-0 text-white"
+          className="pandora-scrim m-auto max-h-[94vh] overflow-auto rounded-xl bg-transparent p-0 text-white"
+          style={{ width: "min(94vw, " + (layout && layout.columns > 1 ? layout.width : 880) + "px)" }}
           onCancel={e => e.stopPropagation()}
           onClose={() => setZoomed(false)}
           onMouseDown={e => e.stopPropagation()}

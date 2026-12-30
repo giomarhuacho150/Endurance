@@ -25,6 +25,8 @@ import type {
   ChestParseResult,
   ChestTimeFilter,
   CombatLootLiveUpdate,
+  ZvzControls,
+  ZvzSnapshot,
   CraftingProfitInput,
   CraftingProfitReport,
   CraftingRecipe,
@@ -305,6 +307,12 @@ export const api = {
 
   getCombatLootLiveState: () =>
     invoke<CombatLootLiveUpdate>("cmd_get_combat_loot_live_state"),
+
+  getZvzState: (sessionId: string | null, revision: number | null) =>
+    invoke<ZvzSnapshot | null>("cmd_get_zvz_state", { sessionId, revision }),
+  updateZvz: (controls: ZvzControls) =>
+    invoke<ZvzSnapshot>("cmd_update_zvz", { controls }),
+  syncZvzRoster: () => invoke<void>("cmd_sync_zvz_roster"),
 
   getListenerStatus: () =>
     invoke<ListenerStatusPayload>("cmd_get_listener_status"),

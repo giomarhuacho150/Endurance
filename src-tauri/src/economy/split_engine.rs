@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -142,6 +144,10 @@ pub struct SplitInput {
     pub scout_bonus: RoleBonus,
     #[serde(default)]
     pub fine_destination: FineDestination,
+    #[serde(default)]
+    pub nontradable_silver_by_player: BTreeMap<String, i64>,
+    #[serde(default)]
+    pub deduct_nontradable_silver: bool,
     pub participants: Vec<SplitParticipantInput>,
 }
 
@@ -158,6 +164,8 @@ pub struct ParticipantPayout {
     pub fine_bonus_silver: i64,
     pub fines_applied_silver: i64,
     pub unpaid_fine_debt_silver: i64,
+    #[serde(default)]
+    pub nontradable_deducted_silver: i64,
     pub net_payout_silver: i64,
     pub fine_reasons: Vec<String>,
 }
@@ -191,6 +199,8 @@ pub struct SplitResult {
     #[serde(default)]
     pub rounding_distributed_silver: i64,
     pub total_guild_silver: i64,
+    #[serde(default)]
+    pub nontradable_to_guild_silver: i64,
     pub total_players_payout_silver: i64,
     pub fine_destination: FineDestination,
     pub payouts: Vec<ParticipantPayout>,
@@ -500,6 +510,7 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
             fine_bonus_silver: 0,
             fines_applied_silver: applied,
             unpaid_fine_debt_silver: debt,
+            nontradable_deducted_silver: 0,
             net_payout_silver: before_fines.saturating_sub(applied),
             fine_reasons,
         });
@@ -527,10 +538,36 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
         }
     }
 
+    // Only the cash still due changes hands. Personal bags are never added to
+    // the sale, tax base, expenses, Scout/Caller pools, or fine redistribution.
+    let mut nontradable_to_guild_silver = 0i64;
+    if input.deduct_nontradable_silver {
+        let mut balances = BTreeMap::<String, i64>::new();
+        for (name, &value) in &input.nontradable_silver_by_player {
+            if value < 0 {
+                return Err(SplitError::NegativeSilver { field: "nontradable_silver_by_player", value });
+            }
+            if !name.trim().is_empty() {
+                let amount = balances.entry(name.trim().to_lowercase()).or_default();
+                *amount = amount.checked_add(value).ok_or(SplitError::SilverOverflow)?;
+            }
+        }
+        for payout in &mut payouts {
+            if payout.role == ParticipantRole::Excluded { continue; }
+            let Some(amount) = balances.get_mut(&payout.player_name.trim().to_lowercase()) else { continue };
+            let held = (*amount).min(payout.net_payout_silver);
+            *amount -= held;
+            payout.nontradable_deducted_silver = held;
+            payout.net_payout_silver -= held;
+            nontradable_to_guild_silver = nontradable_to_guild_silver.checked_add(held)
+                .ok_or(SplitError::SilverOverflow)?;
+        }
+    }
     let total_players_payout_silver = payouts.iter()
         .try_fold(0i64, |sum, p| sum.checked_add(p.net_payout_silver))
         .ok_or(SplitError::SilverOverflow)?;
     let total_guild_silver = guild_tax_silver.checked_add(fines_to_guild_silver)
+        .and_then(|n| n.checked_add(nontradable_to_guild_silver))
         .ok_or(SplitError::SilverOverflow)?;
     let total_deductions_silver = expenses_total_silver.checked_add(total_guild_silver)
         .ok_or(SplitError::SilverOverflow)?;
@@ -565,6 +602,7 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
         per_scout_bonus_silver: scout_bonus_silver / scout_count.max(1),
         base_per_person_silver,
         total_guild_silver,
+        nontradable_to_guild_silver,
         total_players_payout_silver,
         fine_destination: if fines_to_guild_silver > 0 {
             FineDestination::GuildFund
@@ -674,6 +712,8 @@ mod tests {
             caller_bonus: Default::default(),
             scout_bonus: Default::default(),
             fine_destination: FineDestination::GuildFund,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: wb_base_participants(),
         };
 
@@ -746,6 +786,8 @@ mod tests {
             caller_bonus: Default::default(),
             scout_bonus: Default::default(),
             fine_destination: FineDestination::RedistributeToParty,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: wb_base_participants(),
         };
 
@@ -794,6 +836,8 @@ mod tests {
             caller_bonus: Default::default(),
             scout_bonus: Default::default(),
             fine_destination: FineDestination::GuildFund,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: vec![
                 SplitParticipantInput {
                     player_name: "GankerA".to_string(),
@@ -849,6 +893,8 @@ mod tests {
             caller_bonus: Default::default(),
             scout_bonus: Default::default(),
             fine_destination: FineDestination::GuildFund,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: vec![SplitParticipantInput {
                 player_name: "ScoutOne".to_string(),
                 role: ParticipantRole::Scout,
@@ -885,6 +931,8 @@ mod tests {
             caller_bonus: RoleBonus::None,
             scout_bonus: RoleBonus::None,
             fine_destination: FineDestination::RedistributeToParty,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: (0..count)
                 .map(|i| SplitParticipantInput {
                     player_name: format!("Player{i}"),
@@ -897,6 +945,54 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn nontradable_offset_is_opt_in_capped_and_conserves_silver_after_roles_and_repairs() {
+        let mut input = equal_split(5);
+        input.guild_tax_bps = 1200;
+        input.caller_bonus = RoleBonus::Percent { bps: 1500 };
+        input.scout_bonus = RoleBonus::Fixed { amount_silver: 1500 };
+        input.participants[0].role = ParticipantRole::Caller;
+        input.participants[1].role = ParticipantRole::Scout;
+        input.participants[4].role = ParticipantRole::Excluded;
+        input.participants[3].fines.push(ParticipantFine {
+            amount_silver: 50, percent_bps: 100, reason: "Late".into(),
+        });
+        let original = calculate_split(&input).unwrap();
+        input.nontradable_silver_by_player = [
+            (" PLAYER2 ".into(), 5_000), ("player3".into(), i64::MAX),
+            ("Player4".into(), 50), ("Outsider".into(), 100),
+        ].into();
+        assert_eq!(calculate_split(&input).unwrap(), original);
+        input.deduct_nontradable_silver = true;
+        let result = calculate_split(&input).unwrap();
+        assert_eq!(result.payouts[..2], original.payouts[..2]);
+        assert_eq!(result.payouts[2].net_payout_silver, original.payouts[2].net_payout_silver - 5_000);
+        assert_eq!(result.payouts[3].net_payout_silver, 0);
+        assert_eq!(result.payouts[4].nontradable_deducted_silver, 0);
+        let held = 5000 + original.payouts[3].net_payout_silver;
+        assert_eq!(result.nontradable_to_guild_silver, held);
+        assert_eq!(result.total_guild_silver, original.total_guild_silver + held);
+        assert_eq!(result.guild_tax_silver, original.guild_tax_silver);
+        assert_eq!(result.expenses_total_silver, original.expenses_total_silver);
+        assert_eq!(result.effective_gross_silver, result.total_guild_silver
+            + result.expenses_total_silver + result.total_players_payout_silver);
+        input.nontradable_silver_by_player.insert("Player0".into(), -1);
+        assert!(matches!(calculate_split(&input), Err(SplitError::NegativeSilver { .. })));
+    }
+
+    #[test]
+    fn legacy_split_has_no_bag_offset_and_large_rosters_keep_every_member() {
+        let mut raw = serde_json::to_value(equal_split(350)).unwrap();
+        raw.as_object_mut().unwrap().remove("nontradable_silver_by_player");
+        raw.as_object_mut().unwrap().remove("deduct_nontradable_silver");
+        let restored: SplitInput = serde_json::from_value(raw).unwrap();
+        assert!(!restored.deduct_nontradable_silver);
+        assert!(restored.nontradable_silver_by_player.is_empty());
+        let split = calculate_split(&restored).unwrap();
+        assert_eq!(split.payouts.len(), 350);
+        assert_balanced(&split);
     }
 
     fn assert_balanced(result: &SplitResult) {
@@ -1174,6 +1270,8 @@ mod tests {
             caller_bonus: RoleBonus::Percent { bps: 1500 },
             scout_bonus: RoleBonus::Percent { bps: 500 },
             fine_destination: FineDestination::RedistributeToParty,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants,
         };
         let pct_res = calculate_split(&input).unwrap();

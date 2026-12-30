@@ -28,7 +28,10 @@ import {
   saveReceiptBackground,
   type ReceiptBackgroundPref,
 } from "../lib/bannerCatalog";
-import { ACTIVITY_PARTY_CAP, formatSilver, TEXT } from "../lib/i18n";
+import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
+import { ACTIVITIES, PRESETS, buildInitialRoster, addUnnamedPlayers } from "../lib/presets";
+import { personalLoot } from "../lib/zvz";
+import { ObjectiveCounter } from "./ZvzWorkspace";
 import { preloadBannerGallery } from "../lib/profileShowcase";
 import {
   buildSavePayload,
@@ -46,6 +49,7 @@ import type {
   ActivityProfile,
   AlbionServer,
   Language,
+  NontradableTotal,
   PingSplitRecord,
   RepairsOrder,
   RoleBonus,
@@ -87,29 +91,6 @@ function createSplitId(): string {
     return crypto.randomUUID();
   }
   return `ping-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-function buildInitialRoster(
-  names: string[] | undefined,
-): SplitParticipantInputRow[] {
-  if (!names || names.length === 0) return [];
-  const seen = new Set<string>();
-  const out: SplitParticipantInputRow[] = [];
-  for (const raw of names) {
-    const clean = raw.trim();
-    const key = clean.toLowerCase();
-    if (!clean || seen.has(key)) continue;
-    seen.add(key);
-    out.push({
-      id: key,
-      name: clean,
-      role: "member",
-      penaltyKind: "none",
-      penaltyValue: 0,
-      penaltyReason: "",
-    });
-  }
-  return out;
 }
 
 const field =
@@ -326,7 +307,7 @@ export function LootSplitStudio({
   language,
   server,
   guildName,
-  contentTitle,
+  contentTitle: initialTitle,
   activity,
   initialChestSilver,
   initialParticipantNames,
@@ -338,12 +319,19 @@ export function LootSplitStudio({
   onSplitSaved,
 }: LootSplitStudioProps) {
   const es = language === "es";
+  const t = TEXT[language];
   const sample = chest.sample === true;
-  const [review, setReview] = useState(sample);
+  const [review, setReview] = useState(sample || (chest.initialReview ?? activity === "zvz"));
+  const [objectives, setObjectives] = useState(chest.objectives ?? 0);
+  const [personal, setPersonal] = useState(() => personalLoot(chest.members));
+  const [manualBags, setManualBags] = useState<Record<string, number>>({});
+  const [deductBags, setDeductBags] = useState(false);
+  const balances = useMemo(() => new Map(personal.map((p) => [p.player_name.toLowerCase(), p.silver])), [personal]);
   const [missingPlayers, setMissingPlayers] = useState(initialMissing);
   const dialog = useRef<HTMLDialogElement>(null);
-  const returnToSplit = useCallback((pending?: ReceiptMissingPlayer[]) => {
+  const returnToSplit = useCallback((pending?: ReceiptMissingPlayer[], bound?: NontradableTotal[]) => {
     if (pending) setMissingPlayers(pending);
+    if (bound) setPersonal(bound);
     setReview(false);
     dialog.current?.querySelector<HTMLButtonElement>("#studio-tab-0")?.focus();
   }, []);
@@ -355,16 +343,28 @@ export function LootSplitStudio({
   const [recordId] = useState(createSplitId);
   const [utcStamp] = useState(() => formatUtcStamp(new Date()));
   const [studioActivity, setStudioActivity] = useState<ActivityProfile>(activity);
-  useEffect(() => {
-    setStudioActivity(activity);
-  }, [activity]);
+  const preset = PRESETS[studioActivity];
+  const contentTitle = activity === studioActivity ? initialTitle
+    : activityLabel(studioActivity, language) + " · " + utcStamp;
+  const worldBoss = studioActivity === "world_boss";
+  const roleLabel = (role: SplitParticipantRole) => worldBoss && role === "scout"
+    ? t.bodyguardRole : participantRoleLabel(role, language);
   const [chestSilver, setChestSilver] = useState(initialChestSilver);
   const [fromSession, setFromSession] = useState(
     initialChestSilver > 0 && chest.members.length > 0,
   );
   const [bankRepair, setBankRepair] = useState(0);
-  const [showTax, setShowTax] = useState(false);
-  const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: 0 });
+  const [showTax, setShowTax] = useState(!sample && preset.reserveBps > 0);
+  const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: sample ? 0 : preset.reserveBps });
+  const [addRole, setAddRole] = useState<SplitParticipantRole>("member");
+  function selectActivity(next: ActivityProfile) {
+    if (next === studioActivity) return;
+    const defaults = PRESETS[next];
+    setStudioActivity(next);
+    setTax({ kind: "percent", bps: defaults.reserveBps });
+    setShowTax(defaults.reserveBps > 0);
+    setAddRole("member");
+  }
   const fixedTax = tax.kind === "fixed" ? tax.amount_silver : 0;
   const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
   const [callerBonus, setCallerBonus] = useState<RoleBonus>({
@@ -381,9 +381,22 @@ export function LootSplitStudio({
     buildInitialRoster(initialParticipantNames),
   );
   const [draft, setDraft] = useState("");
-  const [slots, setSlots] = useState(
-    String(ACTIVITY_PARTY_CAP[activity] ?? 20),
-  );
+  const [byCount, setByCount] = useState(false);
+  const [slots, setSlots] = useState("");
+  const validCount = Number.isSafeInteger(Number(slots)) && Number(slots) > 0;
+  function submitPlayers() {
+    if (!byCount) {
+      if (draft.trim()) addPlayers(draft);
+    } else if (validCount) {
+      setRoster(addUnnamedPlayers(roster, Number(slots), t.unnamedMember, addRole));
+      setSlots("");
+      setNotice("");
+    }
+  }
+  const amounts = useMemo(() => new Map(roster.map((p) => [
+    p.id,
+    Object.prototype.hasOwnProperty.call(manualBags, p.id) ? manualBags[p.id] : balances.get(p.id) ?? 0,
+  ])), [roster, manualBags, balances]);
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
@@ -394,7 +407,7 @@ export function LootSplitStudio({
   const saved = useRef("");
   const operation = useRef(false);
   const copyingPayout = useRef(false);
-  const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle]);
+  const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle, objectives]);
   const included = roster.filter((p) => p.role !== "excluded").length;
   const [response, setResponse] = useState<{
     calculation: object;
@@ -404,6 +417,8 @@ export function LootSplitStudio({
     error?: string;
   }>();
 
+  const repairLabel = studioActivity === "ganking" ? t.presetMounts : t.presetRepairs;
+  const taxLabel = worldBoss || studioActivity === "zvz" ? t.presetReserve : t.presetTax;
   const input = useMemo<SplitInput>(
     () => ({
       session_title: contentTitle,
@@ -413,12 +428,12 @@ export function LootSplitStudio({
         closed_silver: chestSilver,
       },
       expenses: [
-        { label: "Repairs", amount_silver: bankRepair, reimburse_to: null },
+        { label: repairLabel, amount_silver: bankRepair, reimburse_to: null },
         // The engine accepts basis points for variable tax and explicit costs for flat reserves.
         ...(fixedTax
           ? [
               {
-                label: "Guild tax",
+                label: taxLabel,
                 amount_silver: fixedTax,
                 reimburse_to: null,
               },
@@ -429,6 +444,11 @@ export function LootSplitStudio({
       guild_tax_bps: tax.kind === "percent" ? tax.bps : 0,
       caller_bonus: callerBonus,
       scout_bonus: scoutBonus,
+      deduct_nontradable_silver: deductBags,
+      nontradable_silver_by_player: Object.fromEntries(
+        roster.filter((p) => p.role !== "excluded" && amounts.get(p.id))
+          .map((p) => [p.name, amounts.get(p.id) ?? 0]),
+      ),
       fine_destination:
         fineDestination === "guild_bank"
           ? "guild_fund"
@@ -460,6 +480,8 @@ export function LootSplitStudio({
     [
       contentTitle,
       studioActivity,
+      repairLabel,
+      taxLabel,
       chestSilver,
       bankRepair,
       repairsOrder,
@@ -468,17 +490,14 @@ export function LootSplitStudio({
       callerBonus,
       scoutBonus,
       fineDestination,
+      amounts,
+      deductBags,
       roster,
     ],
   );
 
   useEffect(() => {
     if (!included) return;
-    if (roster.length > 200) {
-      setResponse({ calculation, input, missingPlayers, error: es
-        ? "El máximo es de 200 jugadores." : "Maximum of 200 players." });
-      return;
-    }
     if (![chestSilver, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
       setResponse({ calculation, input, missingPlayers, error: es
         ? "Revisa los importes de plata. El reparto necesita números enteros dentro del límite."
@@ -515,10 +534,8 @@ export function LootSplitStudio({
         title: contentTitle,
         activity: studioActivity,
         utcStamp,
-        partyCap:
-          (ACTIVITY_PARTY_CAP[studioActivity] ?? 0) >= roster.length
-            ? ACTIVITY_PARTY_CAP[studioActivity]
-            : null,
+        objectives: preset.objectives ? objectives : undefined,
+        nontradableToGuild: result.nontradable_to_guild_silver,
         missingPlayers,
         repairsOrder,
         gross: result.effective_gross_silver,
@@ -548,6 +565,7 @@ export function LootSplitStudio({
           role: p.role,
           basePayout: p.base_payout_silver,
           roleBonusSilver: p.role_bonus_silver,
+          nontradableDeducted: p.nontradable_deducted_silver,
           penaltySilver: p.fines_applied_silver,
           unpaidDebt: p.unpaid_fine_debt_silver,
           penaltyKind: roster[i].penaltyKind,
@@ -584,6 +602,8 @@ export function LootSplitStudio({
     server,
     contentTitle,
     studioActivity,
+    preset,
+    objectives,
     utcStamp,
     missingPlayers,
     repairsOrder,
@@ -701,13 +721,9 @@ export function LootSplitStudio({
       setNotice(es ? "Revisa los nombres demasiado largos." : "Check overly long names.");
       return;
     }
-    const added = candidates.filter((p) => !roster.some((r) => r.id === p.id));
-    if (roster.length + added.length > 200) {
-      setNotice(
-        es ? "El máximo es de 200 jugadores." : "Maximum of 200 players.",
-      );
-      return;
-    }
+    const existing = new Set(roster.map((player) => player.id));
+    const added = candidates.filter((p) => !existing.has(p.id))
+      .map((p) => ({ ...p, role: addRole }));
     setNotice(
       added.length
         ? ""
@@ -725,12 +741,12 @@ export function LootSplitStudio({
     );
   }
   const grossLabel = es ? "Total del cofre" : "Gross chest silver";
-  const repairLabel = es ? "Reparaciones" : "Repairs";
   const taxSummary = tax.kind === "percent"
     ? tax.bps ? `${tax.bps / 100}%` : ""
     : fixedTax ? `${formatSilver(fixedTax, language)} ${es ? "plata" : "silver"}` : "";
-  const taxLabel = es ? "Impuesto del gremio" : "Guild tax";
-  const addLabel = es ? "Añadir" : "Add";
+  const scoutLabel = worldBoss ? t.presetBodyguard : t.presetScouts;
+  const showBags = preset.bags || personal.length > 0 || deductBags;
+  const addLabel = t.presetAdd;
   const busy = saving || exporting;
   const hasFines = roster.some(
     (p) => p.penaltyValue > 0 && p.role !== "excluded",
@@ -881,7 +897,9 @@ export function LootSplitStudio({
           language={language}
           active={review}
           chest={chest}
-          onActivityChange={setStudioActivity}
+          selectedActivity={studioActivity}
+          objectives={preset.objectives ? objectives : 0}
+          onActivityChange={selectActivity}
           onReturn={returnToSplit}
         />
         <div
@@ -897,9 +915,13 @@ export function LootSplitStudio({
           >
             <section className="pandora-glass shrink-0 rounded-2xl px-5 py-4 2xl:p-6">
               <div className="mb-3 flex items-center justify-between gap-3 2xl:mb-5">
-                <h2 className="font-display text-lg font-semibold tracking-tight 2xl:text-xl">
-                  {es ? "Caja y reglas" : "Chest and rules"}
-                </h2>
+                <GlassSelect<ActivityProfile>
+                  label={t.activityPicker}
+                  value={studioActivity}
+                  options={ACTIVITIES.map((value) => ({ value, label: activityLabel(value, language) }))}
+                  onChange={selectActivity}
+                  className="min-h-10 max-w-[60%] text-[13px]"
+                />
                 <button
                   type="button"
                   aria-expanded={showTax}
@@ -924,6 +946,22 @@ export function LootSplitStudio({
                   {taxSummary && <strong className="text-zinc-100">{taxSummary}</strong>}
                 </button>
               </div>
+              <p className="mb-4 text-[13px] leading-relaxed text-zinc-300">{t[preset.hint]}</p>
+              {preset.objectives && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-1 text-xs" role="group" aria-label={t.splitDestination}>
+                    {([0, 10_000] as const).map((bps) => (
+                      <button key={bps} type="button" className="rounded-md px-2.5 py-2 text-zinc-300 hover:bg-white/10"
+                        aria-pressed={tax.kind === "percent" && tax.bps === bps}
+                        onClick={() => setTax({ kind: "percent", bps })}>
+                        {bps ? t.presetBank : t.presetEqual}
+                      </button>
+                    ))}
+                  </div>
+                  <ObjectiveCounter language={language} count={objectives}
+                    onChange={(delta) => setObjectives((count) => Math.max(0, count + delta))} />
+                </div>
+              )}
               <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
                 <div className={field}>
                   <div className="flex items-center justify-between gap-1">
@@ -961,8 +999,8 @@ export function LootSplitStudio({
                 </label>
                 {(["Caller", "Scout"] as const).map((role) => {
                   const bonus = role === "Caller" ? callerBonus : scoutBonus;
-                  const unit = bonus.kind === "percent" ? "%" : es ? "Plata" : "Silver";
-                  const label = `${unit} ${role === "Caller" ? "Caller" : "Scouts"}`;
+                  const unit = bonus.kind === "percent" ? "%" : t.presetTaxAmount;
+                  const label = unit + " " + (role === "Caller" ? t.presetCaller : scoutLabel);
                   const unassigned =
                     (bonus.kind === "percent"
                       ? bonus.bps
@@ -994,15 +1032,26 @@ export function LootSplitStudio({
                           role="status"
                           className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
                         >
-                          {es
-                            ? `Marca un ${role} abajo para aplicarlo`
-                            : `Mark a ${role} below to apply it`}
+                          {role === "Caller" ? t.presetAssignCaller : t.presetAssignScout}
                         </p>
                       )}
                     </div>
                   );
                 })}
               </div>
+              {showBags && (
+                <div className="mt-4 border-t border-white/10 pt-3">
+                  <label className="flex items-center gap-2 text-[13px] text-zinc-200">
+                    <input type="checkbox" className="accent-zinc-200" checked={deductBags}
+                      onChange={(e) => setDeductBags(e.target.checked)} />
+                    {t.presetBoundDeduct}
+                    <span className="ml-auto font-display tabular-nums">
+                      {formatSilver(roster.reduce((sum, p) => sum + (p.role === "excluded" ? 0 : amounts.get(p.id) ?? 0), 0), language)}
+                    </span>
+                  </label>
+                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">{deductBags ? t.presetBoundNote : t.boundNote}</p>
+                </div>
+              )}
               <div
                 id="guild-tax-options"
                 hidden={!showTax}
@@ -1062,12 +1111,34 @@ export function LootSplitStudio({
               </div>
             </section>
             <section className="pandora-glass flex min-h-[280px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
-              <div className="flex shrink-0 items-center gap-2 py-3 2xl:py-5">
-                <h2 className="mr-auto flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
-                  {es ? "Participantes" : "Participants"}
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-3 2xl:pt-5">
+                <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
+                  {t.presetRoster}
                   <span className="text-sm text-zinc-400">{included}</span>
                 </h2>
-                <input
+                <button type="button" className="pandora-press text-xs font-medium text-zinc-300 hover:text-white"
+                  onClick={() => setByCount(!byCount)}>{byCount ? t.rosterByName : t.rosterByCount}</button>
+              </div>
+              {chest.officer && <p className="mt-1 text-xs text-zinc-400">{t.officerRosterHint}</p>}
+              <div className="flex shrink-0 flex-wrap items-center gap-2 py-3">
+                {preset.scouts && (
+                  <GlassSelect<SplitParticipantRole>
+                    label={t.presetAssignRole}
+                    value={addRole}
+                    className="min-h-11 w-auto min-w-28 text-[12px]"
+                    onChange={setAddRole}
+                    options={roles.filter((role) => role !== "excluded").map((role) => ({
+                      value: role, label: roleLabel(role),
+                    }))}
+                  />
+                )}
+                {byCount ? (
+                  <input type="text" inputMode="numeric" value={slots}
+                    aria-label={t.unnamedSlots} placeholder={t.unnamedSlots}
+                    className="wl-input h-11 min-w-32 flex-1 rounded-lg px-3"
+                    onKeyDown={(e) => { if (e.key === "Enter") submitPlayers(); }}
+                    onChange={(e) => { if (/^\d*$/.test(e.target.value)) setSlots(e.target.value); }} />
+                ) : <input
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
@@ -1080,17 +1151,16 @@ export function LootSplitStudio({
                       addPlayers(names);
                     }
                   }}
-                  className="wl-input h-11 w-[41%] rounded-lg px-3"
-                  aria-label={es ? "Añadir jugadores" : "Add players"}
-                  placeholder={
-                    es ? "Nombre o pega una lista" : "Name or paste a list"
-                  }
-                />
+                  className="wl-input h-11 min-w-32 flex-1 rounded-lg px-3"
+                  aria-label={t.presetAddNames}
+                  placeholder={t.presetList}
+                />}
                 <button
                   type="button"
                   className="wl-btn-secondary flex h-11 items-center gap-1 rounded-lg px-3 text-[12px]"
-                  disabled={!draft.trim()}
-                  onClick={() => addPlayers(draft)}
+                  disabled={byCount ? !validCount : !draft.trim()}
+                  aria-label={byCount ? t.addUnnamed : t.presetAddNames}
+                  onClick={submitPlayers}
                 >
                   <Plus size={14} />
                   {addLabel}
@@ -1138,43 +1208,8 @@ export function LootSplitStudio({
                       <Users size={24} strokeWidth={1.5} />
                     </span>
                     <p className="max-w-sm text-center leading-relaxed">
-                      {es
-                        ? "Pega nombres separados por comas o saltos de línea."
-                        : "Paste names separated by commas or line breaks."}
+                      {byCount ? t.presetAddCount : t.presetPasteHint}
                     </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <input
-                        type="number"
-                        min={1}
-                        max={200}
-                        aria-label={es ? "Plazas sin nombre" : "Unnamed slots"}
-                        className="wl-input h-9 w-20 rounded-lg px-2"
-                        value={slots}
-                        onChange={(event) => setSlots(event.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="wl-btn-secondary h-9 rounded-lg px-3 text-xs"
-                        disabled={
-                          !Number.isInteger(+slots) ||
-                          +slots < 1 ||
-                          +slots > 200
-                        }
-                        onClick={() =>
-                          setRoster(
-                            buildInitialRoster(
-                              Array.from(
-                                { length: +slots },
-                                (_, i) =>
-                                  (es ? "Miembro " : "Member ") + (i + 1),
-                              ),
-                            ),
-                          )
-                        }
-                      >
-                        {es ? "Crear plazas sin nombre" : "Add unnamed players"}
-                      </button>
-                    </div>
                   </div>
                 )}
                 <ul className="divide-y divide-white/[0.06]">
@@ -1203,7 +1238,7 @@ export function LootSplitStudio({
                               className="min-h-9 py-1 text-[13px]"
                               options={roles.map((role) => ({
                                 value: role,
-                                label: participantRoleLabel(role, language),
+                                label: roleLabel(role),
                               }))}
                             />
                           </div>
@@ -1220,7 +1255,7 @@ export function LootSplitStudio({
                                 onClick={() => update(p.id, { role })}
                                 className="grow rounded-md border border-transparent px-1 py-2 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.07] hover:text-white 2xl:text-[12px]"
                               >
-                                {participantRoleLabel(role, language)}
+                                {roleLabel(role)}
                               </button>
                             ))}
                           </div>
@@ -1244,6 +1279,15 @@ export function LootSplitStudio({
                             <Trash2 size={14} />
                           </button>
                         </div>
+                        {p.role !== "excluded" && deductBags && (
+                          <label className="flex items-center justify-between gap-2 px-2 pb-3 text-xs text-zinc-300">
+                            {t.boundPerPlayer}
+                            <SilverInput language={language} ariaLabel={t.boundPerPlayer + " · " + p.name}
+                              className="wl-input h-8 w-40 rounded-md px-2 text-right tabular-nums"
+                              value={amounts.get(p.id) ?? 0}
+                              onChange={(value) => setManualBags((old) => ({ ...old, [p.id]: value }))} />
+                          </label>
+                        )}
                         {p.role !== "excluded" && p.penaltyValue > 0 && (
                           <input
                             className="wl-input my-2 h-11 w-full rounded-md px-3"
@@ -1362,7 +1406,7 @@ export function LootSplitStudio({
                         (done ? "border border-emerald-400/35 bg-emerald-500/16 text-emerald-100" : png ? "relative pandora-press pandora-sunlight-active border border-white/[0.22] bg-white/[0.12] text-white disabled:opacity-45" : "wl-btn-secondary")}
                     >
                       <span key={String(done)} className="wl-animate-fade flex items-center justify-center gap-1.5">
-                        {done ? <>{confirmation}<Check size={16} className="pandora-swap shrink-0 text-sky-300" /></>
+                        {done ? <>{confirmation}<Check size={16} className="pandora-swap shrink-0 text-zinc-100" /></>
                           : <><Icon size={15} className="shrink-0" />{label}</>}
                       </span>
                     </button>

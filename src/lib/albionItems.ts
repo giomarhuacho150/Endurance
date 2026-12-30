@@ -1,3 +1,5 @@
+import { LOOT_NAMES, TEXT } from "./i18n.ts";
+
 // Older saved sessions may contain the humanized label instead of the item ID.
 export function isUnlockNotification(id: string): boolean {
   return /^\s*UNIQUE[_\s]+UNLOCK[_\s]+/i.test(id);
@@ -6,8 +8,15 @@ export function isUnlockNotification(id: string): boolean {
 // Until the catalog resolves a numeric pickup, use the local package icon.
 // The renderer returns a valid question-mark image for these placeholders.
 export function liveLootDisplay(id: string, name: string, es: boolean) {
+  const lang = es ? "es" : "en";
+  const key = (id.trim() || name.trim()).toUpperCase().replace(/\s+/g, "_").replace(/_RARITY_(\d+)$/, "_RARITY$1");
+  const localized = LOOT_NAMES[key]?.[lang];
+  if (localized) return { icon: key, name: localized };
+  if (key.endsWith("_SKILLBOOK_NONTRADABLE") && /SKILLBOOK/i.test(name)) {
+    return { icon: id, name: TEXT[lang].itemBoundTome };
+  }
   if (/^ITEM_\d+$/i.test(id.trim())) {
-    return { icon: "", name: es ? "Objeto sin identificar" : "Unidentified item" };
+    return { icon: "", name: TEXT[lang].itemUnknown };
   }
   return { icon: id, name };
 }

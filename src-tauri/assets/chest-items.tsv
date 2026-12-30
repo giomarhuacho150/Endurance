@@ -90,3 +90,11 @@ TREASURE_RITUAL_RARITY3	Daga de sacrificio	Sacrificial Dagger
 TREASURE_AVALON_RARITY1	Marco dorado	Golden Frame
 TREASURE_AVALON_RARITY2	Giroscopio dorado	Golden Gyroscope
 TREASURE_AVALON_RARITY3	Sextante dorado	Golden Sextant
+T1_SILVERBAG_NONTRADABLE	Bolsa de plata del principiante	Beginner's Bag of Silver
+T2_SILVERBAG_NONTRADABLE	Bolsa de plata del novato	Novice's Bag of Silver
+T3_SILVERBAG_NONTRADABLE	Bolsa de plata del obrero	Journeyman's Bag of Silver
+T4_SILVERBAG_NONTRADABLE	Bolsa de plata del iniciado	Adept's Bag of Silver
+T5_SILVERBAG_NONTRADABLE	Bolsa de plata del experto	Expert's Bag of Silver
+T6_SILVERBAG_NONTRADABLE	Bolsa de plata del maestro	Master's Bag of Silver
+T7_SILVERBAG_NONTRADABLE	Bolsa de plata del gran maestro	Grandmaster's Bag of Silver
+T8_SILVERBAG_NONTRADABLE	Bolsa de plata del anciano	Elder's Bag of Silver

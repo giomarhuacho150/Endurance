@@ -5,12 +5,13 @@ import {
   ArrowLeft,
   ChevronRight,
   ClipboardList,
+  Download,
   PackageOpen,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
-import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
+import { activityLabel, formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import {
   isUnlockNotification,
@@ -29,7 +30,11 @@ import {
   downloadAuditCard,
   type AuditCardData,
 } from "../lib/auditCard";
-import type { ReceiptMissingPlayer } from "../lib/splitReceipt";
+import { auditReceiptSpec, type ReceiptMissingPlayer } from "../lib/splitReceipt";
+import { downloadAuditPng } from "../lib/receiptPng";
+import { ACTIVITIES } from "../lib/presets";
+import { boundKind, personalLoot } from "../lib/zvz";
+import { PersonalLootTotals } from "./PersonalLootTotals";
 import type {
   ActivityProfile,
   AuditReport,
@@ -37,6 +42,7 @@ import type {
   ChestParseResult,
   Language,
   PartyLootFeedItem,
+  NontradableTotal,
 } from "../types/pandora";
 import {
   auditPendingReturns,
@@ -54,21 +60,17 @@ import { SlidingIndicator } from "./TopNav";
 
 export interface SplitChestSnapshot extends PartyAuditSource {
   sample?: boolean;
+  officer?: boolean;
+  guildName?: string;
+  initialReview?: boolean;
+  objectives?: number;
   raw: string;
   filter: AuditWindow;
   feed: PartyLootFeedItem[];
   activity: ActivityProfile;
 }
 
-const activities = [
-  ["world_boss", "World Boss", "World Boss"],
-  ["avalonian", "Avaloniana", "Avalonian"],
-  ["static_dungeon", "Estática", "Static dungeon"],
-  ["ganking", "Roaming / PvP", "Roaming / PvP"],
-  ["zvz", "Castillo / CTA", "Castle / CTA"],
-  ["tracking", "Rastreo", "Tracking"],
-  ["custom", "Personalizada", "Custom"],
-] as const;
+const activities = [...ACTIVITIES, "custom"] as const;
 
 const statuses = [
   ["Pendiente", "Pending", "#F87171"],
@@ -108,8 +110,10 @@ interface ChestProps {
   active: boolean;
   chest: SplitChestSnapshot;
   language: Language;
+  selectedActivity?: ActivityProfile;
+  objectives?: number;
   onActivityChange?: (activity: ActivityProfile) => void;
-  onReturn: (pending?: ReceiptMissingPlayer[]) => void;
+  onReturn: (pending?: ReceiptMissingPlayer[], bound?: NontradableTotal[]) => void;
 }
 
 export const SplitChest = memo(function SplitChest(props: ChestProps) {
@@ -121,6 +125,9 @@ export const SplitChest = memo(function SplitChest(props: ChestProps) {
       key={sample ? "example" : "original"}
       {...props}
       chest={sample ?? props.chest}
+      selectedActivity={sample ? sample.activity : props.selectedActivity}
+      objectives={sample ? 0 : props.objectives}
+      onActivityChange={sample ? undefined : props.onActivityChange}
       onLoadSample={() => setSample(exampleChest(props.language))}
       onClearSample={sample ? () => setSample(undefined) : undefined}
       onReturn={
@@ -240,6 +247,8 @@ function ChestPanel({
   active,
   chest,
   language,
+  selectedActivity,
+  objectives = 0,
   onActivityChange,
   onReturn,
   onLoadSample,
@@ -259,9 +268,13 @@ function ChestPanel({
   const [reviewTab, setReviewTab] = useState<ReviewTab>("missing");
   const userChoseTabRef = useRef(false);
   const [playerQuery, setPlayerQuery] = useState("");
+  const t = TEXT[language];
   const [activity, setActivity] = useState<ActivityProfile | "custom">(
-    chest.activity,
+    selectedActivity ?? chest.activity,
   );
+  useEffect(() => {
+    if (selectedActivity) setActivity(selectedActivity);
+  }, [selectedActivity]);
   const [custom, setCustom] = useState("");
   const [deaths, setDeaths] = useState(chest.deaths);
   const [notice, setNotice] = useState("");
@@ -312,13 +325,15 @@ function ChestPanel({
     [members, fullPeriod],
   );
 
+  const bound = useMemo(() => report?.nontradable_by_player ?? personalLoot(members), [report, members]);
+
   const rows = useMemo(
     () =>
       members
         .flatMap((member) =>
           member.looted_items
             .filter(
-              (item) => item.quantity > 0 && !isUnlockNotification(item.item_id),
+              (item) => item.quantity > 0 && !isUnlockNotification(item.item_id) && !boundKind(item.item_id),
             )
             .map((item) => ({
               ...item,
@@ -338,7 +353,7 @@ function ChestPanel({
   const title =
     activity === "custom"
       ? custom.trim()
-      : activities.find(([key]) => key === activity)?.[es ? 1 : 2];
+      : activityLabel(activity, language);
 
   const activeWindowBadge = useMemo(() => {
     if (selection.kind === "all") {
@@ -641,6 +656,27 @@ function ChestPanel({
 
   const selected = players.find((p) => p.key === detail);
 
+  const [exportingAudit, setExportingAudit] = useState(false);
+  const latestReport = useRef(report);
+  latestReport.current = report;
+  async function exportSheet() {
+    if (sharing.current || !report) return;
+    sharing.current = true;
+    setExportingAudit(true);
+    try {
+      const mode = activity === "custom" ? chest.activity : activity;
+      const stamp = new Date().toISOString().slice(0, 16).replace("T", " · ") + " UTC";
+      const sheet = auditReceiptSpec(report, mode, language, title, chest.guildName, objectives, stamp);
+      const folder = await downloadAuditPng(sheet, mode);
+      if (latestReport.current === report) setNotice(exportFolderNotice(folder, es) || t.officerAuditSaved);
+    } catch {
+      if (latestReport.current === report) setNotice(t.officerAuditError);
+    } finally {
+      sharing.current = false;
+      setExportingAudit(false);
+    }
+  }
+
   async function share(card: AuditCardData, png: boolean): Promise<string | boolean> {
     if (sharing.current) return false;
     sharing.current = true;
@@ -821,8 +857,7 @@ function ChestPanel({
                 </span>
               </strong>
               <span className="text-[12.5px] font-medium text-zinc-300">
-                {formatSilver(totals.quantity, language)} {es ? "ítems" : "items"} ·{" "}
-                {totals.players} {es ? "jugadores" : "players"}
+                {t.officerTradable} · {formatSilver(totals.quantity, language)} · {t.auditPlayers} · {totals.players}
               </span>
               {totals.unpriced > 0 && (
                 <span className="w-full text-xs text-amber-200">
@@ -834,20 +869,21 @@ function ChestPanel({
           )}
         </header>
 
+        <PersonalLootTotals totals={bound} language={language} />
         <div className="grid grid-cols-1 gap-2.5">
           <div className={field}>
-            <span>{es ? "Actividad" : "Activity"}</span>
+            <span>{t.activityPicker}</span>
             <GlassSelect<ActivityProfile | "custom">
-              label={es ? "Actividad" : "Activity"}
+              label={t.activityPicker}
               value={activity}
               onChange={(val) => {
                 setActivity(val);
                 if (val !== "custom") onActivityChange?.(val);
               }}
               className="min-h-10"
-              options={activities.map(([key, sp, en]) => ({
+              options={activities.map((key) => ({
                 value: key,
-                label: es ? sp : en,
+                label: key === "custom" ? t.activityCustom : activityLabel(key, language),
               }))}
             />
           </div>
@@ -970,7 +1006,9 @@ function ChestPanel({
           </div>
         )}
 
-        {!rows.length ? (
+        {!rows.length && bound.length ? (
+          <p className="text-[13px] text-zinc-300">{t.auditNoTrade}</p>
+        ) : !rows.length ? (
           <div className={empty}>
             <PackageOpen size={24} strokeWidth={1.4} className="text-zinc-300" />
             <strong className="font-display text-base font-semibold text-white">
@@ -1033,7 +1071,7 @@ function ChestPanel({
         <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2.5 border-b border-white/[0.08] pb-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
-              {es ? "Revisión del cofre" : "Chest review"}
+              {t.auditChestTitle}
             </h2>
             {activeWindowBadge && (
               <span className="truncate text-[12.5px] font-medium text-zinc-300">
@@ -1041,6 +1079,12 @@ function ChestPanel({
               </span>
             )}
           </div>
+          {report && players.length > 0 && !chest.sample && (
+            <button type="button" className="pandora-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
+              disabled={exportingAudit} onClick={() => void exportSheet()}>
+              <Download size={15} />{t.officerAuditPng}
+            </button>
+          )}
           {!!report?.total_estimated_missing_silver && (
             <span className="font-display text-[14px] font-semibold text-rose-200 tabular-nums">
               {formatSilver(report.total_estimated_missing_silver, language)}{" "}
@@ -1386,10 +1430,7 @@ function ChestPanel({
               ? es
                 ? "Ejemplo sin historial"
                 : "Sample · No history"
-              : notice ||
-                (es
-                  ? "Solo se sincronizan los pendientes."
-                  : "Only pending items sync.")}
+              : notice || t.auditSyncNote}
           </span>
           {deaths.length > chest.deaths.length && (
             <button
@@ -1412,6 +1453,7 @@ function ChestPanel({
                 report && !chest.sample
                   ? auditPendingReturns(report, chest.members)
                   : undefined,
+                report && !chest.sample ? bound : undefined,
               )
             }
           >

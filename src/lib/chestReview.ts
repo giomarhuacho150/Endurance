@@ -5,6 +5,7 @@ import {
   parseEnchantmentFromItemId,
 } from "./albionItems.ts";
 import type { AuditReport, LiveCombatPlayer } from "../types/pandora";
+import { boundKind } from "./zvz.ts";
 
 /**
  * Resolves the canonical Albion icon ID for an audited chest/loot row.
@@ -37,7 +38,7 @@ export function lootOverview(members: LiveCombatPlayer[], includeDirect: boolean
   for (const player of members) {
     if (includeDirect) direct += Math.max(0, player.direct_silver || 0);
     for (const item of player.looted_items) {
-      if (item.quantity <= 0 || isUnlockNotification(item.item_id)) continue;
+      if (item.quantity <= 0 || isUnlockNotification(item.item_id) || boundKind(item.item_id)) continue;
       quantity += item.quantity;
       if (item.estimated_unit_value > 0) silver += item.quantity * item.estimated_unit_value;
       else unpriced += item.quantity;
@@ -64,7 +65,7 @@ export function reviewPlayers(report: AuditReport) {
   const items = byPlayer(report.items);
   const players = new Map(report.players.map(p => [p.player_name.toLowerCase(), p]));
   const withdrawals = byPlayer(report.suspicious_withdrawals);
-  const standalone = report.merge_summary.total_raw_events === 0;
+  const standalone = report.chest_only || report.merge_summary.total_raw_events === 0;
   return Array.from(names, ([key, name]) => {
     const player = players.get(key);
     const moves = withdrawals.get(key) ?? [];

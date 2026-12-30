@@ -1,0 +1,177 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { LOOT_NAMES, TEXT, activityLabel } from "../src/lib/i18n.ts";
+import { ACTIVITIES, PRESETS, addUnnamedPlayers, buildInitialRoster } from "../src/lib/presets.ts";
+import { freezeOfficerLoot, personalLoot, summarizeLoot } from "../src/lib/zvz.ts";
+import { lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
+import { pickupsSince } from "../src/lib/partyHistory.ts";
+import { auditPendingReturns } from "../src/lib/partyAudit.ts";
+import {
+  auditReceiptSpec, buildSavePayload, computeReceiptLayoutFromData, formatReceiptDiscordText,
+  pingRecordToCardData, receiptSpec,
+} from "../src/lib/splitReceipt.ts";
+
+test("Spanish and English dictionaries, activity labels and chest catalog stay aligned", () => {
+  assert.deepEqual(Object.keys(TEXT.es).sort(), Object.keys(TEXT.en).sort());
+  assert.equal(TEXT.en.combatTabSolo, "Solo");
+  const tsv = readFileSync("src-tauri/assets/chest-items.tsv", "utf8").trim().split("\n");
+  for (const row of tsv) {
+    const [id, es, en] = row.split("\t");
+    if (id.startsWith("TREASURE_") || id.endsWith("_SILVERBAG_NONTRADABLE")) {
+      assert.deepEqual(LOOT_NAMES[id], { es, en });
+    }
+  }
+  for (const id of ACTIVITIES) {
+    for (const lang of ["es", "en"]) {
+      assert.ok(activityLabel(id, lang).trim());
+      assert.ok(TEXT[lang][PRESETS[id].hint].trim());
+    }
+  }
+});
+
+test("presets configure economics and workflow independently of the roster", () => {
+  assert.deepEqual(new Set(ACTIVITIES), new Set(Object.keys(PRESETS)));
+  for (const preset of Object.values(PRESETS)) {
+    assert.deepEqual(Object.keys(preset).sort(), ["bags", "hint", "objectives", "reserveBps", "scouts"]);
+  }
+  assert.equal(PRESETS.world_boss.scouts, true);
+  assert.equal(PRESETS.world_boss.reserveBps, 1000);
+  assert.equal(PRESETS.zvz.reserveBps, 10_000);
+  assert.equal(PRESETS.tracking.reserveBps, 0);
+  assert.equal(PRESETS.castles.objectives, true);
+});
+
+test("officers can add arbitrary numbers to an existing carrier roster without changing roles or duplicating names", () => {
+  const roster = buildInitialRoster(["member 1", "Member 1 ", "Carrier", " CARRIER "]);
+  roster[1].role = "caller";
+  roster[1].penaltyValue = 15;
+  assert.deepEqual(buildInitialRoster([]), []);
+  assert.equal(addUnnamedPlayers([], 1, "Member", "member").length, 1);
+  const enlarged = addUnnamedPlayers(roster, 500, "Member", "scout");
+  assert.equal(enlarged.length, 502);
+  assert.equal(enlarged[2].name, "Member 2");
+  assert.equal(enlarged.at(-1).role, "scout");
+  assert.equal(enlarged[1], roster[1]);
+  assert.equal(enlarged[1].penaltyValue, 15);
+  assert.equal(enlarged[1].role, "caller");
+  assert.equal(new Set(enlarged.map(p => p.id)).size, 502);
+});
+
+function pickup(player_name, item_id, quantity, second, silver = 0) {
+  return {
+    player_name, item_id, quality: 1, enchantment: 0, quantity, estimated_unit_value: 150,
+    name_es: item_id, name_en: item_id, timestamp_utc: new Date(1700000000000 + second * 1000).toISOString(),
+    source: item_id.endsWith("_NONTRADABLE") ? "nontradable" : "pvp",
+    nontradable_silver: silver, looted_in_combat: false,
+  };
+}
+
+test("single-carrier handoff keeps the guild ledger and period bag balances independent of external rats", () => {
+  const snapshot = {
+    guild_loot: [
+      pickup("Mara", "T4_SILVERBAG_NONTRADABLE", 3, 10, 30000),
+      pickup("MARA", "T4_SILVERBAG_NONTRADABLE", 2, 20, 20000),
+      pickup("mara", "T4_SKILLBOOK_NONTRADABLE", 4, 20),
+      { ...pickup("Mara", "T5_HEAD_PLATE_SET1", 1, 21), looted_in_combat: true },
+      pickup("Mara", "T4_SKILLBOOK_STANDARD", 2, 22),
+    ],
+    external_loot: [pickup("Rat", "T8_MAIN_SWORD", 999, 13)],
+  };
+  const totals = summarizeLoot(snapshot.guild_loot);
+  assert.equal(totals.rows.length, 1);
+  assert.equal(totals.rows[0].combat, 1);
+  assert.deepEqual([totals.quantity, totals.value], [3, 450]);
+  const { names, members, feed, silver } = freezeOfficerLoot(snapshot);
+  assert.deepEqual(names, ["Mara"]);
+  assert.equal(silver, 450);
+  assert.equal(feed.length, 5);
+  assert.equal(members[0].looted_items.length, 4);
+  assert.equal(lootOverview(members, true).unpriced, 0);
+  assert.equal(lootOverview(members, true).quantity, 3);
+  assert.deepEqual(personalLoot(members), [{ player_name: "Mara", silver: 50000, bags: 5, tomes: 4 }]);
+  assert.deepEqual(personalLoot(pickupsSince(members, feed, 1700000015000)),
+    [{ player_name: "Mara", silver: 20000, bags: 2, tomes: 4 }]);
+});
+
+test("351 players and offsets survive history, text, receipt and audit projection without truncation", () => {
+  const count = 351;
+  const { names, silver } = freezeOfficerLoot({
+    guild_loot: Array.from({ length: count }, (_, n) => pickup("P" + n, "T5_HEAD_PLATE_SET1", 1, n)),
+  });
+  assert.equal(names.length, count);
+  const split = {
+    title: "Lymhurst", activity: "castles", gross: silver, objectives: 3,
+    repair: 0, guildTax: 0, callerPct: 0, callerSilver: 0, activeScouts: 0,
+    scoutsTotalSilver: 0, perScoutSilver: 0, perPerson: 150, netAfterRepair: silver,
+    players: count, nontradableToGuild: 100, distributable: silver - 100, utcStamp: "22:40 UTC",
+    missingPlayers: names.map(playerName => ({ playerName, missingCount: 1, missingSilver: 150 })),
+    participants: names.map((name, n) => ({
+      name, role: "member", penaltySilver: 0, bonusSilver: 0, basePayout: 150,
+      nontradableDeducted: n === count - 1 ? 100 : 0, finalPayout: n === count - 1 ? 50 : 150,
+    })),
+  };
+  const payload = buildSavePayload("fixture", split, "");
+  assert.equal(payload.party_cap, null);
+  const loaded = pingRecordToCardData(payload);
+  assert.equal(loaded.players, count);
+  assert.equal(loaded.participants.length, count);
+  assert.equal(loaded.missingPlayers.length, count);
+  const spec = receiptSpec(loaded, "es");
+  assert.equal(spec.subtitle, "3 cofres de castillo");
+  assert.equal(spec.payouts[count - 1].amount, 50);
+  assert.equal(spec.payouts[count - 1].attention, false);
+  assert.equal(spec.summary.find(e => e.label === TEXT.es.boundRetained).amount, -100);
+  assert.equal(computeReceiptLayoutFromData(loaded, "es").rows, 88);
+  assert.match(formatReceiptDiscordText(loaded, "en"), /3 castle chests/);
+  assert.match(formatReceiptDiscordText(loaded, "en"), /Bags deducted/);
+
+  const audit = auditReceiptSpec({
+    players: names.map(player_name => ({ player_name, total_missing: 1 })),
+    items: names.map(player_name => ({ player_name, quantity_deposited: 0, estimated_missing_value: 150 })),
+    suspicious_withdrawals: [], merge_summary: { total_raw_events: count },
+  }, "castles", "es", "Lymhurst", "Guild", 3, "22:40 UTC");
+  assert.equal(audit.audit, true);
+  assert.equal(audit.payouts.length, count);
+  assert.equal(audit.total, silver);
+  assert.equal(audit.base, count);
+});
+
+test("a chest clearing plus personal pickups cannot generate duplicate pending returns", () => {
+  const report = {
+    chest_only: true, merge_summary: { total_raw_events: 2 },
+    nontradable_by_player: [{ player_name: "Nix", silver: 10000, bags: 1, tomes: 1 }],
+    players: [{ player_name: "Nix", total_missing: 4 }],
+    items: [{ player_name: "Nix", quantity_missing: 4, quantity_deposited: 0, clearing_sweep: true, estimated_missing_value: 230 }],
+    suspicious_withdrawals: [{ player_name: "Nix", net_withdrawn: 4, clearing_sweep: true }],
+  };
+  assert.deepEqual(auditPendingReturns(report, [{ player_name: "Nix" }]), []);
+  assert.equal(reviewPlayers(report)[0].clearingOnly, true);
+  const sheet = auditReceiptSpec(report, "zvz", "es", "", undefined, 0, "");
+  assert.equal(sheet.payouts[0].badge, TEXT.es.chestClearing);
+  assert.equal(sheet.base, 0);
+  assert.equal(sheet.total, 0);
+});
+
+test("the receipt distinguishes World Boss guard bonuses, regear and guild-bank settlements", () => {
+  const data = {
+    activity: "world_boss", title: "Lymhurst", gross: 100000, guildTax: 10000,
+    repair: 0, perPerson: 40000, distributable: 90000, scoutsTotalSilver: 10000,
+    players: 2, missingPlayers: [], participants: [
+      { name: "Guard", role: "scout", finalPayout: 50000, basePayout: 40000, roleBonusSilver: 10000, penaltySilver: 0 },
+      { name: "Carrier", role: "member", finalPayout: 40000, basePayout: 40000, penaltySilver: 0 },
+    ],
+  };
+  for (const language of ["es", "en"]) {
+    const t = TEXT[language];
+    const boss = receiptSpec(data, language);
+    assert.equal(boss.payouts[0].badge, t.presetBodyguardReceipt);
+    assert.equal(boss.summary.find(e => e.label === t.presetReserve).amount, -10000);
+    assert.equal(boss.summary.find(e => e.label === t.presetBodyguard).amount, 10000);
+    const cta = receiptSpec({
+      ...data, activity: "zvz", guildTax: 100000, distributable: 0,
+      participants: [], scoutsTotalSilver: 0, perPerson: 0,
+    }, language);
+    assert.equal(cta.summary.find(e => e.label === t.presetBank).amount, -100000);
+  }
+});

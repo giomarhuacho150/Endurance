@@ -26,7 +26,7 @@ export function auditPendingReturns(
 ) {
   const returns = new Map<string, ReceiptMissingPlayer>();
   const party = new Set(members.map((p) => p.player_name.toLowerCase()));
-  const standalone = report.merge_summary.total_raw_events === 0;
+  const standalone = report.chest_only || report.merge_summary.total_raw_events === 0;
   for (const player of report.players) {
     const key = player.player_name.toLowerCase();
     if (party.size && !party.has(key)) continue;
@@ -49,7 +49,7 @@ export function auditPendingReturns(
     });
   }
   // With no loot batches, Rust already includes net withdrawals in total_missing.
-  if (report.merge_summary.total_raw_events > 0) {
+  if (!standalone) {
     for (const withdrawal of report.suspicious_withdrawals) {
       if (withdrawal.clearing_sweep) continue;
       const key = withdrawal.player_name.toLowerCase();

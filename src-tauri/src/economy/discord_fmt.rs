@@ -119,6 +119,9 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                         format_silver(p.fine_bonus_silver, lang)
                     ));
                 }
+                if p.nontradable_deducted_silver > 0 {
+                    line.push_str(&format!("  (bolsas −{})", format_silver(p.nontradable_deducted_silver, lang)));
+                }
                 lines.push(line);
             }
             lines.push("```".to_string());
@@ -215,12 +218,22 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                         format_silver(p.fine_bonus_silver, lang)
                     ));
                 }
+                if p.nontradable_deducted_silver > 0 {
+                    line.push_str(&format!("  (silver bags −{})", format_silver(p.nontradable_deducted_silver, lang)));
+                }
                 lines.push(line);
             }
             lines.push("```".to_string());
         }
     }
 
+    if result.nontradable_to_guild_silver > 0 {
+        let held = format_silver(result.nontradable_to_guild_silver, lang);
+        lines.push(match lang {
+            Language::Es => format!("Bolsas compensadas · {held} de plata para el gremio"),
+            Language::En => format!("Silver bag deductions · {held} silver for the guild"),
+        });
+    }
     if result.rounding_distributed_silver > 0 {
         let amount = format_silver(result.rounding_distributed_silver, lang);
         lines.push(match lang {
@@ -295,6 +308,13 @@ pub fn format_audit_discord(report: &AuditReport, title: &str, lang: Language) -
         }
     }
 
+    for row in &report.nontradable_by_player {
+        let silver = format_silver(row.silver, lang);
+        lines.push(match lang {
+            Language::Es => format!("- {} · No comerciable · {} bolsas · {silver} de plata · {} tomos", row.player_name, row.bags, row.tomes),
+            Language::En => format!("- {} · Non-tradable · {} bags · {silver} silver · {} tomes", row.player_name, row.bags, row.tomes),
+        });
+    }
     let missing_items: Vec<_> = report
         .items
         .iter()
@@ -333,6 +353,7 @@ pub fn export_split_csv(result: &SplitResult) -> Result<String, ExportError> {
         "fine_bonus_silver",
         "fines_applied_silver",
         "unpaid_fine_debt_silver",
+        "nontradable_deducted_silver",
         "net_payout_silver",
         "fine_reasons",
     ])?;
@@ -349,6 +370,7 @@ pub fn export_split_csv(result: &SplitResult) -> Result<String, ExportError> {
             &p.fine_bonus_silver.to_string(),
             &p.fines_applied_silver.to_string(),
             &p.unpaid_fine_debt_silver.to_string(),
+            &p.nontradable_deducted_silver.to_string(),
             &p.net_payout_silver.to_string(),
             &p.fine_reasons.join(" | "),
         ])?;
@@ -434,6 +456,8 @@ mod tests {
             caller_bonus: Default::default(),
             scout_bonus: Default::default(),
             fine_destination: FineDestination::GuildFund,
+            nontradable_silver_by_player: Default::default(),
+            deduct_nontradable_silver: false,
             participants: vec![SplitParticipantInput {
                 player_name: "Alice".to_string(),
                 role: ParticipantRole::Member,

@@ -1,13 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getBannerSafeArea, resolveReceiptBanner } from "./bannerCatalog";
-import { activityBanners, receiptSpec, type SplitReceiptData } from "./splitReceipt";
-import type { Language } from "../types/pandora";
+import { activityBanners, type auditReceiptSpec, receiptSpec, type SplitReceiptData } from "./splitReceipt";
+import type { ActivityProfile, Language } from "../types/pandora";
 
 export interface ReceiptPreview {
   png: string;
   layout: {
     width: number;
     height: number;
+    columns: number;
     rows: number;
     rowHeight: number;
     bodyY: number;
@@ -23,11 +24,24 @@ export function previewReceipt(data: SplitReceiptData, language: Language) {
 
 function exportReceipt(data: SplitReceiptData, language: Language, save: boolean) {
   const art = resolveReceiptBanner(data.activity, activityBanners, data.background);
+  return exportPng(receiptSpec(data, language), art, save);
+}
+
+function exportPng(
+  receipt: ReturnType<typeof receiptSpec> | ReturnType<typeof auditReceiptSpec>,
+  art: ReturnType<typeof resolveReceiptBanner>,
+  save: boolean,
+) {
   return invoke<ArrayBuffer | number[]>("cmd_export_receipt", {
-    receipt: receiptSpec(data, language),
+    receipt,
     art: { ...art, safe: getBannerSafeArea(art.src) },
     save,
   });
+}
+
+export async function downloadAuditPng(receipt: ReturnType<typeof auditReceiptSpec>, activity: ActivityProfile) {
+  const folder = await exportPng(receipt, resolveReceiptBanner(activity, activityBanners), true);
+  return new TextDecoder().decode(new Uint8Array(folder)) || "downloads";
 }
 
 export async function downloadReceiptPng(data: SplitReceiptData, language: Language) {

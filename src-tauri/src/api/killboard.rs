@@ -945,7 +945,7 @@ impl KillboardClient {
         guild_id: &str,
     ) -> Result<Vec<String>, KillboardError> {
         let gid = guild_id.trim();
-        if gid.is_empty() {
+        if gid.is_empty() || gid.len() > 128 || !gid.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_=".contains(&c)) {
             return Err(KillboardError::MissingGuildFilter);
         }
         let url = format!("{}/guilds/{gid}/members", server.killboard_base_url());

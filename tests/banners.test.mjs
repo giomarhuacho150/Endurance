@@ -16,6 +16,7 @@ import {
   activityBanners,
   computeReceiptLayout,
   formatReceiptDiscordText,
+  receiptCell,
   receiptSpec,
 } from "../src/lib/splitReceipt.ts";
 
@@ -118,7 +119,7 @@ test("receiptSpec promotes guild name cleanly into context headline", () => {
   assert.equal(withoutGuild.context, "Pandora · Europa");
 });
 
-test("receipt layout scales tightly for 1-8 players, switches to 2 cols at 25, and stays watermark-safe", () => {
+test("receipt layout preserves 1–20 players, balances 2–4 columns and stays watermark-safe", () => {
   const rastreo4 = computeReceiptLayout(4, 0, false);
   assert.equal(rastreo4.columns, 1);
   assert.equal(rastreo4.rows, 4);
@@ -136,10 +137,25 @@ test("receipt layout scales tightly for 1-8 players, switches to 2 cols at 25, a
   assert.equal(zvz25.columns, 2);
   assert.equal(zvz25.rows, 13);
 
-  const zvz200 = computeReceiptLayout(200, 6, true);
-  assert.equal(zvz200.columns, 2);
-  assert.equal(zvz200.rows, 100);
-  assert.ok(zvz200.height <= 6400);
+  for (const [count, columns, width] of [
+    [20, 1, 1000], [21, 2, 1400], [30, 2, 1400], [50, 2, 1400],
+    [51, 3, 2000], [80, 3, 2000], [105, 3, 2000],
+    [106, 4, 2560], [200, 4, 2560], [250, 4, 2560], [301, 4, 2560], [601, 4, 2560],
+  ]) {
+    const layout = computeReceiptLayout(count, 6, true);
+    assert.equal(layout.columns, columns);
+    assert.equal(layout.rows, Math.ceil(count / columns));
+    assert.equal(layout.width, width);
+    const heights = Array(columns).fill(0);
+    for (let i = 0; i < count; ++i) {
+      const { column, row } = receiptCell(i, count, columns);
+      assert.equal(heights[column]++, row);
+      assert.ok(layout.edge + (column + 1) * layout.columnWidth + column * layout.gap <= width - layout.edge);
+      assert.ok(layout.bodyY + (row + 1) * layout.rowHeight <= layout.height - 84);
+    }
+    assert.equal(heights.length, columns);
+    assert.ok(Math.max(...heights) - Math.min(...heights) <= 1);
+  }
 
   // Every activity default banner stays strictly inside its logo-free safeHeight at every player count.
   for (const src of Object.values(activityBanners)) {
@@ -147,7 +163,7 @@ test("receipt layout scales tightly for 1-8 players, switches to 2 cols at 25, a
     const safe = getBannerSafeArea(src);
     const hd = HD_ART.get(src);
     const aspect = hd ? hd.width / hd.height : 16 / 9;
-    for (const count of [1, 4, 8, 12, 24, 25, 60, 200]) {
+    for (const count of [1, 4, 8, 12, 20, 21, 24, 25, 60, 200, 301]) {
       const geo = computeReceiptLayout(count, 4, false);
       for (const frame of [
         { x: 0, y: 0, zoom: 1 },

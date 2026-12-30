@@ -40,6 +40,7 @@ use crate::capture::tracker::{
     CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
 };
 use crate::capture::{CaptureManager, CaptureManagerInit};
+use crate::capture::zvz::{ZvzControls, ZvzSnapshot};
 use crate::core::config::{AlbionServer, AppConfig, RegionPlayerSession};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
 use crate::core::i18n::Language;
@@ -699,7 +700,7 @@ fn cmd_save_ping_split(
         gross_silver: payload.gross_silver.max(0),
         bank_repair_silver: payload.bank_repair_silver.max(0),
         net_chest_silver: payload.net_chest_silver.max(0),
-        participants_count: payload.participants_count.max(1),
+        participants_count: payload.participants_count.max(0),
         party_cap: payload.party_cap.filter(|cap| *cap > 0),
         caller_pct: if payload.caller_pct.is_finite() {
             payload.caller_pct.clamp(0.0, 100.0)
@@ -1222,6 +1223,22 @@ fn cmd_get_live_session_state(state: State<'_, AppState>) -> LiveSessionPayload 
 #[tauri::command]
 fn cmd_get_combat_loot_live_state(state: State<'_, AppState>) -> CombatLootLiveUpdate {
     state.capture.current_combat_loot()
+}
+
+#[tauri::command]
+fn cmd_get_zvz_state(state: State<'_, AppState>, session_id: Option<String>, revision: Option<u64>) -> Option<ZvzSnapshot> {
+    state.capture.zvz_snapshot(session_id.as_deref(), revision)
+}
+
+#[tauri::command]
+fn cmd_update_zvz(state: State<'_, AppState>, controls: ZvzControls) -> ZvzSnapshot {
+    state.capture.update_zvz(controls)
+}
+
+#[tauri::command]
+async fn cmd_sync_zvz_roster(state: State<'_, AppState>) -> Result<(), String> {
+    state.capture.sync_zvz_roster(&state.killboard).await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2191,6 +2208,9 @@ pub fn run() {
             cmd_delete_marketplace_comment,
             cmd_get_live_session_state,
             cmd_get_combat_loot_live_state,
+            cmd_get_zvz_state,
+            cmd_update_zvz,
+            cmd_sync_zvz_roster,
             cmd_get_listener_status,
             cmd_list_network_adapters,
             cmd_get_capture_diagnostic,

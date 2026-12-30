@@ -21,7 +21,11 @@ pub(crate) struct Receipt {
     stamp: String,
     folio: String,
     base: i64,
-    players: u16,
+    players: u32,
+    #[serde(default)]
+    subtitle: String,
+    #[serde(default)]
+    audit: bool,
     total: i64,
     summary: Vec<Entry>,
     payouts: Vec<Payout>,
@@ -91,7 +95,7 @@ fn decode_art(bytes: &[u8]) -> Result<Pixmap, String> {
 }
 
 // Identical safe-rectangle cover and pan math to computeBannerDrawRect.
-// Scale only the draw transform. Even a 200-player image needs one output buffer.
+// Scale only the draw transform. Even a full CTA image needs one output buffer.
 fn composite(mut layer: Pixmap, art: &Artwork, bytes: &[u8]) -> Result<Vec<u8>, String> {
     if ![art.frame.x, art.frame.y, art.frame.zoom, art.safe.top, art.safe.height]
         .iter().all(|v| v.is_finite())

@@ -13,7 +13,9 @@ const WIDTH: u32 = 1000;
 const EDGE: u32 = 52;
 const GAP: u32 = 44;
 const LEDGER_Y: u32 = 276;
-const MAX_POSTER_HEIGHT: u32 = 6400;
+// Guard raster allocations in bytes, independent of the number of participants.
+const MAX_RASTER_BYTES: u64 = 256 * 1024 * 1024;
+const PEARL: &str = "#E8E6F3";
 const INK: &str = "#FAFCFF";
 const HERO_INK: &str = "#F4F9FF";
 const SUBHEAD: &str = "#E8F0FA";
@@ -175,12 +177,24 @@ fn ledger_card_height(summary: usize) -> u32 {
 }
 
 impl Layout {
+    pub(super) fn column_span(&self, count: usize, column: u32) -> (usize, usize) {
+        let cols = self.columns as usize;
+        let index = column as usize;
+        let (base, extra) = (count / cols, count % cols);
+        (index * base + index.min(extra), base + usize::from(index < extra))
+    }
+
     pub(super) fn new(count: u32, summary: usize, pending: bool) -> Self {
-        // Compact vertical poster for 1..=8 players, scaling smoothly up to 24 (1 col)
-        // and switching automatically to 2 columns for 25..=200 players.
-        let columns = if count <= 24 { 1 } else { 2 };
+        // One frame for a small party. Wider sheets keep both the name and
+        // the full transfer amount legible instead of shrinking the type.
+        let (columns, width) = match count {
+            0..=20 => (1, WIDTH),
+            21..=50 => (2, 1400),
+            51..=105 => (3, 2000),
+            _ => (4, 2560),
+        };
         let rows = count.div_ceil(columns);
-        let column_width = (WIDTH - 2 * EDGE - (columns - 1) * GAP) / columns;
+        let column_width = (width - 2 * EDGE - (columns - 1) * GAP) / columns;
         let card_h = ledger_card_height(summary);
         let body_y = LEDGER_Y + card_h + 78;
         let row_height = if columns == 1 {
@@ -201,10 +215,10 @@ impl Layout {
             LEDGER_Y + card_h + if pending { 88 } else { 44 }
         } else {
             let footer = if pending { 84 } else { 46 };
-            body_y + rows * row_height + footer
+            body_y.saturating_add(rows.saturating_mul(row_height)).saturating_add(footer)
         };
         Self {
-            width: WIDTH,
+            width,
             height,
             columns,
             rows,
@@ -217,10 +231,10 @@ impl Layout {
     }
 }
 
-fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry]) {
+fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry], frame: u32) {
     let lang = receipt.language;
     let es = lang == Language::Es;
-    let end = WIDTH - EDGE;
+    let end = frame - EDGE;
 
     let (raw_guild, raw_region) = match receipt.context.rsplit_once(" · ") {
         Some((g, r)) if !g.trim().is_empty() => (g.trim(), r.trim()),
@@ -235,7 +249,16 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     // Top identity bar: Guild centerpiece + slightly larger Activity line on the left;
     // subtle neutral folio ID + region + UTC stamp on the right.
     svg.text(guild_headline, (134, 54), MONEY, 46., INK, 560);
-    svg.text(&receipt.title, (134, 98), DISPLAY, 33.5, SUBHEAD, 560);
+    if receipt.subtitle.trim().is_empty() {
+        svg.text(&receipt.title, (134, 98), DISPLAY, 33.5, SUBHEAD, frame - 440);
+    } else if frame == WIDTH {
+        // A long activity name must not push the officer's count off the sheet.
+        let subtitle = svg.write(&receipt.subtitle, (694, 98), (MEDIUM, 19., PEARL), 232, "end", false);
+        svg.text(&receipt.title, (134, 98), DISPLAY, 29., SUBHEAD, 540 - subtitle);
+    } else {
+        svg.text(&receipt.title, (134, 98), DISPLAY, 33.5, SUBHEAD, frame - 800);
+        svg.write(&receipt.subtitle, (end - 286, 98), (MEDIUM, 23., PEARL), 320, "end", false);
+    }
 
     svg.write(&receipt.folio, (end, 46), (MEDIUM, 16.5, MUTED), 220, "end", false);
     if !raw_region.is_empty() {
@@ -244,19 +267,20 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     } else {
         svg.write(&receipt.stamp, (end, 84), (REGULAR, 17.5, SOFT), 250, "end", false);
     }
-    svg.rule(EDGE, 134, WIDTH - 2 * EDGE, 1, 0.22);
+    svg.rule(EDGE, 134, frame - 2 * EDGE, 1, 0.22);
 
     // Tier 1 Hero KPI: Refined Base pay per player scale + Participants on the right,
     // backed by a subtle translucent obsidian glass strip for snow/sky readability.
-    let hero_w = WIDTH - 2 * EDGE;
+    let hero_w = frame - 2 * EDGE;
     svg.0.push_str(&format!(
         r##"<rect x="{EDGE}" y="150" width="{hero_w}" height="108" rx="16" fill="#070E1C" fill-opacity="0.34" stroke="#ffffff" stroke-opacity="0.12"/>"##
     ));
     svg.text(
-        if es {
-            "Pago base por persona"
-        } else {
-            "Base pay per player"
+        match (receipt.audit, es) {
+            (true, true) => "Ítems pendientes",
+            (true, false) => "Pending items",
+            (false, true) => "Pago base por persona",
+            (false, false) => "Base pay per player",
         },
         (EDGE + 24, 176),
         MEDIUM,
@@ -291,16 +315,17 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     );
 
     // Tier 2 Ledger Card: Total payouts + clean 2-column non-zero breakdown.
-    let card_w = WIDTH - 2 * EDGE;
+    let card_w = frame - 2 * EDGE;
     let card_h = ledger_card_height(entries.len());
     svg.0.push_str(&format!(
         r##"<rect x="{EDGE}" y="{LEDGER_Y}" width="{card_w}" height="{card_h}" rx="16" fill="#070E1C" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.15"/>"##
     ));
     svg.text(
-        if es {
-            "Total de pagos"
-        } else {
-            "Total payouts"
+        match (receipt.audit, es) {
+            (true, true) => "Valor pendiente",
+            (true, false) => "Pending value",
+            (false, true) => "Total de pagos",
+            (false, false) => "Total payouts",
         },
         (EDGE + 24, LEDGER_Y + 33),
         MEDIUM,
@@ -321,20 +346,20 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
         let summary_rows = (entries.len() as u32).div_ceil(2);
         svg.rule(EDGE + 24, LEDGER_Y + 66, card_w - 48, 1, 0.14);
         if entries.len() >= 2 {
-            svg.rule(WIDTH / 2, LEDGER_Y + 80, 1, summary_rows * 38 - 6, 0.11);
+            svg.rule(frame / 2, LEDGER_Y + 80, 1, summary_rows * 38 - 6, 0.11);
         }
         for (index, entry) in entries.iter().enumerate() {
             let col = (index % 2) as u32;
             let row = (index / 2) as u32;
-            let lx = if col == 0 { EDGE + 24 } else { WIDTH / 2 + 24 };
-            let rx = if col == 0 { WIDTH / 2 - 24 } else { end - 24 };
+            let lx = if col == 0 { EDGE + 24 } else { frame / 2 + 24 };
+            let rx = if col == 0 { frame / 2 - 24 } else { end - 24 };
             let y = LEDGER_Y + 100 + row * 38;
-            svg.text(&entry.label, (lx, y), MEDIUM, 20., SOFT, 182);
+            svg.text(&entry.label, (lx, y), MEDIUM, 20., SOFT, 182 + (frame - WIDTH) / 4);
             svg.write(
                 &format_silver(entry.amount, lang),
                 (rx, y),
                 (DISPLAY, 22., INK),
-                206,
+                206 + (frame - WIDTH) / 4,
                 "end",
                 true,
             );
@@ -345,11 +370,11 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
 fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
     let lang = receipt.language;
     let es = lang == Language::Es;
-    let end = WIDTH - EDGE;
+    let end = layout.width - EDGE;
     let top = layout.body_y - 52;
     let table_h = layout.rows * layout.row_height;
     let panel_x = EDGE - 20;
-    let panel_w = WIDTH - 2 * panel_x;
+    let panel_w = layout.width - 2 * panel_x;
     let panel_h = 52 + table_h + 14;
 
     // Targeted translucent dark-glass backing behind the payout table so the outer
@@ -374,7 +399,12 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
             190,
         );
         svg.write(
-            if es { "Pago final" } else { "Final payout" },
+            match (receipt.audit, es) {
+                (true, true) => "Pendiente",
+                (true, false) => "Pending",
+                (false, true) => "Pago final",
+                (false, false) => "Final payout",
+            },
             (right, top + 26),
             (MEDIUM, label_size, SOFT),
             190,
@@ -386,15 +416,16 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
         let (name_size, amount_size, badge_size, max_amount) = if layout.columns == 1 {
             (29., 33., 19.5, 380)
         } else {
-            (21.5, 23.5, 15.5, 194)
+            (23., 25., 16., 256)
         };
 
-        let start = (column * layout.rows) as usize;
+        // Earlier columns receive the remainder, so row counts differ by at most one.
+        let (start, length) = layout.column_span(receipt.payouts.len(), column);
         for (row, player) in receipt
             .payouts
             .iter()
             .skip(start)
-            .take(layout.rows as usize)
+            .take(length)
             .enumerate()
         {
             let y = layout.body_y + row as u32 * layout.row_height;
@@ -435,7 +466,7 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
             );
             if badge > 0 {
                 let left = x + name + 10;
-                let tint = if player.attention { ROSE } else { ICE };
+                let tint = if player.attention { ROSE } else if layout.columns > 1 { PEARL } else { ICE };
                 let h = badge_size as u32 + 12;
                 let by = mid - h / 2;
                 svg.0.push_str(&format!(
@@ -455,7 +486,7 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
 
     if !receipt.pending.is_empty() {
         let py = layout.height - 56;
-        let pw = WIDTH - 2 * (EDGE - 12);
+        let pw = layout.width - 2 * (EDGE - 12);
         let px = EDGE - 12;
         svg.0.push_str(&format!(
             r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#070E1C" fill-opacity="0.54" stroke="#FFC3C3" stroke-opacity="0.22"/>"##
@@ -472,27 +503,28 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
 }
 
 pub(super) fn foreground(receipt: &Receipt) -> Result<(Pixmap, Layout), String> {
-    if receipt.payouts.len() > 200 || receipt.summary.len() > 9 || FONTS.faces().count() != 5 {
+    if receipt.summary.len() > 32 || FONTS.faces().count() != 5 {
         return Err("Comprobante no válido".into());
     }
     let entries: Vec<_> = receipt.summary.iter().filter(|e| e.amount != 0).collect();
     let layout = Layout::new(
-        receipt.payouts.len() as u32,
+        u32::try_from(receipt.payouts.len()).map_err(|_| "PNG")?,
         entries.len(),
         !receipt.pending.is_empty(),
     );
     let height = layout.height;
-    if height > MAX_POSTER_HEIGHT {
+    let frame = layout.width;
+    if u64::from(frame) * u64::from(height) * 4 > MAX_RASTER_BYTES {
         return Err("Comprobante demasiado alto".into());
     }
 
     let upper_window = (145. / height as f32).min(0.22);
     let table_transition = ((layout.body_y - 24) as f32 / height as f32).clamp(upper_window + 0.08, 0.72);
-    let border_w = WIDTH - 1;
+    let border_w = frame - 1;
     let border_h = height - 1;
 
     let mut svg = Svg(format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{WIDTH}" height="{height}">
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{frame}" height="{height}">
       <defs><linearGradient id="veil" x2="0" y2="1">
         <stop offset="0" stop-color="#07101E" stop-opacity=".56"/>
         <stop offset="{upper_window}" stop-color="#081324" stop-opacity=".28"/>
@@ -503,13 +535,13 @@ pub(super) fn foreground(receipt: &Receipt) -> Result<(Pixmap, Layout), String> 
       <rect x="0.5" y="0.5" width="{border_w}" height="{border_h}" fill="none" stroke="#ffffff" stroke-opacity="0.14"/>"##,
     ));
 
-    heading_and_ledger(&mut svg, receipt, &entries);
+    heading_and_ledger(&mut svg, receipt, &entries, frame);
 
     if layout.rows > 0 {
         table(&mut svg, receipt, &layout);
     } else if !receipt.pending.is_empty() {
         let py = height - 56;
-        let pw = WIDTH - 2 * (EDGE - 12);
+        let pw = layout.width - 2 * (EDGE - 12);
         let px = EDGE - 12;
         svg.0.push_str(&format!(
             r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#070E1C" fill-opacity="0.54" stroke="#FFC3C3" stroke-opacity="0.22"/>"##
@@ -531,7 +563,7 @@ pub(super) fn foreground(receipt: &Receipt) -> Result<(Pixmap, Layout), String> 
         ..Default::default()
     };
     let tree = usvg::Tree::from_str(&svg.0, &opts).map_err(|e| e.to_string())?;
-    let mut layer = Pixmap::new(WIDTH, height).ok_or("PNG")?;
+    let mut layer = Pixmap::new(frame, height).ok_or("PNG")?;
     resvg::render(&tree, Transform::identity(), &mut layer.as_mut());
 
     let mut icon = Pixmap::decode_png(include_bytes!("../../../icons/64x64.png"))

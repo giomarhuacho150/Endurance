@@ -33,6 +33,7 @@ pub enum ActivityProfile {
     Ganking,
     Tracking,
     StaticDungeon,
+    Castles,
     #[serde(rename = "zvz", alias = "zv_z")]
     ZvZ,
 }
@@ -45,6 +46,7 @@ impl ActivityProfile {
             Self::Ganking,
             Self::Tracking,
             Self::StaticDungeon,
+            Self::Castles,
             Self::ZvZ,
         ]
     }
@@ -56,6 +58,7 @@ impl ActivityProfile {
             Self::Ganking => "ganking",
             Self::Tracking => "tracking",
             Self::StaticDungeon => "static_dungeon",
+            Self::Castles => "castles",
             Self::ZvZ => "zvz",
         }
     }
@@ -72,6 +75,8 @@ impl ActivityProfile {
             (Self::Tracking, Language::En) => "Tracking",
             (Self::StaticDungeon, Language::Es) => "Estática",
             (Self::StaticDungeon, Language::En) => "Static Dungeon",
+            (Self::Castles, Language::Es) => "Castillos / Puestos avanzados / Roaming",
+            (Self::Castles, Language::En) => "Castles / Outposts / Roaming",
             (Self::ZvZ, Language::Es) => "ZvZ / CTA",
             (Self::ZvZ, Language::En) => "ZvZ / CTA",
         }
@@ -134,6 +139,14 @@ impl ActivityPreset {
             ActivityProfile::StaticDungeon => Self {
                 activity,
                 guild_tax_bps: 1000,
+                tab_discount_bps: 2000,
+                default_scout_fixed_pay: 0,
+                caller_weight_bps: 10_000,
+                fine_destination: FineDestination::GuildFund,
+            },
+            ActivityProfile::Castles => Self {
+                activity,
+                guild_tax_bps: 0,
                 tab_discount_bps: 2000,
                 default_scout_fixed_pay: 0,
                 caller_weight_bps: 10_000,

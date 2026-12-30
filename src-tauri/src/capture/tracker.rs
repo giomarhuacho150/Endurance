@@ -13,7 +13,9 @@ use crate::capture::opcodes::{
 };
 use crate::capture::photon::{ParameterMap, PhotonMessage, Protocol16Value};
 use crate::capture::source::PermissionDiagnostic;
+use crate::capture::zvz::ZvzLedger;
 use crate::core::config::AlbionServer;
+use crate::economy::nontradable::{bag_silver, nontradable};
 use crate::storage::db::{Database, FarmingCounters, FarmingStatsDelta};
 
 const UTC_DAY_MS: i64 = 86_400_000;
@@ -29,7 +31,6 @@ const MAX_RECENT_BAG_SOURCES: usize = 256;
 const MAX_OWN_CORPSE_ITEMS: usize = 2_048;
 const MAX_PARTY_MEMBER_LOOT_ITEMS: usize = 2_048;
 const MAX_PARTY_LOOT_FEED: usize = 80;
-const MAX_PARTY_MEMBERS: usize = 200;
 const DEDUPE_WINDOW_MS: i64 = 1_200;
 const CHEST_LOOT_CONTEXT_MS: i64 = 15_000;
 const BAG_LOOT_CONTEXT_MS: i64 = 12_000;
@@ -162,6 +163,8 @@ pub struct LiveLootedItem {
     pub quality: u8,
     pub quantity: i64,
     pub estimated_unit_value: i64,
+    #[serde(default)]
+    pub nontradable_silver: i64,
     pub timestamp_utc: String,
 }
 
@@ -368,6 +371,12 @@ struct KnownLootBag {
 
 type Guid = [u8; 16];
 
+struct VerifiedLoot {
+    source: LootSource,
+    chest_rarity: Option<ChestRarity>,
+    from: String,
+}
+
 struct AttachedLoot {
     guid: Guid,
     chest_rarity: Option<ChestRarity>,
@@ -567,6 +576,7 @@ fn first_guid(params: &ParameterMap, keys: &[u8]) -> Option<Guid> {
 enum Actor {
     Local,
     Party(String),
+    Nearby(String),
 }
 
 #[derive(Debug, Clone)]
@@ -609,6 +619,7 @@ struct PendingPrice {
 #[derive(Debug, Clone)]
 struct RecentDedupeKey {
     inventory: bool,
+    local_pair: Option<uuid::Uuid>,
     ts_ms: i64,
     player_key: String,
     item_id: String,
@@ -638,7 +649,8 @@ pub struct SessionTracker {
     spawned_items: HashMap<i64, SpawnedItem>,
     known_chests: HashMap<i64, KnownChest>,
     known_bags: HashMap<i64, KnownLootBag>,
-    verified_loot_items: HashMap<i64, (LootSource, Option<ChestRarity>)>,
+    verified_loot_items: HashMap<i64, VerifiedLoot>,
+    pub(super) zvz: ZvzLedger,
     own_corpse_item_ids: HashSet<i64>,
     recent_bag_sources: HashMap<String, i64>,
 
@@ -654,6 +666,8 @@ pub struct SessionTracker {
 
     // Live session metrics
     started_at_ms: Option<i64>,
+    paused_at_ms: Option<i64>,
+    paused_ms: i64,
     last_activity_ms: Option<i64>,
     dungeons_completed: u32,
     estimated_silver: i64,
@@ -711,6 +725,7 @@ impl SessionTracker {
             known_chests: HashMap::new(),
             known_bags: HashMap::new(),
             verified_loot_items: HashMap::new(),
+            zvz: ZvzLedger::default(),
             own_corpse_item_ids: HashSet::new(),
             recent_bag_sources: HashMap::new(),
             current_zone_id: None,
@@ -720,6 +735,8 @@ impl SessionTracker {
             last_opened_chest: None,
             last_opened_bag: None,
             started_at_ms: None,
+            paused_at_ms: None,
+            paused_ms: 0,
             last_activity_ms: None,
             dungeons_completed: 0,
             estimated_silver: 0,
@@ -965,13 +982,20 @@ impl SessionTracker {
         let changed = self.connected != connected;
         self.connected = connected;
         if connected {
+            if let Some(paused_at) = self.paused_at_ms.take() {
+                self.paused_ms = self.paused_ms.saturating_add(now_ms.saturating_sub(paused_at).max(0));
+            }
             if self.started_at_ms.is_none() {
                 self.started_at_ms = Some(now_ms);
                 self.last_activity_ms = Some(now_ms);
             }
             self.record_active_tick(now_ms);
         } else {
+            if changed {
+                self.paused_at_ms = Some(now_ms);
+            }
             self.last_active_tick_ms = None;
+            self.zvz.clear_zone();
             // Zone object IDs and party membership cannot be trusted across an
             // interruption in capture. Require fresh evidence on reconnect.
             self.local_object_id = None;
@@ -1011,10 +1035,13 @@ impl SessionTracker {
         self.generation = self.generation.wrapping_add(1);
         self.accept_after_ms = now_ms;
         self.started_at_ms = if self.connected { Some(now_ms) } else { None };
+        self.paused_at_ms = None;
+        self.paused_ms = 0;
         self.last_activity_ms = self.started_at_ms;
         self.last_active_tick_ms = if self.connected { Some(now_ms) } else { None };
         self.pending_farming.clear();
         self.farming_counters = FarmingCounters::default();
+        self.zvz.reset();
         self.dungeons_completed = 0;
         self.estimated_silver = 0;
         self.fame_half_units = 0;
@@ -1054,15 +1081,10 @@ impl SessionTracker {
     }
 
     pub fn build_live_session_payload(&self, now_ms: i64) -> LiveSessionPayload {
-        let elapsed_ms = match self.started_at_ms {
-            Some(start) if self.connected => now_ms.saturating_sub(start).max(0),
-            Some(start) => self
-                .last_activity_ms
-                .unwrap_or(start)
-                .saturating_sub(start)
-                .max(0),
-            None => 0,
-        };
+        let elapsed_ms = self.started_at_ms.map_or(0, |start| {
+            self.paused_at_ms.unwrap_or(now_ms)
+                .saturating_sub(start).saturating_sub(self.paused_ms).max(0)
+        });
         LiveSessionPayload {
             server: self.server,
             status: if self.connected {
@@ -1182,7 +1204,7 @@ impl SessionTracker {
             flags.combat_loot_changed = true;
         }
         if !self.connected {
-            self.connected = true;
+            self.set_connected(true, now_ms);
             flags.session_changed = true;
             flags.combat_loot_changed = true;
         }
@@ -1253,6 +1275,9 @@ impl SessionTracker {
                 }
                 if self.opcodes.update_fame.event_codes.contains(albion_code) {
                     self.handle_update_fame(parameters, &mut flags);
+                }
+                if self.opcodes.combat_death.event_codes.contains(albion_code) {
+                    self.zvz.combat(now_ms, first_str(parameters, &self.opcodes.combat_death.victim_name_keys));
                 }
                 if self.opcodes.health_update.event_codes.contains(albion_code) {
                     self.handle_health_update(parameters, &mut flags);
@@ -1612,6 +1637,10 @@ impl SessionTracker {
         let obj_id = first_i64(params, &cfg.local_object_id_keys);
         let player_name = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned);
         let weapon = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog);
+        let guild = first_str(params, &cfg.guild_name_keys)
+            .filter(|s| strict_special_instance_token(s).is_none() && !looks_like_instance_uuid(s));
+        let alliance = first_str(params, &cfg.alliance_name_keys);
+        self.zvz.local_affiliation(guild, alliance);
 
         let cfg = &self.opcodes.join_response;
         self.entity_names.clear();
@@ -1638,6 +1667,7 @@ impl SessionTracker {
                 .as_deref()
                 .is_none_or(|prev| !prev.eq_ignore_ascii_case(&name));
             self.local_player_name = Some(name.clone());
+            self.zvz.bind_local(&name);
             self.reconcile_verified_local_player_in_party(&name, flags);
             if changed {
                 flags.detected_player_changed = true;
@@ -1839,6 +1869,7 @@ impl SessionTracker {
         }
 
         if changed_cluster {
+            self.zvz.clear_zone();
             // Reset transient zone containers/chests; preserve party roster & session counters.
             self.known_chests.clear();
             self.known_bags.clear();
@@ -1897,6 +1928,13 @@ impl SessionTracker {
             self.entity_names.insert(obj_id, name.clone());
         }
         let cfg = &self.opcodes.new_character;
+        let guild = first_str(params, &cfg.guild_name_keys);
+        let alliance = first_str(params, &cfg.alliance_name_keys);
+        if self.is_local_name(&name) {
+            self.zvz.local_affiliation(guild, alliance);
+            self.zvz.bind_local(&name);
+        }
+        self.zvz.observe(&name, guild, alliance);
         if let Some(weapon) = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog) {
             let key = name.to_ascii_lowercase();
             if self.entity_weapons.len() >= MAX_ENTITY_WEAPONS
@@ -1951,12 +1989,18 @@ impl SessionTracker {
         if !delta.is_finite() || delta.abs() < 0.5 {
             return;
         }
+        if delta < 0.0 {
+            if target_id == Some(causer_id) {
+                return;
+            }
+            // Damage nearby matters to the officer even outside the local party.
+            if causer_id > 0 {
+                self.zvz.combat(self.last_activity_ms.unwrap_or_default(), None);
+            }
+        }
         let Some(actor) = self.actor_by_id(causer_id) else {
             return;
         };
-        if delta < 0.0 && target_id == Some(causer_id) {
-            return;
-        }
         let amount = delta.abs().round() as i64;
         if actor == Actor::Local {
             let total = if delta < 0.0 {
@@ -2021,6 +2065,7 @@ impl SessionTracker {
         match actor {
             Actor::Local => Some(self.ensure_local_party_member()),
             Actor::Party(key) => self.party_members.get_mut(&key),
+            Actor::Nearby(_) => None,
         }
     }
 
@@ -2125,7 +2170,7 @@ impl SessionTracker {
         // explicitly attached from a verified NewLoot (98) or NewLootChest (392/393/394)
         // container. Equipment swaps, inventory moves, bank/Hideout/guild chest
         // withdrawals, market purchases, and player trades are completely ignored.
-        let Some((verified_source, chest_rarity)) = self.verified_loot_items.remove(&item_obj_id)
+        let Some(verified) = self.verified_loot_items.remove(&item_obj_id)
         else {
             self.spawned_items.remove(&item_obj_id);
             return;
@@ -2147,15 +2192,15 @@ impl SessionTracker {
                         item_id,
                         quantity,
                         quality,
-                        source: verified_source,
+                        source: verified.source,
                     });
                 }
             }
         }
 
         if let Some(mut item) = resolved {
-            item.source = verified_source;
-            self.record_inventory_item(item, chest_rarity, now_ms, catalog, db, flags);
+            item.source = verified.source;
+            self.record_inventory_item(item, verified, now_ms, catalog, db, flags);
         }
     }
 
@@ -2220,7 +2265,7 @@ impl SessionTracker {
                 if self.own_corpse_item_ids.contains(&id) {
                     continue;
                 }
-                let Some((verified_source, verified_rarity)) = self.verified_loot_items.remove(&id)
+                let Some(mut verified) = self.verified_loot_items.remove(&id)
                 else {
                     continue;
                 };
@@ -2229,9 +2274,9 @@ impl SessionTracker {
                 }
                 if let Some(mut item) = self.spawned_items.remove(&id) {
                     // NewEquipmentItem may be reissued between the two states.
-                    item.source = verified_source;
-                    let rarity = verified_rarity.or(batch.chest_rarity);
-                    self.record_inventory_item(item, rarity, now_ms, catalog, db, flags);
+                    item.source = verified.source;
+                    verified.chest_rarity = verified.chest_rarity.or(batch.chest_rarity);
+                    self.record_inventory_item(item, verified, now_ms, catalog, db, flags);
                 }
             }
         }
@@ -2240,14 +2285,14 @@ impl SessionTracker {
     fn record_inventory_item(
         &mut self,
         item: SpawnedItem,
-        chest_rarity: Option<ChestRarity>,
+        verified: VerifiedLoot,
         now_ms: i64,
         catalog: &ItemCatalog,
         db: &Database,
         flags: &mut TrackerUpdateFlags,
     ) {
         let resolved_rarity = if item.source == LootSource::Chest {
-            chest_rarity.or_else(|| {
+            verified.chest_rarity.or_else(|| {
                 self.last_opened_chest
                     .filter(|&(_, ts)| now_ms.saturating_sub(ts) <= CHEST_LOOT_CONTEXT_MS)
                     .map(|(r, _)| r)
@@ -2265,6 +2310,7 @@ impl SessionTracker {
             item.source,
             resolved_rarity,
             None,
+            Some(&verified.from),
             now_ms,
             catalog,
             db,
@@ -2311,6 +2357,7 @@ impl SessionTracker {
             total_qty,
             1,
             LootSource::Pickup,
+            None,
             None,
             None,
             now_ms,
@@ -2372,9 +2419,16 @@ impl SessionTracker {
         let is_silver = first_bool(params, &cfg.is_silver_keys).unwrap_or(false);
         // 278[1] is the body/source. A supplied LootedBy (key 2) is authoritative,
         // even when the local player owns the body or the object ID conflicts.
+        let resolve = |name: &str| self.actor_by_name(name).or_else(||
+            (!is_silver && is_plausible_character_name(name)).then(|| Actor::Nearby(name.to_owned())));
         let actor = match first_str(params, &cfg.looter_name_keys) {
-            Some(name) => self.actor_by_name(name),
-            None => first_i64(params, &cfg.looter_id_keys).and_then(|id| self.actor_by_id(id)),
+            Some(name) => resolve(name),
+            None => first_i64(params, &cfg.looter_id_keys).and_then(|id| {
+                self.actor_by_id(id).or_else(|| {
+                    let name = self.entity_names.get(&id)?;
+                    (!self.is_local_name(name)).then(|| resolve(name)).flatten()
+                })
+            }),
         };
         let Some(actor) = actor else { return };
         let looted_from = first_str(params, &cfg.looted_from_keys).unwrap_or("");
@@ -2440,6 +2494,7 @@ impl SessionTracker {
             source,
             chest_rarity,
             pending_bag_key,
+            Some(looted_from),
             now_ms,
             catalog,
             db,
@@ -2557,8 +2612,12 @@ impl SessionTracker {
                 if self.own_corpse_item_ids.contains(&item_obj_id) {
                     continue;
                 }
-                self.verified_loot_items
-                    .insert(item_obj_id, (src, chest_rarity));
+                let from = self.known_bags.get(&container_id)
+                    .filter(|_| !is_known_chest)
+                    .map(|b| b.source_name.clone()).unwrap_or_default();
+                self.verified_loot_items.insert(item_obj_id, VerifiedLoot {
+                    source: src, chest_rarity, from,
+                });
                 if let Some(item) = self.spawned_items.get_mut(&item_obj_id) {
                     item.source = src;
                 }
@@ -2645,6 +2704,7 @@ impl SessionTracker {
         entry.opened = true;
         let rarity = entry.rarity;
         flags.loot_changed = true;
+        self.zvz.chest(now_ms, true);
         self.chests.increment(rarity);
         self.farming_at(now_ms).chests.increment(rarity);
         self.last_opened_chest = Some((rarity, now_ms));
@@ -2683,7 +2743,7 @@ impl SessionTracker {
             return;
         };
         let ids = cfg.member_ids_keys.get(slot).and_then(|k| params.get(k));
-        if names.len() > MAX_PARTY_MEMBERS || ids.is_some_and(|ids| match ids {
+        if ids.is_some_and(|ids| match ids {
             Protocol16Value::ByteArray(bytes) => bytes.len() < names.len().saturating_mul(16),
             Protocol16Value::Array(list) => list.len() < names.len(),
             _ => true,
@@ -2779,7 +2839,7 @@ impl SessionTracker {
         let Some(name) = first_str(params, &cfg.player_name_keys) else {
             return;
         };
-        if !is_plausible_character_name(name) || self.party_members.len() >= MAX_PARTY_MEMBERS {
+        if !is_plausible_character_name(name) {
             return;
         }
         let id = first_guid(params, &cfg.player_id_keys);
@@ -2857,7 +2917,7 @@ impl SessionTracker {
 
         // Mid-party startup: PartyLeaderChanged (235) or PartyMakeLeader (Op 231) only fires
         // inside an active party. Infer membership safely without admitting solo bystanders.
-        if self.has_authoritative_party_roster || self.party_members.len() >= MAX_PARTY_MEMBERS {
+        if self.has_authoritative_party_roster {
             return;
         }
         let leader_guid = first_guid(params, &[1, 0]).filter(|&g| g != [0; 16]);
@@ -2892,10 +2952,7 @@ impl SessionTracker {
         if !self.has_authoritative_party_roster {
             let mut guids = Vec::new();
             let mut seen = HashSet::new();
-            for idx in 0..MAX_PARTY_MEMBERS {
-                let Some(g) = party_guid_at(list, idx) else {
-                    break;
-                };
+            while let Some(g) = party_guid_at(list, guids.len()) {
                 if g == [0; 16] || !seen.insert(g) {
                     return;
                 }
@@ -2910,7 +2967,7 @@ impl SessionTracker {
                 if let Some(names) = first_string_list(params, &[2, 9, 5]) {
                     for (idx, raw_name) in names.iter().take(guids.len()).enumerate() {
                         let clean = raw_name.trim();
-                        if !is_plausible_character_name(clean) || self.party_members.len() >= MAX_PARTY_MEMBERS {
+                        if !is_plausible_character_name(clean) {
                             continue;
                         }
                         let g = guids.get(idx).copied();
@@ -2985,7 +3042,7 @@ impl SessionTracker {
                 if member.guid.zip(member_guid).is_some_and(|(stored, incoming)| stored != incoming) {
                     return;
                 }
-            } else if self.has_authoritative_party_roster || self.party_members.len() >= MAX_PARTY_MEMBERS {
+            } else if self.has_authoritative_party_roster {
                 // Delayed status and loot-setting updates are not joins.
                 return;
             }
@@ -3244,6 +3301,7 @@ impl SessionTracker {
             // A cold catalog can identify a notification only after it has
             // appeared as an unpriced numeric placeholder. Remove it everywhere.
             if id.starts_with("UNIQUE_UNLOCK_") {
+                self.zvz.discard(&old);
                 let keep = |id: &str, quality| id != old.0 || quality != old.1;
                 self.recent_pickups.retain(|i| keep(&i.item_id, i.quality));
                 self.highlighted_loot
@@ -3265,6 +3323,7 @@ impl SessionTracker {
             let quality = normalize_loot_quality(&id, old.1);
             let (en, es) = catalog.resolve_display_names(&id);
             let enchantment = parse_enchantment_from_item_id(&id);
+            self.zvz.resolve(&old, &id, quality, &en, &es, enchantment);
             for item in self
                 .recent_pickups
                 .iter_mut()
@@ -3285,6 +3344,7 @@ impl SessionTracker {
                         item.name_en.clone_from(&en);
                         item.name_es.clone_from(&es);
                         item.enchantment = enchantment;
+                        item.nontradable_silver = bag_silver(&id, item.quantity);
                         item.quality = quality;
                     }
                 }
@@ -3349,6 +3409,7 @@ impl SessionTracker {
         if prev_unit <= 0 || new_unit <= 0 || prev_unit == new_unit {
             return;
         }
+        self.zvz.price(id, quality, new_unit);
         let key = (id.to_owned(), quality);
         let priced_qty = self
             .session_priced_quantities
@@ -3408,6 +3469,7 @@ impl SessionTracker {
         let ts = self.last_activity_ms.unwrap_or(0);
         let prev_unit = self.session_unit_prices.insert(key.clone(), (unit, ts)).map(|(u, _)| u);
         let (id, quality) = key;
+        self.zvz.price(&id, quality, unit);
         if let Some(old) = prev_unit {
             self.reconcile_session_unit_price(&id, quality, old, unit);
         }
@@ -3462,6 +3524,7 @@ impl SessionTracker {
         source: LootSource,
         chest_rarity: Option<ChestRarity>,
         pending_bag_key: Option<String>,
+        looted_from: Option<&str>,
         now_ms: i64,
         catalog: &ItemCatalog,
         db: &Database,
@@ -3472,10 +3535,12 @@ impl SessionTracker {
         {
             return;
         }
-        let player_key = match &actor {
-            Actor::Local => self.effective_local_player_name().to_ascii_lowercase(),
-            Actor::Party(key) => key.clone(),
+        let player_name = match &actor {
+            Actor::Local => self.effective_local_player_name(),
+            Actor::Party(key) => self.party_members.get(key).map(|p| &p.player_name).unwrap_or(key).clone(),
+            Actor::Nearby(name) => name.clone(),
         };
+        let player_key = player_name.to_ascii_lowercase();
 
         let normalized_quality = normalize_loot_quality(&clean_item_id, quality);
         // Short-window dedupe so picking up 1 item that fires multiple Photon events counts once.
@@ -3495,12 +3560,16 @@ impl SessionTracker {
                 && k.quality == normalized_quality
                 && k.quantity == quantity
         }) {
-            self.recent_dedupe.remove(i);
+            let pair = self.recent_dedupe.remove(i).and_then(|k| k.local_pair);
+            if let (Some(pair), Some(from)) = (pair, looted_from) {
+                self.zvz.reconcile_source(pair, from, source == LootSource::Chest, now_ms);
+            }
             return;
         }
-        flags.loot_changed = true;
+        flags.loot_changed |= !matches!(actor, Actor::Nearby(_));
         self.recent_dedupe.push_back(RecentDedupeKey {
             inventory,
+            local_pair: None,
             ts_ms: now_ms,
             player_key,
             item_id: clean_item_id.clone(),
@@ -3536,6 +3605,7 @@ impl SessionTracker {
         let (name_en, name_es) = catalog.resolve_display_names(&clean_item_id);
         let price_key = (clean_item_id.clone(), normalized_quality);
         let unit_silver = if clean_item_id.starts_with("ITEM_")
+            || nontradable(&clean_item_id).is_some()
             || trash_display_names(&clean_item_id).is_some()
         {
             0
@@ -3643,6 +3713,27 @@ impl SessionTracker {
         let ts_utc = DateTime::<Utc>::from_timestamp_millis(now_ms)
             .unwrap_or_else(Utc::now)
             .to_rfc3339();
+        let stack = LiveLootedItem {
+            item_id: clean_item_id.clone(),
+            name_es: name_es.clone(),
+            name_en: name_en.clone(),
+            enchantment,
+            quality: normalized_quality,
+            quantity,
+            estimated_unit_value: unit_silver,
+            nontradable_silver: bag_silver(&clean_item_id, quantity),
+            timestamp_utc: ts_utc.clone(),
+        };
+        if let (Some(from), Some(key)) = (looted_from, self.recent_dedupe.back_mut()) {
+            key.local_pair = self.zvz.record(
+                &player_name,
+                actor == Actor::Local,
+                stack.clone(),
+                from,
+                source == LootSource::Chest,
+                now_ms,
+            );
+        }
         let member_player_name = {
             let Some(member) = self.party_actor(actor) else {
                 return;
@@ -3654,6 +3745,7 @@ impl SessionTracker {
                 .find(|it| it.item_id == clean_item_id && it.quality == normalized_quality)
             {
                 existing.quantity = existing.quantity.saturating_add(quantity);
+                existing.nontradable_silver = bag_silver(&clean_item_id, existing.quantity);
                 if unit_silver > 0 {
                     existing.estimated_unit_value = unit_silver;
                 }
@@ -3662,16 +3754,7 @@ impl SessionTracker {
                 if member.looted_items.len() >= MAX_PARTY_MEMBER_LOOT_ITEMS {
                     member.looted_items.remove(0);
                 }
-                member.looted_items.push(LiveLootedItem {
-                    item_id: clean_item_id.clone(),
-                    name_es: name_es.clone(),
-                    name_en: name_en.clone(),
-                    enchantment,
-                    quality: normalized_quality,
-                    quantity,
-                    estimated_unit_value: unit_silver,
-                    timestamp_utc: ts_utc.clone(),
-                });
+                member.looted_items.push(stack);
             }
             display_name
         };

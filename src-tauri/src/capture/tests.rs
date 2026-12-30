@@ -1715,6 +1715,22 @@ fn update_fame_decodes_base_premium_and_satchel_and_carries_fractions() {
 }
 
 #[test]
+fn session_rates_exclude_disconnected_intervals_across_reconnect_and_reset() {
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.set_connected(true, 1_000);
+    tracker.set_connected(false, 31_000);
+    tracker.set_connected(false, 70_000);
+    assert_eq!(tracker.build_live_session_payload(90_000).elapsed_ms, 30_000);
+    tracker.set_connected(true, 91_000);
+    let session = tracker.build_live_session_payload(120_999);
+    assert_eq!(session.elapsed_ms, 59_999);
+    assert_eq!(session.fame_per_hour, None);
+    assert_eq!(tracker.build_live_session_payload(121_000).elapsed_ms, 60_000);
+    tracker.reset_session(121_000);
+    assert_eq!(tracker.build_live_session_payload(122_000).elapsed_ms, 1_000);
+}
+
+#[test]
 fn party_lifecycle_uses_confirmed_guids_and_keeps_solo_combat_separate() {
     use Protocol16Value::{ByteArray, Int, String, StringArray};
     let (catalog, db) = build_test_catalog_and_db();
@@ -3186,4 +3202,281 @@ fn setup_guide_requires_a_real_path_and_escapes_shell_syntax() {
     );
     let appimage = guide("linux", true, "/tmp/.mount_X/usr/bin/custom-name", Some("/tmp/My Game.AppImage"), false);
     assert!(appimage.command_hint.unwrap().ends_with("\"squashfs-root/usr/bin/custom-name\""));
+}
+
+fn zvz_pickup(looter: &str, from: &str, item: &str) -> PhotonMessage {
+    use Protocol16Value::{Int, String};
+    event(278, [
+        (1, String(from.into())), (2, String(looter.into())),
+        (4, String(item.into())), (5, Int(2)),
+    ])
+}
+
+#[test]
+fn zvz_guild_and_alliance_across_parties_isolate_rats_and_late_rosters() {
+    use super::zvz::{GuildContext, ZvzControls, ZvzScope};
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.zvz.configure(GuildContext {
+        id: Some("guild-id".into()),
+        name: Some("Snow".into()),
+        alliance: Some("ICE".into()),
+        ..Default::default()
+    });
+    let session_id = tracker.zvz.session_id.clone();
+    for (id, name, guild, alliance) in [
+        (3, "Scout", "sNoW", "ICE"),
+        (4, "Ally", "East", "ice"),
+        (5, "Rat", "Enemy", "ICED"),
+    ] {
+        tracker.process_message(&event(29, [
+            (0, Int(id)), (1, String(name.into())), (8, String(guild.into())),
+            (51, String(alliance.into())),
+        ]), 1, &catalog, &db);
+    }
+    for name in ["Scout", "Ally", "Rat", "OFFICER", "Unknown"] {
+        tracker.process_message(&zvz_pickup(name, "Morgana Boss", "T4_RUNE"), 2, &catalog, &db);
+    }
+    assert_eq!(tracker.zvz.snapshot().guild_loot.len(), 1);
+    tracker.zvz.install_roster(&session_id, "guild-id", ["officer".into(), "rat".into()].into());
+    let guild = tracker.zvz.snapshot();
+    assert_eq!(guild.scope, ZvzScope::Guild);
+    assert_eq!(guild.guild_loot.iter().map(|p| &*p.player_name).collect::<Vec<_>>(), ["Scout", "OFFICER"]);
+    assert_eq!(guild.external_loot.len(), 3);
+    assert!(!tracker.is_in_party());
+    assert!(tracker.build_live_session_payload(10).recent_pickups.is_empty());
+    tracker.zvz.set_controls(ZvzControls {
+        session_id: session_id.clone(), scope: Some(ZvzScope::Alliance), ..Default::default()
+    });
+    let alliance = tracker.zvz.snapshot();
+    assert_eq!(alliance.guild_loot.len(), 3);
+    assert_eq!(alliance.external_loot.iter().map(|p| &*p.player_name).collect::<Vec<_>>(), ["Rat", "Unknown"]);
+    tracker.process_message(&event(232, [(2, String("Rat".into()))]), 3, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Rat", "Mob", "T4_RUNE"), 4, &catalog, &db);
+    tracker.process_message(&event(231, []), 5, &catalog, &db);
+    assert_eq!(tracker.zvz.snapshot().guild_loot.len(), 3);
+    assert_eq!(tracker.zvz.snapshot().external_loot.len(), 3);
+    tracker.reset_session(6);
+    tracker.zvz.install_roster(&session_id, "guild-id", ["unknown".into()].into());
+    assert!(!tracker.zvz.guild.roster.contains("unknown"));
+    assert!(tracker.zvz.snapshot().guild_loot.is_empty());
+    assert!(tracker.zvz.snapshot().external_loot.is_empty());
+}
+
+#[test]
+fn zvz_uses_live_affiliation_without_gameinfo_and_never_admits_blank_guilds() {
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    tracker.process_message(&zvz_pickup("Stranger", "Mob", "T4_RUNE"), 0, &catalog, &db);
+    assert!(tracker.zvz.snapshot().guild_loot.is_empty());
+    let mut join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut join {
+        parameters.insert(58, String("Snow".into()));
+        parameters.insert(79, String("ICE".into()));
+    }
+    tracker.process_message(&join, 1, &catalog, &db);
+    tracker.process_message(&event(29, [
+        (0, Int(33)), (1, String("Carrier".into())), (8, String("SNOW".into())),
+    ]), 2, &catalog, &db);
+    tracker.process_message(&event(278, [(0, Int(33)), (4, String("T4_RUNE".into()))]), 3, &catalog, &db);
+    let snap = tracker.zvz.snapshot();
+    assert_eq!(snap.guild_name.as_deref(), Some("Snow"));
+    assert_eq!(snap.alliance_name.as_deref(), Some("ICE"));
+    assert_eq!(snap.guild_loot[0].player_name, "Carrier");
+    assert_eq!(snap.external_loot[0].player_name, "Stranger");
+    tracker.set_server(AlbionServer::Asia);
+    assert!(tracker.zvz.snapshot().guild_name.is_none());
+    assert!(tracker.zvz.snapshot().external_loot.is_empty());
+}
+
+#[test]
+fn zvz_combat_flags_are_historical_pvp_gear_only_and_expire_after_25_seconds() {
+    use super::zvz::{LootKind, ZvzControls};
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.zvz.guild.roster.insert("scout".into());
+    let loot = zvz_pickup("Scout", "Fallen", "T5_HEAD_PLATE_SET2");
+    tracker.process_message(&event(29, [(0, Int(11)), (1, String("Fallen".into()))]), 0, &catalog, &db);
+    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(50)), (6, Int(12))]), 1, &catalog, &db);
+    tracker.process_message(&loot, 2, &catalog, &db);
+    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(-50)), (6, Int(12))]), 3, &catalog, &db);
+    tracker.process_message(&loot, 4, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Scout", "Morgana Boss", "T5_HEAD_PLATE_SET2"), 5, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Scout", "Fallen", "T4_SILVERBAG_NONTRADABLE"), 6, &catalog, &db);
+    tracker.process_message(&loot, 25_004, &catalog, &db);
+    tracker.process_message(&event(164, [(2, String("Fallen".into()))]), 25_005, &catalog, &db);
+    tracker.process_message(&loot, 25_006, &catalog, &db);
+    tracker.zvz.set_controls(ZvzControls {
+        session_id: tracker.zvz.session_id.clone(), loot_phase_open: Some(true), ..Default::default()
+    });
+    tracker.process_message(&loot, 25_007, &catalog, &db);
+    let entries = tracker.zvz.snapshot().guild_loot;
+    assert_eq!(entries.iter().map(|p| p.looted_in_combat).collect::<Vec<_>>(),
+        [false, true, false, false, false, true, false]);
+    assert_eq!(entries[0].source, LootKind::Pvp);
+    assert_eq!(entries[2].source, LootKind::Objective);
+    assert_eq!(entries[3].source, LootKind::Nontradable);
+    assert_eq!(entries[3].item.nontradable_silver, 20_000);
+    assert_eq!(entries[3].item.estimated_unit_value, 0);
+}
+
+#[test]
+fn zvz_chest_bursts_combine_with_explicit_open_and_manual_corrections() {
+    use super::zvz::{LootKind, ZvzControls};
+    use Protocol16Value::Int;
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.zvz.guild.roster.insert("carrier".into());
+    for (ts, id) in [(0, "T4_SKILLBOOK_NONTRADABLE"), (50, "T4_RUNE"), (100, "T5_TRASH")] {
+        tracker.process_message(&zvz_pickup("Carrier", "CASTLE_CHEST", id), ts, &catalog, &db);
+    }
+    assert_eq!(tracker.zvz.snapshot().objectives, 1);
+    for id in [42, 42, 43] {
+        tracker.process_message(&event(394, [(0, Int(id))]), 200, &catalog, &db);
+    }
+    let snap = tracker.zvz.snapshot();
+    assert_eq!(snap.objectives, 2);
+    assert_eq!(snap.guild_loot.len(), 2);
+    assert_eq!(snap.guild_loot[0].source, LootKind::Nontradable);
+    assert_eq!(snap.guild_loot[1].source, LootKind::Chest);
+    tracker.zvz.set_controls(ZvzControls {
+        session_id: snap.session_id, objective_delta: Some(1), anti_trash: Some(false), ..Default::default()
+    });
+    assert_eq!(tracker.zvz.snapshot().objectives, 3);
+    assert_eq!(tracker.zvz.snapshot().guild_loot.len(), 3);
+}
+
+#[test]
+fn zvz_numeric_pickups_wait_for_gear_identity_and_keep_the_original_phase() {
+    use super::zvz::{LootKind, ZvzControls};
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let cold = ItemCatalog::with_item_indices(vec![], HashMap::new(), CatalogSource::Fallback);
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    tracker.zvz.guild.roster.insert("carrier".into());
+    tracker.process_message(&event(164, [(2, String("Fallen".into()))]), 1, &cold, &db);
+    for id in [3529, 378, 9004] {
+        tracker.process_message(&world_drop("Carrier", "Fallen", Int(id), 1), 2, &cold, &db);
+    }
+    let before = tracker.zvz.snapshot();
+    assert_eq!(before.guild_loot.len(), 3);
+    assert!(before.guild_loot.iter().all(|p| !p.looted_in_combat));
+    tracker.zvz.set_controls(ZvzControls {
+        session_id: before.session_id, loot_phase_open: Some(true), ..Default::default()
+    });
+    assert!(tracker.upgrade_unresolved_numeric_items(&catalog, &db, 60_000));
+    let after = tracker.zvz.snapshot();
+    assert_eq!(after.guild_loot.len(), 2);
+    assert_eq!(after.guild_loot[0].source, LootKind::Pvp);
+    assert!(after.guild_loot[0].looted_in_combat);
+    assert!(!after.guild_loot[1].looted_in_combat);
+}
+
+#[test]
+fn zvz_character_switch_drops_affiliations_and_rejects_late_officer_controls() {
+    use super::zvz::{ZvzControls, ZvzScope};
+    use Protocol16Value::String;
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    tracker.zvz.local_affiliation(Some("West"), Some("W"));
+    tracker.zvz.guild.roster.insert("carrier".into());
+    tracker.process_message(&zvz_pickup("Carrier", "Castle Chest", "T4_RUNE"), 2, &catalog, &db);
+    let old = tracker.zvz.snapshot();
+    assert_eq!(old.guild_loot.len(), 1);
+    let mut join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut join {
+        parameters.insert(2, String("Nix".into()));
+        parameters.insert(58, String("East".into()));
+    }
+    tracker.process_message(&join, 3, &catalog, &db);
+    tracker.zvz.set_controls(ZvzControls {
+        session_id: old.session_id.clone(), scope: Some(ZvzScope::Alliance),
+        loot_phase_open: Some(true), objective_delta: Some(5), ..Default::default()
+    });
+    tracker.process_message(&zvz_pickup("Carrier", "Boss", "T4_RUNE"), 4, &catalog, &db);
+    let current = tracker.zvz.snapshot();
+    assert_ne!(old.session_id, current.session_id);
+    assert_eq!(current.guild_name.as_deref(), Some("East"));
+    assert_eq!(current.alliance_name, None);
+    assert_eq!(current.scope, ZvzScope::Guild);
+    assert!(!current.loot_phase_open);
+    assert_eq!(current.objectives, 0);
+    assert!(current.guild_loot.is_empty());
+    assert_eq!(current.external_loot.len(), 1);
+}
+
+#[test]
+fn zvz_inventory_and_world_echo_recover_the_corpse_once_in_either_order() {
+    use super::zvz::{LootKind, ZvzControls};
+    use Protocol16Value::{ByteArray, Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    for inventory_first in [true, false] {
+        let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+        tracker.process_message(&local_join(), 0, &catalog, &db);
+        tracker.zvz.local_affiliation(Some("West"), None);
+        for msg in [
+            event(164, [(2, String("Fallen".into()))]),
+            event(98, [(0, Int(44))]),
+            event(99, [(0, Int(44)), (3, ByteArray(vec![1]))]),
+            event(30, [(0, Int(1)), (1, Int(3529)), (7, Int(4))]),
+        ] {
+            tracker.process_message(&msg, 1, &catalog, &db);
+        }
+        let inventory = event(26, [(0, Int(1))]);
+        let world = world_drop("eldrinsilver", "Fallen", Int(3529), 1);
+        let (first, last) = if inventory_first { (inventory, world) } else { (world, inventory) };
+        tracker.process_message(&first, 2, &catalog, &db);
+        tracker.zvz.set_controls(ZvzControls {
+            session_id: tracker.zvz.session_id.clone(), loot_phase_open: Some(true), ..Default::default()
+        });
+        tracker.process_message(&last, 3, &catalog, &db);
+        let loot = tracker.zvz.snapshot().guild_loot;
+        assert_eq!(loot.len(), 1);
+        assert_eq!(loot[0].source, LootKind::Pvp);
+        assert_eq!(loot[0].looted_from.as_deref(), Some("Fallen"));
+        assert!(loot[0].looted_in_combat);
+        assert_eq!(tracker.build_live_session_payload(4).recent_pickups.len(), 1);
+    }
+}
+
+#[test]
+fn zvz_full_guild_and_other_allied_parties_survive_scope_round_trip_without_capping() {
+    use super::zvz::{GuildContext, ZvzControls, ZvzScope};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    tracker.zvz.configure(GuildContext {
+        name: Some("Snow".into()),
+        alliance: Some("West".into()),
+        roster: (0..300).map(|id| format!("guild{id}")).collect(),
+        ..Default::default()
+    });
+    let session_id = tracker.zvz.session_id.clone();
+    for id in 0..300 {
+        tracker.process_message(&zvz_pickup(&format!("Guild{id}"), "Chest", "T4_RUNE"), id, &catalog, &db);
+    }
+    for id in 0..75 {
+        let name = format!("Ally{id}");
+        tracker.zvz.observe(&name, Some("River"), Some("WEST"));
+        tracker.process_message(&zvz_pickup(&name, "Chest", "T4_RUNE"), id + 300, &catalog, &db);
+    }
+    tracker.process_message(&zvz_pickup("Rat", "Chest", "T4_RUNE"), 376, &catalog, &db);
+    for (scope, guild, external) in [
+        (ZvzScope::Guild, 300, 76),
+        (ZvzScope::Alliance, 375, 1),
+        (ZvzScope::Guild, 300, 76),
+    ] {
+        tracker.zvz.set_controls(ZvzControls {
+            session_id: session_id.clone(), scope: Some(scope), ..Default::default()
+        });
+        let snap = tracker.zvz.snapshot();
+        assert_eq!((snap.guild_loot.len(), snap.external_loot.len()), (guild, external));
+        assert_eq!(snap.objectives, 1);
+        assert!(snap.guild_loot.iter().all(|e| e.player_name != "Rat"));
+    }
+    assert!(tracker.build_combat_loot_update(377).party_members.is_empty());
+    assert!(tracker.build_live_session_payload(377).recent_pickups.is_empty());
 }

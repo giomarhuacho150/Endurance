@@ -65,6 +65,9 @@ test("official female avatars, Albion UI icons, and CombatLoot item icons resolv
     "/assets/icons/albion/icon_module_attack.png",
     "/assets/icons/albion/CURSOR_execute_crystal.png",
     "/assets/icons/albion/icon_module_silver.png",
+    "/assets/icons/albion/icon_module_fame.png",
+    "/assets/icons/albion/icon_loot_bag.png",
+    "/assets/banners/banner-39.jpg",
     "/assets/icons/albion/icon_module_tax.png",
   ]) {
     assert.ok(

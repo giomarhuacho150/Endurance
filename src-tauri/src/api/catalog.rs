@@ -572,6 +572,11 @@ impl ItemCatalog {
         if let Some(trash_names) = trash_display_names(&upper) {
             return trash_names;
         }
+        if upper.starts_with("TREASURE_") || upper.ends_with("_SILVERBAG_NONTRADABLE") {
+            if let Some(names) = crate::economy::chest_items::localized_loot_names(&upper) {
+                return names;
+            }
+        }
         let guard = self
             .inner
             .read()
@@ -607,6 +612,9 @@ impl ItemCatalog {
             }
         }
 
+        if upper.ends_with("_SKILLBOOK_NONTRADABLE") {
+            return ("Tome of Insight".into(), "Tomo de conocimiento".into());
+        }
         let fallback = humanize_item_id(&upper);
         (fallback.clone(), fallback)
     }
@@ -2768,6 +2776,14 @@ mod tests {
             .items
             .iter()
             .any(|i| i.item_id == "T1_FACTION_FOREST_TOKEN_1"));
+    }
+
+    #[test]
+    fn live_treasure_localization_survives_a_cold_market_catalog() {
+        assert_eq!(
+            ItemCatalog::default().resolve_display_names("TREASURE_TRIBAL_RARITY1"),
+            ("Feather Talisman".to_owned(), "Talismán de pluma".to_owned())
+        );
     }
 
     #[test]

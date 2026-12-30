@@ -25,6 +25,8 @@ pub struct JoinResponseMapping {
     pub cluster_type_keys: Vec<u8>,
     #[serde(default)]
     pub guild_name_keys: Vec<u8>,
+    #[serde(default = "join_alliance_keys")]
+    pub alliance_name_keys: Vec<u8>,
     #[serde(default)]
     pub equipment_keys: Vec<u8>,
 }
@@ -59,8 +61,31 @@ pub struct NewCharacterMapping {
     pub player_name_keys: Vec<u8>,
     #[serde(default)]
     pub guild_name_keys: Vec<u8>,
+    #[serde(default = "character_alliance_keys")]
+    pub alliance_name_keys: Vec<u8>,
     #[serde(default)]
     pub equipment_keys: Vec<u8>,
+}
+
+fn join_alliance_keys() -> Vec<u8> {
+    vec![79]
+}
+
+fn character_alliance_keys() -> Vec<u8> {
+    vec![51]
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CombatDeathMapping {
+    pub event_codes: Vec<i32>,
+    pub victim_name_keys: Vec<u8>,
+}
+
+impl Default for CombatDeathMapping {
+    fn default() -> Self {
+        Self { event_codes: vec![163, 164], victim_name_keys: vec![2] }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -396,6 +421,8 @@ pub struct PhotonEventsConfig {
     #[serde(default)]
     pub party_updates: PartyUpdatesMapping,
     pub health_update: HealthUpdateMapping,
+    #[serde(default)]
+    pub combat_death: CombatDeathMapping,
     pub new_simple_item: NewSimpleItemMapping,
     pub new_equipment_item: NewEquipmentItemMapping,
     pub inventory_put_item: InventoryPutItemMapping,
@@ -433,6 +460,7 @@ impl Default for PhotonEventsConfig {
             update_fame: UpdateFameMapping::default(),
             party_updates: PartyUpdatesMapping::default(),
             health_update: HealthUpdateMapping::default(),
+            combat_death: CombatDeathMapping::default(),
             new_simple_item: NewSimpleItemMapping::default(),
             new_equipment_item: NewEquipmentItemMapping::default(),
             inventory_put_item: InventoryPutItemMapping::default(),
@@ -461,6 +489,9 @@ impl PhotonEventsConfig {
         let path = config_dir.join(PHOTON_EVENTS_FILENAME);
         if let Ok(raw) = std::fs::read_to_string(&path) {
             if let Ok(mut parsed) = serde_json::from_str::<Self>(&raw) {
+                if parsed.join_response.guild_name_keys == [57] {
+                    parsed.join_response.guild_name_keys.insert(0, 58);
+                }
                 // Older overrides used only the pre-1.32 roster slots.
                 if parsed.party_joined.member_ids_keys == [4]
                     && parsed.party_joined.member_names_keys == [5]

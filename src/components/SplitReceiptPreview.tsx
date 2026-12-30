@@ -80,7 +80,7 @@ export function SplitSummaryCard({
   const tallPoster = !!layout && layout.height > layout.width * 1.8;
   const card = (large: boolean) => (
     <article
-      className={`relative isolate shrink-0 overflow-hidden rounded-xl bg-[#0a111e] ${
+      className={`relative isolate shrink-0 overflow-hidden rounded-xl bg-[#101014] ${
         editor && !tallPoster ? "mx-auto w-full" : "w-full"
       }`}
       style={{ aspectRatio: layout ? layout.width + " / " + layout.height : "1000 / 820" }}
@@ -98,9 +98,9 @@ export function SplitSummaryCard({
         />
       )}
       {data && !ready && (
-        <div className="absolute inset-0 z-10 overflow-y-auto bg-slate-950/80 p-4 text-sm text-white">
+        <div className="absolute inset-0 z-10 overflow-y-auto bg-zinc-950/80 p-4 text-sm text-ice">
           <h3 className="font-display font-semibold">{data.title}</h3>
-          <strong>{formatSilver(data.distributable, language)}</strong>
+          <strong className="text-champagne">{formatSilver(data.distributable, language)}</strong>
           {error && (
             <button type="button" className="wl-btn-secondary ml-3 rounded-lg px-4 py-2 text-sm"
               onClick={() => setAttempt(n => n + 1)}>
@@ -110,7 +110,7 @@ export function SplitSummaryCard({
           <ol className="mt-3 divide-y divide-white/10">
             {data.participants?.map(player => (
               <li key={player.name} className="flex justify-between gap-2 py-1">
-                <span>{player.name}</span><span>{formatSilver(player.finalPayout, language)}</span>
+                <span>{player.name}</span><span className={player.penaltySilver ? "text-crimson" : "text-champagne"}>{formatSilver(player.finalPayout, language)}</span>
               </li>
             ))}
           </ol>

@@ -220,7 +220,7 @@ export function WelcomeGate({
                   aria-label={
                     (isEs ? "Quitar " : "Remove ") + profile.playerName
                   }
-                  className="pointer-events-none absolute top-0 right-0 rounded-full bg-canvas/80 p-2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:text-[#D9535F] focus-visible:pointer-events-auto focus-visible:opacity-100 motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-[var(--wl-ease)]"
+                  className="pointer-events-none absolute top-0 right-0 rounded-full bg-canvas/80 p-2 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 hover:text-crimson focus-visible:pointer-events-auto focus-visible:opacity-100 motion-safe:transition-opacity motion-safe:duration-150 motion-safe:ease-[var(--wl-ease)]"
                 >
                   <X size={15} />
                 </button>
@@ -237,7 +237,7 @@ export function WelcomeGate({
             className="profile-choice group flex w-[var(--portrait)] flex-col items-center text-zinc-200 hover:text-white focus:outline-none"
           >
             <span className="grid size-[var(--portrait)] place-items-center">
-              <span className="relative grid size-[78%] place-items-center rounded-full border border-white/25 bg-[radial-gradient(circle_at_35%_22%,rgba(255,255,255,0.17),rgba(18,24,38,0.36)_70%)] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_12px_32px_rgba(6,10,18,0.44)] motion-safe:transition-[border-color,box-shadow,color] motion-safe:duration-300 group-hover:border-ice/65 group-hover:text-white group-hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(186,230,253,0.14),0_16px_38px_rgba(6,10,18,0.52)] group-focus-visible:border-ice/65 group-focus-visible:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(186,230,253,0.20),0_16px_38px_rgba(6,10,18,0.52)]">
+              <span className="relative grid size-[78%] place-items-center rounded-full border border-white/25 bg-[radial-gradient(circle_at_35%_22%,rgba(255,255,255,0.17),rgba(18,24,38,0.36)_70%)] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_12px_32px_rgba(6,10,18,0.44)] motion-safe:transition-[border-color,box-shadow,color] motion-safe:duration-300 group-hover:border-ice/65 group-hover:text-white group-hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(244,244,247,0.14),0_16px_38px_rgba(6,10,18,0.52)] group-focus-visible:border-ice/65 group-focus-visible:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(244,244,247,0.20),0_16px_38px_rgba(6,10,18,0.52)]">
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-2.5 rounded-full border border-white/[0.11] motion-safe:transition-colors motion-safe:duration-300 group-hover:border-ice/35"
@@ -313,16 +313,16 @@ export function WelcomeGate({
                 autoComplete="off"
                 spellCheck={false}
                 disabled={verifying}
-                className="h-[50px] w-full rounded-xl border border-white/[0.16] bg-black/26 pr-4 pl-11.5 text-[15px] font-medium text-white shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)] placeholder:font-normal placeholder:text-zinc-400 hover:border-white/[0.24] focus:border-ice-sky/65 focus:bg-black/34 focus:shadow-[0_0_0_3px_rgba(125,211,252,0.14),inset_0_1px_0_rgba(255,255,255,0.10)] focus:outline-none disabled:opacity-55"
+                className="h-[50px] w-full rounded-xl border border-white/[0.16] bg-black/26 pr-4 pl-11.5 text-[15px] font-medium text-white shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)] placeholder:font-normal placeholder:text-zinc-400 hover:border-white/[0.24] focus:border-ice/65 focus:bg-black/34 focus:shadow-[0_0_0_3px_rgba(244,244,247,0.14),inset_0_1px_0_rgba(255,255,255,0.10)] focus:outline-none disabled:opacity-55"
               />
             </label>
 
             {errorMsg && (
               <div
                 role="alert"
-                className="wl-animate-fade relative flex items-start gap-2.5 rounded-xl border border-[#D9535F]/35 bg-[#D9535F]/14 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-100"
+                className="wl-animate-fade relative flex items-start gap-2.5 rounded-xl border border-crimson/35 bg-crimson/14 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-100"
               >
-                <AlertCircle size={16} className="mt-0.5 shrink-0 text-[#f87171]" />
+                <AlertCircle size={16} className="mt-0.5 shrink-0 text-crimson" />
                 <span>{errorMsg}</span>
               </div>
             )}

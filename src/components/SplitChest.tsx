@@ -25,7 +25,6 @@ import {
   reviewPlayers,
   type PlayerReview,
 } from "../lib/chestReview";
-import { exampleChest } from "../lib/zvzExample";
 import { ChestPlayerDetails, itemName } from "./ChestPlayerDetails";
 import {
   copyAuditCard,
@@ -76,7 +75,7 @@ export interface SplitChestSnapshot extends PartyAuditSource {
 const activities = [...ACTIVITIES, "custom"] as const;
 
 const statuses = [
-  ["Pendiente", "Pending", "#F87171"],
+  ["Pendiente", "Pending", "#dc6b75"],
   ["Con pérdidas", "With losses", "#E2E8F0"],
   ["Entregado", "Delivered", "#65C89C"],
   [TEXT.es.chestClearing, TEXT.en.chestClearing, "#CBD5E1"],
@@ -116,34 +115,10 @@ interface ChestProps {
   selectedActivity?: ActivityProfile;
   objectives?: number;
   onActivityChange?: (activity: ActivityProfile) => void;
-  onReturn: (pending?: ReceiptMissingPlayer[], bound?: NontradableTotal[]) => void;
+  onReturn: () => void;
+  onLoadSample: () => void;
+  onSync: (pending: ReceiptMissingPlayer[], bound: NontradableTotal[]) => void;
 }
-
-export const SplitChest = memo(function SplitChest(props: ChestProps) {
-  // A local preview has its own form, filter and review state. Switching back
-  // restores the real empty form without ever syncing mock names or amounts.
-  const [sample, setSample] = useState<SplitChestSnapshot>();
-  return (
-    <ChestPanel
-      key={sample ? "example" : "original"}
-      {...props}
-      chest={sample ?? props.chest}
-      selectedActivity={sample ? sample.activity : props.selectedActivity}
-      objectives={sample ? 0 : props.objectives}
-      onActivityChange={sample ? undefined : props.onActivityChange}
-      onLoadSample={() => setSample(exampleChest(props.language))}
-      onClearSample={sample ? () => setSample(undefined) : undefined}
-      onReturn={
-        sample
-          ? () => {
-              setSample(undefined);
-              props.onReturn();
-            }
-          : props.onReturn
-      }
-    />
-  );
-});
 
 function buildCardThumbnails(
   row: PlayerReview,
@@ -246,7 +221,7 @@ function buildCardThumbnails(
   };
 }
 
-function ChestPanel({
+export const SplitChest = memo(function SplitChest({
   active,
   chest,
   language,
@@ -255,11 +230,8 @@ function ChestPanel({
   onActivityChange,
   onReturn,
   onLoadSample,
-  onClearSample,
-}: ChestProps & {
-  onLoadSample: () => void;
-  onClearSample?: () => void;
-}) {
+  onSync,
+}: ChestProps) {
   const es = language === "es";
   const paste = useRef<HTMLTextAreaElement>(null);
   const [detail, setDetail] = useState<string>();
@@ -389,7 +361,7 @@ function ChestPanel({
   }, [selection.kind, activeWindowId, detectedWindows, result?.start, result?.end, es, language]);
 
   const context = [
-    chest.sample ? (es ? "Ejemplo ZvZ" : "ZvZ sample") : "",
+    chest.sample ? (chest.officer ? t.ctaSample : t.roamingSample) : "",
     title,
     activeWindowBadge,
   ]
@@ -571,6 +543,13 @@ function ChestPanel({
     language,
     es,
   ]);
+
+  // Both the tab button and the footer return to the same synchronized draft.
+  useEffect(() => {
+    if (active && report) {
+      onSync(auditPendingReturns(report, chest.members), bound);
+    }
+  }, [active, report, chest.members, bound, onSync]);
 
   const players = useMemo(() => (report ? reviewPlayers(report) : []), [report]);
   const missingPlayers = useMemo(
@@ -832,26 +811,14 @@ function ChestPanel({
             </h2>
             {chest.sample && (
               <span className="flex items-center gap-2 text-xs text-zinc-300">
-                <span>{es ? "Ejemplo ZvZ" : "ZvZ sample"}</span>
-                {onClearSample && (
-                  <>
-                    <span aria-hidden className="text-zinc-500">·</span>
-                    <button
-                      type="button"
-                      className="font-medium text-zinc-200 underline-offset-4 hover:text-white hover:underline"
-                      onClick={onClearSample}
-                    >
-                      {es ? "Quitar ejemplo" : "Clear sample"}
-                    </button>
-                  </>
-                )}
+                {chest.officer ? t.ctaSample : t.roamingSample}
               </span>
             )}
           </div>
           {(totals.players > 0 || totals.quantity > 0 || totals.direct > 0) && (
             <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               <strong
-                className="font-display text-[26px] leading-tight font-semibold tracking-tight text-white 2xl:text-[32px]"
+                className="font-display text-[26px] leading-tight font-semibold tracking-tight text-champagne 2xl:text-[32px]"
                 title={
                   totals.direct
                     ? (es ? "Incluye plata directa · " : "Includes direct silver · ") +
@@ -1024,7 +991,7 @@ function ChestPanel({
                 onClick={onLoadSample}
                 className="mt-1 text-xs font-medium text-zinc-200 underline underline-offset-4 hover:text-white"
               >
-                {es ? "Probar con ejemplo ZvZ" : "Try with ZvZ sample"}
+                {t.roamingSample}
               </button>
             )}
           </div>
@@ -1067,7 +1034,7 @@ function ChestPanel({
       </section>
 
       {/* RIGHT PANE: Framable Single-Surface Player Review */}
-      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-3.5 p-5 2xl:gap-4 2xl:p-6">
+      <section className="loot-surface flex min-h-0 min-w-0 max-h-full self-start flex-col gap-3 overflow-y-auto p-5 2xl:p-6">
         <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2.5 border-b border-white/[0.08] pb-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
@@ -1079,19 +1046,33 @@ function ChestPanel({
               </span>
             )}
           </div>
-          {report && players.length > 0 && !chest.sample && (
+          {report && players.length > 0 && (
             <button type="button" className="pandora-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
               disabled={exportingAudit} onClick={() => void exportSheet()}>
               <Download size={15} />{t.officerAuditPng}
             </button>
           )}
-          {!!report?.total_estimated_missing_silver && (
-            <span className="font-display text-[14px] font-semibold text-rose-200 tabular-nums">
-              {formatSilver(report.total_estimated_missing_silver, language)}{" "}
-              {es ? "plata pendiente" : "silver missing"}
-            </span>
-          )}
         </header>
+        <dl className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-2 border-b border-white/10 pb-3 text-xs text-zinc-300">
+          <div className="mr-auto">
+            <dt>{t.pendingSilver}</dt>
+            <dd className="font-display mt-1 text-[clamp(24px,2vw,34px)] leading-none font-semibold text-champagne">
+              {report ? formatSilver(report.total_estimated_missing_silver, language) : "—"}
+            </dd>
+          </div>
+          {([
+            [t.auditLootCount, totals.quantity],
+            [t.auditDepositCount, report?.players.reduce((sum, p) => sum + p.total_deposited, 0)],
+            [t.auditBagCount, bound.reduce((sum, p) => sum + p.bags, 0)],
+          ] as const).map(([label, amount]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className="font-display mt-1 text-lg font-semibold text-white">
+                {amount == null ? "—" : formatSilver(amount, language)}
+              </dd>
+            </div>
+          ))}
+        </dl>
 
         {/* Segmented Tabs + Instant Player Search */}
         {hasLog && players.length > 0 && (
@@ -1177,7 +1158,7 @@ function ChestPanel({
             </p>
           </div>
         ) : (
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
+          <div className="min-h-24 overflow-y-auto overscroll-contain pr-1">
             {(!result || result.message) && (
               <p role="status" className="mb-3 text-xs text-slate-200">
                 {result?.message ?? (es ? "Comprobando…" : "Checking…")}
@@ -1424,13 +1405,9 @@ function ChestPanel({
           </div>
         )}
 
-        <footer className="mt-auto flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-white/[0.08] pt-3.5 text-xs text-zinc-300">
+        <footer className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-white/[0.08] pt-3.5 text-xs text-zinc-300">
           <span role="status" className="mr-auto min-w-0 flex-1 basis-32 wrap-anywhere">
-            {chest.sample
-              ? es
-                ? "Ejemplo sin historial"
-                : "Sample · No history"
-              : notice || t.auditSyncNote}
+            {notice || (chest.sample ? t.localSample : t.auditSyncNote)}
           </span>
           {deaths.length > chest.deaths.length && (
             <button
@@ -1448,14 +1425,7 @@ function ChestPanel({
             type="button"
             className="wl-gold-action flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5"
             disabled={hasLog && !report}
-            onClick={() =>
-              onReturn(
-                report && !chest.sample
-                  ? auditPendingReturns(report, chest.members)
-                  : undefined,
-                report && !chest.sample ? bound : undefined,
-              )
-            }
+            onClick={onReturn}
           >
             <ArrowLeft size={15} />
             {report && !chest.sample
@@ -1501,4 +1471,4 @@ function ChestPanel({
       )}
     </div>
   );
-}
+});

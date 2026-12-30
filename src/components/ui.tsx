@@ -76,7 +76,7 @@ export function SubTabBar<T extends string>({
           const Icon = tab.icon;
           const badgeCls =
             tab.badgeTone === "rose"
-              ? "bg-[#D9535F]/12 text-[#D9535F] border-[#D9535F]/28"
+              ? "bg-crimson/12 text-crimson border-crimson/28"
               : tab.badgeTone === "emerald"
                 ? "bg-[#52B788]/12 text-[#52B788] border-[#52B788]/28"
                 : "bg-white/[0.06] text-zinc-300 border-white/[0.09]";
@@ -183,11 +183,11 @@ export function MetricBand({
         {items.map((item, idx) => {
           const valueColor =
             item.tone === "gold"
-              ? "text-[#D4B475]"
+              ? "text-champagne"
               : item.tone === "emerald"
                 ? "text-[#52B788]"
                 : item.tone === "rose"
-                  ? "text-[#D9535F]"
+                  ? "text-crimson"
                   : "text-zinc-100";
 
           return (
@@ -231,11 +231,11 @@ export function KpiCard({
 }) {
   const valueColor =
     tone === "gold"
-      ? "text-[#D4B475]"
+      ? "text-champagne"
       : tone === "emerald"
         ? "text-[#52B788]"
         : tone === "rose"
-          ? "text-[#D9535F]"
+          ? "text-crimson"
           : "text-zinc-100";
 
   return (

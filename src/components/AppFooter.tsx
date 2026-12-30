@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { useDismissLayer } from "../lib/shortcuts";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
+import { TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import type { Language } from "../types/pandora";
 
@@ -25,6 +25,7 @@ export function PandoraInfoDialog({
   onNotify,
 }: PandoraInfoDialogProps) {
   const isEs = language === "es";
+  const t = TEXT[language];
   const [openingGithub, setOpeningGithub] = useState(false);
   const githubLockRef = useRef(false);
   const githubTimerRef = useRef<number | null>(null);
@@ -62,37 +63,46 @@ export function PandoraInfoDialog({
     }
   }
 
-  useDismissLayer(!!kind, onClose);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node || !kind) return;
+    node.showModal();
+    return () => node.close();
+  }, [kind]);
 
   if (!kind) return null;
 
   return createPortal(
-    <div
-      className="pandora-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+    <dialog
+      ref={dialog}
+      aria-labelledby="pandora-info-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <div aria-hidden className="pandora-modal-scrim pointer-events-none fixed inset-0" />
       <div
-        role="dialog"
-        aria-modal="true"
-        className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-surface text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+        className="pandora-obsidian-shell relative wl-animate-gate flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl text-zinc-200"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-inset px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] shrink-0 px-6 py-4">
           <div className="flex items-center gap-2.5">
             {kind === "windows" ? (
               <Monitor className="h-4 w-4 text-zinc-200" />
             ) : (
               <ShieldCheck className="h-4 w-4 text-zinc-200" />
             )}
-            <h3 className="text-[16px] font-semibold tracking-tight text-zinc-100">
+            <h3 id="pandora-info-title" className="font-display text-lg font-semibold tracking-tight text-zinc-100">
               {kind === "windows"
                 ? isEs
                   ? "Guía de Windows"
                   : "Windows Guide"
-                : isEs
-                  ? "Privacidad y cumplimiento de Albion Online"
-                  : "Privacy & Albion Online compliance"}
+                : t.privacyTitle}
             </h3>
           </div>
           <button
@@ -105,7 +115,7 @@ export function PandoraInfoDialog({
           </button>
         </div>
 
-        <div className="space-y-3.5 bg-surface px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
+        <div className="min-h-0 space-y-3.5 overflow-y-auto overscroll-contain px-6 py-5 text-[13.5px] leading-relaxed text-zinc-200">
           {kind === "windows" ? (
             <>
               <p className="text-zinc-200">
@@ -115,9 +125,10 @@ export function PandoraInfoDialog({
               </p>
               <ol className="list-decimal space-y-2 pl-5 text-zinc-200">
                 <li>
-                  {isEs
-                    ? "Instala Npcap y pulsa «Comprobar de nuevo» en Configuración."
-                    : "Install Npcap and select “Check again” in Settings."}
+                  {t.npcapMode}
+                </li>
+                <li>
+                  {t.smartScreenGuide}
                 </li>
                 <li>
                   {isEs
@@ -132,34 +143,25 @@ export function PandoraInfoDialog({
               </ol>
             </>
           ) : (
-            <>
-              <p className="text-zinc-200">
-                {isEs
-                  ? "Pandora funciona de forma local en tu equipo y respeta tus datos."
-                  : "Pandora runs locally on your machine and respects your data."}
-              </p>
-              <ul className="list-disc space-y-2 pl-5 text-zinc-200">
-                <li>
-                  {isEs
-                    ? "Sin telemetría, sin cuentas externas y sin venta de datos: tus cofres, repartos y avatares permanecen en tu PC."
-                    : "Zero telemetry, zero external accounts, and zero tracking: your chest logs, loot splits, and avatars stay on your PC."}
-                </li>
-                <li>
-                  {isEs
-                    ? "Cumplimiento Albion Online: sin overlays sobre el juego, sin lectura de memoria, sin automatización ni inyección."
-                    : "Albion Online compliance: no in-game overlays, no memory reading, no automation or packet injection."}
-                </li>
-                <li>
-                  {isEs
-                    ? "Solo consulta datos públicos de Albion Online (Killboard oficial, precios de mercado y noticias oficiales) y lectura pasiva."
-                    : "Only queries public Albion Online data (official Killboard, market prices, and official news) plus read-only passive detection."}
-                </li>
-              </ul>
-            </>
+            <dl className="space-y-4">
+              {[
+                [t.privacyTrafficTitle, t.privacyTraffic],
+                [t.privacyClientTitle, t.privacyClient],
+                [t.privacyPlayTitle, t.privacyPlay],
+                [t.privacyLocalTitle, t.privacyLocal],
+                [t.privacyNetworkTitle, t.privacyNetwork],
+                [t.privacySourceTitle, t.privacySource],
+              ].map(([title, description]) => (
+                <div key={title}>
+                  <dt className="font-display text-base font-semibold text-ice">{title}</dt>
+                  <dd className="mt-0.5 text-zinc-300">{description}</dd>
+                </div>
+              ))}
+            </dl>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.08] bg-inset px-5 py-3">
+        <div className="flex items-center justify-between border-t border-white/[0.08] shrink-0 px-6 py-3">
           <div className="flex items-center gap-2">
             {kind === "windows" && onOpenSettings && (
               <button
@@ -192,7 +194,7 @@ export function PandoraInfoDialog({
           </button>
         </div>
       </div>
-    </div>,
+    </dialog>,
     document.body,
   );
 }

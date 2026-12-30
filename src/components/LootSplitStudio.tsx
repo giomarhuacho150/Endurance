@@ -1,5 +1,5 @@
 import { exportFolderNotice } from "../lib/tauri";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   Copy,
@@ -9,12 +9,11 @@ import {
   Image as ImageIcon,
   User,
   UserMinus,
-  LockKeyhole,
+  ChevronDown,
   Plus,
   ReceiptText,
   Save,
   Trash2,
-  Users,
   X,
 } from "lucide-react";
 import { SlidingIndicator } from "./TopNav";
@@ -30,6 +29,7 @@ import {
 } from "../lib/bannerCatalog";
 import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
 import { ACTIVITIES, PRESETS, buildInitialRoster, addUnnamedPlayers } from "../lib/presets";
+import { createZvZParty, exampleChest } from "../lib/zvzExample";
 import { personalLoot } from "../lib/zvz";
 import { ObjectiveCounter } from "./ZvzWorkspace";
 import { preloadBannerGallery } from "../lib/profileShowcase";
@@ -59,7 +59,6 @@ import type {
 } from "../types/pandora";
 
 interface LootSplitStudioProps {
-  locked: boolean;
   chest: SplitChestSnapshot;
   guildName?: string;
   language: Language;
@@ -196,14 +195,12 @@ function Money({
   language,
   value,
   onChange,
-  locked,
   hero,
 }: {
   label: string;
   language: Language;
   value: number;
   onChange: (amount: number) => void;
-  locked?: boolean;
   hero?: boolean;
 }) {
   return (
@@ -218,29 +215,14 @@ function Money({
         draggable={false}
         className="size-5 shrink-0 object-contain"
       />
-      {locked ? (
-        <>
-          <output
-            aria-label={label}
-            className="font-display flex-1 truncate px-2 text-[22px] font-semibold text-white"
-          >
-            {formatSilver(value, language)}
-          </output>
-          <LockKeyhole
-            size={14}
-            aria-label={language === "es" ? "De la sesión" : "From session"}
-          />
-        </>
-      ) : (
-        <SilverInput
-          language={language}
-          value={value}
-          onChange={onChange}
-          autoFocus={hero}
-          ariaLabel={label}
-          className={control + (hero ? " !text-[22px] !text-white" : "")}
-        />
-      )}
+      <SilverInput
+        language={language}
+        value={value}
+        onChange={onChange}
+        autoFocus={hero}
+        ariaLabel={label}
+        className={control + (hero ? " !text-[22px] !text-champagne" : "")}
+      />
       <span className="rounded-full bg-white/[0.07] px-2 py-1 text-[11px] text-zinc-300">
         {language === "es" ? "plata" : "silver"}
       </span>
@@ -271,7 +253,7 @@ function Fine({
       </button>
     );
   return (
-    <div className="flex min-w-0 items-center gap-1">
+    <div className="flex min-w-0 items-center gap-1 [&_input]:text-crimson">
       <Amount
         language={language}
         label={(es ? "Multa · " : "Fine · ") + player.name}
@@ -304,7 +286,29 @@ function Fine({
   );
 }
 
-export function LootSplitStudio({
+export function LootSplitStudio(props: LootSplitStudioProps) {
+  const [demo, setDemo] = useState<LootSplitStudioProps>();
+  function loadSample() {
+    const party = createZvZParty();
+    const chest = exampleChest(props.language, party);
+    setDemo({
+      language: props.language, server: props.server, chest: { ...chest, initialReview: true },
+      activity: chest.activity, guildName: chest.guildName, contentTitle: TEXT[props.language].roamingSample,
+      initialParticipantNames: chest.guild, initialChestSilver: party.silver, missingPlayers: [],
+      onClose: () => setDemo(undefined),
+    });
+  }
+  return (
+    <>
+      <Activity mode={demo ? "hidden" : "visible"}>
+        <StudioDraft {...props} onLoadSample={loadSample} />
+      </Activity>
+      {demo && <StudioDraft {...demo} onLoadSample={loadSample} />}
+    </>
+  );
+}
+
+function StudioDraft({
   language,
   server,
   guildName,
@@ -314,15 +318,15 @@ export function LootSplitStudio({
   initialParticipantNames,
   missingPlayers: initialMissing,
   chest,
-  locked,
   onClose,
   onClearSample,
   onSplitSaved,
-}: LootSplitStudioProps) {
+  onLoadSample,
+}: LootSplitStudioProps & { onLoadSample: () => void }) {
   const es = language === "es";
   const t = TEXT[language];
   const sample = chest.sample === true;
-  const [review, setReview] = useState(sample || (chest.initialReview ?? activity === "zvz"));
+  const [review, setReview] = useState(chest.initialReview ?? false);
   const [objectives, setObjectives] = useState(chest.objectives ?? 0);
   const [personal, setPersonal] = useState(() => personalLoot(chest.members));
   const [manualBags, setManualBags] = useState<Record<string, number>>({});
@@ -330,9 +334,7 @@ export function LootSplitStudio({
   const balances = useMemo(() => new Map(personal.map((p) => [p.player_name.toLowerCase(), p.silver])), [personal]);
   const [missingPlayers, setMissingPlayers] = useState(initialMissing);
   const dialog = useRef<HTMLDialogElement>(null);
-  const returnToSplit = useCallback((pending?: ReceiptMissingPlayer[], bound?: NontradableTotal[]) => {
-    if (pending) setMissingPlayers(pending);
-    if (bound) setPersonal(bound);
+  const returnToSplit = useCallback(() => {
     setReview(false);
     dialog.current?.querySelector<HTMLButtonElement>("#studio-tab-0")?.focus();
   }, []);
@@ -355,15 +357,15 @@ export function LootSplitStudio({
     initialChestSilver > 0 && chest.members.length > 0,
   );
   const [bankRepair, setBankRepair] = useState(0);
-  const [showTax, setShowTax] = useState(!sample && preset.reserveBps > 0);
+  const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: sample ? 0 : preset.reserveBps });
   const [addRole, setAddRole] = useState<SplitParticipantRole>("member");
   function selectActivity(next: ActivityProfile) {
     if (next === studioActivity) return;
     const defaults = PRESETS[next];
     setStudioActivity(next);
-    setTax({ kind: "percent", bps: defaults.reserveBps });
-    setShowTax(defaults.reserveBps > 0);
+    setTax({ kind: "percent", bps: sample ? 0 : defaults.reserveBps });
+    setAdvancedOpen(undefined);
     setAddRole("member");
   }
   const fixedTax = tax.kind === "fixed" ? tax.amount_silver : 0;
@@ -379,8 +381,12 @@ export function LootSplitStudio({
   const [fineDestination, setFineDestination] =
     useState<FineDestinationMode>("redistribute");
   const [roster, setRoster] = useState(() =>
-    buildInitialRoster(initialParticipantNames),
+    buildInitialRoster(initialParticipantNames?.length ? initialParticipantNames : chest.members.map(m => m.player_name)),
   );
+  const syncAudit = useCallback((pending: ReceiptMissingPlayer[], bound: NontradableTotal[]) => {
+    setMissingPlayers(pending);
+    setPersonal(bound);
+  }, []);
   const activeParty = useMemo(() => buildInitialRoster(chest.activeParty), [chest.activeParty]);
   const newMembers = activeParty.filter(p => !roster.some(row => row.id === p.id));
   // Preserve the draft for when the role is assigned. Only effective shares
@@ -687,7 +693,7 @@ export function LootSplitStudio({
   }
 
   async function exportReceipt(kind: "discord" | "png") {
-    if (sample || !data || !valid || operation.current || exported === kind || copyingPayout.current) return;
+    if (!data || !valid || operation.current || exported === kind || copyingPayout.current) return;
     operation.current = true;
     setExporting(true);
     setExported(null);
@@ -696,7 +702,7 @@ export function LootSplitStudio({
         ? await downloadReceiptPng(data, language)
         : await copyToClipboard(formatReceiptDiscordText(data, language));
       if (!ok) throw new Error();
-      if (await save(data)) {
+      if (sample || await save(data)) {
         setExported(kind);
         setNotice(exportFolderNotice(ok, es));
       }
@@ -748,9 +754,22 @@ export function LootSplitStudio({
     );
   }
   const grossLabel = es ? "Total del cofre" : "Gross chest silver";
-  const taxSummary = tax.kind === "percent"
-    ? tax.bps ? `${tax.bps / 100}%` : ""
-    : fixedTax ? `${formatSilver(fixedTax, language)} ${es ? "plata" : "silver"}` : "";
+  function autoSplit() {
+    setRoster(buildInitialRoster(roster.map(row => row.name)));
+    setBankRepair(0);
+    setRepairsOrder("before_tax");
+    setCallerBonus(noBonus);
+    setScoutBonus(noBonus);
+    setTax(noBonus);
+    setDeductBags(false);
+    setManualBags({});
+    setFineDestination("redistribute");
+    setAddRole("member");
+    setAdvancedOpen(false);
+    setExported(null);
+    setNotice(t.quickDone);
+    returnToSplit();
+  }
   const scoutLabel = worldBoss ? t.presetBodyguard : t.presetScouts;
   const showBags = preset.bags || personal.length > 0 || deductBags;
   const addLabel = t.presetAdd;
@@ -758,8 +777,15 @@ export function LootSplitStudio({
   const hasFines = roster.some(
     (p) => p.penaltyValue > 0 && p.role !== "excluded",
   );
-  const grid =
-    "grid grid-cols-[minmax(124px,1fr)_116px_minmax(174px,0.8fr)_28px] @[650px]:grid-cols-[minmax(150px,1fr)_266px_minmax(174px,0.8fr)_28px] items-center gap-3";
+  const otherAdjustments = bankRepair > 0 || repairsOrder !== "before_tax" || deductBags ||
+    fineDestination !== "redistribute" || hasFines ||
+    [callerBonus, scoutBonus].some(value => value.kind === "fixed" || value.bps !== 0);
+  const adjusted = otherAdjustments || tax.kind !== "percent" || tax.bps !== 0;
+  const defaultReserve = sample ? 0 : preset.reserveBps;
+  const advanced = advancedOpen ?? (otherAdjustments || tax.kind !== "percent" || tax.bps !== defaultReserve);
+  const grid = advanced
+    ? "grid grid-cols-[minmax(124px,1fr)_116px_minmax(174px,0.8fr)_28px] @[650px]:grid-cols-[minmax(150px,1fr)_266px_minmax(174px,0.8fr)_28px] items-center gap-3"
+    : "grid grid-cols-[minmax(120px,1fr)_140px_28px] @[650px]:grid-cols-[minmax(150px,1fr)_310px_28px] items-center gap-3";
   return (
     <dialog
       ref={dialog}
@@ -875,6 +901,11 @@ export function LootSplitStudio({
           <span className="ml-auto min-w-0 truncate text-xs text-zinc-300" role="status" title={notice}>
             {notice}
           </span>
+          <button type="button" onClick={autoSplit} disabled={!roster.length || !chestSilver || busy}
+            title={t.quickSplitHint}
+            className="auto-split pandora-press shrink-0 rounded-lg bg-ice px-4 py-2 text-[13px] font-bold text-zinc-950 hover:bg-white disabled:opacity-40">
+            {t.quickSplit}
+          </button>
           {sample ? (
             <button type="button" className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs" onClick={onClearSample ?? onClose}>
               {es ? "Salir del ejemplo" : "Exit sample"}
@@ -907,6 +938,8 @@ export function LootSplitStudio({
           selectedActivity={studioActivity}
           objectives={preset.objectives ? objectives : 0}
           onActivityChange={selectActivity}
+          onSync={syncAudit}
+          onLoadSample={onLoadSample}
           onReturn={returnToSplit}
         />
         <div
@@ -921,41 +954,54 @@ export function LootSplitStudio({
             className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto -m-2 p-2 2xl:gap-5"
           >
             <section className="pandora-glass shrink-0 rounded-2xl px-5 py-4 2xl:p-6">
-              <div className="mb-3 flex items-center justify-between gap-3 2xl:mb-5">
-                <GlassSelect<ActivityProfile>
-                  label={t.activityPicker}
-                  value={studioActivity}
-                  options={ACTIVITIES.map((value) => ({ value, label: activityLabel(value, language) }))}
-                  onChange={selectActivity}
-                  className="min-h-10 max-w-[60%] text-[13px]"
-                />
-                <button
-                  type="button"
-                  aria-expanded={showTax}
-                  aria-controls="guild-tax-options"
-                  onClick={() => setShowTax((open) => !open)}
-                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-300 hover:text-white aria-expanded:text-white"
-                >
-                  {showTax ? (
-                    <X size={14} />
-                  ) : (
-                    <img
-                      src="/assets/icons/albion/icon_module_tax.png"
-                      alt=""
-                      width={18}
-                      height={18}
-                      draggable={false}
-                      className="size-[18px] shrink-0 object-contain"
-                    />
-                  )}
-                  {!showTax && <span>+</span>}
-                  {taxLabel}
-                  {taxSummary && <strong className="text-zinc-100">{taxSummary}</strong>}
-                </button>
+              <div className="grid grid-cols-2 items-start gap-5">
+                <div className={field}>
+                  <h2 className="font-display text-base font-semibold text-zinc-100">1. {t.activityPicker}</h2>
+                  <GlassSelect<ActivityProfile>
+                    label={t.activityPicker}
+                    value={studioActivity}
+                    options={ACTIVITIES.map((value) => ({ value, label: activityLabel(value, language) }))}
+                    onChange={selectActivity}
+                    className="min-h-11 text-[13px]"
+                  />
+                </div>
+                <div className={field}>
+                  <div className="flex items-baseline justify-between gap-1">
+                    <h2 className="font-display text-base font-semibold text-zinc-100">2. {t.splitPot}</h2>
+                    <span className="truncate text-[11px]">
+                      {fromSession ? sample ? t.localSample : t.splitFromSession : t.splitManual}
+                    </span>
+                  </div>
+                  <Money
+                    language={language}
+                    value={chestSilver}
+                    label={grossLabel}
+                    hero
+                    onChange={(value) => {
+                      setChestSilver(value);
+                      setFromSession(false);
+                    }}
+                  />
+                </div>
               </div>
-              <p className="mb-4 text-[13px] leading-relaxed text-zinc-300">{t[preset.hint]}</p>
-              {preset.objectives && (
-                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <button type="button" aria-expanded={advanced} aria-controls="split-advanced"
+                  onClick={() => setAdvancedOpen(!advanced)}
+                  className="flex items-center gap-2 py-1 text-[13px] font-medium text-zinc-300 hover:text-white">
+                  <ChevronDown size={15} className={advanced ? "rotate-180" : ""} />
+                  {t.advancedSplit}
+                  {!advanced && tax.kind === "percent" && tax.bps > 0 &&
+                    <span className="text-xs text-champagne">{taxLabel} · {tax.bps / 100}%</span>}
+                  {adjusted && <span className="size-1.5 rounded-full bg-champagne" />}
+                </button>
+                {preset.objectives && (
+                  <ObjectiveCounter language={language} count={objectives}
+                    onChange={(delta) => setObjectives((count) => Math.max(0, count + delta))} />
+                )}
+              </div>
+              <div id="split-advanced" hidden={!advanced} className="mt-3 border-t border-white/10 pt-3">
+                <p className="mb-3 text-xs leading-relaxed text-zinc-300">{t[preset.hint]}</p>
+                {preset.objectives && (
                   <div className="flex items-center gap-1 text-xs" role="group" aria-label={t.splitDestination}>
                     {([0, 10_000] as const).map((bps) => (
                       <button key={bps} type="button" className="rounded-md px-2.5 py-2 text-zinc-300 hover:bg-white/10"
@@ -965,164 +1011,133 @@ export function LootSplitStudio({
                       </button>
                     ))}
                   </div>
-                  <ObjectiveCounter language={language} count={objectives}
-                    onChange={(delta) => setObjectives((count) => Math.max(0, count + delta))} />
-                </div>
-              )}
-              <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
-                <div className={field}>
-                  <div className="flex items-center justify-between gap-1">
-                    {grossLabel}
-                    <span className="text-[11px] font-normal text-zinc-400">
-                      {fromSession
-                        ? es
-                          ? "En vivo"
-                          : "Live"
-                        : es
-                          ? "Manual"
-                          : "Manual"}
-                    </span>
-                  </div>
-                  <Money
-                    language={language}
-                    value={chestSilver}
-                    label={grossLabel}
-                    locked={locked}
-                    hero
-                    onChange={(value) => {
-                      setChestSilver(value);
-                      setFromSession(false);
-                    }}
-                  />
-                </div>
-                <label className={field}>
-                  {repairLabel}
-                  <Money
-                    language={language}
-                    label={repairLabel}
-                    value={bankRepair}
-                    onChange={setBankRepair}
-                  />
-                </label>
-                {(["Caller", "Scout"] as const).map((role) => {
-                  const bonus = role === "Caller" ? callerBonus : scoutBonus;
-                  const unit = bonus.kind === "percent" ? "%" : t.presetTaxAmount;
-                  const label = unit + " " + (role === "Caller" ? t.presetCaller : scoutLabel);
-                  const unassigned =
-                    (bonus.kind === "percent"
-                      ? bonus.bps
-                      : bonus.amount_silver) > 0 &&
-                    !roster.some((p) => p.role === role.toLowerCase());
-                  return (
-                    <div key={role} className={field}>
-                      <span className="inline-flex items-center gap-1.5">
-                        <img
-                          src="/assets/icons/albion/icon_module_tax.png"
-                          alt=""
-                          width={16}
-                          height={16}
-                          draggable={false}
-                          className="size-4 shrink-0 object-contain"
-                        />
-                        {label}
-                      </span>
-                      <Amount
-                        language={language}
-                        label={label}
-                        value={bonus}
-                        onChange={
-                          role === "Caller" ? setCallerBonus : setScoutBonus
-                        }
-                      />
-                      {unassigned && (
-                        <p
-                          role="status"
-                          className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
-                        >
-                          {bonus.kind === "percent"
-                            ? role === "Caller" ? t.assignCallerPct : t.assignScoutPct
-                            : role === "Caller" ? t.presetAssignCaller : t.presetAssignScout}
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              {showBags && (
-                <div className="mt-4 border-t border-white/10 pt-3">
-                  <label className="flex items-center gap-2 text-[13px] text-zinc-200">
-                    <input type="checkbox" className="accent-zinc-200" checked={deductBags}
-                      onChange={(e) => setDeductBags(e.target.checked)} />
-                    {t.presetBoundDeduct}
-                    <span className="ml-auto font-display tabular-nums">
-                      {formatSilver(roster.reduce((sum, p) => sum + (p.role === "excluded" ? 0 : amounts.get(p.id) ?? 0), 0), language)}
-                    </span>
+                )}
+                <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
+                  <label className={field}>
+                    {repairLabel}
+                    <Money
+                      language={language}
+                      label={repairLabel}
+                      value={bankRepair}
+                      onChange={setBankRepair}
+                    />
                   </label>
-                  <p className="mt-1 text-xs leading-relaxed text-zinc-400">{deductBags ? t.presetBoundNote : t.boundNote}</p>
+                  {(["Caller", "Scout"] as const).map((role) => {
+                    const bonus = role === "Caller" ? callerBonus : scoutBonus;
+                    const unit = bonus.kind === "percent" ? "%" : t.presetTaxAmount;
+                    const label = unit + " " + (role === "Caller" ? t.presetCaller : scoutLabel);
+                    const unassigned =
+                      (bonus.kind === "percent"
+                        ? bonus.bps
+                        : bonus.amount_silver) > 0 &&
+                      !roster.some((p) => p.role === role.toLowerCase());
+                    return (
+                      <div key={role} className={field}>
+                        <span className="inline-flex items-center gap-1.5">
+                          <img
+                            src="/assets/icons/albion/icon_module_tax.png"
+                            alt=""
+                            width={16}
+                            height={16}
+                            draggable={false}
+                            className="size-4 shrink-0 object-contain"
+                          />
+                          {label}
+                        </span>
+                        <Amount
+                          language={language}
+                          label={label}
+                          value={bonus}
+                          onChange={
+                            role === "Caller" ? setCallerBonus : setScoutBonus
+                          }
+                        />
+                        {unassigned && (
+                          <p
+                            role="status"
+                            className="wl-animate-fade text-[11px] leading-snug text-zinc-400"
+                          >
+                            {bonus.kind === "percent"
+                              ? role === "Caller" ? t.assignCallerPct : t.assignScoutPct
+                              : role === "Caller" ? t.presetAssignCaller : t.presetAssignScout}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
-              )}
-              <div
-                id="guild-tax-options"
-                hidden={!showTax}
-                className="mt-4 grid grid-cols-2 items-start gap-5 [&[hidden]]:hidden"
-              >
-                <div className={field}>
-                  <span className="inline-flex items-center gap-1.5">
-                    <img
-                      src="/assets/icons/albion/icon_module_tax.png"
-                      alt=""
-                      width={16}
-                      height={16}
-                      draggable={false}
-                      className="size-4 shrink-0 object-contain"
+                {showBags && (
+                  <div className="mt-4 border-t border-white/10 pt-3">
+                    <label className="flex items-center gap-2 text-[13px] text-zinc-200">
+                      <input type="checkbox" className="accent-zinc-200" checked={deductBags}
+                        onChange={(e) => setDeductBags(e.target.checked)} />
+                      {t.presetBoundDeduct}
+                      <span className="ml-auto font-display tabular-nums">
+                        {formatSilver(roster.reduce((sum, p) => sum + (p.role === "excluded" ? 0 : amounts.get(p.id) ?? 0), 0), language)}
+                      </span>
+                    </label>
+                    <p className="mt-1 text-xs leading-relaxed text-zinc-400">{deductBags ? t.presetBoundNote : t.boundNote}</p>
+                  </div>
+                )}
+                <div className="mt-4 grid grid-cols-2 items-start gap-5">
+                  <div className={field}>
+                    <span className="inline-flex items-center gap-1.5">
+                      <img
+                        src="/assets/icons/albion/icon_module_tax.png"
+                        alt=""
+                        width={16}
+                        height={16}
+                        draggable={false}
+                        className="size-4 shrink-0 object-contain"
+                      />
+                      {taxLabel}
+                    </span>
+                    <Amount
+                      language={language}
+                      label={taxLabel}
+                      value={tax}
+                      onChange={setTax}
                     />
-                    {taxLabel}
-                  </span>
-                  <Amount
-                    language={language}
-                    label={taxLabel}
-                    value={tax}
-                    onChange={setTax}
-                  />
-                </div>
-                <div className={field}>
-                  {es ? "Aplicar reparaciones" : "Apply repairs"}
-                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-white/[0.06] p-0.5">
-                    <span
-                      aria-hidden
-                      className="pandora-sunlight-active absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
-                      style={{
-                        transform:
-                          repairsOrder === "before_tax"
-                            ? ""
-                            : "translateX(100%)",
-                      }}
-                    />
-                    {(["before_tax", "after_tax"] as const).map((order) => (
-                      <button
-                        key={order}
-                        type="button"
-                        aria-pressed={repairsOrder === order}
-                        onClick={() => setRepairsOrder(order)}
-                        className="relative px-0.5 text-[11px] leading-normal hover:text-white aria-pressed:text-white 2xl:text-[12px]"
-                      >
-                        {order === "before_tax"
-                          ? es
-                            ? "Antes del impuesto"
-                            : "Before tax"
-                          : es
-                            ? "Después del impuesto"
-                            : "After tax"}
-                      </button>
-                    ))}
+                  </div>
+                  <div className={field}>
+                    {es ? "Aplicar reparaciones" : "Apply repairs"}
+                    <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-white/[0.06] p-0.5">
+                      <span
+                        aria-hidden
+                        className="pandora-sunlight-active absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                        style={{
+                          transform:
+                            repairsOrder === "before_tax"
+                              ? ""
+                              : "translateX(100%)",
+                        }}
+                      />
+                      {(["before_tax", "after_tax"] as const).map((order) => (
+                        <button
+                          key={order}
+                          type="button"
+                          aria-pressed={repairsOrder === order}
+                          onClick={() => setRepairsOrder(order)}
+                          className="relative px-0.5 text-[11px] leading-normal hover:text-white aria-pressed:text-white 2xl:text-[12px]"
+                        >
+                          {order === "before_tax"
+                            ? es
+                              ? "Antes del impuesto"
+                              : "Before tax"
+                            : es
+                              ? "Después del impuesto"
+                              : "After tax"}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
             </section>
-            <section className="pandora-glass flex min-h-[280px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
+            <section className="pandora-glass flex min-h-[320px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-3 2xl:pt-5">
                 <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
-                  {t.presetRoster}
+                  3. {t.splitPeople}
                   <span className="text-sm text-zinc-400">{included}</span>
                 </h2>
                 <button type="button" className="pandora-press text-xs font-medium text-zinc-300 hover:text-white"
@@ -1182,7 +1197,7 @@ export function LootSplitStudio({
                   {addLabel}
                 </button>
               </div>
-              {hasFines && (
+              {advanced && hasFines && (
                 <div className="mb-3 flex items-center gap-2.5 text-xs text-zinc-300">
                   <span>{es ? "Destino de las multas" : "Fine destination"}</span>
                   <GlassSelect<FineDestinationMode>
@@ -1216,13 +1231,10 @@ export function LootSplitStudio({
                   <span className="pl-2">
                     {es ? "Rol" : "Role"}
                   </span>
-                  <span>{es ? "Multa" : "Fine"}</span>
+                  {advanced && <span>{es ? "Multa" : "Fine"}</span>}
                 </div>
                 {roster.length === 0 && (
                   <div className="flex h-[80%] flex-col items-center justify-center gap-3.5 text-[13.5px] text-zinc-300">
-                    <span className="grid size-12 place-items-center rounded-2xl border border-white/[0.12] bg-white/[0.05] text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
-                      <Users size={24} strokeWidth={1.5} />
-                    </span>
                     <p className="max-w-sm text-center leading-relaxed">
                       {byCount ? t.presetAddCount : t.presetPasteHint}
                     </p>
@@ -1275,7 +1287,7 @@ export function LootSplitStudio({
                               </button>
                             ))}
                           </div>
-                          {p.role === "excluded" ? (
+                          {advanced && (p.role === "excluded" ? (
                             <span className="pl-2 text-zinc-400">—</span>
                           ) : (
                             <Fine
@@ -1283,7 +1295,7 @@ export function LootSplitStudio({
                               language={language}
                               onChange={(patch) => update(p.id, patch)}
                             />
-                          )}
+                          ))}
                           <button
                             type="button"
                             aria-label={(es ? "Quitar " : "Remove ") + p.name}
@@ -1295,7 +1307,7 @@ export function LootSplitStudio({
                             <Trash2 size={14} />
                           </button>
                         </div>
-                        {p.role !== "excluded" && deductBags && (
+                        {advanced && p.role !== "excluded" && deductBags && (
                           <label className="flex items-center justify-between gap-2 px-2 pb-3 text-xs text-zinc-300">
                             {t.boundPerPlayer}
                             <SilverInput language={language} ariaLabel={t.boundPerPlayer + " · " + p.name}
@@ -1304,7 +1316,7 @@ export function LootSplitStudio({
                               onChange={(value) => setManualBags((old) => ({ ...old, [p.id]: value }))} />
                           </label>
                         )}
-                        {p.role !== "excluded" && p.penaltyValue > 0 && (
+                        {advanced && p.role !== "excluded" && p.penaltyValue > 0 && (
                           <input
                             className="wl-input my-2 h-11 w-full rounded-md px-3"
                             aria-label={(es ? "Motivo · " : "Reason · ") + p.name}
@@ -1329,7 +1341,7 @@ export function LootSplitStudio({
               <div className="flex items-center gap-2 text-[13.5px] font-semibold text-zinc-100">
                 <ReceiptText size={16} className="text-zinc-300" />
                 <span>
-                  {es ? "Comprobante de reparto" : "Loot split receipt"}
+                  4. {t.splitProof}
                 </span>
               </div>
               {!sample && <button
@@ -1395,11 +1407,12 @@ export function LootSplitStudio({
                 </div>
               )}
             </div>
-            {sample ? (
+            {sample && (
               <p className="px-4 pb-4 text-center text-xs text-zinc-200">
-                {es ? "Ejemplo ZvZ · No se guarda en el historial" : "ZvZ sample · Not saved to history"}
+                {t.localSample}
               </p>
-            ) : <div className="shrink-0 border-t border-white/[0.08] p-4 2xl:p-6">
+            )}
+            <div className="shrink-0 border-t border-white/[0.08] p-4 2xl:p-6">
               <div className="flex gap-2">
                 {(["discord", "png"] as const).map((kind) => {
                   const png = kind === "png";
@@ -1429,7 +1442,7 @@ export function LootSplitStudio({
                   );
                 })}
               </div>
-            </div>}
+            </div>
           </aside>
         </div>
       </div>

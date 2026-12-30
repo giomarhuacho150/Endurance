@@ -15,7 +15,8 @@ import {
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
 import { api } from "../lib/tauri";
-import { formatSilver } from "../lib/i18n";
+import { compareItemPower } from "../lib/combatMath";
+import { formatSilver, TEXT } from "../lib/i18n";
 import type {
   EquipmentSlot,
   KillboardEquipment,
@@ -28,7 +29,7 @@ import type {
 const borders = [
   "rgba(255,255,255,0.08)",
   "#458865",
-  "#426EA7",
+  "#8795b2",
   "#9467BB",
   "#C57C51",
 ];
@@ -155,7 +156,7 @@ function PaperDoll({
   const es = language === "es";
   return (
     <div className="min-w-0 px-2 py-6 text-center">
-      <div className={killer ? "text-[#52B788]" : "text-[#D9535F]"}>
+      <div className={killer ? "text-champagne" : "text-crimson"}>
         <span className="text-xs font-semibold">
           {killer ? (es ? "Asesino" : "Killer") : es ? "Víctima" : "Victim"}
         </span>
@@ -334,7 +335,7 @@ function Contributors({
                 <div className="shrink-0 text-zinc-300">
                   {a.damage_pct != null && a.damage_pct > 0 && (
                     <div
-                      className="flex items-center justify-end gap-1"
+                      className="flex items-center justify-end gap-1 text-champagne"
                       title={es ? "Daño" : "Damage"}
                     >
                       <Sword size={12} />
@@ -398,7 +399,8 @@ export function KillDuel({
     participants > Math.max(1, reportedParticipants)
       ? participants
       : groupMembers.length;
-  const both = killer.ip > 0 && victim.ip > 0;
+  const t = TEXT[language];
+  const comparison = compareItemPower(killer.ip, victim.ip);
   return (
     <div className="wl-animate-fade tabular-nums">
       <div className="duel-grid">
@@ -411,7 +413,7 @@ export function KillDuel({
               width={30}
               height={30}
               draggable={false}
-              className="mx-auto mb-2 size-[30px] shrink-0 object-contain"
+              className="mx-auto mb-2 size-[30px] shrink-0 object-contain grayscale"
             />
           ) : (
             <img
@@ -420,13 +422,13 @@ export function KillDuel({
               width={32}
               height={32}
               draggable={false}
-              className="mx-auto mb-2 size-8 shrink-0 object-contain"
+              className="mx-auto mb-2 size-8 shrink-0 object-contain grayscale"
             />
           )}
           <span className="text-xs text-zinc-400">
             {es ? "Fama de baja" : "Kill fame"}
           </span>
-          <strong className="font-display text-[32px] leading-tight font-bold text-[#D4B475]">
+          <strong className="font-display text-[32px] leading-tight font-bold text-champagne">
             {formatSilver(fame, language)}
           </strong>
           {(killer.ip > 0 || victim.ip > 0) && (
@@ -436,11 +438,21 @@ export function KillDuel({
                 <span className="text-xs text-zinc-500">vs</span>
                 <span>{victim.ip || "—"} IP</span>
               </div>
-              {both && (
-                <div className="mt-1.5 flex h-[3px] gap-0.5">
-                  <span className="bg-[#52B788]" style={{ flex: killer.ip }} />
-                  <span className="bg-[#D9535F]" style={{ flex: victim.ip }} />
-                </div>
+              {comparison && (
+                <>
+                  <div className="mt-1.5 flex h-[3px] gap-0.5 overflow-hidden rounded-full">
+                    <span className="bg-champagne" style={{ flex: killer.ip }} />
+                    <span className="bg-crimson" style={{ flex: victim.ip }} />
+                  </div>
+                  <span title={t.ipDifference}
+                    className={"mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-semibold " +
+                      (comparison.kind === "fair" ? "border-white/10 bg-white/5 text-ice"
+                        : comparison.kind === "higher" ? "border-champagne/25 bg-champagne/10 text-champagne"
+                        : "border-crimson/25 bg-crimson/10 text-crimson")}>
+                    {comparison.kind === "fair" ? t.fairIp :
+                      (comparison.delta > 0 ? "+" : "-") + Math.round(Math.abs(comparison.delta)) + " IP"}
+                  </span>
+                </>
               )}
             </div>
           )}
@@ -484,17 +496,11 @@ export function KillDuel({
         </div>
         <PaperDoll killer={false} player={victim} language={language} />
       </div>
-      <div
-        role="group"
-        aria-label={es ? "Inventario de la víctima" : "Victim inventory"}
-        className="flex w-full flex-wrap items-center justify-start gap-2 border-t border-white/[0.08] bg-inset px-5 py-3"
-      >
-        {inventory.length === 0 ? (
-          <span className="text-xs text-zinc-400">
-            {es ? "Inventario vacío" : "Empty inventory"}
-          </span>
-        ) : (
-          inventory.map((item) => {
+      {inventory.length > 0 && (
+        <div role="group" aria-label={t.victimInventory}
+          className="flex w-full flex-wrap items-center gap-2 border-t border-white/10 px-5 py-3">
+          <span className="mr-2 text-xs font-medium text-zinc-300">{t.victimInventory}</span>
+          {inventory.map((item) => {
             const name = (es ? item.name_es : item.name_en) || item.type_id;
             return (
               <div
@@ -513,9 +519,9 @@ export function KillDuel({
                 )}
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </div>
+      )}
     </div>
   );
 }

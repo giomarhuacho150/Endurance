@@ -73,7 +73,7 @@ interface LegendSnapshot {
 const CHART_HEIGHT = 276;
 const PRIMARY_COLOR = "#F8FAFC";
 const COMPARE_CITY_COLOR = "#CBD5E1";
-const COMPARE_BM_COLOR = "#BAE6FD";
+const COMPARE_BM_COLOR = "#dfc184";
 
 const MONTHS_ES = [
   "Ene",
@@ -388,13 +388,13 @@ export function MarketPriceChart({
 
     const primarySeries = chart.addSeries(AreaSeries, {
       lineColor: PRIMARY_COLOR,
-      topColor: "rgba(186, 230, 253, 0.22)",
-      bottomColor: "rgba(186, 230, 253, 0.0)",
+      topColor: "rgba(244,244,247, 0.22)",
+      bottomColor: "rgba(244,244,247, 0.0)",
       lineWidth: 2,
       crosshairMarkerVisible: true,
       crosshairMarkerRadius: 4.5,
       crosshairMarkerBorderColor: "rgba(10, 15, 26, 0.92)",
-      crosshairMarkerBackgroundColor: "#BAE6FD",
+      crosshairMarkerBackgroundColor: "#f4f4f7",
       priceLineVisible: true,
       priceLineColor: "rgba(248, 250, 252, 0.30)",
       priceLineStyle: LineStyle.Dashed,

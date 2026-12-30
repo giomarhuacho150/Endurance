@@ -290,7 +290,7 @@ export function ProfileBannerEditorModal({
                       title={label}
                       className={`group relative overflow-hidden rounded-lg border-2 bg-surface ${
                         isSelected
-                          ? "border-[#D4B475]"
+                          ? "border-champagne"
                           : "border-white/[0.08] hover:border-white/[0.14]"
                       }`}
                     >
@@ -305,7 +305,7 @@ export function ProfileBannerEditorModal({
                         className="absolute inset-0 bg-gradient-to-t from-canvas/60 via-transparent to-transparent"
                       />
                       {isSelected && (
-                        <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-[#D4B475] text-zinc-950 shadow">
+                        <span className="absolute right-1.5 bottom-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-champagne text-zinc-950 shadow">
                           <Check className="h-3 w-3 stroke-[3]" />
                         </span>
                       )}

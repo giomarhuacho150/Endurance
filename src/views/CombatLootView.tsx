@@ -22,7 +22,7 @@ import {
 import { GlassSelect } from "../components/GlassSelect";
 import { BannerArt } from "../components/BannerArt";
 import { partyRowsFor } from "../lib/party";
-import { createZvZParty, exampleChest } from "../lib/zvzExample";
+import { createZvZParty, exampleChest, ctaChest } from "../lib/zvzExample";
 import { listenWithSnapshot } from "../lib/liveSnapshot";
 import { PersonalLootTotals } from "../components/PersonalLootTotals";
 import { ZvzWorkspace } from "../components/ZvzWorkspace";
@@ -330,7 +330,6 @@ export function CombatLootView({
   const [split, setSplit] = useState<{
     names: string[];
     silver: number;
-    locked: boolean;
     chest: SplitChestSnapshot;
     missing: ReceiptMissingPlayer[];
   } | null>(null);
@@ -906,12 +905,12 @@ export function CombatLootView({
     await copySummary(lines);
   }
 
-  function openSplit(fromParty: boolean) {
+  function openSplit(fromParty: boolean, initialReview = false) {
     if (fromParty && example) {
       const chest = exampleChest(language, example);
       setSplit({
         names: chest.members.map(member => member.player_name),
-        chest, locked: true, silver: example.silver, missing: [],
+        chest: { ...chest, initialReview }, silver: example.silver, missing: [],
       });
       return;
     }
@@ -923,7 +922,7 @@ export function CombatLootView({
     setSplit({
       names,
       chest: {
-        members: partyMembers,
+        initialReview, members: partyMembers,
         feed: partyHistory?.feed ?? [],
         activity,
         raw: rawChestLog,
@@ -932,7 +931,6 @@ export function CombatLootView({
         resolutions,
         guild: activeProfile?.members ?? [],
       },
-      locked: fromParty && partySilver > 0,
       silver: fromParty ? partySilver : activeChestSilver,
       missing: fromParty
         ? missingPlayersAlert.filter((p) =>
@@ -942,10 +940,14 @@ export function CombatLootView({
     });
   }
 
-  const openOfficerStudio = useCallback((snapshot: ZvzSnapshot, mode: "castles" | "zvz", review: boolean) => {
+  const openOfficerStudio = useCallback((snapshot: ZvzSnapshot, mode: "castles" | "zvz", review: boolean, sample: boolean) => {
+    if (sample) {
+      setSplit(ctaChest(language, snapshot, review));
+      return;
+    }
     const { members, feed, silver, names } = freezeOfficerLoot(snapshot);
     setSplit({
-      names, silver, locked: false, missing: [],
+      names, silver, missing: [],
       chest: {
         members, feed, activity: mode, raw: "", guild: names, deaths: [], resolutions: [],
         filter: { period: "session", time: sessionUtcHHMM, first: firstPartyPickup(members, feed) },
@@ -954,7 +956,7 @@ export function CombatLootView({
         guildName: snapshot.guild_name ?? undefined,
       },
     });
-  }, [sessionUtcHHMM]);
+  }, [sessionUtcHHMM, language]);
 
   function handleSplitSaved(record: PingSplitRecord) {
     setPingHistory((prev) => {
@@ -1165,7 +1167,7 @@ export function CombatLootView({
             <button type="button" onClick={() => setExample(createZvZParty())}
               className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]">
               <Users size={15} />
-              {isEs ? "Cargar grupo de ejemplo" : "Load example party"}
+              {t.roamingSample}
             </button>
             {(isListenerDisabled || needsPermission) && (
               <button
@@ -1397,8 +1399,8 @@ export function CombatLootView({
         {/* Suspicious Withdrawals Alert inside roster card */}
         <PersonalLootTotals totals={auditReport?.nontradable_by_player} language={language} />
         {auditReport && auditReport.suspicious_withdrawals.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#D9535F]/28 bg-[#D9535F]/10 px-5 py-2.5 text-[12.5px] text-zinc-200">
-            <div className="flex items-center gap-2 font-semibold text-[#D9535F]">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-crimson/28 bg-crimson/10 px-5 py-2.5 text-[12.5px] text-zinc-200">
+            <div className="flex items-center gap-2 font-semibold text-crimson">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>{t.suspiciousWithdrawalsTitle}</span>
             </div>
@@ -1406,9 +1408,9 @@ export function CombatLootView({
               {auditReport.suspicious_withdrawals.map((w, idx) => (
                 <span
                   key={`${w.player_name}-${w.item_name}-${idx}`}
-                  className="tabular-nums rounded-md border border-[#D9535F]/30 bg-slate-950/40 px-2 py-0.5 text-[12px] text-zinc-100"
+                  className="tabular-nums rounded-md border border-crimson/30 bg-slate-950/40 px-2 py-0.5 text-[12px] text-zinc-100"
                 >
-                  <strong className="text-[#D9535F]">{w.player_name}</strong> ·{" "}
+                  <strong className="text-crimson">{w.player_name}</strong> ·{" "}
                   {formatLootName(w.item_name, w.enchantment)} (-
                   {w.net_withdrawn})
                 </span>
@@ -1437,7 +1439,7 @@ export function CombatLootView({
                       key={row.playerName}
                       className={`align-top ${
                         row.hasIssue
-                          ? "bg-[#D9535F]/[0.06] hover:bg-[#D9535F]/[0.1]"
+                          ? "bg-crimson/[0.06] hover:bg-crimson/[0.1]"
                           : "hover:bg-white/[0.025]"
                       }`}
                     >
@@ -1509,7 +1511,7 @@ export function CombatLootView({
                             {row.missingItems.map((item) => (
                               <div
                                 key={`miss-${item.item_key}-${item.player_name}`}
-                                className="flex items-center justify-between gap-2 rounded-lg border border-[#D9535F]/35 bg-[#D9535F]/10 py-1 pr-2 pl-1.5"
+                                className="flex items-center justify-between gap-2 rounded-lg border border-crimson/35 bg-crimson/10 py-1 pr-2 pl-1.5"
                               >
                                 <div className="flex min-w-0 items-center gap-2">
                                   <AlbionItemIcon
@@ -1524,7 +1526,7 @@ export function CombatLootView({
                                         item.enchantment,
                                       )}
                                     </div>
-                                    <div className="tabular-nums text-[11.5px] font-semibold text-[#D9535F]">
+                                    <div className="tabular-nums text-[11.5px] font-semibold text-crimson">
                                       {isEs ? "Falta" : "Missing"} ×
                                       {item.quantity_missing}
                                       {item.estimated_missing_value > 0
@@ -1568,9 +1570,9 @@ export function CombatLootView({
                             {row.withdrawals.map((w, idx) => (
                               <div
                                 key={`wd-${w.item_name}-${idx}`}
-                                className="inline-flex items-center gap-1.5 rounded-md border border-[#D9535F]/35 bg-[#D9535F]/10 px-2.5 py-1 text-[12px] font-semibold text-[#D9535F]"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-crimson/35 bg-crimson/10 px-2.5 py-1 text-[12px] font-semibold text-crimson"
                               >
-                                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-[#D9535F]" />
+                                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-crimson" />
                                 <span className="tabular-nums">
                                   {isEs ? "Retiró" : "Withdrew"} ×
                                   {w.net_withdrawn}{" "}
@@ -1762,7 +1764,7 @@ export function CombatLootView({
   }
 
   return (
-    <div className="combat-loot [--color-ice:#f4f4f5] tabular-nums flex h-[calc(100vh-106px)] min-h-[460px] flex-col">
+    <div className="combat-loot tabular-nums flex h-[calc(100vh-106px)] min-h-[460px] flex-col">
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <nav
           aria-label={t.combatNav}
@@ -1812,7 +1814,7 @@ export function CombatLootView({
             language={language}
           />
         ) : example ? (
-          <PartyWorkspace key="example" language={language} {...example} onSplit={() => openSplit(true)} />
+          <PartyWorkspace key="example" language={language} {...example} onSplit={(review) => openSplit(true, review)} />
         ) : detail === "history" ? (
           <div className="mt-4 flex min-h-0 flex-1 flex-col">
             {renderPartyHistoryCard()}
@@ -1856,7 +1858,7 @@ export function CombatLootView({
               feed={partyHistory?.feed ?? []}
               elapsedMs={liveCombatLoot.party_started_at_ms == null ? 0 :
                 Math.max(nowMs, liveCombatLoot.updated_at_ms) - liveCombatLoot.party_started_at_ms}
-              onSplit={() => openSplit(true)}
+              onSplit={(review) => openSplit(true, review)}
             />
             {renderChestControls(false)}
           </>
@@ -1972,10 +1974,9 @@ export function CombatLootView({
         <LootSplitStudio
           language={language}
           server={server ?? playerSnapshot?.server ?? activeProfile?.server}
-          contentTitle={split.chest.sample ? (isEs ? "Ejemplo ZvZ" : "ZvZ sample") : split.chest.officer ? `${activityLabel(split.chest.activity, language)} · ${sessionUtcHHMM} UTC` : contentTitle}
+          contentTitle={split.chest.sample ? (split.chest.officer ? t.ctaSample : t.roamingSample) : split.chest.officer ? `${activityLabel(split.chest.activity, language)} · ${sessionUtcHHMM} UTC` : contentTitle}
           activity={split.chest.activity}
           initialChestSilver={split.silver}
-          locked={split.locked}
           chest={split.chest}
           guildName={split.chest.sample ? "Valle de Ceniza" :
             split.chest.guildName || playerSnapshot?.guild_name ||
@@ -1987,7 +1988,7 @@ export function CombatLootView({
           initialParticipantNames={split.names}
           missingPlayers={split.missing}
           onClose={() => setSplit(null)}
-          onClearSample={() => { setExample(null); setSplit(null); }}
+          onClearSample={split.chest.officer ? undefined : () => { setExample(null); setSplit(null); }}
           onSplitSaved={split.chest.sample ? undefined : handleSplitSaved}
         />
       )}

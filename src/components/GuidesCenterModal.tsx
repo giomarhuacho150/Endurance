@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
+import { TEXT } from "../lib/i18n";
 import { CardArt } from "./BannerArt";
 import { api, copyToClipboard } from "../lib/tauri";
 import type { Language } from "../types/pandora";
@@ -110,7 +111,7 @@ function CooldownLinkButton({
       onClick={() => void handleClick()}
       className={
         primary
-          ? "pandora-press pandora-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-ice/40 bg-ice-sky/[0.16] px-4 py-2 text-[13px] font-semibold text-ice hover:border-ice/55 hover:bg-ice-sky/[0.24] hover:text-white disabled:opacity-55"
+          ? "pandora-press pandora-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-ice/40 bg-ice/[0.16] px-4 py-2 text-[13px] font-semibold text-ice hover:border-ice/55 hover:bg-ice/[0.24] hover:text-white disabled:opacity-55"
           : "wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px] disabled:opacity-55"
       }
     >
@@ -463,15 +464,15 @@ export function GuidesCenterModal({
                     index="02"
                     title={isEs ? "Instala el controlador" : "Install the driver"}
                   >
-                    <p>
-                      {isEs
-                        ? "Pandora reconoce Npcap directamente. La compatibilidad con WinPcap es opcional. Si el acceso está limitado a administradores, necesitarás autorización para iniciar la detección."
-                        : "Pandora detects Npcap directly. WinPcap compatibility is optional. If access is restricted to administrators, you’ll need approval to start detection."}
-                    </p>
+                    <p>{TEXT[language].npcapMode}</p>
+                  </EditorialStep>
+
+                  <EditorialStep index="03" title={TEXT[language].smartScreenTitle}>
+                    <p>{TEXT[language].smartScreenGuide}</p>
                   </EditorialStep>
 
                   <EditorialStep
-                    index="03"
+                    index="04"
                     title={isEs ? "Permite Pandora en el Firewall para Móvil QR" : "Allow Pandora through Windows Firewall for Mobile QR"}
                   >
                     <p>
@@ -482,7 +483,7 @@ export function GuidesCenterModal({
                   </EditorialStep>
 
                   <EditorialStep
-                    index="04"
+                    index="05"
                     title={isEs ? "Comprobación rápida" : "Quick verification"}
                   >
                     <ul className="list-disc space-y-1.5 pl-5 text-zinc-200">

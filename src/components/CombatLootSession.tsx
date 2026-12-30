@@ -9,110 +9,30 @@ import {
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { BannerArt } from "./BannerArt";
 import { SlidingIndicator } from "./TopNav";
-import { ChestIcon } from "./ChestIcon";
 import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
 import { liveLootDisplay } from "../lib/albionItems";
-import { formatCompactFame, formatSilver, TEXT } from "../lib/i18n";
+import { formatSilver, TEXT } from "../lib/i18n";
 import {
   computeHourlyRate,
   normalizeLiveSession,
   saveLiveSession,
-  sessionPace,
   formatDurationHms,
   type LiveSessionState,
 } from "../lib/session";
 import type { Language } from "../types/pandora";
 
 const chests = [
-  ["green", "Verde", "Green"],
-  ["blue", "Azul", "Blue"],
-  ["purple", "Morado", "Purple"],
-  ["gold", "Dorado", "Gold"],
+  ["green", "Verde", "Green", "#80ad95"],
+  ["blue", "Azul", "Blue", "#8795b2"],
+  ["purple", "Morado", "Purple", "#ae94bb"],
+  ["gold", "Dorado", "Gold", "#dfc184"],
 ] as const;
 
 interface SessionProps {
   session: LiveSessionState;
   elapsedMs: number;
   language: Language;
-}
-
-// Both lines share the same scale. Only observed session rates enter the series.
-function Pace({ session, elapsedMs, language }: SessionProps) {
-  const es = language === "es";
-  const history = sessionPace(session, elapsedMs);
-  const silver = computeHourlyRate(session.estimatedSilver, elapsedMs);
-  const fame = computeHourlyRate(session.totalFame, elapsedMs);
-  const max = Math.max(1, ...history.flatMap((p) => [p.silver, p.fame]));
-  return (
-    <section className="flex items-center gap-6 pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
-      <dl className="min-w-[136px] space-y-2 text-xs">
-        {(["silver", "fame"] as const).map((metric, i) => {
-          const value = i ? fame : silver;
-          return (
-            <div
-              key={metric}
-              className="flex items-center justify-between gap-3"
-            >
-              <dt className="flex items-center gap-2 text-zinc-300">
-                <span
-                  className={
-                    "h-0.5 w-3 rounded " +
-                    (i ? "bg-[#BBADDB]" : "bg-zinc-100")
-                  }
-                />
-                {i ? TEXT[language].sessionRateFame : TEXT[language].sessionRateSilver}
-              </dt>
-              <dd
-                className="font-display text-sm font-semibold"
-                title={
-                  value === null ? undefined : formatSilver(value, language)
-                }
-              >
-                {value === null ? "—" : formatCompactFame(value)}
-              </dd>
-            </div>
-          );
-        })}
-      </dl>
-      <div className="relative min-w-0 flex-1">
-        <svg
-          viewBox="0 0 300 60"
-          preserveAspectRatio="none"
-          className="h-12 w-full 2xl:h-20"
-          aria-hidden="true"
-        >
-          <path
-            d="M0 5H300 M0 30H300 M0 55H300"
-            stroke="white"
-            opacity=".09"
-            strokeDasharray="3 4"
-          />
-          {(["silver", "fame"] as const).map((metric, i) => (
-            <polyline
-              key={metric}
-              points={history
-                .map(
-                  (p, j) =>
-                    `${(j * 300) / Math.max(1, history.length - 1)},${55 - (50 * p[metric]) / max}`,
-                )
-                .join(" ")}
-              fill="none"
-              stroke={i ? "#BBADDB" : "#F4F4F5"}
-              strokeWidth={2}
-              vectorEffect="non-scaling-stroke"
-              strokeLinejoin="round"
-            />
-          ))}
-        </svg>
-        {history.length < 2 && (
-          <span className="absolute inset-0 flex items-center justify-center text-xs text-zinc-400">
-            {es ? "Esperando muestras" : "Waiting for samples"}
-          </span>
-        )}
-      </div>
-    </section>
-  );
 }
 
 // Keep sorting and the scrollable table independent of the one-second clock.
@@ -225,7 +145,7 @@ const SessionLoot = memo(function SessionLoot({
                       {sources[item.source]}
                       {rarity && ` · ${rarity[es ? 1 : 2]}`}
                     </td>
-                    <td className="font-display text-right text-[15px] font-semibold text-zinc-50 wrap-anywhere">
+                    <td className="font-display text-right text-[15px] font-semibold text-champagne wrap-anywhere">
                       {item.estimatedSilver > 0
                         ? number(item.estimatedSilver)
                         : "—"}
@@ -291,17 +211,17 @@ export const CombatLootSession = memo(function CombatLootSession({
     },
     {
       values: [
-        [es ? "Runas" : "Runes", bags.runes, "T4_RUNE", Gem],
-        [es ? "Almas" : "Souls", bags.souls, "T4_SOUL", Gem],
-        [es ? "Reliquias" : "Relics", bags.relics, "T4_RELIC", Gem],
+        [t.homeRunes, bags.runes, "T8_RUNE", Gem],
+        [t.homeSouls, bags.souls, "T8_SOUL", Gem],
+        [t.homeRelics, bags.relics, "T8_RELIC", Gem],
       ],
     },
     {
       values: [
         [
-          es ? "Mazmorras" : "Dungeons",
+          t.mapCounter,
           session.dungeonsCompleted,
-          "T6_RANDOM_DUNGEON_SOLO_TOKEN_1",
+          "T8_RANDOM_DUNGEON_SOLO_TOKEN_1",
           Castle,
         ],
       ],
@@ -371,7 +291,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                 {label}
               </dt>
               <dd
-                className={`font-display my-2 wrap-anywhere tabular-nums leading-tight ${currency ? "text-3xl font-bold text-zinc-50 xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
+                className={`font-display my-2 wrap-anywhere tabular-nums leading-tight ${currency ? "text-3xl font-bold text-champagne xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
               >
                 {value}
               </dd>
@@ -424,12 +344,6 @@ export const CombatLootSession = memo(function CombatLootSession({
         />
 
         <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto 2xl:gap-5 [&>section]:shrink-0">
-          <Pace
-            key={session.startedAt}
-            session={session}
-            elapsedMs={elapsedMs}
-            language={language}
-          />
           <section className="flex flex-col pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
             <h3 className="font-display mb-1 text-base font-semibold tracking-tight 2xl:text-lg">
               {es ? "Los 3 objetos más valiosos" : "Top 3 drops"}
@@ -454,7 +368,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                       {item.name}
                     </span>
                     <span className="text-zinc-400">×{item.quantity}</span>
-                    <strong className="font-display ml-auto shrink-0 text-sm font-semibold text-zinc-50">
+                    <strong className="font-display ml-auto shrink-0 text-sm font-semibold text-champagne">
                       {number(item.estimatedSilver)}
                     </strong>
                   </li>
@@ -462,7 +376,6 @@ export const CombatLootSession = memo(function CombatLootSession({
               </ol>
             ) : (
               <div className="flex min-h-[clamp(72px,10vh,120px)] items-center justify-center gap-3 text-[13px] text-zinc-400">
-                <Gem size={24} strokeWidth={1.4} />
                 {es ? "Sin objetos valorados todavía" : "No valued drops yet"}
               </div>
             )}
@@ -472,26 +385,16 @@ export const CombatLootSession = memo(function CombatLootSession({
               {es ? "Cofres abiertos" : "Chests opened"}
             </h3>
             <dl className="grid grid-cols-2 gap-y-3 xl:grid-cols-4 xl:divide-x xl:divide-white/[0.08]">
-              {chests.map(([key, spanish, english]) => (
+              {chests.map(([key, spanish, english, color]) => (
                 <div
                   key={key}
                   className="flex flex-wrap items-center justify-center gap-1.5 2xl:gap-3"
                 >
-                  <ChestIcon
-                    rarity={key}
-                    size={34}
-                    framed={false}
-                    alt=""
-                    className="!filter-none 2xl:!size-11"
-                  />
-                  <div>
-                    <dt className="text-xs text-zinc-400">
-                      {es ? spanish : english}
-                    </dt>
-                    <dd className="font-display text-base font-semibold">
-                      {number(session.chests[key])}
-                    </dd>
-                  </div>
+                  <dt className="flex items-center gap-2 text-xs text-zinc-300">
+                    <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: color }} />
+                    {es ? spanish : english}
+                  </dt>
+                  <dd className="font-display text-lg font-semibold">{number(session.chests[key])}</dd>
                 </div>
               ))}
             </dl>
@@ -505,6 +408,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                 {values.map(([title, n, itemId, FallbackIcon]) => (
                   <div
                     key={title}
+                    title={title === t.mapCounter ? t.mapCountHint : undefined}
                     className="flex flex-col items-center gap-1"
                   >
                     {itemId.startsWith("/") ? (

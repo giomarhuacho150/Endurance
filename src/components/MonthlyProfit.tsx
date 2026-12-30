@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CardArt } from "./BannerArt";
 import { shiftMonth, utcMonth } from "../lib/farmingMonth";
 import { api } from "../lib/tauri";
-import { formatSilver } from "../lib/i18n";
+import { formatSilver, TEXT } from "../lib/i18n";
 import type { AlbionServer, FarmingMonth, Language } from "../types/pandora";
 
 const monthlyGlass =
@@ -107,7 +107,7 @@ export function MonthlyProfit({
   const categories = [
     {
       field: "fame",
-      label: es ? "Fama PvM" : "PvM fame",
+      label: TEXT[language].homePveFame,
       background: "/assets/banners/banner-04.jpg",
     },
     {

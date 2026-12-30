@@ -23,3 +23,11 @@ export function equalShare(silver: number, count: number) {
       !Number.isSafeInteger(silver) || silver < 0) return null;
   return { each: Math.floor(silver / count), remainder: silver % count };
 }
+
+// Always compare the killer against the victim, even in a death report.
+export function compareItemPower(killer: number, victim: number) {
+  if (!nonNegative(killer) || !nonNegative(victim)) return null;
+  const delta = killer - victim;
+  if (Math.abs(delta) <= 100) return { kind: "fair", delta } as const;
+  return { kind: delta > 0 ? "higher" : "lower", delta } as const;
+}

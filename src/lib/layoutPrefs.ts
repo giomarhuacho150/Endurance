@@ -1,3 +1,4 @@
+import { TEXT } from "./i18n";
 import { useCallback, useMemo, useState } from "react";
 
 export type CardTint =
@@ -52,12 +53,12 @@ export const CARD_TINTS: readonly CardTintPreset[] = [
   },
   {
     id: "cyan",
-    labelEs: "Cian",
-    labelEn: "Cyan",
-    swatch: "#38bdf8",
-    panelBorderClass: "border-sky-400/20",
-    headerAccentClass: "text-sky-300",
-    barClass: "bg-sky-400",
+    labelEs: TEXT.es.pearlTint,
+    labelEn: TEXT.en.pearlTint,
+    swatch: "#f4f4f7",
+    panelBorderClass: "border-ice/20",
+    headerAccentClass: "text-ice",
+    barClass: "bg-ice",
   },
   {
     id: "indigo",
@@ -72,7 +73,7 @@ export const CARD_TINTS: readonly CardTintPreset[] = [
     id: "ruby",
     labelEs: "Rubí",
     labelEn: "Ruby",
-    swatch: "#fb7185",
+    swatch: "#dc6b75",
     panelBorderClass: "border-rose-400/20",
     headerAccentClass: "text-rose-300",
     barClass: "bg-rose-400",

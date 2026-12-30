@@ -38,15 +38,14 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       --text: #f8fafc;
       --sub: #cbd5e1;
       --muted: #94a3b8;
-      --ice: #bae6fd;
-      --ice-sky: #7dd3fc;
-      --dps: #f87171;
+      --ice: #f4f4f7;
+      --dps: #dc6b75;
       --healer: #34d399;
-      --tank: #38bdf8;
-      --support: #fbbf24;
+      --tank: #f4f4f7;
+      --support: #dfc184;
       --purple: #c084fc;
-      --gold: #f5c06b;
-      --red: #f87171;
+      --gold: #dfc184;
+      --red: #dc6b75;
       --ease: cubic-bezier(0.16, 1, 0.3, 1);
     }}
     * {{ box-sizing: border-box; margin: 0; padding: 0; }}
@@ -60,9 +59,9 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       color: var(--text);
       min-height: 100dvh;
       background:
-        radial-gradient(ellipse 80% 55% at 12% 0%, rgba(56, 189, 248, 0.16), transparent 62%),
-        radial-gradient(ellipse 70% 50% at 88% 8%, rgba(99, 102, 241, 0.12), transparent 60%),
-        radial-gradient(ellipse 85% 60% at 50% 100%, rgba(14, 165, 233, 0.10), transparent 65%),
+        radial-gradient(ellipse 80% 55% at 12% 0%, rgba(244,244,247, 0.16), transparent 62%),
+        radial-gradient(ellipse 70% 50% at 88% 8%, rgba(207,169,104, 0.12), transparent 60%),
+        radial-gradient(ellipse 85% 60% at 50% 100%, rgba(223,193,132, 0.10), transparent 65%),
         linear-gradient(165deg, #101829 0%, #0d1424 46%, #0a101c 100%);
       background-attachment: fixed;
       padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(24px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
@@ -107,8 +106,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       width: 34px;
       height: 34px;
       border-radius: 10px;
-      background: linear-gradient(145deg, rgba(125, 211, 252, 0.22), rgba(56, 189, 248, 0.06));
-      border: 1px solid rgba(186, 230, 253, 0.28);
+      background: linear-gradient(145deg, rgba(244,244,247, 0.22), rgba(244,244,247, 0.06));
+      border: 1px solid rgba(244,244,247, 0.28);
       display: grid;
       place-items: center;
       flex-shrink: 0;
@@ -160,8 +159,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       white-space: nowrap;
     }}
     .pill.live {{
-      border-color: rgba(125, 211, 252, 0.36);
-      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(244,244,247, 0.36);
+      background: rgba(244,244,247, 0.14);
       color: var(--ice);
     }}
     .pill.warn {{
@@ -176,8 +175,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       background: var(--muted);
     }}
     .pill.live .dot {{
-      background: var(--ice-sky);
-      box-shadow: 0 0 8px rgba(125, 211, 252, 0.8);
+      background: var(--ice);
+      box-shadow: 0 0 8px rgba(244,244,247, 0.8);
     }}
     .pill.warn .dot {{ background: var(--red); }}
 
@@ -199,8 +198,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       inset: 0 auto 0 0;
       width: 33.3333%;
       border-radius: 999px;
-      background: linear-gradient(180deg, rgba(186, 230, 253, 0.18), rgba(125, 211, 252, 0.10));
-      border: 1px solid rgba(186, 230, 253, 0.34);
+      background: linear-gradient(180deg, rgba(244,244,247, 0.18), rgba(244,244,247, 0.10));
+      border: 1px solid rgba(244,244,247, 0.34);
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
       transform: translate3d(0%, 0, 0);
       transition: transform 340ms var(--ease);
@@ -252,7 +251,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
     .muted {{ color: var(--muted); font-size: 12px; font-weight: 500; }}
     .sub {{ color: var(--sub); font-size: 12px; font-weight: 500; }}
     .num {{ font-variant-numeric: tabular-nums; }}
-    .ice {{ color: var(--ice); }}
+    .ice {{ color: var(--gold); }}
     .gold {{ color: var(--gold); }}
     .green {{ color: var(--healer); }}
 
@@ -401,7 +400,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
     }}
     .row-sub {{ font-size: 11px; color: var(--muted); margin-top: 2px; }}
     .row-val {{ text-align: right; flex-shrink: 0; }}
-    .row-silver {{ font-size: 13px; font-weight: 700; color: var(--ice); }}
+    .row-silver {{ font-size: 13px; font-weight: 700; color: var(--gold); }}
     .row-src {{ font-size: 10.5px; color: var(--muted); margin-top: 1px; }}
 
     /* Party Performance Table with Role Colors */
@@ -534,8 +533,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
       <div class="brand-group">
         <div class="shield" aria-hidden="true">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-            <path d="M12 2.5L4.5 5.8V11.8C4.5 16.5 7.7 20.6 12 22C16.3 20.6 19.5 16.5 19.5 11.8V5.8L12 2.5Z" stroke="#BAE6FD" stroke-width="1.8" stroke-linejoin="round" fill="rgba(125,211,252,0.14)"/>
-            <path d="M12 6.8L15 12L12 17.2L9 12L12 6.8Z" fill="#BAE6FD"/>
+            <path d="M12 2.5L4.5 5.8V11.8C4.5 16.5 7.7 20.6 12 22C16.3 20.6 19.5 16.5 19.5 11.8V5.8L12 2.5Z" stroke="#f4f4f7" stroke-width="1.8" stroke-linejoin="round" fill="rgba(244,244,247,0.14)"/>
+            <path d="M12 6.8L15 12L12 17.2L9 12L12 6.8Z" fill="#f4f4f7"/>
           </svg>
         </div>
         <div class="brand-text">
@@ -609,15 +608,15 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
             <svg id="pace-svg" class="chart-svg" viewBox="0 0 480 140" preserveAspectRatio="none" aria-hidden="true">
               <defs>
                 <linearGradient id="paceGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stop-color="#7DD3FC" stop-opacity="0.34" />
-                  <stop offset="100%" stop-color="#38BDF8" stop-opacity="0.02" />
+                  <stop offset="0%" stop-color="#f4f4f7" stop-opacity="0.34" />
+                  <stop offset="100%" stop-color="#f4f4f7" stop-opacity="0.02" />
                 </linearGradient>
               </defs>
               <line x1="0" y1="35" x2="480" y2="35" stroke="rgba(255,255,255,0.06)" stroke-dasharray="4 4"/>
               <line x1="0" y1="70" x2="480" y2="70" stroke="rgba(255,255,255,0.06)" stroke-dasharray="4 4"/>
               <line x1="0" y1="105" x2="480" y2="105" stroke="rgba(255,255,255,0.06)" stroke-dasharray="4 4"/>
               <path id="pace-area" d="" fill="url(#paceGrad)"></path>
-              <path id="pace-line" d="" fill="none" stroke="#7DD3FC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
+              <path id="pace-line" d="" fill="none" stroke="#f4f4f7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></path>
             </svg>
             <div class="chart-legend">
               <span id="lbl-chart-sub"></span>
@@ -647,7 +646,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
           <div class="bags-grid">
             <div class="bag-cell"><div id="lbl-bags" class="bag-lbl"></div><div id="val-bags" class="bag-val num">0</div></div>
             <div class="bag-cell"><div id="lbl-bag-items" class="bag-lbl"></div><div id="val-bag-items" class="bag-val num">0</div></div>
-            <div class="bag-cell"><div id="lbl-runes" class="bag-lbl" style="color:var(--ice-sky)"></div><div id="val-runes" class="bag-val num">0</div></div>
+            <div class="bag-cell"><div id="lbl-runes" class="bag-lbl" style="color:var(--ice)"></div><div id="val-runes" class="bag-val num">0</div></div>
             <div class="bag-cell"><div id="lbl-souls" class="bag-lbl" style="color:var(--purple)"></div><div id="val-souls" class="bag-val num">0</div></div>
             <div class="bag-cell"><div id="lbl-relics" class="bag-lbl" style="color:var(--gold)"></div><div id="val-relics" class="bag-val num">0</div></div>
           </div>
@@ -902,15 +901,15 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
           return {{ id: "healer", label: T.roleHealer, color: "#34d399", tint: "rgba(52,211,153,0.16)" }};
         }}
         if (member.role === "support") {{
-          return {{ id: "support", label: T.roleSupport, color: "#fbbf24", tint: "rgba(251,191,36,0.16)" }};
+          return {{ id: "support", label: T.roleSupport, color: "#dfc184", tint: "rgba(223,193,132,0.16)" }};
         }}
         if (member.role === "tank") {{
-          return {{ id: "tank", label: T.roleTank, color: "#38bdf8", tint: "rgba(56,189,248,0.16)" }};
+          return {{ id: "tank", label: T.roleTank, color: "#f4f4f7", tint: "rgba(244,244,247,0.16)" }};
         }}
         if (member.role === "unknown") {{
           return {{ id: "unknown", label: "—", color: "#cbd5e1", tint: "rgba(255,255,255,0.08)" }};
         }}
-        return {{ id: "dps", label: T.roleDps, color: "#f87171", tint: "rgba(239,68,68,0.16)" }};
+        return {{ id: "dps", label: T.roleDps, color: "#dc6b75", tint: "rgba(239,68,68,0.16)" }};
       }}
 
       function updatePaceChart(silver) {{
@@ -1038,9 +1037,9 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
         $("val-chests-mini").textContent = String(totalChests);
         var rarities = [
           {{ k: "green", lbl: T.green, col: "#34d399" }},
-          {{ k: "blue", lbl: T.blue, col: "#38bdf8" }},
+          {{ k: "blue", lbl: T.blue, col: "#8795b2" }},
           {{ k: "purple", lbl: T.purple, col: "#c084fc" }},
-          {{ k: "gold", lbl: T.gold, col: "#f5c06b" }}
+          {{ k: "gold", lbl: T.gold, col: "#dfc184" }}
         ];
         replaceList("chests-grid", rarities.map(function (r) {{
           var cnt = Number(chests[r.k]) || 0;

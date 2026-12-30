@@ -67,16 +67,6 @@ interface BattlesViewProps {
 
 type GuildSortKey = "players" | "kills" | "deaths" | "kd_ratio" | "kill_fame";
 
-const FAME_SPARKLES = [
-  { left: "14%", top: "24%", size: 7, delay: "0s", dur: "2.5s", kind: "star" },
-  { left: "36%", top: "54%", size: 5.5, delay: "0.8s", dur: "3.0s", kind: "star" },
-  { left: "58%", top: "22%", size: 6.5, delay: "1.4s", dur: "2.7s", kind: "star" },
-  { left: "78%", top: "52%", size: 5.5, delay: "0.45s", dur: "3.2s", kind: "star" },
-  { left: "26%", top: "48%", size: 2.2, delay: "1.1s", dur: "2.6s", kind: "dot" },
-  { left: "48%", top: "34%", size: 2, delay: "0.3s", dur: "2.9s", kind: "dot" },
-  { left: "70%", top: "28%", size: 2.2, delay: "1.7s", dur: "3.1s", kind: "dot" },
-] as const;
-
 const BATTLE_SWITCH_DEBOUNCE_MS = 140;
 const RATE_LIMIT_RETRY_MS = 1500;
 const MAX_SESSION_CACHE_ENTRIES = 120;
@@ -940,7 +930,7 @@ export function BattlesView({
                             {side.alliance_name && (
                               <span className="block truncate text-xs font-medium text-zinc-400">[{side.alliance_name}]</span>
                             )}
-                            <span className={`font-display block truncate text-2xl xl:text-3xl ${side.kill_fame < (i ? sideA : sideB).kill_fame ? "font-semibold text-zinc-300" : "font-bold text-white"}`}>
+                            <span className={`font-display block truncate text-2xl xl:text-3xl ${i ? "font-semibold text-crimson" : "font-bold text-champagne"}`}>
                               {side.guild_name}
                             </span>
                           </h2>
@@ -949,11 +939,11 @@ export function BattlesView({
                       {fameShare !== null && (
                         <div className="my-3">
                           <div className="font-display mb-2 grid grid-cols-[1fr_auto_1fr] items-center text-2xl font-bold tabular-nums xl:text-3xl">
-                            <span className={fameShare >= 50 ? "text-white" : "text-zinc-300"}>
+                            <span className="text-champagne">
                               {fameShare}%
                             </span>
                             <span className="text-sm font-semibold text-zinc-200 xl:text-base">{isEs ? "Reparto de fama" : "Fame share"}</span>
-                            <span className={`text-right ${100 - fameShare > 50 ? "text-white" : "text-zinc-300"}`}>
+                            <span className="text-right text-crimson">
                               {100 - fameShare}%
                             </span>
                           </div>
@@ -963,43 +953,6 @@ export function BattlesView({
                               style={{ width: `${Math.max(0, Math.min(100, fameShare))}%` }}
                             >
                               <span aria-hidden="true" className="pandora-fame-sheen" />
-                              <span aria-hidden="true" className="pandora-fame-sparkles">
-                                {FAME_SPARKLES.map((sp, i) =>
-                                  sp.kind === "star" ? (
-                                    <svg
-                                      key={i}
-                                      viewBox="0 0 12 12"
-                                      width={sp.size}
-                                      height={sp.size}
-                                      className="pandora-fame-spark"
-                                      style={{
-                                        left: sp.left,
-                                        top: sp.top,
-                                        animationDelay: sp.delay,
-                                        animationDuration: sp.dur,
-                                      }}
-                                    >
-                                      <path
-                                        d="M6 0.4C6.45 3.6 8.4 5.55 11.6 6C8.4 6.45 6.45 8.4 6 11.6C5.55 8.4 3.6 6.45 0.4 6C3.6 5.55 5.55 3.6 6 0.4Z"
-                                        fill="currentColor"
-                                      />
-                                    </svg>
-                                  ) : (
-                                    <span
-                                      key={i}
-                                      className="pandora-fame-dot"
-                                      style={{
-                                        left: sp.left,
-                                        top: sp.top,
-                                        width: `${sp.size}px`,
-                                        height: `${sp.size}px`,
-                                        animationDelay: sp.delay,
-                                        animationDuration: sp.dur,
-                                      }}
-                                    />
-                                  ),
-                                )}
-                              </span>
                             </div>
                           </div>
                         </div>
@@ -1622,10 +1575,10 @@ const GuildRow = memo(function GuildRow({
       <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.kills > 0 ? "text-[#52B788]" : "text-zinc-400"}`}>
         {g.kills}
       </td>
-      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.deaths > 0 ? "text-[#D9535F]" : "text-zinc-400"}`}>
+      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.deaths > 0 ? "text-crimson" : "text-zinc-400"}`}>
         {g.deaths}
       </td>
-      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.kills > g.deaths ? "text-[#52B788]" : g.kills < g.deaths ? "text-[#D9535F]" : "text-zinc-100"}`}>
+      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.kills > g.deaths ? "text-[#52B788]" : g.kills < g.deaths ? "text-crimson" : "text-zinc-100"}`}>
         {g.kd_ratio.toFixed(2)}
       </td>
       <td

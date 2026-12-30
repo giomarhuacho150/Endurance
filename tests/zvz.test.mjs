@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { exampleChest, createZvZParty } from "../src/lib/zvzExample.ts";
+import { summarizeLoot } from "../src/lib/zvz.ts";
+import { exampleChest, createZvZParty, createCtaSample, ctaChest } from "../src/lib/zvzExample.ts";
 import {
   lootOverview,
   playerSummary,
@@ -173,4 +174,28 @@ test("officer clearing sweep receives neutral status and exact chest item IDs st
     resolveAuditIconId("TREASURE_CEREMONIAL_RARITY2", "Cetro ornamental", 0, {}),
     "TREASURE_CEREMONIAL_RARITY2",
   );
+});
+
+test("CTA sample shares 80 guild looters, tradable pot and 3 objectives across audit and split", () => {
+  const snapshot = createCtaSample(Date.parse("2027-01-01T00:09:00Z"));
+  const guild = summarizeLoot(snapshot.guild_loot);
+  assert.equal(guild.rows.length, 80);
+  assert.equal(guild.rows.filter(row => row.combat).length, 3);
+  assert.equal(snapshot.external_loot.length, 3);
+  assert.ok(guild.bound.silver > 0);
+  for (const language of ["es", "en"]) {
+    const { names, silver, chest } = ctaChest(language, snapshot, true);
+    const split = ctaChest(language, snapshot, false);
+    assert.deepEqual(names, split.names);
+    assert.equal(silver, guild.value);
+    assert.equal(split.silver, silver);
+    assert.equal(chest.objectives, 3);
+    assert.ok(chest.sample && split.chest.sample);
+    assert.deepEqual(chest, { ...split.chest, initialReview: true });
+    assert.ok(snapshot.external_loot.every(e => !names.includes(e.player_name)));
+    assert.ok(chest.feed.some(e => e.item_id.includes("SILVERBAG")));
+    assert.doesNotMatch(chest.raw, /Bolsa de plata|Bag of Silver/);
+    const depositors = new Set(chest.raw.split("\n").slice(1).map(row => row.split("\t")[1]));
+    assert.equal(depositors.size, 77);
+  }
 });

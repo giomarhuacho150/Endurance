@@ -49,8 +49,7 @@ function cleanCardText(text: string) {
 
 type NewsArticle = AlbionNewsItem & { originalBlocks?: NewsBodyBlock[] };
 
-const MAX_GRID_NEWS = 12;
-const MAX_NEWS_FEED_ITEMS = 1 + MAX_GRID_NEWS;
+const MAX_NEWS_FEED_ITEMS = 25;
 
 // The es command also returns official Steam announcements when Albion is blocked
 // or tops up short web pages. Translate cards together and defer full bodies until opened.
@@ -76,19 +75,21 @@ async function localizedArticles(response: AlbionNewsResponse, language: Languag
   try {
     ({ texts } = await api.translateNewsText("", segments, "es"));
   } catch {
-    // Preserve native cards and retry a smaller request if a summary failed.
-    const native = cards.filter(localized);
-    if (native.length) return native;
-    const titles = await api.translateNewsText("", pending.map((item) => item.title), "es");
-    texts = titles.texts.flatMap((title) => [title, ""]);
+    // A translation outage should never shrink the official edition.
+    try {
+      const titles = await api.translateNewsText("", pending.map((item) => item.title), "es");
+      texts = titles.texts.flatMap((title, i) => [title, pending[i].summary]);
+    } catch {
+      return cards;
+    }
   }
   let index = 0;
   return cards.map((item) => {
     if (localized(item)) return item;
     return {
       ...item,
-      title: cleanCardText(texts[index++]),
-      summary: cleanCardText(texts[index++]),
+      title: cleanCardText(texts[index++] || item.title),
+      summary: cleanCardText(texts[index++] || item.summary),
       originalBlocks: item.body_blocks ?? [],
       body_blocks: [],
     };
@@ -431,7 +432,7 @@ function NewsArticleReaderModal({
                     type="button"
                     disabled={articleLink.busy}
                     onClick={() => void articleLink.open()}
-                    className="pandora-press pandora-sunlight-active relative bg-ice-sky/10 font-semibold text-ice hover:bg-ice-sky/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                    className="pandora-press pandora-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                   >
                     <span>
                       {t.newsReadFull}
@@ -449,7 +450,7 @@ function NewsArticleReaderModal({
                   type="button"
                   disabled={articleLink.busy}
                   onClick={() => void articleLink.open()}
-                  className="pandora-press pandora-sunlight-active relative bg-ice-sky/10 font-semibold text-ice hover:bg-ice-sky/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                  className="pandora-press pandora-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                 >
                   <span>
                     {t.newsReadFull}
@@ -513,7 +514,7 @@ function NewsArticleReaderModal({
                     type="button"
                     disabled={articleLink.busy}
                     onClick={() => void articleLink.open()}
-                    className="pandora-press pandora-sunlight-active relative inline-flex shrink-0 items-center gap-2 rounded-lg border border-ice/35 bg-ice-sky/[0.14] px-4 py-2 text-[13px] font-semibold text-ice hover:bg-ice-sky/[0.22] disabled:opacity-50"
+                    className="pandora-press pandora-sunlight-active relative inline-flex shrink-0 items-center gap-2 rounded-lg border border-ice/35 bg-ice/[0.14] px-4 py-2 text-[13px] font-semibold text-ice hover:bg-ice/[0.22] disabled:opacity-50"
                   >
                     <span>
                       {articleLink.busy ? t.browserOpening : t.newsContinue}
@@ -728,7 +729,7 @@ export function NewsView({ language = "es", onNotify }: NewsViewProps = {}) {
       if (forceRefresh) refreshing.current = id;
       if (forceRefresh) setLoading(true);
       try {
-        const resp = await api.fetchAlbionNews(language, forceRefresh, 25);
+        const resp = await api.fetchAlbionNews(language, forceRefresh, MAX_NEWS_FEED_ITEMS);
         if (id !== request.current || resp.is_fallback) return;
         const articles = await localizedArticles(resp, language);
         if (id !== request.current || !articles.length) return;
@@ -752,12 +753,7 @@ export function NewsView({ language = "es", onNotify }: NewsViewProps = {}) {
   }, [loadNews]);
 
   const featured = items[0] ?? null;
-  const rawGridItems = items.slice(1);
-  // Display up to 12 news cards below the hero, clamped to a multiple of 3 when >= 3.
-  const gridItems =
-    rawGridItems.length >= 3
-      ? rawGridItems.slice(0, Math.min(MAX_GRID_NEWS, Math.floor(rawGridItems.length / 3) * 3))
-      : rawGridItems;
+  const gridItems = items.slice(1);
 
   return (
     <div className="space-y-5 pb-8 [&_:focus-visible]:outline-ice">

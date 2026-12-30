@@ -21,7 +21,6 @@ import {
   PinOff,
   RefreshCw,
   Search,
-  Sparkles,
   TrendingUp,
   X,
 } from "lucide-react";
@@ -1511,7 +1510,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
     ? (resale.profit / resale.cost * 100).toFixed(1)
     : null;
   const marginColor = !resale || !resale.profit ? "text-zinc-300"
-    : resale.profit > 0 ? "text-[#52B788]" : "text-rose-300";
+    : resale.profit > 0 ? "text-[#52B788]" : "text-crimson";
   const sign = resale && resale.profit > 0 ? "+" : "";
 
   const autocompletePortal =
@@ -1547,7 +1546,6 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     onClick={() => void handleTierFilterChange(null)}
                     className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
                   >
-                    <Sparkles className="h-3.5 w-3.5" />
                     <span>{t.searchAllTiersHint}</span>
                   </button>
                 )}
@@ -2441,7 +2439,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         type="button"
                         className={`rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors ${
                           premiumResale
-                            ? "border-ice/35 bg-ice-sky/[0.14] text-ice"
+                            ? "border-ice/35 bg-ice/[0.14] text-ice"
                             : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.18] hover:text-white"
                         }`}
                         title={isEs ? "Cambiar impuesto · Venta instantánea sin comisión de orden" : "Toggle tax · Instant sale with no setup fee"}

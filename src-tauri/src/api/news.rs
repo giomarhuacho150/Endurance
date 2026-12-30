@@ -11,6 +11,7 @@ use crate::core::config::AlbionServer;
 use crate::core::i18n::Language;
 use crate::storage::db::Database;
 
+pub(crate) const NEWS_LIMIT: usize = 25;
 const NEWS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SERVER_STATUS_CACHE_TTL: Duration = Duration::from_secs(60);
 const NEWS_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -535,7 +536,7 @@ impl AlbionNewsClient {
         if let Ok(resp) = self.article_http.get(STEAM_ALBION_NEWS_API_URL).send().await {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
-                    let parsed = parse_steam_news_json(&body, 25);
+                    let parsed = parse_steam_news_json(&body, NEWS_LIMIT);
                     if !parsed.is_empty() {
                         if let Ok(mut guard) = self.steam_feed_cache.lock() {
                             *guard = Some((Instant::now(), parsed.clone()));
@@ -689,7 +690,7 @@ impl AlbionNewsClient {
         force_refresh: bool,
         limit: usize,
     ) -> AlbionNewsResponse {
-        let limit = limit.clamp(1, 25);
+        let limit = limit.clamp(1, NEWS_LIMIT);
 
         if !force_refresh {
             if let Some(resp) = self.read_fresh_cache(language, limit) {
@@ -697,7 +698,8 @@ impl AlbionNewsClient {
             }
         }
 
-        if let Some((items, source_label)) = self.fetch_live_waterfall(language, limit).await {
+        if let Some((items, source_label)) = self.fetch_live_waterfall(language).await {
+            let items = recent_news(items);
             let now_utc = Utc::now().to_rfc3339();
             if let Ok(mut guard) = self.cache.lock() {
                 guard.insert(
@@ -849,10 +851,9 @@ impl AlbionNewsClient {
     async fn fetch_live_waterfall(
         &self,
         language: Language,
-        limit: usize,
     ) -> Option<(Vec<AlbionNewsItem>, String)> {
-        let fetch_cap = limit.max(13);
-        let desired_min = fetch_cap.min(13);
+        // Cache a full edition even when the first caller requests a smaller slice.
+        let fetch_cap = NEWS_LIMIT;
         let accept_lang = match language {
             Language::Es => "es-ES,es;q=0.95,en;q=0.3",
             Language::En => "en-US,en;q=0.9",
@@ -885,7 +886,7 @@ impl AlbionNewsClient {
                         // Enrich missing cover thumbnails & full article bodies concurrently
                         // from the official localized article pages.
                         self.enrich_albion_articles(&mut parsed, accept_lang).await;
-                        if parsed.len() >= desired_min
+                        if parsed.len() >= fetch_cap
                             && (language == Language::Es
                                 || parsed.iter().any(|item| item.image_url.is_some()))
                         {
@@ -900,7 +901,7 @@ impl AlbionNewsClient {
         }
 
         // 2) Official Albion Online localized RSS feed if the origin is not challenge-gated.
-        if !albion_origin_challenged && albion_web_items.len() < desired_min {
+        if !albion_origin_challenged && albion_web_items.len() < fetch_cap {
             let rss_url = match language {
                 Language::Es => ALBION_RSS_ES_URL,
                 Language::En => ALBION_RSS_URL,
@@ -926,7 +927,7 @@ impl AlbionNewsClient {
                                 self.enrich_albion_articles(&mut albion_web_items[before..], accept_lang)
                                     .await;
                             }
-                            if albion_web_items.len() >= desired_min
+                            if albion_web_items.len() >= fetch_cap
                                 && (language == Language::Es
                                     || albion_web_items.iter().any(|item| item.image_url.is_some()))
                             {
@@ -985,7 +986,8 @@ impl AlbionNewsClient {
                 news_url(&item.url).is_some()
                     && (item.image_url.is_none() || item.body_blocks.is_empty())
             })
-            .take(13)
+            // Defer older bodies to fetch_article_body to bound concurrent requests.
+            .take(8)
             .map(|(idx, item)| {
                 (
                     idx,
@@ -1068,6 +1070,17 @@ fn normalize_news_url_key(url: &str) -> String {
         .to_string()
 }
 
+fn recent_news(items: Vec<AlbionNewsItem>) -> Vec<AlbionNewsItem> {
+    // All paths, including a direct Steam fallback, share the same deduplication.
+    let mut edition = Vec::new();
+    merge_unique_news_items(&mut edition, items, usize::MAX);
+    edition.sort_by_cached_key(|item| {
+        std::cmp::Reverse(DateTime::parse_from_rfc3339(&item.published_at_utc).ok())
+    });
+    edition.truncate(NEWS_LIMIT);
+    edition
+}
+
 fn merge_unique_news_items(
     base: &mut Vec<AlbionNewsItem>,
     extra: Vec<AlbionNewsItem>,
@@ -1080,12 +1093,13 @@ fn merge_unique_news_items(
         let candidate_url = normalize_news_url_key(&item.url);
         let candidate_title = collapse_whitespace(&item.title).to_ascii_lowercase();
         let is_dup = base.iter().any(|existing| {
-            (!candidate_url.is_empty() && normalize_news_url_key(&existing.url) == candidate_url)
+            (!item.id.is_empty() && existing.id == item.id)
+                || (!candidate_url.is_empty() && normalize_news_url_key(&existing.url) == candidate_url)
                 || (!candidate_title.is_empty()
                     && collapse_whitespace(&existing.title).to_ascii_lowercase() == candidate_title)
         }) || (item.source != "albiononline.com"
             && base.iter().any(|existing| {
-                find_matching_steam_article(
+                existing.source == "albiononline.com" && find_matching_steam_article(
                     std::slice::from_ref(&item),
                     &existing.url,
                     &existing.title,
@@ -4925,6 +4939,29 @@ mod tests {
     }
 
     #[test]
+    fn edition_keeps_the_latest_25_distinct_official_articles() {
+        let items = (1..=30).flat_map(|day| {
+            let item = AlbionNewsItem {
+                id: format!("steam-{day}"),
+                title: format!("Season patch {day}"),
+                url: format!("https://store.steampowered.com/news/app/761890/view/{day}"),
+                published_at_utc: format!("2026-12-{day:02}T00:00:00Z"),
+                source: "Albion Online".into(),
+                summary: String::new(),
+                image_url: None,
+                category: "News".into(),
+                body_blocks: vec![],
+            };
+            [item.clone(), item]
+        });
+        let edition = recent_news(items.collect());
+        assert_eq!(edition.len(), 25);
+        for (index, item) in edition.iter().enumerate() {
+            assert_eq!(item.id, format!("steam-{}", 30 - index));
+        }
+    }
+
+    #[test]
     fn merge_unique_news_items_tops_up_short_feeds_without_duplicates() {
         let mut base = vec![
             AlbionNewsItem {
@@ -4987,7 +5024,7 @@ mod tests {
                 body_blocks: vec![],
             },
         ];
-        merge_unique_news_items(&mut base, extra, 13);
+        merge_unique_news_items(&mut base, extra, NEWS_LIMIT);
         assert_eq!(base.len(), 4);
         assert_eq!(base[2].id, "albion-season-26");
         assert_eq!(base[3].id, "steam-dev-talk");

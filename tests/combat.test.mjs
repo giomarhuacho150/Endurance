@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { equalShare, fraction, perSecond, computeHourlyRate } from "../src/lib/combatMath.ts";
+import { compareItemPower, equalShare, fraction, perSecond, computeHourlyRate } from "../src/lib/combatMath.ts";
 import { listenWithSnapshot } from "../src/lib/liveSnapshot.ts";
 import {
   createExampleParty,
@@ -184,4 +184,18 @@ test("formatPartyHealingCopy strictly isolates Healers in 12-player ZvZ and fall
     ].join("\n"),
   );
   assert.ok(!fallbackEs.includes("TinyRegen"));
+});
+
+test("IP fairness includes both 100-point boundaries and follows killer minus victim", () => {
+  for (const invalid of [0, -1, Infinity, NaN]) {
+    assert.equal(compareItemPower(invalid, 1300), null);
+    assert.equal(compareItemPower(1300, invalid), null);
+  }
+  for (const delta of [-100, 0, 100]) {
+    assert.deepEqual(compareItemPower(1300 + delta, 1300), { kind: "fair", delta });
+  }
+  assert.deepEqual(compareItemPower(1540, 1300), { kind: "higher", delta: 240 });
+  assert.deepEqual(compareItemPower(1120, 1300), { kind: "lower", delta: -180 });
+  assert.equal(compareItemPower(1401, 1300).kind, "higher");
+  assert.equal(compareItemPower(1199, 1300).kind, "lower");
 });

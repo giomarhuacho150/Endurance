@@ -134,8 +134,8 @@ export function AvatarPickerModal({
                     onClick={() => void save(() => onSelectFrame(frameItem.id))}
                     className={`group relative flex flex-col items-center gap-2 overflow-hidden rounded-xl border px-2 py-2.5 ${
                       selected
-                        ? "border-ice/55 bg-ice-sky/[0.12] text-ice shadow-[inset_0_0_0_1px_rgba(186,230,253,0.32),inset_0_1px_0_rgba(255,255,255,0.16)]"
-                        : "border-white/[0.09] bg-black/24 text-zinc-300 hover:border-ice/42 hover:text-white hover:shadow-[inset_0_0_0_1px_rgba(186,230,253,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]"
+                        ? "border-ice/55 bg-ice/[0.12] text-ice shadow-[inset_0_0_0_1px_rgba(244,244,247,0.32),inset_0_1px_0_rgba(255,255,255,0.16)]"
+                        : "border-white/[0.09] bg-black/24 text-zinc-300 hover:border-ice/42 hover:text-white hover:shadow-[inset_0_0_0_1px_rgba(244,244,247,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]"
                     }`}
                   >
                     <span
@@ -180,8 +180,8 @@ export function AvatarPickerModal({
                     title={`${isEs ? "Retrato" : "Portrait"} #${idx + 1}`}
                     className={`group relative flex aspect-square items-center justify-center overflow-hidden rounded-xl border p-2.5 ${
                       selected
-                        ? "border-ice/55 bg-ice-sky/[0.12] shadow-[inset_0_0_0_1px_rgba(186,230,253,0.32),inset_0_1px_0_rgba(255,255,255,0.16)]"
-                        : "border-white/[0.09] bg-black/24 hover:border-ice/42 hover:shadow-[inset_0_0_0_1px_rgba(186,230,253,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]"
+                        ? "border-ice/55 bg-ice/[0.12] shadow-[inset_0_0_0_1px_rgba(244,244,247,0.32),inset_0_1px_0_rgba(255,255,255,0.16)]"
+                        : "border-white/[0.09] bg-black/24 hover:border-ice/42 hover:shadow-[inset_0_0_0_1px_rgba(244,244,247,0.22),inset_0_1px_0_rgba(255,255,255,0.14)]"
                     }`}
                   >
                     <span
@@ -231,7 +231,7 @@ export function AvatarPickerModal({
           <button
             type="button"
             onClick={onClose}
-            className="pandora-press pandora-sunlight-active relative rounded-lg border border-ice/35 bg-ice-sky/15 px-5 py-2 text-[13.5px] font-semibold text-ice hover:bg-ice-sky/22"
+            className="pandora-press pandora-sunlight-active relative rounded-lg border border-ice/35 bg-ice/15 px-5 py-2 text-[13.5px] font-semibold text-ice hover:bg-ice/22"
           >
             {isEs ? "Listo" : "Done"}
           </button>

@@ -1045,7 +1045,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     key={item.baseId}
                     className={
                       "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-white/[0.06] " +
-                      (highlightIdx === i ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(186,230,253,0.24)]" : "")
+                      (highlightIdx === i ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(244,244,247,0.24)]" : "")
                     }
                     onMouseEnter={() => setHighlightIdx(i)}
                     onClick={() => handleSelectRecent(item)}
@@ -1080,7 +1080,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     onClick={() => selectCatalogItem(item)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
                       active
-                        ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(186,230,253,0.24)]"
+                        ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(244,244,247,0.24)]"
                         : "text-zinc-200 hover:bg-white/[0.06]"
                     }`}
                   >
@@ -1141,8 +1141,8 @@ export const CraftingCalculator = memo(function CraftingCalculator({
   const toggle = (label: string, value: boolean, update: (next: boolean) => void, note: string, iconSrc: string) => (
     <button type="button" role="switch" aria-checked={value} onClick={() => update(!value)}
       className="group flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-left motion-safe:transition-colors hover:bg-white/[0.05]">
-      <span className="flex h-5 w-9 shrink-0 items-center rounded-full border border-white/[0.10] bg-white/15 p-0.5 motion-safe:transition-colors group-aria-checked:border-ice/30 group-aria-checked:bg-ice-sky/25">
-        <span className="size-3.5 rounded-full bg-zinc-300 motion-safe:transition-transform duration-400 ease-(--wl-ease) group-aria-checked:translate-x-4 group-aria-checked:bg-ice" />
+      <span className="flex h-5 w-9 shrink-0 items-center rounded-full border border-white/[0.10] bg-graphite p-0.5 motion-safe:transition-colors group-aria-checked:border-ice group-aria-checked:bg-ice">
+        <span className="size-3.5 rounded-full bg-zinc-300 motion-safe:transition-transform duration-400 ease-(--wl-ease) group-aria-checked:translate-x-4 group-aria-checked:bg-zinc-800" />
       </span>
       <span className="font-semibold text-zinc-100">
         <span className="flex items-center gap-1.5">
@@ -1393,7 +1393,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               {bonusCity && location === "city" && bonusCity !== craftingCity && (
                 <button
                   type="button"
-                  className={craftAction + " rounded-full px-3 py-1 text-xs"}
+                  className={craftAction + " rounded-full px-3 py-1 text-xs text-champagne!"}
                   onClick={() => setCraftingCity(bonusCity)}
                 >
                   {tr("Bono en", "Bonus in")} {bonusCity} · {tr("Aplicar", "Apply")}
@@ -1466,7 +1466,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     value > 0
       ? "text-[#4ADE80] [text-shadow:0_1px_8px_rgba(6,10,18,0.68)]"
       : value < 0
-        ? "text-[#FB7185] [text-shadow:0_1px_8px_rgba(10,8,16,0.75),0_0_1px_rgba(10,8,16,0.85)]"
+        ? "text-crimson [text-shadow:0_1px_8px_rgba(10,8,16,0.75),0_0_1px_rgba(10,8,16,0.85)]"
         : "text-zinc-100 [text-shadow:0_1px_6px_rgba(6,10,18,0.55)]";
   const tone = profitTone(ready ? r.net_profit : 0);
   const profit = ready ? fmt(r.net_profit) : "—";
@@ -1597,7 +1597,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                 {copied ? tr("Copiado ✓", "Copied ✓") : tr("Copiar lista", "Copy list")}
               </button>
               <span
-                className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-zinc-200"
+                className="rounded-full bg-champagne/10 px-3 py-1 text-[11px] font-semibold text-champagne"
                 title={String(r.effective_rrr_pct) + "%"}
               >
                 {parsedRrrOverride !== null
@@ -1720,7 +1720,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                   <button type="button" key={c.city} onClick={() => setMarket(c.city)}
                     aria-pressed={sellPriceOverride === null && c.city === effectiveSellCity}
                     className={"pandora-sunlight-hover pandora-press relative flex w-full items-center gap-2.5 rounded-lg px-2.5 aria-pressed:text-ice " +
-                      (sellPriceOverride === null && c.city === effectiveSellCity ? "bg-white/[0.09] shadow-[inset_0_0_0_1px_rgba(186,230,253,0.28)] " : "") +
+                      (sellPriceOverride === null && c.city === effectiveSellCity ? "bg-white/[0.09] shadow-[inset_0_0_0_1px_rgba(244,244,247,0.28)] " : "") +
                       (i === 0 && hasQuote
                         ? "bg-white/[0.06] py-3 text-base font-semibold text-white"
                         : "py-2 text-[13px] text-zinc-300")}>
@@ -1993,7 +1993,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
             )}
           </div>
           <div className="flex items-center justify-between gap-4 text-xs text-zinc-400">
-            <span>
+            <span className="text-champagne">
               {tr("Bono de producción", "Production bonus")} ·{" "}
               {pct(r.total_production_bonus_pct)}
               {!isHideoutMode && displayRecipe.bonus_pct > 0 && displayRecipe.bonus_city &&

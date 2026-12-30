@@ -137,10 +137,19 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
             .filter(|&(i, j)| {
                 image
                     .pixel(i, j)
-                    .is_some_and(|p| p.red() > 166 && p.green() > 180 && p.blue() > 198)
+                    .is_some_and(|p| {
+                        let pearl = p.red() > 185 && p.green() > 185 && p.blue() > 190;
+                        let gold = p.red() > 180 && p.green() > 150 && p.blue() > 95 && p.blue() < 150;
+                        pearl || gold
+                    })
             })
             .count();
         assert!(pixels > 90, "missing receipt glyphs at {x},{y}: {pixels}");
+    }
+
+    for rgb in [[244, 244, 247], [223, 193, 132], [220, 107, 117]] {
+        assert!(image.pixels().iter().any(|p| [p.red(), p.green(), p.blue()] == rgb),
+            "missing receipt palette color {rgb:?}");
     }
 
     if let Some(output) = std::env::var_os("PANDORA_RECEIPT_PROOFS") {
@@ -204,7 +213,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
 
     // Lock the same encoded bytes on the Windows and Linux CI runners.
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(crc32fast::hash(&png), 0xeda8_10be, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
+    assert_eq!(crc32fast::hash(&png), 0x43e2_cade, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
 }
 
 #[test]

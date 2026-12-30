@@ -16,7 +16,7 @@ import {
   type PandoraInfoDialogKind,
 } from "../components/AppFooter";
 import { AstraToggle } from "../components/AstraToggle";
-import type { UpdateControls } from "../components/AppUpdates";
+import { UpdateDialog, type UpdateControls } from "../components/AppUpdates";
 import { version } from "../../package.json";
 import { BannerArt, CardArt } from "../components/BannerArt";
 import type { BannerFrame } from "../lib/bannerCatalog";
@@ -31,7 +31,7 @@ import {
   getSortedSupporters,
   getTotalSilver,
 } from "../lib/supporters";
-import { formatSilver, TEXT } from "../lib/i18n";
+import { formatSilver, TEXT, UPDATE_PREVIEW_TEXT } from "../lib/i18n";
 import { subscribeListenerStatus } from "../lib/session";
 import { useBrowserLink } from "../lib/useBrowserLink";
 import { api, copyToClipboard } from "../lib/tauri";
@@ -67,6 +67,31 @@ interface SettingsViewProps {
   onSaveConfig: (next: AppConfig) => Promise<void>;
   onCaptureSaved: (patch: Pick<AppConfig, "live_capture_enabled" | "capture_adapter" | "capture_debug_log">) => void;
   onNotify: (msg: string) => void;
+}
+
+function PreviewUpdateButton({ language }: { language: Language }) {
+  const [open, setOpen] = useState(false);
+  const copy = UPDATE_PREVIEW_TEXT[language];
+  return (
+    <>
+      <button type="button" className="text-xs text-zinc-400 hover:text-ice" onClick={() => setOpen(true)}>
+        {copy.button}
+      </button>
+      {open && (
+        <UpdateDialog
+          preview
+          language={language}
+          update={{
+            version: "0.9.1-preview",
+            url: "",
+            highlights: copy.highlights,
+          }}
+          onClose={() => setOpen(false)}
+          onNotify={() => {}}
+        />
+      )}
+    </>
+  );
 }
 
 function ExternalLinkButton({ url, label, isEs, primary, discord, onNotify }: {
@@ -420,7 +445,7 @@ export function SettingsView({
     connState === "connected"
       ? {
           label: isEs ? "Conectado" : "Connected",
-          dotCls: "bg-ice-sky",
+          dotCls: "bg-ice",
           textCls: "text-white",
         }
       : needsSetup
@@ -484,13 +509,13 @@ export function SettingsView({
                   onClick={() => scrollToSection(item.id)}
                   className={`pandora-press pandora-sunlight-hover relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] ${
                     active
-                      ? "border-white/[0.20] bg-white/[0.10] font-semibold text-white"
+                      ? "border-white/[0.20] bg-white/[0.10] font-semibold text-ice"
                       : "border-transparent font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white"
                   }`}
                 >
                   <span
                     aria-hidden="true"
-                    className="wl-slide absolute top-2 bottom-2 left-0 hidden w-[2px] rounded-full bg-zinc-100 md:block"
+                    className="wl-slide absolute top-2 bottom-2 left-0 hidden w-[2px] rounded-full bg-ice md:block"
                     style={{ transform: active ? "scaleY(1)" : "scaleY(0)" }}
                   />
                   {item.label}
@@ -700,7 +725,7 @@ export function SettingsView({
                         )}
                         <div className="flex items-center gap-2.5">
                           <span className="flex-1 text-[13px] text-zinc-300">
-                            {isEs ? "Autorización manual" : "Manual authorization"}
+                            {diagnostic.os === "linux" ? t.linuxCommandHelp : isEs ? "Autorización manual" : "Manual authorization"}
                           </span>
                           <button
                             type="button"
@@ -776,7 +801,7 @@ export function SettingsView({
                     onClick={() => onChangeLanguage("es")}
                     className={`rounded-md px-4 py-1.5 text-[13.5px] font-semibold transition-colors ${
                       language === "es"
-                        ? "bg-zinc-100 text-zinc-950"
+                        ? "bg-ice text-zinc-950"
                         : "text-zinc-300 hover:text-white"
                     }`}
                   >
@@ -787,7 +812,7 @@ export function SettingsView({
                     onClick={() => onChangeLanguage("en")}
                     className={`rounded-md px-4 py-1.5 text-[13.5px] font-semibold transition-colors ${
                       language === "en"
-                        ? "bg-zinc-100 text-zinc-950"
+                        ? "bg-ice text-zinc-950"
                         : "text-zinc-300 hover:text-white"
                     }`}
                   >
@@ -1063,14 +1088,10 @@ export function SettingsView({
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="min-w-0 space-y-1">
                   <div className="text-[15.5px] font-medium text-white">
-                    {isEs
-                      ? "Privacidad y cumplimiento de Albion Online"
-                      : "Privacy & Albion Online compliance"}
+                    {t.privacyTitle}
                   </div>
                   <div className="text-[14px] text-zinc-300">
-                    {isEs
-                      ? "Tus datos se guardan en tu equipo y la lectura del juego es estrictamente de solo lectura."
-                      : "Your data is stored locally on your PC and game reading is strictly read-only."}
+                    {t.privacySummary}
                   </div>
                 </div>
                 <button
@@ -1283,10 +1304,11 @@ export function SettingsView({
                     onNotify={onNotify}
                   />
                 </div>
+                {import.meta.env.DEV && <PreviewUpdateButton language={language} />}
                 <div
                   role="status"
                   aria-live="polite"
-                  className="text-[13px] text-zinc-200 empty:hidden"
+                  className="max-w-sm text-[13px] leading-relaxed text-zinc-200 empty:hidden lg:text-right"
                 >
                   {updates.status === "current" && (
                     <span className="pandora-update-check-pop inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/[0.11] px-3 py-1 text-[12.5px] font-medium text-emerald-200 tabular-nums">

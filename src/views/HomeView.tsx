@@ -632,8 +632,8 @@ export function HomeView({
                   </span>
 
                   {isLiveRunning && (
-                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-sky-200">
-                      <span className="inline-flex h-2 w-2 rounded-full bg-sky-300 ring-2 ring-sky-300/25" />
+                    <span className="inline-flex items-center gap-1.5 text-[12px] font-medium text-ice">
+                      <span className="inline-flex h-2 w-2 rounded-full bg-ice ring-2 ring-ice/25" />
                       <span>{isEs ? "En vivo" : "Live"}</span>
                     </span>
                   )}

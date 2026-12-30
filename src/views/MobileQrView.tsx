@@ -132,11 +132,11 @@ function previewRoleMeta(role: PartyRole, isEs: boolean) {
     case "healer":
       return { label: "Healer", color: "#34D399", tint: "rgba(52, 211, 153, 0.22)" };
     case "support":
-      return { label: isEs ? "Soporte" : "Support", color: "#818CF8", tint: "rgba(129, 140, 248, 0.22)" };
+      return { label: isEs ? "Soporte" : "Support", color: "#c5b8d7", tint: "rgba(197,184,215, 0.22)" };
     case "tank":
-      return { label: isEs ? "Tanque" : "Tank", color: "#FBBF24", tint: "rgba(251, 191, 36, 0.22)" };
+      return { label: isEs ? "Tanque" : "Tank", color: "#dfc184", tint: "rgba(223,193,132, 0.22)" };
     case "dps":
-      return { label: "DPS", color: "#38BDF8", tint: "rgba(56, 189, 248, 0.22)" };
+      return { label: "DPS", color: "#f4f4f7", tint: "rgba(244,244,247, 0.22)" };
     default:
       return { label: "—", color: "#CBD5E1", tint: "rgba(255,255,255,0.08)" };
   }
@@ -163,12 +163,12 @@ function PreviewPaceChart({ silver, height = 44 }: { silver: number; height?: nu
     <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full" style={{ height }} aria-hidden>
       <defs>
         <linearGradient id="qrPreviewPace" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#7DD3FC" stopOpacity="0.34" />
-          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.02" />
+          <stop offset="0%" stopColor="#f4f4f7" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#f4f4f7" stopOpacity="0.02" />
         </linearGradient>
       </defs>
       <path d={area} fill="url(#qrPreviewPace)" />
-      <path d={line} fill="none" stroke="#7DD3FC" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+      <path d={line} fill="none" stroke="#f4f4f7" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -380,10 +380,10 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   });
 
   return (
-    <div className="[&_:focus-visible]:outline-ice flex tabular-nums min-h-[calc(100vh-120px)] items-center justify-center">
-      <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-10 gap-x-8 xl:gap-x-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1.12fr)]">
+    <div className="[&_:focus-visible]:outline-ice flex tabular-nums py-[clamp(12px,4vh,56px)] items-center justify-center">
+      <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-6 gap-x-8 xl:gap-x-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1.12fr)]">
         <section className="pandora-glass rounded-2xl px-[clamp(22px,2.1vw,40px)] [text-shadow:0_1px_2px_rgba(4,8,16,0.40)]">
-          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] py-5 2xl:py-7">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] py-4 2xl:py-5">
             <div>
               <h2 className="font-display text-[22px] font-semibold 2xl:text-[26px]">
                 {isEs ? "Pantalla móvil" : "Mobile display"}
@@ -392,7 +392,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 <span
                   className={
                     "size-1.5 rounded-full " +
-                    (connected ? "bg-[#52B788]" : status.running ? "bg-ice-sky" : "bg-zinc-500")
+                    (connected ? "bg-[#52B788]" : status.running ? "bg-ice" : "bg-zinc-500")
                   }
                 />
                 {statusText}
@@ -411,7 +411,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               />
             </div>
           </header>
-          <div className="flex items-center gap-6 py-6 2xl:gap-9 2xl:py-9">
+          <div className="flex items-center gap-5 py-5 2xl:gap-7 2xl:py-6">
             {status.running && qrImageSrc ? (
               <img
                 className="mobile-preview aspect-square w-[clamp(176px,16vw,264px)] shrink-0 rounded-xl bg-white p-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] [image-rendering:pixelated]"
@@ -498,13 +498,13 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             <span
               className={
                 "ml-auto flex h-5 w-9 items-center rounded-full border p-0.5 motion-safe:transition-colors " +
-                (keepAwake ? "border-ice/30 bg-ice-sky/20" : "border-white/12 bg-white/12")
+                (keepAwake ? "border-ice bg-ice" : "border-white/12 bg-graphite")
               }
             >
               <span
                 className={
                   "wl-slide size-3.5 rounded-full " +
-                  (keepAwake ? "bg-ice [transform:translateX(1rem)]" : "bg-zinc-200")
+                  (keepAwake ? "bg-zinc-800 [transform:translateX(1rem)]" : "bg-zinc-200")
                 }
               />
             </span>
@@ -535,7 +535,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
           )}
         </section>
 
-        <div className="flex flex-col items-center gap-3.5">
+        <div className="flex flex-col items-center gap-2.5">
           {/* Móvil / Tablet device preview toggle */}
           <div
             role="group"
@@ -544,7 +544,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
           >
             <span
               aria-hidden
-              className="wl-slide pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-full border border-ice/30 bg-ice-sky/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.20)]"
+              className="wl-slide pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-full border border-ice/30 bg-ice/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.20)]"
               style={{
                 transform: `translate3d(${previewDevice === "tablet" ? 100 : 0}%,0,0)`,
               }}
@@ -595,7 +595,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     <span
                       className={
                         "size-1.5 rounded-full " +
-                        (live ? "bg-ice-sky" : "bg-zinc-500")
+                        (live ? "bg-ice" : "bg-zinc-500")
                       }
                     />
                     {live
@@ -754,8 +754,8 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     <span className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-display font-bold text-white">
                       {formatDurationHms(effectiveElapsedMs)}
                     </span>
-                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold ${live ? "border-ice/35 bg-ice-sky/15 text-ice" : "border-white/10 bg-white/5 text-zinc-300"}`}>
-                      <span className={`size-1.5 rounded-full ${live ? "bg-ice-sky" : "bg-zinc-500"}`} />
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold ${live ? "border-ice/35 bg-ice/15 text-ice" : "border-white/10 bg-white/5 text-zinc-300"}`}>
+                      <span className={`size-1.5 rounded-full ${live ? "bg-ice" : "bg-zinc-500"}`} />
                       {live ? (isEs ? "En vivo" : "Live") : (isEs ? "En espera" : "Idle")}
                     </span>
                   </div>
@@ -831,9 +831,9 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                       <div className="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
                         {[
                           [isEs ? "V" : "G", session.chests.green, "#34D399"],
-                          [isEs ? "A" : "B", session.chests.blue, "#38BDF8"],
+                          [isEs ? "A" : "B", session.chests.blue, "#8795b2"],
                           [isEs ? "M" : "P", session.chests.purple, "#C084FC"],
-                          [isEs ? "D" : "Go", session.chests.gold, "#F5C06B"],
+                          [isEs ? "D" : "Go", session.chests.gold, "#dfc184"],
                         ].map(([lbl, cnt, col]) => (
                           <div key={String(lbl)} className="rounded-md border border-white/[0.07] bg-white/[0.04] py-1">
                             <div className="font-bold" style={{ color: String(col) }}>{lbl}</div>

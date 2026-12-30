@@ -20,10 +20,10 @@ export function BattleMvp({ detail, language }: { detail: BattleDetail; language
     .filter(Boolean).join(" ");
   return (
     <aside className="ml-auto flex max-w-full items-center gap-2.5 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3 py-2 text-xs text-zinc-300">
-      <Crown size={17} className="shrink-0 text-ice" />
+      <Crown size={17} className="shrink-0 text-champagne" />
       <div className="min-w-0">
         <h3 className="font-medium">{es ? "MVP de la batalla" : "Battle MVP"}</h3>
-        <div className="selectable-text font-display max-w-40 truncate text-base font-semibold text-ice"
+        <div className="selectable-text font-display max-w-40 truncate text-base font-semibold text-champagne"
           title={[player.name, guild].filter(Boolean).join(" · ")}>
           {player.name}
         </div>

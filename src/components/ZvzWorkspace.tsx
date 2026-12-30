@@ -4,6 +4,7 @@ import { ChevronDown, Minus, Plus } from "lucide-react";
 import { liveLootDisplay } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
+import { createCtaSample } from "../lib/zvzExample";
 import { summarizeLoot, type OfficerRow } from "../lib/zvz";
 import type { Language, ZvzControls, ZvzSnapshot } from "../types/pandora";
 import { AlbionItemIcon } from "./AlbionItemIcon";
@@ -174,21 +175,25 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   language: Language;
   active: boolean;
   zone: string | null;
-  onStart: (data: ZvzSnapshot, activity: Mode, review: boolean) => void;
+  onStart: (data: ZvzSnapshot, activity: Mode, review: boolean, sample: boolean) => void;
 }) {
   const t = TEXT[language];
   const [mode, setMode] = useState<Mode>("castles");
   const [showExternal, setShowExternal] = useState(false);
-  const { snapshot, pending, offline, change } = useOfficerLedger(active);
+  const [demo, setDemo] = useState<ZvzSnapshot>();
+  const live = useOfficerLedger(active && !demo);
+  const snapshot = demo ?? live.snapshot;
+  const offline = !demo && live.offline;
+  const change = live.change;
   const guild = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);
   const external = useMemo(() => summarizeLoot(snapshot?.external_loot ?? []), [snapshot]);
-  const disabled = pending || !snapshot;
+  const disabled = !demo && (live.pending || !snapshot);
   const cta = mode === "zvz";
   const fmt = (n: number) => formatSilver(n, language);
   const scope = snapshot?.scope ?? "guild";
   async function open(review: boolean) {
-    const latest = await change();
-    if (latest) onStart(latest, mode, review);
+    const latest = demo ?? await change();
+    if (latest) onStart(latest, mode, review, !!demo);
   }
 
   return (
@@ -198,11 +203,25 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-[#101014]/95 via-black/10 to-black/45" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-6" role="group" aria-label={t.officerModes}>
-            <button type="button" className={tab} aria-pressed={!cta} onClick={() => setMode("castles")}>{t.officerCastles}</button>
+          <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/65 p-1 shadow-sm [&>button]:rounded-full [&>button]:border-0 [&>button]:px-4 [&>button[aria-pressed=true]]:bg-white/15" role="group" aria-label={t.officerModes}>
+            <button type="button" className={tab} aria-pressed={!cta} onClick={() => { setDemo(undefined); setMode("castles"); }}>{t.officerCastles}</button>
             <button type="button" className={tab} aria-pressed={cta} onClick={() => setMode("zvz")}>{t.officerCta}</button>
           </div>
-          {zone && <span className="text-xs font-medium text-zinc-200">{zone}</span>}
+          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
+            {demo ? <span role="status">{t.localSample}</span> : zone && <span>{zone}</span>}
+            <button type="button" className={secondary + " bg-zinc-950/55"} disabled={live.pending}
+              title={t.localSample}
+              onClick={() => {
+                setShowExternal(false);
+                if (demo) setDemo(undefined);
+                else {
+                  setMode("zvz");
+                  setDemo(createCtaSample());
+                }
+              }}>
+              {demo ? t.leaveSample : t.ctaLoad}
+            </button>
+          </div>
         </div>
         <div className="relative flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
@@ -218,7 +237,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
               ] as const).map(([label, amount, units]) => (
                 <div key={label} className="px-5 first:pl-0 last:pr-0 xl:px-7">
                   <dt className="text-xs text-zinc-300">{label}</dt>
-                  <dd className="font-display mt-1 flex items-baseline gap-2 text-2xl font-semibold text-zinc-50 2xl:text-3xl" title={fmt(amount)}>
+                  <dd className="font-display mt-1 flex items-baseline gap-2 text-2xl font-semibold text-champagne 2xl:text-3xl" title={fmt(amount)}>
                     {formatCompactSilver(amount, language)}
                     <span className="text-xs font-medium text-zinc-300">{units}</span>
                   </dd>
@@ -227,9 +246,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             </dl>
           </div>
           <div className="flex flex-wrap gap-2.5">
-            <button type="button" disabled={disabled || offline} className={primary}
+            <button type="button" disabled={disabled || offline} className={secondary}
               onClick={() => void open(true)}>{t.officerReview}</button>
-            <button type="button" disabled={disabled || offline} className={cta ? secondary : primary}
+            <button type="button" disabled={disabled || offline} className={primary}
               onClick={() => void open(false)}>{t.splitLootBtn}</button>
           </div>
         </div>
@@ -237,15 +256,19 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
 
       <div className="px-6 pb-5 xl:px-9">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-white/10 py-3 text-[13px] text-zinc-300">
+          {demo ? <span>{t.scopeGuild} · {fmt(demo.roster_count)}</span> :
           <div className="flex gap-5" role="group" aria-label={t.officerScope}>
             {(["guild", "alliance"] as const).map((value) => (
               <button type="button" key={value} className={tab} disabled={disabled} aria-pressed={scope === value}
                 onClick={() => void change({ scope: value })}>{value === "guild" ? t.scopeGuild : t.scopeAlliance}</button>
             ))}
-          </div>
+          </div>}
           <ObjectiveCounter count={snapshot?.chests_opened ?? 0} language={language} disabled={disabled}
-            onChange={(objective_delta) => void change({ objective_delta })} />
-          <div className="flex items-center gap-5">
+            onChange={(objective_delta) => {
+              if (demo) setDemo({ ...demo, chests_opened: Math.max(0, demo.chests_opened + objective_delta) });
+              else void change({ objective_delta });
+            }} />
+          {!demo && <div className="flex flex-wrap items-center gap-4">
             <label className="flex cursor-pointer items-center gap-2" title={t.officerPhaseHint}>
               <input type="checkbox" className="accent-zinc-200" checked={snapshot?.loot_phase_open ?? false} disabled={disabled}
                 onChange={(event) => void change({ loot_phase_open: event.target.checked })} />
@@ -256,12 +279,12 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
                 onChange={(event) => void change({ anti_trash: event.target.checked })} />
               {t.officerTrash}
             </label>
-          </div>
+          </div>}
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs text-zinc-400">
+        {!demo && <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-zinc-400">
           <p className="leading-relaxed">{t.officerAoi}</p>
           {!!snapshot?.roster_count && <span>{t.officerRoster} · {fmt(snapshot.roster_count)}</span>}
-        </div>
+        </div>}
         {offline && <p role="status" className="text-sm text-zinc-200">{t.officerUnavailable}</p>}
         <div className="flex flex-wrap items-center justify-between gap-3 py-3">
           <h3 className="font-display text-base font-semibold">{t.officerLooters} · {fmt(guild.rows.length)}</h3>

@@ -26,13 +26,13 @@ const CHEST_VISUALS: Record<ChestRarity, ChestRarityVisual> = {
   blue: {
     rarity: "blue",
     assetSrc: "/assets/chests/chest-blue.png",
-    color: "#38BDF8",
-    accent: "#7DD3FC",
+    color: "#f4f4f7",
+    accent: "#f4f4f7",
     frameCls:
-      "border-sky-400/38 shadow-[0_6px_20px_rgba(56,189,248,0.18),inset_0_1px_0_rgba(125,211,252,0.2)]",
+      "border-ice/38 shadow-[0_6px_20px_rgba(244,244,247,0.18),inset_0_1px_0_rgba(244,244,247,0.2)]",
     glowStyle:
-      "radial-gradient(circle at 50% 55%, rgba(56,189,248,0.2), rgba(14,14,18,0.96) 72%)",
-    imgFilter: "drop-shadow(0 4px 10px rgba(56,189,248,0.3))",
+      "radial-gradient(circle at 50% 55%, rgba(244,244,247,0.2), rgba(14,14,18,0.96) 72%)",
+    imgFilter: "drop-shadow(0 4px 10px rgba(244,244,247,0.3))",
   },
   purple: {
     rarity: "purple",

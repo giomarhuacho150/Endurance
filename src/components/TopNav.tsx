@@ -260,7 +260,7 @@ export const TopNav = memo(function TopNav({
                 aria-keyshortcuts={`Alt+${index + 1}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className="relative flex min-h-[44px] shrink-0 items-center whitespace-nowrap px-3.5 py-2 text-[13px] font-semibold text-zinc-300/90 transition-colors duration-200 hover:text-white aria-[current=page]:text-white xl:px-4.5 xl:text-sm 2xl:px-5"
+                className="relative flex min-h-[44px] shrink-0 items-center whitespace-nowrap px-3.5 py-2 text-[13px] font-semibold text-zinc-300/90 transition-colors duration-200 hover:text-white aria-[current=page]:text-ice xl:px-4.5 xl:text-sm 2xl:px-5"
               >
                 <span>{item.label}</span>
               </button>
@@ -432,7 +432,7 @@ export const TopNav = memo(function TopNav({
               <span
                 role="status"
                 aria-label={isEs ? "Sincronizando perfil" : "Syncing profile"}
-                className="absolute bottom-0 left-6 size-2 rounded-full bg-sky-300 ring-2 ring-[#090C12] motion-safe:animate-pulse"
+                className="absolute bottom-0 left-6 size-2 rounded-full bg-ice ring-2 ring-[#090C12] motion-safe:animate-pulse"
               />
             )}
             <span className="hidden max-w-[104px] truncate text-[12.5px] font-medium text-white xl:inline 2xl:max-w-[132px]">

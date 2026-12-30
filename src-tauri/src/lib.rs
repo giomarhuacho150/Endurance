@@ -29,7 +29,7 @@ use crate::api::killboard::{
 };
 use crate::api::news::{
     validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
-    NewsArticleBodyResult, TranslateNewsPayload, TranslateNewsResult,
+    NewsArticleBodyResult, TranslateNewsPayload, TranslateNewsResult, NEWS_LIMIT,
 };
 use crate::api::recipes::{
     calculate_crafting_profit, CraftingProfitInput, CraftingProfitReport, CraftingRecipe,
@@ -1414,7 +1414,7 @@ async fn cmd_fetch_albion_news(
     };
     Ok(state
         .news
-        .fetch_news(lang, force_refresh.unwrap_or(false), limit.unwrap_or(13))
+        .fetch_news(lang, force_refresh.unwrap_or(false), limit.unwrap_or(NEWS_LIMIT))
         .await)
 }
 

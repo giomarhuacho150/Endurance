@@ -10,7 +10,7 @@ import {
   MapPin,
   PackageOpen,
   Shield,
-  Sparkles,
+  HandHeart,
   Swords,
   User,
   Users,
@@ -61,7 +61,7 @@ const ROLE_STYLES: Record<
     icon: HeartPulse,
   },
   dps: {
-    color: "#F87171",
+    color: "#dc6b75",
     barBg: "rgba(239, 68, 68, 0.16)",
     accentBg: "#EF4444",
     badgeCls: "border-red-400/35 bg-red-400/15 text-red-300",
@@ -79,13 +79,13 @@ const ROLE_STYLES: Record<
     icon: Shield,
   },
   support: {
-    color: "#FBBF24",
-    barBg: "rgba(251, 191, 36, 0.16)",
-    accentBg: "#FBBF24",
+    color: "#dfc184",
+    barBg: "rgba(223,193,132, 0.16)",
+    accentBg: "#dfc184",
     badgeCls: "border-amber-400/35 bg-amber-400/15 text-amber-200",
     es: "Soporte",
     en: "Support",
-    icon: Sparkles,
+    icon: HandHeart,
   },
   unknown: {
     color: "#CBD5E1",
@@ -113,7 +113,7 @@ export function PartyWorkspace({
   zone: string | null;
   feed: PartyLootFeedItem[];
   elapsedMs: number;
-  onSplit?: () => void;
+  onSplit?: (review: boolean) => void;
 }) {
   const es = language === "es";
   const share = equalShare(silver, rows.length);
@@ -229,7 +229,7 @@ export function PartyWorkspace({
               <Coins size={15} />
               {es ? "Botín total del grupo" : "Total party loot"}
             </dt>
-            <dd className={figure + " text-white"}>{fmt(silver)}</dd>
+            <dd className={figure + " text-champagne"}>{fmt(silver)}</dd>
           </div>
           <div>
             <dt className={label}>
@@ -258,9 +258,11 @@ export function PartyWorkspace({
             {zone || TEXT[language].zoneWaiting}
           </span>
         </span>
+        {onSplit && <button type="button" className="pandora-press text-[13px] font-medium text-zinc-300 hover:text-white"
+          onClick={() => onSplit(true)}>{TEXT[language].officerReview}</button>}
         {onSplit && <button
           type="button"
-          onClick={onSplit}
+          onClick={() => onSplit(false)}
           className="relative pandora-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/35 hover:bg-white/[0.14] hover:text-zinc-50 font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
         >
           <Coins size={17} />

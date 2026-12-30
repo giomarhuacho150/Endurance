@@ -245,7 +245,7 @@ export function ReceiptBannerEditorModal({
                       {isEs ? "Posición X" : "Horizontal"}
                     </span>
                     <input
-                      className="min-w-0 flex-1 accent-ice-sky"
+                      className="min-w-0 flex-1 accent-ice"
                       type="range"
                       min="0"
                       max="100"
@@ -264,7 +264,7 @@ export function ReceiptBannerEditorModal({
                       {isEs ? "Posición Y" : "Vertical"}
                     </span>
                     <input
-                      className="min-w-0 flex-1 accent-ice-sky"
+                      className="min-w-0 flex-1 accent-ice"
                       type="range"
                       min="0"
                       max="100"
@@ -281,7 +281,7 @@ export function ReceiptBannerEditorModal({
                   <label className="flex items-center gap-3">
                     <span className="shrink-0">Zoom</span>
                     <input
-                      className="min-w-0 flex-1 accent-ice-sky"
+                      className="min-w-0 flex-1 accent-ice"
                       type="range"
                       min="1"
                       max="2.5"
@@ -325,7 +325,7 @@ export function ReceiptBannerEditorModal({
                         title={label}
                         className={`group relative aspect-[5/2] overflow-hidden rounded-lg border-2 bg-surface ${
                           isSelected
-                            ? "border-ice shadow-[0_0_0_1px_rgba(186,230,253,0.3)]"
+                            ? "border-ice shadow-[0_0_0_1px_rgba(244,244,247,0.3)]"
                             : "border-white/[0.1] hover:border-white/[0.25]"
                         }`}
                       >

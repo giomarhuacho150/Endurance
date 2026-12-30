@@ -15,14 +15,12 @@ const GAP: u32 = 44;
 const LEDGER_Y: u32 = 276;
 // Guard raster allocations in bytes, independent of the number of participants.
 const MAX_RASTER_BYTES: u64 = 256 * 1024 * 1024;
-const PEARL: &str = "#E8E6F3";
-const INK: &str = "#FAFCFF";
-const HERO_INK: &str = "#F4F9FF";
-const SUBHEAD: &str = "#E8F0FA";
-const SOFT: &str = "#D6E2F0";
-const MUTED: &str = "#B6C4D6";
-const ICE: &str = "#BDEAFF";
-const ROSE: &str = "#FFC3C3";
+const PEARL: &str = "#F4F4F7";
+const GOLD: &str = "#DFC184";
+const SUBHEAD: &str = "#E8E8EC";
+const SOFT: &str = "#DADADF";
+const MUTED: &str = "#BDBDC6";
+const ROSE: &str = "#DC6B75";
 
 // No system-fonts feature, fontconfig, filesystem lookup or WebView text surface.
 #[derive(Clone, Copy)]
@@ -248,7 +246,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
 
     // Top identity bar: Guild centerpiece + slightly larger Activity line on the left;
     // subtle neutral folio ID + region + UTC stamp on the right.
-    svg.text(guild_headline, (134, 54), MONEY, 46., INK, 560);
+    svg.text(guild_headline, (134, 54), MONEY, 46., PEARL, 560);
     if receipt.subtitle.trim().is_empty() {
         svg.text(&receipt.title, (134, 98), DISPLAY, 33.5, SUBHEAD, frame - 440);
     } else if frame == WIDTH {
@@ -273,7 +271,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     // backed by a subtle translucent obsidian glass strip for snow/sky readability.
     let hero_w = frame - 2 * EDGE;
     svg.0.push_str(&format!(
-        r##"<rect x="{EDGE}" y="150" width="{hero_w}" height="108" rx="16" fill="#070E1C" fill-opacity="0.34" stroke="#ffffff" stroke-opacity="0.12"/>"##
+        r##"<rect x="{EDGE}" y="150" width="{hero_w}" height="108" rx="16" fill="#101015" fill-opacity="0.34" stroke="#ffffff" stroke-opacity="0.12"/>"##
     ));
     svg.text(
         match (receipt.audit, es) {
@@ -291,7 +289,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     svg.write(
         &format_silver(receipt.base, lang),
         (EDGE + 24, 222),
-        (MONEY, 50., HERO_INK),
+        (MONEY, 50., GOLD),
         600,
         "start",
         true,
@@ -308,7 +306,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     svg.write(
         &format_silver(i64::from(receipt.players), lang),
         (end - 24, 222),
-        (DISPLAY, 44., INK),
+        (DISPLAY, 44., PEARL),
         200,
         "end",
         true,
@@ -318,7 +316,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     let card_w = frame - 2 * EDGE;
     let card_h = ledger_card_height(entries.len());
     svg.0.push_str(&format!(
-        r##"<rect x="{EDGE}" y="{LEDGER_Y}" width="{card_w}" height="{card_h}" rx="16" fill="#070E1C" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.15"/>"##
+        r##"<rect x="{EDGE}" y="{LEDGER_Y}" width="{card_w}" height="{card_h}" rx="16" fill="#101015" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.15"/>"##
     ));
     svg.text(
         match (receipt.audit, es) {
@@ -336,7 +334,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     svg.write(
         &format_silver(receipt.total, lang),
         (end - 24, LEDGER_Y + 33),
-        (MONEY, 35., INK),
+        (MONEY, 35., GOLD),
         530,
         "end",
         true,
@@ -358,7 +356,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
             svg.write(
                 &format_silver(entry.amount, lang),
                 (rx, y),
-                (DISPLAY, 22., INK),
+                (DISPLAY, 22., if entry.amount < 0 { ROSE } else { GOLD }),
                 206 + (frame - WIDTH) / 4,
                 "end",
                 true,
@@ -380,7 +378,7 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
     // Targeted translucent dark-glass backing behind the payout table so the outer
     // Albion painting stays luminous while player names and silver remain crystal clear.
     svg.0.push_str(&format!(
-        r##"<rect x="{panel_x}" y="{top}" width="{panel_w}" height="{panel_h}" rx="18" fill="#070E1C" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.14"/>"##
+        r##"<rect x="{panel_x}" y="{top}" width="{panel_w}" height="{panel_h}" rx="18" fill="#101015" fill-opacity="0.48" stroke="#ffffff" stroke-opacity="0.14"/>"##
     ));
 
     for column in 0..layout.columns {
@@ -444,7 +442,7 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
             let amount = svg.write(
                 &format_silver(player.amount, lang),
                 (right, mid),
-                (MONEY, amount_size, INK),
+                (MONEY, amount_size, if player.attention { ROSE } else { GOLD }),
                 max_amount,
                 "end",
                 true,
@@ -454,23 +452,23 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
                 0
             } else {
                 (width(MEDIUM, &clean(&player.badge), badge_size).ceil() as u32 + 22)
-                    .min(room / 2)
+                    .min(room.saturating_sub(130).min(room * 2 / 3))
             };
             let name = svg.text(
                 &player.name,
                 (x, mid),
                 BOLD,
                 name_size,
-                INK,
+                PEARL,
                 room.saturating_sub(if badge > 0 { badge + 10 } else { 0 }),
             );
             if badge > 0 {
                 let left = x + name + 10;
-                let tint = if player.attention { ROSE } else if layout.columns > 1 { PEARL } else { ICE };
+                let tint = if player.attention { ROSE } else if player.badge.contains('+') { GOLD } else { PEARL };
                 let h = badge_size as u32 + 12;
                 let by = mid - h / 2;
                 svg.0.push_str(&format!(
-                    r##"<rect x="{left}" y="{by}" width="{badge}" height="{h}" rx="8" fill="#050B16" fill-opacity="0.42" stroke="{tint}" stroke-opacity="0.28"/>"##
+                    r##"<rect x="{left}" y="{by}" width="{badge}" height="{h}" rx="8" fill="#0E0E13" fill-opacity="0.42" stroke="{tint}" stroke-opacity="0.28"/>"##
                 ));
                 svg.text(
                     &player.badge,
@@ -489,7 +487,7 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
         let pw = layout.width - 2 * (EDGE - 12);
         let px = EDGE - 12;
         svg.0.push_str(&format!(
-            r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#070E1C" fill-opacity="0.54" stroke="#FFC3C3" stroke-opacity="0.22"/>"##
+            r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#101015" fill-opacity="0.54" stroke="{ROSE}" stroke-opacity="0.22"/>"##
         ));
         svg.text(
             &receipt.pending,
@@ -526,10 +524,10 @@ pub(super) fn foreground(receipt: &Receipt) -> Result<(Pixmap, Layout), String> 
     let mut svg = Svg(format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="{frame}" height="{height}">
       <defs><linearGradient id="veil" x2="0" y2="1">
-        <stop offset="0" stop-color="#07101E" stop-opacity=".56"/>
-        <stop offset="{upper_window}" stop-color="#081324" stop-opacity=".28"/>
-        <stop offset="{table_transition}" stop-color="#081222" stop-opacity=".44"/>
-        <stop offset="1" stop-color="#060E1B" stop-opacity=".60"/>
+        <stop offset="0" stop-color="#111116" stop-opacity=".56"/>
+        <stop offset="{upper_window}" stop-color="#15151B" stop-opacity=".28"/>
+        <stop offset="{table_transition}" stop-color="#14141A" stop-opacity=".44"/>
+        <stop offset="1" stop-color="#0E0E13" stop-opacity=".60"/>
       </linearGradient></defs>
       <rect width="100%" height="100%" fill="url(#veil)"/>
       <rect x="0.5" y="0.5" width="{border_w}" height="{border_h}" fill="none" stroke="#ffffff" stroke-opacity="0.14"/>"##,
@@ -544,7 +542,7 @@ pub(super) fn foreground(receipt: &Receipt) -> Result<(Pixmap, Layout), String> 
         let pw = layout.width - 2 * (EDGE - 12);
         let px = EDGE - 12;
         svg.0.push_str(&format!(
-            r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#070E1C" fill-opacity="0.54" stroke="#FFC3C3" stroke-opacity="0.22"/>"##
+            r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#101015" fill-opacity="0.54" stroke="{ROSE}" stroke-opacity="0.22"/>"##
         ));
         svg.text(
             &receipt.pending,

@@ -94,8 +94,10 @@ export function useAppUpdates() {
     try {
       const result = await api.checkAppUpdate();
       if (request !== sequence.current) return;
+      // A 404 before the first release and a network outage both return null.
+      // Neither is a confirmed "up to date" result.
       if (!isValidUpdatePayload(result)) {
-        setStatus(manual ? "unavailable" : "idle");
+        setStatus("unavailable");
         return;
       }
       setUpdate(result!.available);
@@ -103,7 +105,7 @@ export function useAppUpdates() {
       setStatus(result!.available ? "available" : "current");
       if (manual && result!.available) setOpen(true);
     } catch {
-      if (request === sequence.current) setStatus(manual ? "unavailable" : "idle");
+      if (request === sequence.current) setStatus("unavailable");
     } finally {
       if (request === sequence.current) busy.current = false;
     }
@@ -162,7 +164,9 @@ export function UpdateDialog({
   language,
   onClose,
   onNotify,
+  preview = false,
 }: {
+  preview?: boolean;
   update: AppUpdate;
   language: Language;
   onClose: () => void;
@@ -446,7 +450,7 @@ export function UpdateDialog({
               {!downloaded ? (
                 <button
                   type="button"
-                  disabled={downloading || openingRelease}
+                  disabled={downloading || openingRelease || (import.meta.env.DEV && preview)}
                   onClick={() => void startDownload()}
                   className="pandora-update-cta pandora-press relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-zinc-100 px-5 py-2.5 text-[13.5px] font-semibold text-slate-950 hover:bg-white disabled:opacity-55"
                 >
@@ -465,7 +469,7 @@ export function UpdateDialog({
               ) : (
                 <button
                   type="button"
-                  disabled={openingRelease}
+                  disabled={openingRelease || (import.meta.env.DEV && preview)}
                   onClick={() => void openReleasePage()}
                   className="wl-btn-secondary inline-flex items-center gap-2 rounded-full px-4.5 py-2.5 text-[13.5px]"
                 >
@@ -486,7 +490,7 @@ export function UpdateDialog({
             {directAsset && !downloaded && (
               <button
                 type="button"
-                disabled={openingRelease}
+                disabled={openingRelease || (import.meta.env.DEV && preview)}
                 onClick={() => void openReleasePage()}
                 className="inline-flex items-center gap-1 text-[12.5px] font-medium text-zinc-300 hover:text-white disabled:opacity-50"
               >

@@ -1,0 +1,92 @@
+UniqueName	ES-ES	EN-US
+T4_ORE	Mineral de hierro	Iron Ore
+T5_ORE	Mineral de titanio	Titanium Ore
+T6_ORE	Mineral de runita	Runite Ore
+T7_ORE	Mineral de meteorito	Meteorite Ore
+T8_ORE	Mineral de adamantio	Adamantium Ore
+T4_WOOD	Troncos de pino	Pine Logs
+T5_WOOD	Troncos de cedro	Cedar Logs
+T6_WOOD	Troncos de roble rojo	Bloodoak Logs
+T7_WOOD	Troncos de cortezaceniza	Ashenbark Logs
+T8_WOOD	Troncos de maderablanca	Whitewood Logs
+T4_FIBER	Cáñamo	Hemp
+T5_FIBER	Duranta	Skyflower
+T6_FIBER	Algodón ambarino	Amberleaf Cotton
+T7_FIBER	Lino solar	Sunflax
+T8_FIBER	Cáñamo fantasma	Ghost Hemp
+T4_HIDE	Piel media	Medium Hide
+T5_HIDE	Piel pesada	Heavy Hide
+T6_HIDE	Piel fornida	Robust Hide
+T7_HIDE	Piel gruesa	Thick Hide
+T8_HIDE	Piel resistente	Resilient Hide
+T4_METALBAR	Lingote de acero	Steel Bar
+T5_METALBAR	Lingote de titanio	Titanium Steel Bar
+T6_METALBAR	Lingote de runita	Runite Steel Bar
+T7_METALBAR	Lingote de meteorito	Meteorite Steel Bar
+T8_METALBAR	Lingote de adamantio	Adamantium Steel Bar
+T4_PLANKS	Tablas de pino	Pine Planks
+T5_PLANKS	Tablas de cedro	Cedar Planks
+T6_PLANKS	Tablas de roble rojo	Bloodoak Planks
+T7_PLANKS	Tablas de cortezaceniza	Ashenbark Planks
+T8_PLANKS	Tablas de maderablanca	Whitewood Planks
+T4_CLOTH	Tela fina	Fine Cloth
+T5_CLOTH	Tela decorada	Ornate Cloth
+T6_CLOTH	Tela suntuosa	Lavish Cloth
+T7_CLOTH	Tela opulenta	Opulent Cloth
+T8_CLOTH	Tela barroca	Baroque Cloth
+T4_LEATHER	Cuero trabajado	Worked Leather
+T5_LEATHER	Cuero curtido	Cured Leather
+T6_LEATHER	Cuero endurecido	Hardened Leather
+T7_LEATHER	Cuero reforzado	Reinforced Leather
+T8_LEATHER	Cuero fortalecido	Fortified Leather
+T4_ROCK	Travertino	Travertine
+T5_ROCK	Granito	Granite
+T6_ROCK	Pizarra	Slate
+T7_ROCK	Basalto	Basalt
+T8_ROCK	Mármol	Marble
+T4_STONEBLOCK	Bloque de travertino	Travertine Block
+T5_STONEBLOCK	Bloque de granito	Granite Block
+T6_STONEBLOCK	Bloque de pizarra	Slate Block
+T7_STONEBLOCK	Bloque de basalto	Basalt Block
+T8_STONEBLOCK	Bloque de mármol	Marble Block
+T4_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del iniciado	Adept's Carved Bone
+T5_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del experto	Expert's Carved Bone
+T6_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del maestro	Master's Carved Bone
+T7_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del gran maestro	Grandmaster's Carved Bone
+T8_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del anciano	Elder's Carved Bone
+T4_RUNE	Runa del iniciado	Adept's Rune
+T5_RUNE	Runa del experto	Expert's Rune
+T6_RUNE	Runa del maestro	Master's Rune
+T7_RUNE	Runa del gran maestro	Grandmaster's Rune
+T8_RUNE	Runa del anciano	Elder's Rune
+T4_SOUL	Alma del iniciado	Adept's Soul
+T5_SOUL	Alma del experto	Expert's Soul
+T6_SOUL	Alma del maestro	Master's Soul
+T7_SOUL	Alma del gran maestro	Grandmaster's Soul
+T8_SOUL	Alma del anciano	Elder's Soul
+T4_RELIC	Reliquia del iniciado	Adept's Relic
+T5_RELIC	Reliquia del experto	Expert's Relic
+T6_RELIC	Reliquia del maestro	Master's Relic
+T7_RELIC	Reliquia del gran maestro	Grandmaster's Relic
+T8_RELIC	Reliquia del anciano	Elder's Relic
+TREASURE_KNOWLEDGE_RARITY1	Pergamino corrompido	Corrupted Scroll
+TREASURE_KNOWLEDGE_RARITY2	Libreta fina	Thin Booklet
+TREASURE_KNOWLEDGE_RARITY3	Tomo anciano	Ancient Tome
+TREASURE_SILVERWARE_RARITY1	Copa de plata	Silver Cup
+TREASURE_SILVERWARE_RARITY2	Espejo de plata	Silver Mirror
+TREASURE_SILVERWARE_RARITY3	Lámpara de plata	Silver Candelabrum
+TREASURE_DECORATIVE_RARITY1	Simple juguete de piedra	Simple Stone Toy
+TREASURE_DECORATIVE_RARITY2	Máscara de piedra	Stone Mask
+TREASURE_DECORATIVE_RARITY3	Imagen de piedra	Stone Idol
+TREASURE_CEREMONIAL_RARITY1	Globo crucífero	Ornamental Scepter
+TREASURE_CEREMONIAL_RARITY2	Cetro ornamental	Globus Cruciger
+TREASURE_CEREMONIAL_RARITY3	Corona dorada	Golden Crown
+TREASURE_TRIBAL_RARITY1	Talismán de pluma	Feather Talisman
+TREASURE_TRIBAL_RARITY2	Atrapa sueños	Dreamcatcher
+TREASURE_TRIBAL_RARITY3	Hechizo sagrado	Holy Fetish
+TREASURE_RITUAL_RARITY1	Velas de ritual	Ritual Candles
+TREASURE_RITUAL_RARITY2	Cáliz de sangre	Blood Chalice
+TREASURE_RITUAL_RARITY3	Daga de sacrificio	Sacrificial Dagger
+TREASURE_AVALON_RARITY1	Marco dorado	Golden Frame
+TREASURE_AVALON_RARITY2	Giroscopio dorado	Golden Gyroscope
+TREASURE_AVALON_RARITY3	Sextante dorado	Golden Sextant

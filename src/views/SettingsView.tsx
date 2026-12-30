@@ -4,7 +4,6 @@ import {
   ChevronDown,
   Copy,
   ExternalLink,
-  Heart,
   MessageCircle,
   Monitor,
   RefreshCw,
@@ -16,21 +15,25 @@ import {
   PandoraInfoDialog,
   type PandoraInfoDialogKind,
 } from "../components/AppFooter";
+import { AstraToggle } from "../components/AstraToggle";
+import type { UpdateControls } from "../components/AppUpdates";
+import { version } from "../../package.json";
+import { BannerArt, CardArt } from "../components/BannerArt";
+import type { BannerFrame } from "../lib/bannerCatalog";
 import { EndSessionButton } from "../components/CombatLootSession";
-import { PlayerAvatar } from "../components/PlayerAvatar";
+import { GlassSelect } from "../components/GlassSelect";
+import { GuidesCenterModal } from "../components/GuidesCenterModal";
 import { PandoraShieldMark } from "../components/TopNav";
 import {
-  DEFAULT_SUPPORTERS_DATA,
-  fetchSupportersData,
+  COMMUNITY_DISCORD_URL,
+  formatExactSupporterSilver,
   formatSupporterSilver,
-  type SupportersData,
-} from "../data/supporters";
-import {
-  resolvePlayerAvatar,
-  resolvePlayerAvatarFrame,
-} from "../lib/avatar";
+  getSortedSupporters,
+  getTotalSilver,
+} from "../lib/supporters";
 import { formatSilver, TEXT } from "../lib/i18n";
 import { subscribeListenerStatus } from "../lib/session";
+import { useBrowserLink } from "../lib/useBrowserLink";
 import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AppConfig,
@@ -43,14 +46,59 @@ import type {
   PlayerProfileSnapshot,
 } from "../types/pandora";
 
+export const AMBIENT_THEMES = [
+  { id: "cover", es: "Igual que mi portada", en: "Match my cover", src: null },
+  { id: "hellgate", es: "Fuego de Hellgate", en: "Hellgate Fire", src: "/assets/banners/wallpaper-hellgate-lava.jpg" },
+  { id: "frost", es: "Cumbre Helada", en: "Frost Peak", src: "/assets/banners/wallpaper-fort-sterling.jpg" },
+  { id: "avalon", es: "Magia de Ávalon", en: "Magic of Avalon", src: "/assets/banners/banner-20.jpg" },
+] as const;
+
+export type AmbientTheme = (typeof AMBIENT_THEMES)[number];
+
 interface SettingsViewProps {
+  updates: UpdateControls;
+  ambient: AmbientTheme;
+  cover: { src: string; frame: BannerFrame };
+  onAmbientChange: (theme: AmbientTheme) => void;
   config: AppConfig;
   playerSnapshot?: PlayerProfileSnapshot | null;
   openCaptureGuideNonce?: number;
   onChangeLanguage: (lang: Language) => void;
   onSaveConfig: (next: AppConfig) => Promise<void>;
-  onOpenAvatarPicker: () => void;
+  onCaptureSaved: (patch: Pick<AppConfig, "live_capture_enabled" | "capture_adapter" | "capture_debug_log">) => void;
   onNotify: (msg: string) => void;
+}
+
+function ExternalLinkButton({ url, label, isEs, primary, discord, onNotify }: {
+  url: string;
+  label: string;
+  isEs: boolean;
+  primary?: boolean;
+  discord?: boolean;
+  onNotify?: (msg: string) => void;
+}) {
+  const language = isEs ? "es" : "en";
+  const { busy: opening, open: handleClick } = useBrowserLink(url, language, onNotify);
+
+  return (
+    <button
+      type="button"
+      disabled={opening}
+      onClick={() => void handleClick()}
+      className={`${
+        primary
+          ? "pandora-press pandora-sunlight-active relative border border-white/[0.24] bg-white/[0.12] font-semibold text-white hover:border-white/[0.34] hover:bg-white/[0.18]"
+          : "wl-btn-secondary"
+      } inline-flex items-center gap-2 rounded-lg px-4.5 py-2.5 text-[14px] disabled:opacity-55`}
+    >
+      {discord && <MessageCircle className="size-4 text-current" />}
+      <span className="grid" aria-live="polite">
+        <span className={opening ? "invisible col-start-1 row-start-1" : ""}>{label}</span>
+        {opening && <span className="col-start-1 row-start-1">{TEXT[language].browserOpening}</span>}
+      </span>
+      <ExternalLink className="size-3.5" />
+    </button>
+  );
 }
 
 const CACHE_DURATIONS = [
@@ -61,6 +109,7 @@ const CACHE_DURATIONS = [
 ] as const;
 
 type SettingsAnchor =
+  | "ambient"
   | "detection"
   | "profile"
   | "market"
@@ -70,12 +119,16 @@ type SettingsAnchor =
   | "about";
 
 export function SettingsView({
+  updates,
+  ambient,
+  cover,
+  onAmbientChange,
   config,
   playerSnapshot = null,
   openCaptureGuideNonce = 0,
   onChangeLanguage,
   onSaveConfig,
-  onOpenAvatarPicker,
+  onCaptureSaved,
   onNotify,
 }: SettingsViewProps) {
   const language = config.language;
@@ -83,13 +136,12 @@ export function SettingsView({
   const t = TEXT[language];
 
   const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
-  const currentAvatar = resolvePlayerAvatar(config, currentPlayerName);
-  const currentFrame = resolvePlayerAvatarFrame(config, currentPlayerName);
 
-  const [activeAnchor, setActiveAnchor] = useState<SettingsAnchor>("detection");
+  const [activeAnchor, setActiveAnchor] = useState<SettingsAnchor>("ambient");
   const [infoDialog, setInfoDialog] = useState<PandoraInfoDialogKind | null>(
     null,
   );
+  const [guidesOpen, setGuidesOpen] = useState(false);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(
     null,
@@ -108,11 +160,19 @@ export function SettingsView({
     openCaptureGuideNonce > 0,
   );
   const [advancedOpen, setAdvancedOpen] = useState(false);
-  const [captureBusy, setCaptureBusy] = useState(false);
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
+  const statusRevision = useRef(0);
+  const captureRequest = useRef(0);
+  const statsRequest = useRef(0);
+  const catalogRevision = useRef(0);
+  const changingCapture = useRef(false);
+  const refreshingCatalog = useRef(false);
+  const clearingCache = useRef(false);
+  const copying = useRef(false);
   const [authorizingCapture, setAuthorizingCapture] = useState(false);
+  const captureBusy = pendingEnabled !== null || authorizingCapture;
   const [captureFeedback, setCaptureFeedback] = useState<string | null>(null);
-  const [copiedCmd, setCopiedCmd] = useState(false);
-  const [copiedLogPath, setCopiedLogPath] = useState(false);
+  const [copied, setCopied] = useState<"command" | "path" | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -128,46 +188,47 @@ export function SettingsView({
     };
   }, []);
 
-  // Read-only Donations / Supporters Wall state
-  const [supportersData, setSupportersData] = useState<SupportersData>(
-    DEFAULT_SUPPORTERS_DATA,
-  );
-  const [copiedDiscord, setCopiedDiscord] = useState(false);
-
-  const personalDiscord =
-    supportersData.personalDiscord?.trim() || "mrbackedmil";
-  const communityDiscordUrl = (
-    supportersData.communityDiscordUrl ?? ""
-  ).trim();
+  // Read-only Community Support / Supporters showcase driven by src/lib/supporters.ts
+  const sortedSupporters = useMemo(() => getSortedSupporters(), []);
+  const totalSilver = useMemo(() => getTotalSilver(), []);
 
   const liveEnabled =
-    listenerStatus?.enabled ?? config.live_capture_enabled ?? true;
+    pendingEnabled ?? listenerStatus?.enabled ?? config.live_capture_enabled ?? true;
   const selectedAdapter = config.capture_adapter ?? "auto";
   const debugLogEnabled =
     listenerStatus?.debug_log_enabled ?? config.capture_debug_log ?? false;
 
   const loadStats = useCallback(async () => {
+    const request = ++statsRequest.current;
+    const revision = catalogRevision.current;
     try {
       const [stats, cat] = await Promise.all([
         api.getCacheStats(),
         api.getMarketCatalogStatus(),
       ]);
+      if (request !== statsRequest.current) return;
       setCacheStats(stats);
-      setCatalogStatus(cat);
+      if (revision === catalogRevision.current && !refreshingCatalog.current)
+        setCatalogStatus(cat);
     } catch {
       /* ignore outside Tauri */
     }
   }, []);
 
   const loadCaptureInfo = useCallback(async () => {
+    const request = ++captureRequest.current;
+    const revision = statusRevision.current;
     try {
       const [st, list, diag] = await Promise.all([
         api.getListenerStatus(),
         api.listNetworkAdapters(),
         api.getCaptureDiagnostic(),
       ]);
-      setListenerStatus(st);
+      if (request !== captureRequest.current) return;
       setAdapters(list);
+      // Adapter enumeration may outlive a toggle or a newer listener event.
+      if (revision !== statusRevision.current) return;
+      setListenerStatus(st);
       setDiagnostic(st.diagnostic ?? diag);
     } catch {
       /* ignore outside Tauri */
@@ -179,13 +240,10 @@ export function SettingsView({
     void loadCaptureInfo();
 
     let active = true;
-    void fetchSupportersData().then((data) => {
-      if (active) setSupportersData(data);
-    });
-
     let unlisten = () => {};
     void subscribeListenerStatus((next) => {
       if (!active) return;
+      statusRevision.current++;
       setListenerStatus(next);
       if (next.diagnostic) {
         setDiagnostic(next.diagnostic);
@@ -199,56 +257,63 @@ export function SettingsView({
       } else {
         unlisten = fn;
       }
-    });
+    }).catch(() => {});
 
     return () => {
       active = false;
+      captureRequest.current++;
+      statsRequest.current++;
+      statusRevision.current++;
       unlisten();
     };
   }, [loadStats, loadCaptureInfo]);
-
-  const sortedSupporters = useMemo(() => {
-    return [...supportersData.supporters].sort((a, b) => b.silver - a.silver);
-  }, [supportersData.supporters]);
-
-  const totalSupportedSilver = useMemo(() => {
-    return sortedSupporters.reduce((acc, entry) => acc + entry.silver, 0);
-  }, [sortedSupporters]);
 
   async function applyCaptureUpdate(next: {
     enabled: boolean;
     adapterId: string | null;
     debugLogEnabled: boolean;
   }) {
-    setCaptureBusy(true);
+    if (changingCapture.current) return;
+    changingCapture.current = true;
+    setPendingEnabled(next.enabled);
+    const revision = ++statusRevision.current;
     try {
       const updated = await api.configureLiveCapture({
         enabled: next.enabled,
         adapter_id: next.adapterId,
         debug_log_enabled: next.debugLogEnabled,
       });
-      setListenerStatus(updated);
-      if (updated.diagnostic) setDiagnostic(updated.diagnostic);
-      await onSaveConfig({
-        ...config,
+      if (revision === statusRevision.current) {
+        statusRevision.current++;
+        setListenerStatus(updated);
+        if (updated.diagnostic) setDiagnostic(updated.diagnostic);
+      }
+      // The capture command already persisted these fields in SQLite.
+      onCaptureSaved({
         live_capture_enabled: next.enabled,
         capture_adapter: next.adapterId,
         capture_debug_log: next.debugLogEnabled,
       });
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(isEs ? "No se pudo guardar la configuración de detección." : "Could not save detection settings.");
     } finally {
-      setCaptureBusy(false);
+      changingCapture.current = false;
+      setPendingEnabled(null);
     }
   }
 
   async function handleAuthorizeCapture() {
+    if (changingCapture.current) return;
+    changingCapture.current = true;
+    const revision = ++statusRevision.current;
     setAuthorizingCapture(true);
     setCaptureFeedback(null);
     try {
       const updated = await api.authorizeLiveCapture();
-      setListenerStatus(updated);
-      if (updated.diagnostic) setDiagnostic(updated.diagnostic);
+      if (revision === statusRevision.current) {
+        setListenerStatus(updated);
+        if (updated.diagnostic) setDiagnostic(updated.diagnostic);
+      }
       await loadCaptureInfo();
       if (updated.state === "waiting" || updated.state === "connected") {
         setShowSetupGuide(false);
@@ -258,58 +323,39 @@ export function SettingsView({
             : "Live detection enabled.",
         );
       } else if (updated.error_message) {
-        setCaptureFeedback(updated.error_message);
+        setCaptureFeedback(isEs ? "Revisa los permisos de Pandora." : "Check Pandora’s permissions.");
       }
-    } catch (err) {
-      const raw = String(err).replace(/^Error:\s*/i, "").trim();
+    } catch {
       setCaptureFeedback(
-        raw ||
-          (isEs
-            ? "No se pudo completar la autorización. Puedes intentarlo de nuevo o usar el comando manual."
-            : "Could not complete authorization. You can try again or use the manual command."),
+        isEs
+          ? "No se pudo completar la autorización. Vuelve a intentarlo."
+          : "Authorization failed. Please try again.",
       );
       await loadCaptureInfo();
     } finally {
+      changingCapture.current = false;
       setAuthorizingCapture(false);
     }
   }
 
-  async function handleCopyCommand() {
-    const cmd = diagnostic?.command_hint;
-    if (!cmd) return;
-    if (await copyToClipboard(cmd)) {
-      setCopiedCmd(true);
+  async function copyDiagnostic(kind: "command" | "path") {
+    const value = kind === "command" ? diagnostic?.command_hint : listenerStatus?.debug_log_path;
+    if (!value || copying.current) return;
+    copying.current = true;
+    try {
+      if (!(await copyToClipboard(value))) return;
+      setCopied(kind);
       onNotify(t.copied);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedCmd(false), 1800);
-    }
-  }
-
-  async function handleCopyLogPath() {
-    const path = listenerStatus?.debug_log_path;
-    if (!path) return;
-    if (await copyToClipboard(path)) {
-      setCopiedLogPath(true);
-      onNotify(t.copied);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedLogPath(false), 1800);
-    }
-  }
-
-  async function handleCopyPersonalDiscord() {
-    if (await copyToClipboard(personalDiscord)) {
-      setCopiedDiscord(true);
-      onNotify(
-        isEs
-          ? `Discord copiado: ${personalDiscord}`
-          : `Discord copied: ${personalDiscord}`,
-      );
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopiedDiscord(false), 1800);
+      copyTimerRef.current = setTimeout(() => setCopied(null), 1800);
+    } finally {
+      copying.current = false;
     }
   }
 
   async function handleClearPriceCache() {
+    if (clearingCache.current) return;
+    clearingCache.current = true;
     setClearing(true);
     try {
       const removed = await api.clearPriceCache();
@@ -319,27 +365,33 @@ export function SettingsView({
           ? `Precios guardados borrados (${removed}).`
           : `Saved prices cleared (${removed}).`,
       );
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(isEs ? "No se pudieron borrar los precios." : "Could not clear prices.");
     } finally {
+      clearingCache.current = false;
       setClearing(false);
     }
   }
 
   async function handleRefreshCatalog() {
+    if (refreshingCatalog.current) return;
+    refreshingCatalog.current = true;
     setSyncingCatalog(true);
     try {
       const st = await api.ensureMarketCatalog(true);
       setCatalogStatus(st);
       onNotify(
-        st.warning ??
-          (isEs
+        st.warning
+          ? (isEs ? "No se pudo actualizar todo el catálogo." : "Some items could not be updated.")
+          : (isEs
             ? `Catálogo actualizado (${formatSilver(st.total_items, language)}).`
             : `Catalog updated (${formatSilver(st.total_items, language)}).`),
       );
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(isEs ? "No se pudo actualizar el catálogo." : "Could not update the catalog.");
     } finally {
+      catalogRevision.current++;
+      refreshingCatalog.current = false;
       setSyncingCatalog(false);
     }
   }
@@ -353,7 +405,8 @@ export function SettingsView({
     setActiveAnchor(id);
     if (id === "advanced") setAdvancedOpen(true);
     const el = document.getElementById(`settings-${id}`);
-    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el?.scrollIntoView({ behavior: reduceMotion ? "instant" : "smooth", block: "start" });
   }
 
   const connState =
@@ -367,8 +420,8 @@ export function SettingsView({
     connState === "connected"
       ? {
           label: isEs ? "Conectado" : "Connected",
-          dotCls: "bg-[#52B788]",
-          textCls: "text-zinc-100",
+          dotCls: "bg-ice-sky",
+          textCls: "text-white",
         }
       : needsSetup
         ? {
@@ -380,7 +433,7 @@ export function SettingsView({
           ? {
               label: isEs ? "Desactivada" : "Off",
               dotCls: "bg-zinc-600",
-              textCls: "text-zinc-400",
+              textCls: "text-zinc-300",
             }
           : {
               label: isEs ? "Esperando a Albion" : "Waiting for Albion",
@@ -388,7 +441,9 @@ export function SettingsView({
               textCls: "text-zinc-200",
             };
 
+  const ambientLabel = isEs ? "Fondo y ambiente" : "Background and atmosphere";
   const navAnchors: { id: SettingsAnchor; label: string }[] = [
+    { id: "ambient", label: ambientLabel },
     {
       id: "detection",
       label: isEs ? "Detección en vivo" : "Live detection",
@@ -403,21 +458,21 @@ export function SettingsView({
       id: "guide",
       label: isEs ? "Guía y privacidad" : "Guide & privacy",
     },
-    { id: "donations", label: isEs ? "Donaciones" : "Donations" },
+    { id: "donations", label: isEs ? "Apoyar a Pandora" : "Support Pandora" },
     { id: "about", label: isEs ? "Acerca de Pandora" : "About Pandora" },
   ];
 
   return (
-    <div className="w-full pt-2 pb-14">
-      <div className="grid grid-cols-1 gap-8 md:grid-cols-[240px_minmax(0,1fr)] lg:gap-12">
+    <div className="mx-auto w-full max-w-[1464px] tabular-nums pt-3 pb-8">
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-[256px_minmax(0,1fr)] xl:gap-12">
         {/* Left Sticky Section Navigation */}
         <aside className="min-w-0">
-          <div className="mb-3 hidden px-3.5 text-[12.5px] font-semibold tracking-tight text-zinc-500 md:block">
+          <div className="mb-3.5 hidden px-3.5 text-[12.5px] font-semibold tracking-tight text-zinc-300 md:block">
             {t.settingsTitle}
           </div>
           <nav
             aria-label={t.settingsTitle}
-            className="flex gap-1.5 overflow-x-auto md:sticky md:top-5 md:flex-col md:gap-1"
+            className="pandora-glass flex gap-1.5 overflow-x-auto rounded-2xl p-2.5 md:sticky md:top-5 md:flex-col md:gap-1"
           >
             {navAnchors.map((item) => {
               const active = activeAnchor === item.id;
@@ -425,19 +480,19 @@ export function SettingsView({
                 <button
                   key={item.id}
                   type="button"
+                  aria-current={active ? "location" : undefined}
                   onClick={() => scrollToSection(item.id)}
-                  className={`relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] transition-colors ${
+                  className={`pandora-press pandora-sunlight-hover relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] ${
                     active
-                      ? "border-white/[0.1] bg-elevated font-semibold text-white"
-                      : "border-transparent font-medium text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100"
+                      ? "border-white/[0.20] bg-white/[0.10] font-semibold text-white"
+                      : "border-transparent font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white"
                   }`}
                 >
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="hidden md:block absolute top-2 bottom-2 left-0 w-[2px] rounded-full bg-zinc-100"
-                    />
-                  )}
+                  <span
+                    aria-hidden="true"
+                    className="wl-slide absolute top-2 bottom-2 left-0 hidden w-[2px] rounded-full bg-zinc-100 md:block"
+                    style={{ transform: active ? "scaleY(1)" : "scaleY(0)" }}
+                  />
                   {item.label}
                 </button>
               );
@@ -445,24 +500,56 @@ export function SettingsView({
           </nav>
         </aside>
 
-        {/* Right Bounded Content Column (max-w-[1120px]) */}
-        <div className="min-w-0 max-w-[1120px] divide-y divide-white/[0.08] border-t border-white/[0.08] md:border-t-0">
+        {/* Right Bounded Content Column (max-w-[1160px]) */}
+        <div className="pandora-glass min-w-0 max-w-[1160px] divide-y divide-white/10 rounded-2xl p-6 sm:p-8 xl:p-10">
+          <section id="settings-ambient" className="pb-9" aria-labelledby="ambient-title">
+            <h3 id="ambient-title" className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
+              {ambientLabel}
+            </h3>
+            <p className="mt-1.5 text-[14px] leading-relaxed text-zinc-300">
+              {isEs
+                ? "Elige el paisaje que ilumina las vistas de Pandora."
+                : "Choose the landscape backdrop displayed across Pandora."}
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
+              {AMBIENT_THEMES.map((theme) => (
+                <button
+                  key={theme.id}
+                  type="button"
+                  aria-pressed={theme.id === ambient.id}
+                  onClick={() => onAmbientChange(theme)}
+                  className="pandora-press pandora-sunlight-hover group relative overflow-hidden rounded-xl border border-white/15 bg-white/5 text-left hover:border-white/35 aria-pressed:border-white/40 aria-pressed:bg-white/[0.10]"
+                >
+                  <span className="wl-slide relative block aspect-[16/9] overflow-hidden motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105">
+                    {theme.id === "cover"
+                      ? <BannerArt {...cover} />
+                      : <CardArt src={theme.src} />}
+                  </span>
+                  <span className="relative flex min-h-12 items-center justify-between gap-1.5 px-3 py-2 text-[12.5px] font-semibold text-white">
+                    {theme[language]}
+                    {theme.id === ambient.id && <Check aria-hidden className="pandora-swap size-4 shrink-0 text-zinc-100" />}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+
           {/* 1. DETECCIÓN EN VIVO */}
-          <section id="settings-detection" className="pb-8 md:pt-0">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+          <section id="settings-detection" className="py-9">
+            <h3 className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
               {isEs ? "Detección en vivo" : "Live detection"}
             </h3>
-            <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
+            <p className="mt-1.5 text-[14px] leading-relaxed text-zinc-300">
               {isEs
-                ? "Lectura automática en vivo para registrar mazmorras, botín y combates."
+                ? "Registra tus mazmorras, botín y combates mientras juegas."
                 : "Automatic live reading to track dungeons, loot, and combat."}
             </p>
 
-            <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+            <div className="mt-6 divide-y divide-white/[0.06] border-t border-white/[0.06]">
               {/* Status + Enable / Toggle */}
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-1">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                  <div className="text-[15.5px] font-medium text-white">
                     {isEs ? "Estado de conexión" : "Connection status"}
                   </div>
                   <div className="flex items-center gap-2 text-[13.5px]">
@@ -475,7 +562,7 @@ export function SettingsView({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3.5">
                   {needsSetup && (
                     <button
                       type="button"
@@ -486,13 +573,12 @@ export function SettingsView({
                     </button>
                   )}
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-label={isEs ? "Detección en vivo" : "Live detection"}
-                    aria-checked={liveEnabled}
+                  <AstraToggle
+                    checked={liveEnabled}
                     disabled={captureBusy}
-                    onClick={() =>
+                    busy={captureBusy}
+                    ariaLabel={isEs ? "Detección en vivo" : "Live detection"}
+                    onChange={() =>
                       void applyCaptureUpdate({
                         enabled: !liveEnabled,
                         adapterId:
@@ -500,39 +586,21 @@ export function SettingsView({
                         debugLogEnabled,
                       })
                     }
-                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:opacity-50 ${
-                      liveEnabled
-                        ? "border-white/25 bg-zinc-100"
-                        : "border-white/[0.14] bg-elevated"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
-                        liveEnabled
-                          ? "translate-x-5.5 bg-canvas"
-                          : "translate-x-1 bg-zinc-400"
-                      }`}
-                    />
-                  </button>
+                  />
                 </div>
               </div>
 
               {/* Inline calm setup guide when user clicks Activar detección */}
               {needsSetup && showSetupGuide && (
                 <div className="space-y-3.5 py-5 text-[13.5px] text-zinc-300">
-                  {diagnostic && (
-                    <div className="text-[14px] font-semibold text-zinc-100">
-                      {isEs ? diagnostic.title_es : diagnostic.title_en}
-                    </div>
-                  )}
-                  <p className="leading-relaxed text-zinc-400">
-                    {diagnostic
+                  <p className="leading-relaxed text-zinc-300">
+                    {diagnostic?.os === "windows" && diagnostic.action_url
                       ? isEs
-                        ? diagnostic.summary_es
-                        : diagnostic.summary_en
+                        ? "Instala Npcap para que Pandora pueda detectar tu partida. Después, vuelve a comprobar la conexión."
+                        : "Install Npcap so Pandora can detect your game, then check the connection again."
                       : isEs
-                        ? "Concede el permiso de lectura de red de tu sistema operativo y reinicia Pandora."
-                        : "Grant network read permission on your OS and restart Pandora."}
+                        ? "Permite que Pandora lea la actividad de red de Albion y vuelve a comprobar la conexión."
+                        : "Allow Pandora to read Albion’s network activity and check the connection again."}
                   </p>
 
                   {/* Actionable OS-specific primary action */}
@@ -540,7 +608,7 @@ export function SettingsView({
                     {diagnostic?.os === "linux" && diagnostic.can_elevate_now && (
                       <button
                         type="button"
-                        disabled={authorizingCapture || captureBusy}
+                        disabled={captureBusy}
                         onClick={() => void handleAuthorizeCapture()}
                         className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                       >
@@ -564,31 +632,24 @@ export function SettingsView({
                     )}
 
                     {diagnostic?.action_url && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void api.openExternalUrl(diagnostic.action_url!)
-                        }
-                        className="wl-btn-primary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
-                      >
-                        <span>
-                          {isEs
-                            ? "Descargar Npcap (npcap.com)"
-                            : "Download Npcap (npcap.com)"}
-                        </span>
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </button>
+                      <ExternalLinkButton
+                        primary
+                        isEs={isEs}
+                        url={diagnostic.action_url}
+                        label={isEs ? "Descargar Npcap (npcap.com)" : "Download Npcap (npcap.com)"}
+                        onNotify={onNotify}
+                      />
                     )}
 
                     {diagnostic?.os === "windows" && (
                       <button
                         type="button"
-                        disabled={authorizingCapture || captureBusy}
+                        disabled={captureBusy}
                         onClick={() => void handleAuthorizeCapture()}
                         className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px]"
                       >
                         <RefreshCw
-                          className={`h-3.5 w-3.5 text-zinc-400 ${authorizingCapture ? "animate-spin" : ""}`}
+                          className={`h-3.5 w-3.5 text-zinc-300 ${authorizingCapture ? "animate-spin" : ""}`}
                         />
                         <span>
                           {isEs ? "Comprobar de nuevo" : "Check again"}
@@ -600,7 +661,7 @@ export function SettingsView({
                   {captureFeedback && (
                     <div
                       role="status"
-                      className="rounded-lg border border-[#D4B475]/25 bg-[#D4B475]/[0.06] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-200"
+                      className="rounded-lg border border-white/10 bg-white/[0.06] px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-200"
                     >
                       {captureFeedback}
                     </div>
@@ -608,20 +669,20 @@ export function SettingsView({
                 </div>
               )}
 
-              <details className="bg-canvas py-4">
-                <summary className="cursor-pointer text-[13.5px] font-medium text-zinc-300 hover:text-zinc-100">
+              <details className="py-4">
+                <summary className="cursor-pointer text-[13.5px] font-medium text-zinc-300 hover:text-white">
                   {isEs ? "Diagnóstico" : "Diagnostics"}
                 </summary>
                 <div className="mt-3 space-y-4">
-                  <dl className="flex flex-wrap gap-x-8 gap-y-2 text-[13px] text-zinc-400">
+                  <dl className="flex flex-wrap gap-x-8 gap-y-2 text-[13px] text-zinc-300">
                     {[
-                      [isEs ? "Paquetes UDP" : "UDP packets", listenerStatus?.packets_seen],
-                      [isEs ? "Eventos Photon" : "Photon events", listenerStatus?.events_decoded],
+                      [isEs ? "Mensajes recibidos" : "Messages received", listenerStatus?.packets_seen],
+                      [isEs ? "Eventos de juego" : "Game events", listenerStatus?.events_decoded],
                       [isEs ? "Eventos de botín" : "Loot events", listenerStatus?.loot_events],
                     ].map(([label, count]) => (
                       <div key={label} className="flex items-center gap-2">
                         <dt>{label}</dt>
-                        <dd className="font-medium tabular-nums text-zinc-100">
+                        <dd className="font-medium tabular-nums text-white">
                           {(count ?? 0).toLocaleString(isEs ? "es-ES" : "en-US")}
                         </dd>
                       </div>
@@ -631,27 +692,27 @@ export function SettingsView({
                     !diagnostic.command_hint.startsWith("https://") && (
                       <div className="space-y-1.5">
                         {diagnostic.is_appimage && (
-                          <div className="text-[12px] font-medium text-zinc-500">
+                          <div className="text-[12px] font-medium text-zinc-300">
                             {isEs
-                              ? "Opción permanente (extraer una vez y aplicar permiso)"
-                              : "Permanent option (extract once and grant capability)"}
+                              ? "Permiso permanente"
+                              : "Permanent permission"}
                           </div>
                         )}
                         <div className="flex items-center gap-2.5">
-                          <code className="code-mono min-w-0 flex-1 overflow-x-auto rounded-lg border border-white/[0.08] bg-surface px-3.5 py-2.5 text-[12.5px] text-zinc-200">
-                            {diagnostic.command_hint}
-                          </code>
+                          <span className="flex-1 text-[13px] text-zinc-300">
+                            {isEs ? "Autorización manual" : "Manual authorization"}
+                          </span>
                           <button
                             type="button"
-                            onClick={() => void handleCopyCommand()}
+                            onClick={() => void copyDiagnostic("command")}
                             className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3.5 py-2.5 text-[13px]"
                           >
-                            {copiedCmd ? (
-                              <Check className="h-4 w-4 text-[#52B788]" />
+                            {copied === "command" ? (
+                              <Check className="h-4 w-4 text-white" />
                             ) : (
-                              <Copy className="h-4 w-4 text-zinc-400" />
+                              <Copy className="h-4 w-4 text-zinc-300" />
                             )}
-                            <span>{isEs ? "Copiar" : "Copy"}</span>
+                            <span>{isEs ? "Copiar comando" : "Copy command"}</span>
                           </button>
                         </div>
                       </div>
@@ -662,10 +723,10 @@ export function SettingsView({
               {/* Reset live session row */}
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                  <div className="text-[15px] font-medium text-white">
                     {isEs ? "Terminar sesión" : "End session"}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[13.5px] text-zinc-300">
                     {isEs
                       ? "Pone a cero el temporizador, cofres y botín acumulado de la sesión actual."
                       : "Clears timer, chests, and accumulated loot for the current session."}
@@ -684,49 +745,25 @@ export function SettingsView({
           </section>
 
           {/* 2. PERFIL E IDIOMA */}
-          <section id="settings-profile" className="py-8">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+          <section id="settings-profile" className="py-9">
+            <h3 className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
               {isEs ? "Perfil e idioma" : "Profile & language"}
             </h3>
+            {currentPlayerName && (
+              <p className="mt-1.5 text-[13.5px] text-zinc-300">
+                {currentPlayerName}
+                {playerSnapshot?.guild_name ? ` · ${playerSnapshot.guild_name}` : ""}
+              </p>
+            )}
 
             <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
-              {/* Avatar Row */}
-              <div className="flex flex-wrap items-center justify-between gap-4 py-5">
-                <div className="flex items-center gap-4">
-                  <PlayerAvatar
-                    src={currentAvatar}
-                    playerName={currentPlayerName}
-                    frame={currentFrame}
-                    size={56}
-                  />
-                  <div className="min-w-0 space-y-0.5">
-                    <div className="truncate text-[15px] font-semibold text-zinc-100">
-                      {currentPlayerName ?? (isEs ? "Personaje" : "Character")}
-                    </div>
-                    <div className="text-[13.5px] text-zinc-400">
-                      {isEs
-                        ? "Marco oficial de Albion, retrato o foto propia."
-                        : "Official Albion frame, portrait, or custom photo."}
-                    </div>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={onOpenAvatarPicker}
-                  className="wl-btn-secondary rounded-lg px-4 py-2 text-[13.5px]"
-                >
-                  {isEs ? "Cambiar avatar" : "Change avatar"}
-                </button>
-              </div>
-
               {/* Language Segmented Switch */}
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                  <div className="text-[15px] font-medium text-white">
                     {t.settingsLanguageTitle}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[13.5px] text-zinc-300">
                     {isEs
                       ? "Idioma de la interfaz y nombres de objetos."
                       : "Interface language and item names."}
@@ -740,7 +777,7 @@ export function SettingsView({
                     className={`rounded-md px-4 py-1.5 text-[13.5px] font-semibold transition-colors ${
                       language === "es"
                         ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:text-zinc-100"
+                        : "text-zinc-300 hover:text-white"
                     }`}
                   >
                     Español
@@ -751,7 +788,7 @@ export function SettingsView({
                     className={`rounded-md px-4 py-1.5 text-[13.5px] font-semibold transition-colors ${
                       language === "en"
                         ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:text-zinc-100"
+                        : "text-zinc-300 hover:text-white"
                     }`}
                   >
                     English
@@ -762,18 +799,18 @@ export function SettingsView({
           </section>
 
           {/* 3. DATOS DE MERCADO */}
-          <section id="settings-market" className="py-8">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+          <section id="settings-market" className="py-9">
+            <h3 className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
               {isEs ? "Datos de mercado" : "Market data"}
             </h3>
 
             <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                  <div className="text-[15px] font-medium text-white">
                     {isEs ? "Catálogo de objetos" : "Item catalog"}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[13.5px] text-zinc-300">
                     {isEs
                       ? "Sincroniza los nombres e iconos de objetos de Albion."
                       : "Sync Albion item names and icons."}
@@ -787,7 +824,7 @@ export function SettingsView({
                   className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                 >
                   <RefreshCw
-                    className={`h-4 w-4 text-zinc-400 ${syncingCatalog ? "animate-spin" : ""}`}
+                    className={`h-4 w-4 text-zinc-300 ${syncingCatalog ? "animate-spin" : ""}`}
                   />
                   <span>
                     {isEs ? "Actualizar catálogo" : "Update catalog"}
@@ -797,10 +834,10 @@ export function SettingsView({
 
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                 <div className="space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                  <div className="text-[15px] font-medium text-white">
                     {isEs ? "Precios guardados" : "Saved prices"}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[13.5px] text-zinc-300">
                     {isEs
                       ? "Borra los precios guardados para consultar cotizaciones nuevas."
                       : "Clear saved quotes to fetch fresh market prices."}
@@ -813,7 +850,7 @@ export function SettingsView({
                   onClick={() => void handleClearPriceCache()}
                   className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
                 >
-                  <Trash2 className="h-4 w-4 text-zinc-400" />
+                  <Trash2 className="h-4 w-4 text-zinc-300" />
                   <span>
                     {isEs ? "Borrar precios guardados" : "Clear saved prices"}
                   </span>
@@ -822,27 +859,27 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* 4. OPCIONES AVANZADAS (Collapsed clean disclosure toggle) */}
-          <section id="settings-advanced" className="py-6">
+          {/* 4. OPCIONES AVANZADAS (Closed-by-default accordion) */}
+          <section id="settings-advanced" className="py-9">
             <button
               type="button"
               aria-expanded={advancedOpen}
               onClick={() => setAdvancedOpen((prev) => !prev)}
-              className="flex w-full items-center justify-between gap-4 py-2 text-left transition-colors hover:text-white"
+              className="flex w-full items-center justify-between gap-4 py-1 text-left transition-colors hover:text-white"
             >
-              <div className="space-y-0.5">
-                <div className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+              <div className="space-y-1">
+                <div className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
                   {isEs ? "Opciones avanzadas" : "Advanced options"}
                 </div>
-                <div className="text-[13.5px] text-zinc-400">
+                <div className="text-[14px] text-zinc-300">
                   {isEs
-                    ? "Adaptador de red, diagnóstico y vigencia de precios."
-                    : "Network adapter, diagnostics, and saved price freshness."}
+                    ? "Conexión de red, registro de diagnóstico y vigencia de precios guardados."
+                    : "Network adapter, diagnostic log, and saved price freshness."}
                 </div>
               </div>
-              <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-surface text-zinc-400">
+              <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.1] bg-white/[0.05] text-zinc-300">
                 <ChevronDown
-                  className={`h-4 w-4 transition-transform duration-200 ${
+                  className={`wl-slide h-4.5 w-4.5 ${
                     advancedOpen ? "rotate-180" : ""
                   }`}
                 />
@@ -853,39 +890,39 @@ export function SettingsView({
               <div className="mt-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
                 {/* Network Adapter */}
                 <div className="space-y-2.5 py-5">
-                  <label className="block text-[15px] font-medium text-zinc-100">
-                    {isEs ? "Adaptador de red" : "Network adapter"}
+                  <label className="block text-[15px] font-medium text-white">
+                    {isEs ? "Conexión de red" : "Network adapter"}
                   </label>
                   <div className="flex items-center gap-2.5">
-                    <select
+                    <GlassSelect<string>
+                      label={isEs ? "Conexión de red" : "Network adapter"}
                       value={selectedAdapter}
                       disabled={captureBusy}
-                      onChange={(e) => {
-                        const val = e.target.value;
+                      className="flex-1"
+                      onChange={(val) => {
                         void applyCaptureUpdate({
                           enabled: liveEnabled,
                           adapterId: val === "auto" ? null : val,
                           debugLogEnabled,
                         });
                       }}
-                      className="wl-input flex-1 rounded-lg px-3.5 py-2 text-[13.5px]"
-                    >
-                      <option value="auto">
-                        {isEs
-                          ? "Automático (recomendado)"
-                          : "Automatic (recommended)"}
-                      </option>
-                      {adapters.map((ad) => (
-                        <option key={ad.id} value={ad.id}>
-                          {ad.label}
-                          {ad.addresses[0] ? ` · ${ad.addresses[0]}` : ""}
-                        </option>
-                      ))}
-                    </select>
+                      options={[
+                        {
+                          value: "auto",
+                          label: isEs
+                            ? "Automático (recomendado)"
+                            : "Automatic (recommended)",
+                        },
+                        ...adapters.map((ad) => ({
+                          value: ad.id,
+                          label: ad.label,
+                        })),
+                      ]}
+                    />
                     <button
                       type="button"
                       onClick={() => void loadCaptureInfo()}
-                      title={isEs ? "Detectar adaptadores" : "Refresh adapters"}
+                      title={isEs ? "Buscar conexiones" : "Refresh adapters"}
                       className="wl-btn-secondary rounded-lg p-2.5 text-zinc-300 hover:text-zinc-50"
                     >
                       <RefreshCw className="h-4 w-4" />
@@ -897,10 +934,10 @@ export function SettingsView({
                 <div className="space-y-3 py-5">
                   <div className="flex items-center justify-between gap-4">
                     <div className="space-y-0.5">
-                      <div className="text-[15px] font-medium text-zinc-100">
+                      <div className="text-[15px] font-medium text-white">
                         {isEs ? "Registro de diagnóstico" : "Diagnostic record"}
                       </div>
-                      <div className="text-[13.5px] text-zinc-400">
+                      <div className="text-[13.5px] text-zinc-300">
                         {isEs
                           ? "Guarda un registro local útil si necesitas reportar un fallo."
                           : "Saves a local diagnostic record helpful when reporting an issue."}
@@ -930,9 +967,9 @@ export function SettingsView({
                       }`}
                     >
                       <span
-                        className={`inline-block h-4 w-4 transform rounded-full transition-transform ${
+                        className={`inline-block wl-slide h-4 w-4 rounded-full ${
                           debugLogEnabled
-                            ? "translate-x-5.5 bg-canvas"
+                            ? "translate-x-5.5 bg-slate-950/85"
                             : "translate-x-1 bg-zinc-400"
                         }`}
                       />
@@ -941,16 +978,16 @@ export function SettingsView({
 
                   {debugLogEnabled && listenerStatus?.debug_log_path && (
                     <div className="flex items-center gap-2.5 rounded-lg border border-white/[0.08] bg-surface px-3.5 py-2.5 text-[12.5px] text-zinc-200">
-                      <span className="code-mono flex-1 truncate">
-                        {listenerStatus.debug_log_path}
+                      <span className="flex-1">
+                        {isEs ? "Ubicación del registro" : "Record location"}
                       </span>
                       <button
                         type="button"
-                        onClick={() => void handleCopyLogPath()}
+                        onClick={() => void copyDiagnostic("path")}
                         className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
                       >
-                        {copiedLogPath ? (
-                          <Check className="h-3.5 w-3.5 text-[#52B788]" />
+                        {copied === "path" ? (
+                          <Check className="h-3.5 w-3.5 text-white" />
                         ) : (
                           <Copy className="h-3.5 w-3.5" />
                         )}
@@ -963,12 +1000,12 @@ export function SettingsView({
                 {/* Saved Price Freshness & Counts */}
                 <div className="flex flex-wrap items-center justify-between gap-4 py-5">
                   <div className="space-y-0.5">
-                    <div className="text-[15px] font-medium text-zinc-100">
+                    <div className="text-[15px] font-medium text-white">
                       {isEs
                         ? "Vigencia de precios guardados"
                         : "Saved price freshness"}
                     </div>
-                    <div className="tabular-nums text-[13.5px] text-zinc-400">
+                    <div className="tabular-nums text-[13.5px] text-zinc-300">
                       {formatSilver(catalogStatus?.total_items ?? 0, language)}{" "}
                       {isEs ? "objetos" : "items"} ·{" "}
                       {formatSilver(cacheStats?.price_cache_rows ?? 0, language)}{" "}
@@ -976,65 +1013,61 @@ export function SettingsView({
                     </div>
                   </div>
 
-                  <select
-                    value={config.price_cache_ttl_secs}
-                    aria-label={
+                  <GlassSelect<number>
+                    label={
                       isEs
                         ? "Vigencia de precios guardados"
                         : "Saved price freshness"
                     }
-                    onChange={(e) =>
-                      void handleCacheDurationChange(Number(e.target.value))
-                    }
-                    className="wl-input rounded-lg px-3.5 py-2 text-[13.5px]"
-                  >
-                    {CACHE_DURATIONS.map((opt) => (
-                      <option key={opt.secs} value={opt.secs}>
-                        {isEs ? opt.labelEs : opt.labelEn}
-                      </option>
-                    ))}
-                  </select>
+                    value={config.price_cache_ttl_secs}
+                    className="w-auto min-w-[164px]"
+                    onChange={(secs) => void handleCacheDurationChange(secs)}
+                    options={CACHE_DURATIONS.map((opt) => ({
+                      value: opt.secs,
+                      label: isEs ? opt.labelEs : opt.labelEn,
+                    }))}
+                  />
                 </div>
               </div>
             )}
           </section>
 
           {/* 5. GUÍA Y PRIVACIDAD */}
-          <section id="settings-guide" className="py-8">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
+          <section id="settings-guide" className="py-9">
+            <h3 className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
               {isEs ? "Guía y privacidad" : "Guide & privacy"}
             </h3>
 
-            <div className="mt-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+            <div className="mt-6 divide-y divide-white/[0.06] border-t border-white/[0.06]">
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
-                    {isEs ? "Guía de Windows" : "Windows Guide"}
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[15.5px] font-medium text-white">
+                    {isEs ? "Centro de Guías de instalación" : "Installation Guides Center"}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[14px] text-zinc-300">
                     {isEs
-                      ? "Pasos para Npcap y reglas de Firewall en red local."
-                      : "Npcap setup and local network Firewall steps."}
+                      ? "Manuales editoriales paso a paso para Windows, Linux y macOS."
+                      : "Step-by-step editorial setup guides for Windows, Linux, and macOS."}
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setInfoDialog("windows")}
-                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+                  onClick={() => setGuidesOpen(true)}
+                  className="pandora-press pandora-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-white/[0.22] bg-white/[0.11] px-4 py-2.5 text-[13.5px] font-semibold text-white hover:border-white/[0.32] hover:bg-white/[0.17]"
                 >
-                  <Monitor className="h-4 w-4 text-zinc-400" />
-                  <span>{isEs ? "Abrir guía" : "Open guide"}</span>
+                  <Monitor className="h-4 w-4" />
+                  <span>{isEs ? "Abrir guías" : "Open guides"}</span>
                 </button>
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-4 py-5">
-                <div className="min-w-0 space-y-0.5">
-                  <div className="text-[15px] font-medium text-zinc-100">
+                <div className="min-w-0 space-y-1">
+                  <div className="text-[15.5px] font-medium text-white">
                     {isEs
-                      ? "Privacidad y Cumplimiento ToS"
-                      : "Privacy & ToS Compliance"}
+                      ? "Privacidad y cumplimiento de Albion Online"
+                      : "Privacy & Albion Online compliance"}
                   </div>
-                  <div className="text-[13.5px] text-zinc-400">
+                  <div className="text-[14px] text-zinc-300">
                     {isEs
                       ? "Tus datos se guardan en tu equipo y la lectura del juego es estrictamente de solo lectura."
                       : "Your data is stored locally on your PC and game reading is strictly read-only."}
@@ -1043,244 +1076,267 @@ export function SettingsView({
                 <button
                   type="button"
                   onClick={() => setInfoDialog("privacy")}
-                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
+                  className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-[13.5px]"
                 >
-                  <ShieldCheck className="h-4 w-4 text-zinc-400" />
+                  <ShieldCheck className="h-4 w-4 text-zinc-300" />
                   <span>{isEs ? "Ver detalles" : "View details"}</span>
                 </button>
               </div>
             </div>
           </section>
 
-          {/* 6. DONACIONES / MURO DE APOYO (Read-Only) */}
-          <section id="settings-donations" className="py-8">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
-              {isEs ? "Donaciones" : "Donations"}
-            </h3>
-
-            <div className="mt-4 overflow-hidden rounded-xl border border-white/[0.08] bg-surface">
-              {/* Crisp 2-Line Voluntary Non-RMT Notice + Prominent Personal Discord Copy */}
-              <div className="space-y-4 border-b border-white/[0.08] p-5 sm:p-6">
-                <div className="space-y-1 text-[13.5px] leading-snug">
-                  <p className="text-zinc-200">
+          {/* 6. APOYAR A PANDORA / COLABORADORES */}
+          <section id="settings-donations" className="py-7">
+            <div className="divide-y divide-white/[0.08] rounded-2xl border border-white/[0.10] bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
+              <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0 flex-1 space-y-2.5">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src="/assets/icons/albion/icon_module_silver.png"
+                      alt=""
+                      className="size-10 shrink-0 object-contain"
+                    />
+                    <div>
+                      <h3 className="font-display text-[21px] font-semibold tracking-tight text-white xl:text-[23px]">
+                        {isEs ? "Apoyar a Pandora" : "Support Pandora"}
+                      </h3>
+                      <p className="text-[12.5px] font-medium text-zinc-300">
+                        {isEs
+                          ? "Herramienta gratuita y de código abierto · Comunidad de jugadores"
+                          : "Free & open-source tool · Player community"}
+                      </p>
+                    </div>
+                  </div>
+                  <p className="max-w-2xl text-[13.5px] leading-relaxed text-zinc-200">
                     {isEs
-                      ? "Pandora es 100% gratuita, sin funciones de pago ni ventajas especiales."
-                      : "Pandora is 100% free, with no paid features or special perks."}
-                  </p>
-                  <p className="text-zinc-400">
-                    {isEs
-                      ? "Todo apoyo es voluntario y solo mediante trato de objetos dentro del juego, nunca RMT."
-                      : "All support is voluntary and strictly via in-game item trade, never RMT."}
+                      ? "Pandora es completamente gratuito y todas sus funciones están abiertas para todos. Si quieres apoyar voluntariamente el proyecto con Silver dentro del juego o compartir sugerencias, únete al Discord de la comunidad."
+                      : "Pandora is completely free with every feature open to everyone. If you would like to voluntarily support the project with in-game Silver or share feedback, join the community Discord."}
                   </p>
                 </div>
 
-                {/* Personal Discord Contact + 1-Click Copy */}
-                <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#D4B475]/25 bg-inset px-4 py-3.5">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2 text-[15px]">
-                      <span className="inline-flex items-center gap-2 rounded border border-[#D4B475]/25 bg-surface px-2.5 py-0.5 text-[14px] font-semibold text-zinc-100">
-                        <MessageCircle className="h-3.5 w-3.5 text-[#D4B475]" />
-                        <span>{personalDiscord}</span>
-                      </span>
-                      <span className="text-[12.5px] font-medium text-zinc-500">
-                        Discord
-                      </span>
-                    </div>
-                    <div className="text-[12.5px] text-zinc-400">
-                      {isEs
-                        ? `Coordina el trato de objetos por Discord · Personaje: ${supportersData.recipient} (${supportersData.server})`
-                        : `Coordinate item trade on Discord · Character: ${supportersData.recipient} (${supportersData.server})`}
+                <div className="flex flex-wrap items-center gap-3 lg:shrink-0 lg:flex-col lg:items-end">
+                  <div className="flex items-center gap-3 rounded-xl border border-white/[0.10] bg-white/[0.04] px-4 py-2.5">
+                    <img
+                      src="/assets/icons/albion/icon_module_silver.png"
+                      alt=""
+                      className="size-5 shrink-0 object-contain"
+                    />
+                    <div
+                      className="leading-tight"
+                      title={formatExactSupporterSilver(totalSilver, language)}
+                    >
+                      <div className="font-display text-[20px] font-bold tracking-tight text-white tabular-nums">
+                        {formatSupporterSilver(totalSilver)}
+                      </div>
+                      <div className="text-[11.5px] text-zinc-300 tabular-nums">
+                        {sortedSupporters.length === 0
+                          ? isEs
+                            ? `Aporte comunitario · v${version}`
+                            : `Community support · v${version}`
+                          : `${sortedSupporters.length} ${
+                              sortedSupporters.length === 1
+                                ? isEs
+                                  ? "colaborador"
+                                  : "supporter"
+                                : isEs
+                                  ? "colaboradores"
+                                  : "supporters"
+                            }`}
+                      </div>
                     </div>
                   </div>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyPersonalDiscord()}
-                    className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2 text-[13.5px] font-semibold transition-colors ${
-                      copiedDiscord
-                        ? "border-[#52B788]/35 bg-[#52B788]/12 text-[#52B788]"
-                        : "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475] hover:border-[#D4B475]/55 hover:bg-[#D4B475]/16"
-                    }`}
-                  >
-                    {copiedDiscord ? (
-                      <>
-                        <Check className="h-4 w-4" />
-                        <span>
-                          {isEs ? "Discord copiado" : "Discord copied"}
-                        </span>
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="h-4 w-4" />
-                        <span>
-                          {isEs ? "Copiar Discord" : "Copy Discord"}
-                        </span>
-                      </>
-                    )}
-                  </button>
+                  <ExternalLinkButton
+                    primary
+                    discord
+                    isEs={isEs}
+                    url={COMMUNITY_DISCORD_URL}
+                    label={isEs ? "Unirse al Discord para apoyar" : "Join Discord to support"}
+                    onNotify={onNotify}
+                  />
                 </div>
               </div>
 
-              {/* Read-Only Muro de apoyo */}
-              <div className="space-y-4 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-2">
-                    <Heart className="h-4 w-4 text-[#D4B475]" />
-                    <h4 className="text-[15px] font-semibold tracking-tight text-zinc-100">
-                      {isEs ? "Muro de apoyo" : "Supporters wall"}
-                    </h4>
-                  </div>
-
-                  {sortedSupporters.length > 0 && (
-                    <div className="tabular-nums flex items-center gap-2 text-[13px] text-zinc-400">
-                      <span>
-                        {sortedSupporters.length}{" "}
-                        {sortedSupporters.length === 1
-                          ? isEs
-                            ? "colaborador"
-                            : "supporter"
-                          : isEs
-                            ? "colaboradores"
-                            : "supporters"}
-                      </span>
-                      <span className="text-zinc-600">·</span>
-                      <span className="font-semibold text-[#D4B475]">
-                        {formatSupporterSilver(totalSupportedSilver, language)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-
+              {/* Supporter Wall */}
+              <div className="px-5 py-4 sm:px-6">
                 {sortedSupporters.length === 0 ? (
-                  <div className="rounded-lg border border-white/[0.06] bg-inset px-5 py-6 text-center text-[13.5px] text-zinc-400">
-                    {isEs
-                      ? "Aún no hay donaciones registradas · Quienes apoyen con objetos en el juego aparecerán aquí."
-                      : "No donations recorded yet · Supporters who gift items in-game will appear here."}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                    <span className="font-display text-[15px] font-semibold text-white">
+                      {isEs ? "Colaboradores" : "Supporters"}
+                    </span>
+                    <span className="text-zinc-300">
+                      {isEs
+                        ? "Sé el primer colaborador en aparecer aquí · Los aportes voluntarios en Silver se reconocen con su nombre."
+                        : "Be the first supporter listed here · Voluntary Silver contributions are recognized by name."}
+                    </span>
                   </div>
                 ) : (
-                  <div className="divide-y divide-white/[0.06] overflow-hidden rounded-lg border border-white/[0.08] bg-inset">
-                    {sortedSupporters.map((entry, idx) => {
-                      const subtitleParts = [entry.item, entry.server].filter(
-                        (part): part is string => Boolean(part),
-                      );
-                      return (
+                  <div className="space-y-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="font-display text-[16px] font-semibold tracking-tight text-white">
+                        {isEs ? "Colaboradores" : "Supporters"}
+                      </h4>
+                      <span className="text-[12.5px] text-zinc-300">
+                        {isEs
+                          ? "Gracias a quienes apoyan voluntariamente a la comunidad."
+                          : "Thank you to everyone voluntarily supporting the community."}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                      {sortedSupporters.map((entry, idx) => (
                         <div
                           key={`${entry.name}-${idx}`}
-                          className="flex items-center justify-between gap-4 px-4 py-3.5 transition-colors hover:bg-white/[0.02]"
+                          className="flex flex-col justify-between gap-3 rounded-xl border border-white/[0.10] bg-white/[0.04] p-3.5"
                         >
-                          <div className="flex min-w-0 items-center gap-3.5">
-                            <span
-                              className={`tabular-nums w-8 shrink-0 text-[13.5px] font-semibold ${
-                                idx === 0
-                                  ? "text-[#D4B475]"
-                                  : "text-zinc-500"
-                              }`}
-                            >
-                              #{idx + 1}
-                            </span>
+                          <div className="flex items-start justify-between gap-3">
                             <div className="min-w-0">
-                              <div className="truncate text-[15px] font-semibold text-zinc-100">
-                                {entry.name}
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="truncate font-display text-[15px] font-semibold text-white">
+                                  {entry.name}
+                                </span>
+                                {entry.badge && (
+                                  <span className="rounded-full border border-white/[0.18] bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-semibold text-zinc-100">
+                                    {entry.badge}
+                                  </span>
+                                )}
                               </div>
-                              {subtitleParts.length > 0 && (
-                                <div className="mt-0.5 truncate text-[13px] text-zinc-400">
-                                  {subtitleParts.join(" · ")}
-                                </div>
+                              {entry.note && (
+                                <p className="mt-1 text-[12.5px] leading-relaxed text-zinc-300">
+                                  {entry.note}
+                                </p>
                               )}
                             </div>
-                          </div>
-
-                          <div className="font-display tabular-nums shrink-0 text-right text-[15px] font-semibold text-[#D4B475]">
-                            {formatSupporterSilver(entry.silver, language)}
+                            <span
+                              className="inline-flex shrink-0 items-center gap-1.5 font-display text-[14px] font-semibold text-zinc-100 tabular-nums"
+                              title={formatExactSupporterSilver(entry.silverAmount, language)}
+                            >
+                              <img
+                                src="/assets/icons/albion/icon_module_silver.png"
+                                alt=""
+                                className="size-4 shrink-0 object-contain"
+                              />
+                              {formatSupporterSilver(entry.silverAmount)}
+                            </span>
                           </div>
                         </div>
-                      );
-                    })}
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>
             </div>
           </section>
 
-          {/* 7. ACERCA DE PANDORA (Closing Signature Showcase) */}
-          <section id="settings-about" className="pt-8">
-            <h3 className="font-display text-xl font-semibold tracking-tight text-zinc-100">
-              {isEs ? "Acerca de Pandora" : "About Pandora"}
-            </h3>
-            <p className="mt-1.5 text-[13.5px] leading-relaxed text-zinc-400">
-              {isEs
-                ? "Información de versión, código abierto y comunidad de Pandora."
-                : "Version information, open-source repository, and Pandora community."}
-            </p>
-
-            {/* Bold 2-Column Showcase Card with Prominent Signature GIF */}
-            <div className="mt-5 flex flex-col justify-between gap-6 rounded-xl border border-white/[0.08] bg-surface p-6 lg:flex-row lg:items-center">
-              <div className="min-w-0 flex-1 space-y-4">
+          {/* 7. Acerca de Pandora */}
+          <section id="settings-about" className="pt-7">
+            <div className="flex flex-col gap-5 rounded-2xl border border-white/[0.10] bg-white/[0.03] p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
+              <div className="min-w-0 flex-1 space-y-2.5">
                 <div className="flex items-center gap-3.5">
-                  <PandoraShieldMark size={48} />
+                  <PandoraShieldMark size={52} />
                   <div className="min-w-0">
-                    <div className="font-display text-2xl font-semibold leading-tight tracking-tight text-white">
-                      Pandora
-                    </div>
-                    <div className="mt-0.5 text-[13px] font-medium text-zinc-400">
-                      {isEs ? "Versión 1.0 · GPL-3.0" : "Version 1.0 · GPL-3.0"}
-                    </div>
-                  </div>
-                </div>
-
-                <p className="max-w-lg text-[13.5px] leading-relaxed text-zinc-400">
-                  {isEs
-                    ? "Compañero de escritorio gratuito y de código abierto para Albion Online. No afiliado a Sandbox Interactive GmbH."
-                    : "Free and open-source desktop companion for Albion Online. Not affiliated with Sandbox Interactive GmbH."}
-                </p>
-
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => void api.openExternalUrl(GITHUB_REPO_URL)}
-                    className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                  >
-                    <span>
-                      {isEs ? "Repositorio GitHub" : "GitHub Repository"}
-                    </span>
-                    <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
-                  </button>
-
-                  {communityDiscordUrl.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void api.openExternalUrl(communityDiscordUrl)
-                      }
-                      className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13.5px]"
-                    >
-                      <MessageCircle className="h-4 w-4 text-zinc-400" />
-                      <span>
-                        {isEs ? "Discord de la comunidad" : "Community Discord"}
+                    <div className="flex flex-wrap items-baseline gap-2.5">
+                      <h3 className="font-display text-2xl font-bold leading-tight tracking-tight text-white xl:text-[26px]">
+                        Pandora
+                      </h3>
+                      <span className="text-[13px] font-medium text-zinc-300">
+                        v{version} · GPL-3.0
                       </span>
-                      <ExternalLink className="h-3.5 w-3.5 text-zinc-400" />
-                    </button>
-                  )}
+                    </div>
+                    <p className="mt-0.5 text-[13.5px] leading-relaxed text-zinc-200">
+                      {isEs
+                        ? "Compañero de escritorio gratuito y de código abierto para Albion Online. No afiliado a Sandbox Interactive GmbH."
+                        : "Free and open-source desktop companion for Albion Online. Not affiliated with Sandbox Interactive GmbH."}
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              <div className="shrink-0">
-                <img
-                  src="/assets/footer-art.gif"
-                  alt={isEs ? "Hasta la próxima aventura" : "See you in Albion"}
-                  draggable={false}
-                  className="aspect-[16/10] w-full rounded-xl border border-white/10 bg-canvas object-cover object-center sm:w-[280px] xl:w-[340px]"
-                />
+              <div className="flex shrink-0 flex-col items-start gap-2.5 lg:items-end">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    className="wl-btn-secondary relative inline-flex items-center gap-2 overflow-hidden rounded-lg px-4 py-2.5 text-[13.5px]"
+                    disabled={updates.status === "checking"}
+                    onClick={() => void updates.check()}
+                  >
+                    {updates.status === "checking" && (
+                      <>
+                        <span
+                          aria-hidden="true"
+                          className="pandora-update-sweep"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="pandora-update-orbit relative z-[1]"
+                        />
+                      </>
+                    )}
+                    <span className="relative z-[1]">
+                      {updates.status === "checking"
+                        ? t.updateChecking
+                        : t.updateCheckBtn}
+                    </span>
+                  </button>
+                  <ExternalLinkButton
+                    isEs={isEs}
+                    url={GITHUB_REPO_URL}
+                    label={isEs ? "Ver código en GitHub" : "GitHub Repository"}
+                    onNotify={onNotify}
+                  />
+                </div>
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="text-[13px] text-zinc-200 empty:hidden"
+                >
+                  {updates.status === "current" && (
+                    <span className="pandora-update-check-pop inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/[0.11] px-3 py-1 text-[12.5px] font-medium text-emerald-200 tabular-nums">
+                      <span className="inline-flex size-4 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
+                        <Check className="h-3 w-3" strokeWidth={2.75} />
+                      </span>
+                      <span>
+                        Pandora v{version} · {t.updateUpToDate}
+                      </span>
+                    </span>
+                  )}
+                  {updates.status === "unavailable" && (
+                    <span className="text-zinc-300">{t.updateUnavailable}</span>
+                  )}
+                  {updates.status === "available" && updates.update && (
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-2 rounded-full border border-white/[0.22] bg-white/[0.10] px-3 py-1 text-[12.5px] font-semibold text-white hover:border-white/[0.34] hover:bg-white/[0.16]"
+                      onClick={() => updates.setOpen(true)}
+                    >
+                      <span
+                        className="pandora-update-dot"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {t.updateNewVersion} v{updates.update.version}
+                      </span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </section>
         </div>
       </div>
 
+      <GuidesCenterModal
+        open={guidesOpen}
+        language={language}
+        detectedOs={diagnostic?.os}
+        linuxCommandHint={diagnostic?.command_hint}
+        onClose={() => setGuidesOpen(false)}
+        onNotify={onNotify}
+      />
+
       <PandoraInfoDialog
         kind={infoDialog}
         language={language}
         onClose={() => setInfoDialog(null)}
+        onNotify={onNotify}
       />
     </div>
   );

@@ -89,8 +89,27 @@ export function normalizeAvatarFrame(
 }
 
 /**
+ * Official female GvG Season Albion Online portraits (`public/assets/avatars/female/`).
+ */
+export const ALBION_FEMALE_AVATARS: readonly string[] = [
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_04.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_14_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_17_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_19_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_20_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_21_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_22_SILVER.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_25_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_AVALON_INVASION.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_ENERGY_RUSH_CRYSTAL.png",
+];
+
+const FEMALE_AVATAR_SET = new Set<string>(ALBION_FEMALE_AVATARS);
+
+/**
  * Clean bare Albion Online faces only (excluding the 6 ringed duplicates 06..11,
- * whose official rings live in `/assets/frames/frame-*.png`).
+ * whose official rings live in `/assets/frames/frame-*.png`), plus the 10 female
+ * GvG Season portraits.
  */
 export const ALBION_BARE_AVATARS: readonly string[] = [
   "/assets/avatars/avatar-01.png",
@@ -105,6 +124,7 @@ export const ALBION_BARE_AVATARS: readonly string[] = [
   "/assets/avatars/avatar-16.png",
   "/assets/avatars/avatar-17.png",
   "/assets/avatars/avatar-18.png",
+  ...ALBION_FEMALE_AVATARS,
 ];
 
 export const ALBION_AVATARS: readonly string[] = ALBION_BARE_AVATARS;
@@ -113,7 +133,11 @@ export const DEFAULT_PROFILE_BANNER = "/assets/default-banner.jpg";
 
 export function isBuiltinAlbionAvatar(src: string | null | undefined): boolean {
   if (!src) return false;
-  return /^\/assets\/avatars\/avatar-(0[1-9]|1[0-8])\.png$/.test(src.trim());
+  const trimmed = src.trim();
+  return (
+    /^\/assets\/avatars\/avatar-(0[1-9]|1[0-8])\.png$/.test(trimmed) ||
+    FEMALE_AVATAR_SET.has(trimmed)
+  );
 }
 
 /**

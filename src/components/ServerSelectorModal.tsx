@@ -1,3 +1,5 @@
+import { SERVER_ART } from "../lib/bannerCatalog";
+import { useState, type CSSProperties } from "react";
 import { useDismissLayer } from "../lib/shortcuts";
 import { createPortal } from "react-dom";
 import { Check, User, X } from "lucide-react";
@@ -31,9 +33,8 @@ interface ServerPanelMeta {
   id: AlbionServer;
   titleEs: string;
   titleEn: string;
-  artwork: string;
-  clipClass: string;
-  objectPosition: string;
+  stripClass: string;
+  labelClass: string;
 }
 
 const SERVER_PANELS: readonly ServerPanelMeta[] = [
@@ -41,32 +42,48 @@ const SERVER_PANELS: readonly ServerPanelMeta[] = [
     id: "americas",
     titleEs: "América",
     titleEn: "Americas",
-    artwork: "/assets/server-americas.jpg",
-    clipClass: "riot-panel-left",
-    objectPosition: "object-[38%_center]",
+    stripClass: "server-strip-left",
+    labelClass: "left-[3.6vw]",
   },
   {
     id: "europe",
     titleEs: "Europa",
     titleEn: "Europe",
-    artwork: "/assets/server-europe.jpg",
-    clipClass: "riot-panel-center",
-    objectPosition: "object-[50%_center]",
+    stripClass: "server-strip-center",
+    labelClass: "left-[calc(var(--slant)+2.8vw)]",
   },
   {
     id: "asia",
     titleEs: "Asia",
     titleEn: "Asia",
-    artwork: "/assets/server-asia.jpg",
-    clipClass: "riot-panel-right",
-    objectPosition: "object-[46%_center]",
+    stripClass: "server-strip-right",
+    labelClass: "left-[calc(var(--slant)+2.8vw)]",
   },
 ];
 
-export function serverArtworkPath(server: AlbionServer): string {
+// Use the original pixels for both steps. Size by the safe rectangle before
+// cropping horizontally, so tall strips never expose the lower corners.
+// Wrap in an overflow-hidden safe-crop stage so GPU Ken Burns pan/zoom can
+// never drift outside the calibrated logo-free safeHeight region.
+export function ServerArtwork({ server, strip = false }: { server: AlbionServer; strip?: boolean }) {
+  const { src, width, height, safeHeight, stripFocus, landscapeFocus } = SERVER_ART[server];
   return (
-    SERVER_PANELS.find((p) => p.id === server)?.artwork ??
-    "/assets/server-americas.jpg"
+    <span aria-hidden="true" className="server-art-stage pointer-events-none absolute inset-0 overflow-hidden">
+      <img
+        src={src}
+        width={width}
+        height={height}
+        alt=""
+        draggable={false}
+        loading="eager"
+        decoding="sync"
+        className="server-art absolute top-0 h-auto max-w-none"
+        style={{
+          "--safe-width": `${100 * width / safeHeight}cqh`,
+          "--focus": strip ? stripFocus : landscapeFocus,
+        } as CSSProperties}
+      />
+    </span>
   );
 }
 
@@ -80,11 +97,12 @@ export function DiagonalServerSelector({
   onClose,
 }: DiagonalServerSelectorProps) {
   const isEs = language === "es";
+  const [hoveredServer, setHoveredServer] = useState<AlbionServer | null>(null);
 
   return (
-    <div className="wl-animate-fade flex h-full w-full flex-col bg-canvas">
+    <div className="flex h-full w-full flex-col bg-canvas">
       {!onboardingMode && (
-        <div className="flex items-center justify-between px-5 py-3.5 sm:px-7">
+        <div className="pandora-swap flex items-center justify-between px-5 py-3.5 sm:px-7">
           <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
             {isEs ? "Seleccionar servidor" : "Select region"}
           </h2>
@@ -104,36 +122,47 @@ export function DiagonalServerSelector({
       <div
         role="group"
         aria-label={isEs ? "Elige tu servidor" : "Choose your server"}
-        className="server-strips flex flex-1 overflow-hidden"
+        data-hovered={hoveredServer ?? ""}
+        onPointerLeave={() => setHoveredServer(null)}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+            setHoveredServer(null);
+          }
+        }}
+        className="server-strips relative flex-1 overflow-hidden"
       >
         {SERVER_PANELS.map((panel) => {
           const isActive = !onboardingMode && activeServer === panel.id;
-          const playerName = regionSessions[panel.id]?.player_name ||
+          const isHovered = hoveredServer === panel.id;
+          const playerName =
+            regionSessions[panel.id]?.player_name ||
             savedProfiles.find((profile) => profile.server === panel.id)?.playerName;
 
           return (
             <button
               key={panel.id}
               type="button"
+              data-active-hover={isHovered ? "true" : undefined}
+              onPointerEnter={() => setHoveredServer(panel.id)}
+              onFocus={() => setHoveredServer(panel.id)}
               onClick={() => {
                 onSelectServer(panel.id);
                 if (!onboardingMode) onClose?.();
               }}
               aria-pressed={onboardingMode ? undefined : isActive}
-              className={`server-strip relative overflow-hidden bg-canvas text-left focus:outline-none ${panel.clipClass}`}
+              className={`server-strip overflow-hidden bg-canvas text-left focus:outline-none ${panel.stripClass}`}
             >
-              <img
-                src={panel.artwork}
-                alt=""
-                draggable={false}
-                className={`absolute inset-0 h-full w-full object-cover ${panel.objectPosition}`}
-              />
+              <div className="server-strip-media pointer-events-none absolute inset-0 overflow-hidden">
+                <ServerArtwork server={panel.id} strip />
+              </div>
               <div
                 aria-hidden
-                className="pointer-events-none absolute inset-0 bg-linear-to-t from-canvas/95 via-canvas/40 via-25% to-transparent to-55%"
+                className="pointer-events-none absolute inset-0 bg-linear-to-t from-canvas/90 via-canvas/30 via-22% to-transparent to-48%"
               />
 
-              <div className="relative flex h-full flex-col justify-end px-[4vw] pb-[6vh]">
+              <div
+                className={`server-strip-label pointer-events-none absolute bottom-[6vh] ${panel.labelClass} flex flex-col`}
+              >
                 <h3 className="flex items-center gap-2 text-[clamp(16px,3.4vw,46px)] leading-none font-semibold text-white drop-shadow-lg">
                   {isEs ? panel.titleEs : panel.titleEn}
                   {isActive && <Check size={24} />}
@@ -171,7 +200,7 @@ export function ServerSelectorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-canvas/95 backdrop-blur-md"
+      className="fixed inset-0 z-50 flex flex-col bg-canvas"
       role="dialog"
       aria-modal="true"
       aria-label={isEs ? "Seleccionar servidor" : "Select server"}

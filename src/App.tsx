@@ -1,11 +1,16 @@
-import { BannerArt } from "./components/BannerArt";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { LaunchCurtain, firstLaunchOfVersion } from "./components/LaunchCurtain";
+import { BannerArt, CardArt, warmArtwork } from "./components/BannerArt";
 import { useShellShortcuts } from "./lib/shortcuts";
-import { Activity, memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Activity, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { UpdateDialog, useAppUpdates } from "./components/AppUpdates";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
+import { SERVER_ART, type BannerFrame } from "./lib/bannerCatalog";
 import { ServerSelectorModal } from "./components/ServerSelectorModal";
 import { TopNav, type ActiveTab } from "./components/TopNav";
 import { WelcomeGate } from "./components/WelcomeGate";
 import {
+  ALBION_BARE_AVATARS,
   normalizeAvatarKey,
   resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
@@ -21,11 +26,6 @@ import {
   type NotificationCategory,
 } from "./lib/notifications";
 import {
-  loadPlayerShowcase,
-  resolveBannerUrl,
-  subscribeShowcaseChange,
-} from "./lib/profileShowcase";
-import {
   loadSavedProfiles,
   mergeProfilesFromConfig,
   removeSavedProfile,
@@ -39,7 +39,8 @@ import {
   subscribeLiveSessionUpdates,
 } from "./lib/session";
 import { api } from "./lib/tauri";
-import { observeParty } from "./lib/partyAudit";
+import { observeParty } from "./lib/partyHistory";
+import { listenWithSnapshot } from "./lib/liveSnapshot";
 import type {
   AlbionServer,
   AppConfig,
@@ -50,18 +51,29 @@ import type {
   PlayerProfileSnapshot,
   RegionPlayerSession,
 } from "./types/pandora";
-import { CombatLootView } from "./views/CombatLootView";
-import { BattlesView } from "./views/BattlesView";
-import { HomeView } from "./views/HomeView";
-import { MarketView } from "./views/MarketView";
-import { MobileQrView } from "./views/MobileQrView";
-import { NewsView } from "./views/NewsView";
-import { SettingsView } from "./views/SettingsView";
+import {
+  loadPlayerShowcase,
+  subscribeShowcaseChange,
+} from "./lib/profileShowcase";
+import { DEFAULT_HOME_COVER, HERO_DIMENSIONS, HOME_ART, HomeView } from "./views/HomeView";
+import { AMBIENT_THEMES, SettingsView, type AmbientTheme } from "./views/SettingsView";
 
 // Reuse reconciled lists on return. Activity disconnects effects while hidden.
-const BattleWorkspace = memo(BattlesView);
-const MarketWorkspace = memo(MarketView);
-const NewsWorkspace = memo(NewsView);
+const HomeWorkspace = memo(HomeView);
+const CombatWorkspace = lazy(() => import("./views/CombatLootView").then(m => ({ default: memo(m.CombatLootView) })));
+const MobileWorkspace = lazy(() => import("./views/MobileQrView").then(m => ({ default: memo(m.MobileQrView) })));
+const BattleWorkspace = lazy(() => import("./views/BattlesView").then(m => ({ default: memo(m.BattlesView) })));
+const MarketWorkspace = lazy(() => import("./views/MarketView").then(m => ({ default: memo(m.MarketView) })));
+const NewsWorkspace = lazy(() => import("./views/NewsView").then(m => ({ default: memo(m.NewsView) })));
+
+// Hidden Activity trees still render in the background. Delay their first
+// import until requested, then retain scroll, filters and list state on return.
+function RetainedView({ active, children }: { active: boolean; children: ReactNode }) {
+  const [visited, setVisited] = useState(active);
+  useEffect(() => { if (active) setVisited(true); }, [active]);
+  if (!active && !visited) return null;
+  return <Activity mode={active ? "visible" : "hidden"}><Suspense fallback={null}>{children}</Suspense></Activity>;
+}
 
 const FALLBACK_CONFIG: AppConfig = {
   language: "es",
@@ -89,9 +101,150 @@ export interface SyncPlayerResult {
   error?: string;
 }
 
+// Validate the fields read above view boundaries before committing any IPC result.
+function usableConfig(config: AppConfig) {
+  const optionalName = (value: unknown) => value == null || typeof value === "string";
+  return (config?.language === "es" || config?.language === "en") &&
+    Object.keys(SERVER_ART).includes(config.active_server) &&
+    optionalName(config.player_name) && optionalName(config.player_id) &&
+    Object.values(config.region_sessions ?? {}).every(session =>
+      typeof session?.player_name === "string" && typeof session.player_id === "string");
+}
+
+function usableProfile(snapshot: PlayerProfileSnapshot, server: string) {
+  return snapshot?.server === server && typeof snapshot.name === "string" &&
+    typeof snapshot.player_id === "string" && !!snapshot.latest_equipment &&
+    [snapshot.guild_name, snapshot.guild_id, snapshot.alliance_name]
+      .every(name => name == null || typeof name === "string") &&
+    Array.isArray(snapshot.combats) && snapshot.combats.every(combat => !!combat);
+}
+
+// Keep legacy uploads out of every portrait, including saved character previews.
+function withOfficialAvatars(config: AppConfig): AppConfig {
+  return {
+    ...config,
+    player_avatar: config.player_avatar && ALBION_BARE_AVATARS.includes(config.player_avatar)
+      ? config.player_avatar
+      : null,
+    player_avatars: Object.fromEntries(
+      Object.entries(config.player_avatars ?? {}).filter(([, src]) =>
+        ALBION_BARE_AVATARS.includes(src),
+      ),
+    ),
+  };
+}
+
+const AMBIENT_KEY = "pandora.ambientTheme";
+
+function readAmbientTheme() {
+  const fallback = AMBIENT_THEMES[0];
+  try {
+    const saved = localStorage.getItem(AMBIENT_KEY);
+    return AMBIENT_THEMES.find((theme) => theme.id === saved) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const STARTUP_ART = [
+  ...Object.values(SERVER_ART).map((art) => art.src),
+  DEFAULT_HOME_COVER,
+  ...Object.values(HOME_ART),
+  ...AMBIENT_THEMES.flatMap((theme) => theme.src ? [theme.src] : []),
+];
+
+type Cover = { src: string; frame: BannerFrame };
+
+function usePlayerCover(player: string): Cover {
+  const [revision, setRevision] = useState(0);
+  useLayoutEffect(() => subscribeShowcaseChange((key) => {
+    if (key === normalizeAvatarKey(player)) setRevision((n) => n + 1);
+  }), [player]);
+  return useMemo(() => {
+    const cover = loadPlayerShowcase(player);
+    return { src: cover.bannerUrl ?? DEFAULT_HOME_COVER, frame: cover.frame };
+  }, [player, revision]);
+}
+
+const HomePainting = memo(function HomePainting({ cover }: { cover: Cover }) {
+  return (
+    <div className="pandora-cover absolute inset-0">
+      <div className="pandora-afterlight absolute -inset-10">
+        <BannerArt {...cover} />
+      </div>
+      <div className="pandora-horizon absolute inset-x-0 top-0">
+        <div className="pandora-breathe absolute inset-0">
+          <BannerArt {...cover} />
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const UnifiedStage = memo(function UnifiedStage({
+  cover,
+  isHome,
+  ambient,
+}: {
+  cover: Cover;
+  isHome: boolean;
+  ambient: AmbientTheme;
+}) {
+  // Keep the hero fully painted beneath a single reversible opacity transition.
+  const active = AMBIENT_THEMES.findIndex((theme) => theme.id === ambient.id);
+  return (
+    <div
+      aria-hidden="true"
+      data-home={isHome}
+      className={`${HERO_DIMENSIONS} pandora-stage pointer-events-none fixed inset-0 -z-10 overflow-hidden`}
+    >
+      <HomePainting cover={cover} />
+      <div className="pandora-ambient-scene absolute inset-0">
+        <div className="wl-ambient-layer">
+          <BannerArt {...cover} />
+          {AMBIENT_THEMES.map(({ id, src }, index) => src && (
+            <CardArt
+              key={id}
+              src={src}
+              className={index <= active ? "opacity-100" : "opacity-0"}
+            />
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+});
+
 export default function App() {
+  return <ErrorBoundary><PandoraClient /></ErrorBoundary>;
+}
+
+function PandoraClient() {
+  const [curtain, setCurtain] = useState(firstLaunchOfVersion);
+  const finishCurtain = useCallback(() => setCurtain(false), []);
+  const updates = useAppUpdates();
+  const [ambient, setAmbient] = useState(readAmbientTheme);
+  useEffect(() => {
+    const timer = setTimeout(() => STARTUP_ART.forEach(warmArtwork), curtain ? 240 : 0);
+    return () => clearTimeout(timer);
+  }, [curtain]);
+  useEffect(() => {
+    // Persist the crystal fallback for retired IDs, including emerald, on first load.
+    try {
+      localStorage.setItem(AMBIENT_KEY, ambient.id);
+    } catch {
+      // Keep the session selection when storage is disabled.
+    }
+  }, [ambient]);
   const [bootstrapping, setBootstrapping] = useState(true);
-  const [showProfileGate, setShowProfileGate] = useState(true);
+  const [temporaryStorage, setTemporaryStorage] = useState(false);
+  const profileRequest = useRef(0);
+  const configRequest = useRef(0);
+  const pendingWrite = useRef(Promise.resolve());
+  const verifying = useRef(false);
+  const enteringProfile = useRef(false);
+  const [showProfileGate, setShowProfileGate] = useState(false);
+  const [leavingGate, setLeavingGate] = useState(false);
   const [gateInitialStep, setGateInitialStep] = useState<"server" | "profiles">(
     "server",
   );
@@ -105,12 +258,12 @@ export default function App() {
     loadSavedProfiles(),
   );
   const [syncingPlayer, setSyncingPlayer] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; text: string } | null>(null);
+  const toastSeqRef = useRef(0);
 
   // Global overlays
   const [serverModalOpen, setServerModalOpen] = useState(false);
   const [avatarPickerOpen, setAvatarPickerOpen] = useState(false);
-  const [showcaseRevision, setShowcaseRevision] = useState(0);
   const [captureGuideNonce, setCaptureGuideNonce] = useState(0);
 
   // Meaningful player alerts bell feed
@@ -141,12 +294,18 @@ export default function App() {
     [],
   );
 
+  const pushToast = useCallback((clean: string) => {
+    if (!clean) return;
+    toastSeqRef.current += 1;
+    setToast({ id: toastSeqRef.current, text: clean });
+  }, []);
+
   const notify = useCallback(
     (msg: string) => {
       const clean = sanitizeUserMessage(msg, config.language);
-      if (clean) setToast(clean);
+      if (clean) pushToast(clean);
     },
-    [config.language],
+    [config.language, pushToast],
   );
 
   useEffect(() => {
@@ -155,34 +314,41 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const reloadBootstrap = useCallback(async () => {
-    try {
-      const payload = await api.bootstrapApp();
-      setConfig(payload.config);
-      setActiveProfile(payload.active_profile);
-      const nextSnaps: Record<string, PlayerProfileSnapshot> = {
-        ...(payload.region_snapshots ?? {}),
-      };
-      if (
-        payload.player_snapshot &&
-        !nextSnaps[payload.player_snapshot.server]
-      ) {
+  useEffect(() => {
+    let active = true;
+    const fallback = () => {
+      if (!active) return;
+      active = false;
+      setTemporaryStorage("__TAURI_INTERNALS__" in window);
+      setBootstrapping(false);
+    };
+    // Only local data is needed at startup. A late reply must not overwrite
+    // a selection made after a stalled IPC call.
+    const timer = window.setTimeout(fallback, 8000);
+    void api.bootstrapApp().then((payload) => {
+      if (!active) return;
+      if (!usableConfig(payload.config)) return fallback();
+      const nextSnaps = { ...(payload.region_snapshots ?? {}) };
+      if (payload.player_snapshot && !nextSnaps[payload.player_snapshot.server]) {
         nextSnaps[payload.player_snapshot.server] = payload.player_snapshot;
       }
+      for (const [server, snapshot] of Object.entries(nextSnaps)) {
+        if (!usableProfile(snapshot, server)) delete nextSnaps[server];
+      }
+      setTemporaryStorage(Boolean(payload.temporary_storage));
+      setConfig(payload.config);
+      setActiveProfile(payload.active_profile);
       setRegionSnapshots(nextSnaps);
-      setSavedProfiles((prev) =>
-        mergeProfilesFromConfig(prev, payload.config, nextSnaps),
-      );
-    } catch {
-      /* gracefully allow preview outside Tauri runtime */
-    } finally {
+      setSavedProfiles(prev => mergeProfilesFromConfig(prev, payload.config, nextSnaps));
       setBootstrapping(false);
-    }
+    }).catch(fallback).finally(() => window.clearTimeout(timer));
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      profileRequest.current++;
+      configRequest.current++;
+    };
   }, []);
-
-  useEffect(() => {
-    void reloadBootstrap();
-  }, [reloadBootstrap]);
 
   const activeServer = config.active_server;
   const regionSessions = useMemo<Record<string, RegionPlayerSession>>(
@@ -209,35 +375,13 @@ export default function App() {
     return snap.player_id === activePlayerId ? snap : null;
   }, [regionSnapshots, activeServer, activePlayerId]);
 
-  const activeShowcasePlayerName =
-    playerSnapshot?.name ?? activePlayerName ?? null;
-
+  // Keep the party buffer alive even while CombatLoot is in recovery.
+  // observeParty ignores duplicate events, without rerendering the shell.
   useEffect(() => {
-    return subscribeShowcaseChange(() => {
-      setShowcaseRevision((n) => n + 1);
-    });
+    return listenWithSnapshot(
+      subscribeCombatLootUpdates, api.getCombatLootLiveState, observeParty,
+    );
   }, []);
-
-  const globalAmbientBannerUrl = useMemo(() => {
-    void showcaseRevision;
-    if (!hasVerifiedPlayer || !activeShowcasePlayerName) return null;
-    return resolveBannerUrl(loadPlayerShowcase(activeShowcasePlayerName));
-  }, [hasVerifiedPlayer, activeShowcasePlayerName, showcaseRevision]);
-
-  // CombatLoot already listens while open. Elsewhere, retain only the party
-  // history needed for time-window audits without rerendering the shell.
-  const inCombatLoot = activeTab === "combatloot";
-  useEffect(() => {
-    if (inCombatLoot) return;
-    let active = true;
-    const stop = subscribeCombatLootUpdates((next) => {
-      if (active) observeParty(next);
-    });
-    return () => {
-      active = false;
-      void stop.then((unsubscribe) => unsubscribe());
-    };
-  }, [inCombatLoot]);
 
   // Subscribe to genuinely meaningful player alerts only:
   // Albion live session connected/disconnected & high-value loot drop milestones.
@@ -245,19 +389,11 @@ export default function App() {
     let active = true;
     const isEs = config.language === "es";
 
-    api
-      .getListenerStatus()
-      .then((st) => {
-        if (!active) return;
+    const unlistenStatus = listenWithSnapshot(subscribeListenerStatus, api.getListenerStatus, (st, isEvent) => {
+      if (!isEvent) {
         prevListenerStateRef.current = st.state;
-      })
-      .catch(() => {
-        /* outside Tauri */
-      });
-
-    let unlistenStatus = () => {};
-    void subscribeListenerStatus((st) => {
-      if (!active) return;
+        return;
+      }
       const prev = prevListenerStateRef.current;
       prevListenerStateRef.current = st.state;
       if (prev === null || prev === st.state) return;
@@ -282,12 +418,6 @@ export default function App() {
             : "Live session returned to standby.",
           targetTab: "combatloot",
         });
-      }
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlistenStatus = fn;
       }
     });
 
@@ -339,7 +469,7 @@ export default function App() {
       } else {
         unlistenSession = fn;
       }
-    });
+    }).catch(() => {});
 
     return () => {
       active = false;
@@ -400,7 +530,7 @@ export default function App() {
         playerSnapshot.combats.some((c) => !Array.isArray(c.victim_inventory)),
     );
     const staleSchemaVersion = Boolean(
-      playerSnapshot && (playerSnapshot.schema_version ?? 0) < 3,
+      playerSnapshot && (playerSnapshot.schema_version ?? 0) < 4,
     );
     const needsRefresh =
       !playerSnapshot ||
@@ -417,9 +547,11 @@ export default function App() {
     const nick = activePlayerName;
     const pid = activePlayerId;
 
-    api
-      .syncPlayerProfile(server, nick, pid)
+    const request = ++profileRequest.current;
+    void pendingWrite.current
+      .then(() => request === profileRequest.current ? api.syncPlayerProfile(server, nick, pid) : null)
       .then((snap) => {
+        if (!snap || request !== profileRequest.current || !usableProfile(snap, server) || snap.player_id !== pid) return;
         setRegionSnapshots((prev) => ({ ...prev, [server]: snap }));
         setSavedProfiles((prev) =>
           upsertSavedProfile(prev, {
@@ -469,15 +601,27 @@ export default function App() {
     playerSnapshot,
   ]);
 
+  function invalidateProfileRequest() {
+    profileRequest.current++;
+    verifying.current = false;
+    setSyncingPlayer(false);
+  }
+
   async function handleSaveConfig(nextConfig: AppConfig) {
+    invalidateProfileRequest();
+    const request = ++configRequest.current;
     setConfig(nextConfig);
+    // Keep disk writes ordered even if several controls fire before React paints.
+    const write = pendingWrite.current.then(() => api.saveAppConfig(nextConfig));
+    pendingWrite.current = write.then(() => {}, () => {});
     try {
-      const saved = await api.saveAppConfig(nextConfig);
-      setConfig(saved);
+      const saved = await write;
+      if (!usableConfig(saved)) throw new Error();
+      if (request === configRequest.current) setConfig(saved);
     } catch (err) {
-      if (String(err).trim()) {
-        notify(String(err));
-      }
+      if (request !== configRequest.current) return;
+      setTemporaryStorage(true);
+      notify(String(err));
     }
   }
 
@@ -537,6 +681,7 @@ export default function App() {
   ) {
     const key = normalizeAvatarKey(playerName);
     if (!key) return;
+    if (avatarValue !== null && !ALBION_BARE_AVATARS.includes(avatarValue)) return;
     const nextAvatars = { ...(config.player_avatars ?? {}) };
     if (avatarValue) {
       nextAvatars[key] = avatarValue;
@@ -545,8 +690,12 @@ export default function App() {
     }
     const isCurrentActive =
       normalizeAvatarKey(activePlayerName) === key;
+    if (avatarValue === null) saveLocalAvatarFrame(playerName, "none");
     await handleSaveConfig({
       ...config,
+      player_avatar_frames: avatarValue === null
+        ? { ...config.player_avatar_frames, [key]: "none" }
+        : config.player_avatar_frames,
       player_avatar: isCurrentActive ? avatarValue : config.player_avatar,
       player_avatars: nextAvatars,
     });
@@ -580,7 +729,15 @@ export default function App() {
     });
   }
 
+  function enterClient() {
+    setActiveTab("home");
+    setLeavingGate(!window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    setShowProfileGate(false);
+  }
+
   async function handleEnterSavedProfile(profile: SavedPlayerProfile) {
+    if (enteringProfile.current) return;
+    enteringProfile.current = true;
     const nextSessions = { ...(config.region_sessions ?? {}) };
     nextSessions[profile.server] = {
       player_name: profile.playerName,
@@ -605,19 +762,14 @@ export default function App() {
       }),
     );
 
-    await handleSaveConfig(nextConfig);
-    setActiveTab("home");
-    setShowProfileGate(false);
-
-    // Trigger silent background sync if snapshot doesn't match this player yet
-    const existingSnap = regionSnapshots[profile.server];
-    if (!existingSnap || existingSnap.player_id !== profile.playerId) {
-      void handleSyncPlayer(
-        profile.server,
-        profile.playerName,
-        profile.playerId,
-        { silentErrorToast: true },
-      );
+    try {
+      const save = handleSaveConfig(nextConfig);
+      const request = configRequest.current;
+      await save;
+      // The background effect above refreshes a missing snapshot exactly once.
+      if (request === configRequest.current) enterClient();
+    } finally {
+      enteringProfile.current = false;
     }
   }
 
@@ -639,10 +791,19 @@ export default function App() {
             }
           : {}),
       };
+      invalidateProfileRequest();
+      const request = ++configRequest.current;
       setConfig(nextConfig);
-      void api.logoutRegion(profile.server).catch(() => {
-        /* ignore */
+      autoRefreshedKeysRef.current.delete(profile.key);
+      setRegionSnapshots(prev => {
+        const next = { ...prev };
+        delete next[profile.server];
+        return next;
       });
+      pendingWrite.current = pendingWrite.current.then(async () => {
+        const saved = await api.logoutRegion(profile.server);
+        if (request === configRequest.current && usableConfig(saved)) setConfig(saved);
+      }).catch(() => setTemporaryStorage(true));
     }
   }
 
@@ -652,9 +813,16 @@ export default function App() {
     playerId?: string | null,
     options?: { silentErrorToast?: boolean },
   ): Promise<SyncPlayerResult> {
+    if (verifying.current) return { ok: false };
+    verifying.current = true;
+    const request = ++profileRequest.current;
     setSyncingPlayer(true);
     try {
+      await pendingWrite.current;
+      if (request !== profileRequest.current) return { ok: false };
       const snap = await api.syncPlayerProfile(server, nick, playerId);
+      if (request !== profileRequest.current) return { ok: false };
+      if (!usableProfile(snap, server)) return { ok: false };
       setRegionSnapshots((prev) => ({ ...prev, [server]: snap }));
       setSavedProfiles((prev) =>
         upsertSavedProfile(prev, {
@@ -704,8 +872,6 @@ export default function App() {
           region_sessions: nextSessions,
         };
       });
-      setShowProfileGate(false);
-      setActiveTab((prev) => (showProfileGate ? "home" : prev));
       notify(
         config.language === "es"
           ? `${snap.name} listo.`
@@ -713,13 +879,17 @@ export default function App() {
       );
       return { ok: true };
     } catch (err) {
+      if (request !== profileRequest.current) return { ok: false };
       const clean = sanitizeUserMessage(String(err), config.language);
       if (!options?.silentErrorToast && clean) {
-        setToast(clean);
+        pushToast(clean);
       }
       return { ok: false, error: clean };
     } finally {
-      setSyncingPlayer(false);
+      if (request === profileRequest.current) {
+        verifying.current = false;
+        setSyncingPlayer(false);
+      }
     }
   }
 
@@ -727,7 +897,9 @@ export default function App() {
     server: AlbionServer,
     nick: string,
   ): Promise<SyncPlayerResult> {
-    return handleSyncPlayer(server, nick, null, { silentErrorToast: true });
+    const result = await handleSyncPlayer(server, nick, null, { silentErrorToast: true });
+    if (result.ok) enterClient();
+    return result;
   }
 
   const handleMarkNotificationRead = useCallback((id: string) => {
@@ -768,54 +940,78 @@ export default function App() {
     setActiveTab("settings");
   }, []);
 
+  // Filter only for display so unrelated settings saves preserve legacy data.
+  const displayConfig = useMemo(() => withOfficialAvatars(config), [config]);
+  const showcasePlayer = playerSnapshot?.name ?? activePlayerName ?? "";
+  const cover = usePlayerCover(showcasePlayer);
   const gateVisible = showProfileGate || !hasVerifiedPlayer;
-  useShellShortcuts(!gateVisible && !bootstrapping, activeTab, setActiveTab);
-  if (bootstrapping) return null;
-  const showAmbientWallpaper = !gateVisible && Boolean(globalAmbientBannerUrl);
+  useEffect(() => {
+    if (!gateVisible || !showcasePlayer) return;
+    const { bannerUrl } = loadPlayerShowcase(showcasePlayer);
+    if (bannerUrl) warmArtwork(bannerUrl);
+  }, [gateVisible, showcasePlayer]);
+  useShellShortcuts(!curtain && !gateVisible && !bootstrapping, activeTab, setActiveTab);
+  useEffect(() => { document.documentElement.lang = config.language; }, [config.language]);
+  const recover = {
+    language: config.language,
+    resetKey: useMemo(() => Symbol(), [activeTab, activeServer, activePlayerId, config.language]),
+    onHome: () => setActiveTab("home"),
+  };
+  const homeRoomClass = "pandora-room w-full flex-1 px-5 pt-5 pb-8 empty:hidden xl:px-7";
+  const roomClass = homeRoomClass + " mx-auto min-w-0 max-w-[1680px]";
+  const mainRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (bootstrapping || gateVisible) return;
+    mainRef.current?.scrollTo({ top: 0, behavior: "instant" });
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [activeTab, bootstrapping, gateVisible]);
 
   return (
-    <div className="relative isolate flex h-screen w-screen flex-col overflow-hidden bg-canvas text-zinc-100">
-      {/* Single static GPU-composited global ambient profile wallpaper across all views */}
-      {showAmbientWallpaper && globalAmbientBannerUrl && (
+    <>
+    {curtain && <LaunchCurtain onFinish={finishCurtain} />}
+    {!bootstrapping && (
+    <div inert={curtain} className="relative isolate flex h-screen w-screen flex-col overflow-hidden bg-canvas text-white">
+      {(gateVisible || leavingGate) && (
         <div
-          aria-hidden="true"
-          className="wl-ambient-backdrop pointer-events-none fixed inset-0 -z-10 overflow-hidden"
+          className="wl-gate absolute inset-0 z-20"
+          inert={!gateVisible}
+          onAnimationEnd={(event) => {
+            if (event.animationName === "wl-exit") setLeavingGate(false);
+          }}
         >
-          <div className="wl-ambient-backdrop-img absolute inset-0">
-            <BannerArt src={globalAmbientBannerUrl} />
-          </div>
-          <div
-            className="absolute inset-0"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(18,20,27,0.88) 0%, rgba(18,20,27,0.90) 48%, rgba(18,20,27,0.92) 100%)",
-            }}
-          />
+          <ErrorBoundary language={config.language} resetKey={recover.resetKey}>
+            <WelcomeGate
+              language={config.language}
+              config={displayConfig}
+              activeServer={activeServer}
+              initialStep={gateInitialStep}
+              savedProfiles={savedProfiles}
+              verifying={syncingPlayer}
+              onSelectServer={handleSelectGateServer}
+              onEnterSavedProfile={handleEnterSavedProfile}
+              onVerifyNewPlayer={handleVerifyNewWelcomePlayer}
+              onRemoveSavedProfile={handleRemoveSavedProfile}
+            />
+          </ErrorBoundary>
         </div>
       )}
-
-      {gateVisible ? (
-        <WelcomeGate
-          language={config.language}
-          config={config}
-          activeServer={activeServer}
-          initialStep={gateInitialStep}
-          savedProfiles={savedProfiles}
-          verifying={syncingPlayer}
-          onSelectServer={handleSelectGateServer}
-          onEnterSavedProfile={handleEnterSavedProfile}
-          onVerifyNewPlayer={handleVerifyNewWelcomePlayer}
-          onRemoveSavedProfile={handleRemoveSavedProfile}
-        />
-      ) : (
-        <>
+      {!gateVisible && (
+        <div className="wl-shell relative isolate flex min-h-0 flex-1 flex-col">
+          <UnifiedStage
+            key={activeServer + ":" + activePlayerId}
+            cover={cover}
+            isHome={activeTab === "home"}
+            ambient={ambient}
+          />
           <TopNav
+            updates={updates}
             activeTab={activeTab}
             onSelectTab={setActiveTab}
             language={config.language}
             activeServer={activeServer}
-            config={config}
+            config={displayConfig}
             playerSnapshot={playerSnapshot}
+            syncingPlayer={syncingPlayer}
             notifications={notifications}
             onMarkNotificationRead={handleMarkNotificationRead}
             onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
@@ -825,106 +1021,190 @@ export default function App() {
             onSwitchAccount={handleSwitchAccount}
           />
 
-          <main className="relative z-10 flex flex-1 flex-col overflow-y-auto bg-transparent">
-            <div className="w-full flex-1 px-5 pt-5 pb-8 xl:px-7">
-              {activeTab === "home" && (
-                <HomeView
-                  key={activeServer + ":" + activePlayerId}
-                  language={config.language}
-                  config={config}
-                  activeServer={activeServer}
-                  playerSnapshot={playerSnapshot}
-                  syncingPlayer={syncingPlayer}
-                  onSyncPlayer={handleSyncPlayer}
-                  onOpenAvatarPicker={handleOpenAvatarPicker}
-                  onNotify={notify}
-                />
-              )}
+          <main ref={mainRef} className="relative z-10 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-transparent">
+            {/* Activity restores display on reveal without resetting state. */}
+            <RetainedView active={activeTab === "battles"}>
+              <div className={roomClass}>
+                <ErrorBoundary {...recover}>
+                  <BattleWorkspace
+                    key={activeServer + ":" + activePlayerId + ":" + playerSnapshot?.guild_id}
+                    language={config.language}
+                    server={activeServer}
+                    playerSnapshot={playerSnapshot}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
+              </div>
+            </RetainedView>
+            <RetainedView active={activeTab === "market"}>
+              <div className={roomClass}>
+                <ErrorBoundary {...recover}>
+                  <MarketWorkspace
+                    key={activeServer}
+                    language={config.language}
+                    server={activeServer}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
+              </div>
+            </RetainedView>
+            <RetainedView active={activeTab === "news"}>
+              <div className={roomClass}>
+                <ErrorBoundary {...recover}>
+                  <NewsWorkspace key={config.language} language={config.language} onNotify={notify} />
+                </ErrorBoundary>
+              </div>
+            </RetainedView>
+            <Activity mode={activeTab === "home" ? "visible" : "hidden"}>
+              <div className={homeRoomClass}>
+                <ErrorBoundary {...recover}>
+                  <HomeWorkspace
+                    key={activeServer + ":" + activePlayerId + ":" + showcasePlayer}
+                    language={config.language}
+                    config={displayConfig}
+                    activeServer={activeServer}
+                    playerSnapshot={playerSnapshot}
+                    onOpenAvatarPicker={handleOpenAvatarPicker}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
+              </div>
+            </Activity>
+            <Suspense fallback={null}>
+            <div className={roomClass}>
               {activeTab === "combatloot" && (
-                <CombatLootView
-                  language={config.language}
-                  server={activeServer}
-                  activeProfile={activeProfile}
-                  playerSnapshot={playerSnapshot}
-                  onOpenSettings={handleOpenCaptureSettings}
-                  onAuditReady={handlePartyAuditReady}
-                  onNotify={notify}
-                />
+                <ErrorBoundary {...recover}>
+                  <CombatWorkspace
+                    key={activeServer + ":" + activePlayerId}
+                    language={config.language}
+                    server={activeServer}
+                    activeProfile={activeProfile}
+                    playerSnapshot={playerSnapshot}
+                    onOpenSettings={handleOpenCaptureSettings}
+                    onAuditReady={handlePartyAuditReady}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
               )}
-              <Activity mode={activeTab === "battles" ? "visible" : "hidden"}>
-                <BattleWorkspace
-                  key={activeServer + ":" + activePlayerId + ":" + playerSnapshot?.guild_id}
-                  language={config.language}
-                  server={activeServer}
-                  playerSnapshot={playerSnapshot}
-                />
-              </Activity>
-              <Activity mode={activeTab === "market" ? "visible" : "hidden"}>
-                <MarketWorkspace
-                  key={activeServer}
-                  language={config.language}
-                  server={activeServer}
-                  onNotify={notify}
-                />
-              </Activity>
-              <Activity mode={activeTab === "news" ? "visible" : "hidden"}>
-                <NewsWorkspace key={config.language} language={config.language} />
-              </Activity>
               {activeTab === "mobileqr" && (
-                <MobileQrView language={config.language} onNotify={notify} />
+                <ErrorBoundary {...recover}>
+                  <MobileWorkspace language={config.language} onNotify={notify} />
+                </ErrorBoundary>
               )}
               {activeTab === "settings" && (
-                <SettingsView
-                  config={config}
-                  playerSnapshot={playerSnapshot}
-                  openCaptureGuideNonce={captureGuideNonce}
-                  onChangeLanguage={handleChangeLanguage}
-                  onSaveConfig={handleSaveConfig}
-                  onOpenAvatarPicker={handleOpenAvatarPicker}
-                  onNotify={notify}
-                />
+                <ErrorBoundary {...recover}>
+                  <SettingsView
+                    updates={updates}
+                    ambient={ambient}
+                    cover={cover}
+                    onAmbientChange={setAmbient}
+                    config={config}
+                    playerSnapshot={playerSnapshot}
+                    openCaptureGuideNonce={captureGuideNonce}
+                    onChangeLanguage={handleChangeLanguage}
+                    onSaveConfig={handleSaveConfig}
+                    onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                    onNotify={notify}
+                  />
+                </ErrorBoundary>
               )}
             </div>
+            </Suspense>
           </main>
-        </>
+        </div>
       )}
 
       {/* Slanted Server Selector Overlay (available in both Gate and Client) */}
-      <ServerSelectorModal
-        open={serverModalOpen}
-        language={config.language}
-        activeServer={activeServer}
-        regionSessions={regionSessions}
-        onSelectServer={handleChangeServer}
-        onClose={() => setServerModalOpen(false)}
-      />
+      {serverModalOpen && (
+        <ErrorBoundary {...recover} onClose={() => setServerModalOpen(false)}>
+          <ServerSelectorModal
+            open={serverModalOpen}
+            language={config.language}
+            activeServer={activeServer}
+            regionSessions={regionSessions}
+            onSelectServer={handleChangeServer}
+            onClose={() => setServerModalOpen(false)}
+          />
+        </ErrorBoundary>
+      )}
 
       {/* Global Avatar Picker Modal for Active Player */}
-      {activePlayerName && (
-        <AvatarPickerModal
-          open={avatarPickerOpen}
-          language={config.language}
-          playerName={activePlayerName}
-          currentAvatar={resolvePlayerAvatar(config, activePlayerName)}
-          currentFrame={resolvePlayerAvatarFrame(config, activePlayerName)}
-          hasCustomSelection={Boolean(
-            resolveCustomPlayerAvatar(config, activePlayerName),
-          )}
-          onSelectAvatar={(val) =>
-            handleUpdatePlayerAvatar(activePlayerName, val)
-          }
-          onSelectFrame={(frame) =>
-            handleUpdatePlayerAvatarFrame(activePlayerName, frame)
-          }
-          onClose={() => setAvatarPickerOpen(false)}
-        />
+      {avatarPickerOpen && activePlayerName && (
+        <ErrorBoundary {...recover} onClose={() => setAvatarPickerOpen(false)}>
+          <AvatarPickerModal
+            open={avatarPickerOpen}
+            language={config.language}
+            playerName={activePlayerName}
+            currentAvatar={resolvePlayerAvatar(displayConfig, activePlayerName)}
+            currentFrame={resolvePlayerAvatarFrame(config, activePlayerName)}
+            hasSelectedPortrait={Boolean(
+              resolveCustomPlayerAvatar(displayConfig, activePlayerName),
+            )}
+            onSelectAvatar={(val) =>
+              handleUpdatePlayerAvatar(activePlayerName, val)
+            }
+            onSelectFrame={(frame) =>
+              handleUpdatePlayerAvatarFrame(activePlayerName, frame)
+            }
+            onClose={() => setAvatarPickerOpen(false)}
+          />
+        </ErrorBoundary>
       )}
 
-      {toast && (
-        <div className="wl-animate-toast fixed right-6 bottom-6 z-50 rounded-lg border border-white/[0.12] bg-elevated/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.7)]">
-          {toast}
+      {updates.open && updates.update && (
+        <ErrorBoundary {...recover} onClose={() => updates.setOpen(false)}>
+          <UpdateDialog update={updates.update} language={config.language} onClose={() => updates.setOpen(false)} onNotify={notify} />
+        </ErrorBoundary>
+      )}
+      {temporaryStorage && (
+        <div role="alert" className="pandora-glass-elevated fixed inset-x-4 bottom-4 z-[80] mx-auto flex w-fit max-w-[90vw] items-center gap-4 rounded-xl px-4 py-3 text-sm">
+          {config.language === "es"
+            ? "Almacenamiento local no disponible. Los cambios de esta sesión pueden perderse al cerrar."
+            : "Local storage unavailable. Changes may be lost when Pandora closes."}
+          <button type="button" className="shrink-0 text-ice" onClick={() => setTemporaryStorage(false)}>
+            {config.language === "es" ? "Entendido" : "Dismiss"}
+          </button>
         </div>
       )}
+      {toast && <ToastBanner key={toast.id} text={toast.text} />}
+    </div>
+    )}
+    </>
+  );
+}
+
+function ToastBanner({ text }: { text: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const supportsPopover =
+    typeof HTMLElement !== "undefined" &&
+    "showPopover" in HTMLElement.prototype;
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || !supportsPopover) return;
+    try {
+      el.showPopover();
+    } catch {
+      // Ignore if already promoted or unsupported in current runtime.
+    }
+    return () => {
+      try {
+        el.hidePopover();
+      } catch {
+        // Ignore on unmount.
+      }
+    };
+  }, [supportsPopover]);
+
+  return (
+    <div
+      ref={ref}
+      role="status"
+      aria-live="polite"
+      popover={supportsPopover ? "manual" : undefined}
+      className="wl-animate-toast pointer-events-none fixed inset-auto right-6 bottom-6 z-[100] m-0 overflow-visible rounded-lg border border-white/[0.12] bg-elevated/96 px-4 py-2.5 text-[13px] font-medium text-zinc-100 shadow-[0_14px_34px_rgba(0,0,0,0.7)]"
+    >
+      {text}
     </div>
   );
 }

@@ -19,9 +19,7 @@ interface SilverInputProps {
 }
 
 function parseDigitsToSilver(digitsOnly: string): number {
-  const clamped = digitsOnly.slice(0, MAX_SILVER_DIGITS);
-  if (!clamped) return 0;
-  const parsed = Number.parseInt(clamped, 10);
+  const parsed = Number(digitsOnly);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
@@ -41,7 +39,7 @@ export function SilverInput({
   const inputRef = useRef<HTMLInputElement>(null);
   const pendingDigitsBeforeCursorRef = useRef<number | null>(null);
 
-  const safeValue = Math.max(0, Math.trunc(Number.isFinite(value) ? value : 0));
+  const safeValue = Number.isSafeInteger(value) && value > 0 ? value : 0;
   const formattedValue = safeValue > 0 ? formatSilver(safeValue, language) : "";
 
   useLayoutEffect(() => {
@@ -66,7 +64,11 @@ export function SilverInput({
   function handleChange(e: React.ChangeEvent<HTMLInputElement>) {
     const raw = e.target.value;
     const cursor = e.target.selectionStart ?? raw.length;
+    // Reject invalid input instead of turning pasted negatives or exponents
+    // into different payments, or silently discarding significant digits.
+    if (!/^[\d\s.,]*$/.test(raw)) return;
     const rawDigits = raw.replace(/\D/g, "");
+    if (rawDigits.replace(/^0+/, "").length > MAX_SILVER_DIGITS) return;
     const leadingZeros = rawDigits.match(/^0+/)?.[0].length ?? 0;
     const digitsBeforeCursor = raw.slice(0, cursor).replace(/\D/g, "").length;
     const nextValue = parseDigitsToSilver(rawDigits);

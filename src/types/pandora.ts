@@ -150,6 +150,7 @@ export interface FarmingSummary {
 }
 
 export interface BootstrapPayload {
+  temporary_storage?: boolean;
   config: AppConfig;
   active_profile: GuildProfile;
   profiles: GuildProfile[];
@@ -162,7 +163,26 @@ export interface BootstrapPayload {
 export type ChestTimeFilter =
   | { mode: "all" }
   | { mode: "last_hours"; hours: number }
-  | { mode: "since_utc"; time: string };
+  | { mode: "since_utc"; time: string }
+  | { mode: "range_utc"; start?: string | null; end?: string | null };
+
+export type ChestWindowKind =
+  | "deposit_burst"
+  | "clearing_sweep"
+  | "withdrawal_only";
+
+export interface ChestDetectedWindow {
+  id: string;
+  kind: ChestWindowKind;
+  start_utc: string;
+  end_utc: string;
+  entry_count: number;
+  player_count: number;
+  depositor_count: number;
+  total_deposits: number;
+  total_withdrawals: number;
+  primary_player: string | null;
+}
 
 export interface ChestTimeFilterSummary {
   total_entries: number;
@@ -170,6 +190,7 @@ export interface ChestTimeFilterSummary {
   discarded_entries: number;
   undated_entries: number;
   window_start_utc: string | null;
+  window_end_utc?: string | null;
   latest_entry_utc: string | null;
 }
 
@@ -182,6 +203,7 @@ export interface ChestLogEntry {
   amount: number;
   kind: "deposit" | "withdrawal";
   raw_line: number;
+  clearing_sweep?: boolean;
 }
 
 export interface ChestParseResult {
@@ -191,6 +213,8 @@ export interface ChestParseResult {
   total_withdrawals: number;
   warnings: string[];
   time_filter?: ChestTimeFilterSummary | null;
+  detected_windows?: ChestDetectedWindow[];
+  recommended_window_id?: string | null;
 }
 
 export interface GuildMemberEntry {
@@ -207,6 +231,7 @@ export interface ExternalLootEvent {
   item_id: string | null;
   item_name: string;
   enchantment: number;
+  quality?: number;
   quantity: number;
   looted_from: string | null;
   estimated_value: number;
@@ -229,6 +254,7 @@ export interface DeathLossEntry {
   item_id: string | null;
   item_name: string;
   enchantment: number;
+  quality?: number;
   quantity: number;
   kill_event_id: number | null;
 }
@@ -262,7 +288,9 @@ export interface AuditItemRecord {
   player_name: string;
   item_name: string;
   item_id: string | null;
+  clearing_sweep?: boolean;
   enchantment: number;
+  quality?: number;
   quantity_looted: number;
   quantity_deposited: number;
   quantity_withdrawn: number;
@@ -279,7 +307,10 @@ export interface AuditItemRecord {
 export interface SuspiciousWithdrawal {
   player_name: string;
   item_name: string;
+  item_id?: string | null;
+  clearing_sweep?: boolean;
   enchantment: number;
+  quality?: number;
   net_withdrawn: number;
   timestamp: string;
 }
@@ -420,6 +451,7 @@ export interface SplitResult {
   fines_to_guild_silver: number;
   fines_redistributed_silver: number;
   rounding_remainder_silver: number;
+  rounding_distributed_silver: number;
   total_guild_silver: number;
   total_players_payout_silver: number;
   fine_destination: FineDestination;
@@ -542,6 +574,17 @@ export interface CityPriceQuote {
   buy_price_max_date: string;
   fetched_at: number;
   is_stale: boolean;
+  sell_stale: boolean;
+  buy_stale: boolean;
+}
+
+export interface Resale {
+  quoted_at: number;
+  from: string;
+  to: string;
+  quality: number;
+  cost: number;
+  profit: number;
 }
 
 export interface ItemMarketComparison {
@@ -562,6 +605,8 @@ export interface ItemMarketComparison {
   black_market_buy_quality?: number;
   black_market_sell_price: number;
   arbitrage_profit_silver: number;
+  resale: Resale | null;
+  premium_resale: Resale | null;
 }
 
 export interface MarketQueryResponse {
@@ -580,6 +625,8 @@ export interface CatalogSlicePriceQuote {
   best_sell_city: string | null;
   best_buy_price: number;
   best_buy_city: string | null;
+  sell_stale: boolean;
+  buy_stale: boolean;
   from_cache: boolean;
 }
 
@@ -702,6 +749,7 @@ export interface PlayerProfileSnapshot {
   guild_id: string | null;
   guild_name: string | null;
   alliance_name: string | null;
+  allianceTag?: string | null;
   kill_fame: number;
   death_fame: number;
   pve_fame: number;
@@ -905,7 +953,11 @@ export interface PartyLootFeedItem {
   picked_at_ms: number;
 }
 
+export type PartyRole = "healer" | "tank" | "support" | "dps" | "unknown";
+
 export interface LiveCombatPlayer {
+  direct_silver: number;
+  role: PartyRole;
   player_id: string | null;
   is_leader: boolean;
   player_name: string;
@@ -920,6 +972,7 @@ export interface CombatLootLiveUpdate {
   connected: boolean;
   in_party: boolean;
   party_member_count: number;
+  party_started_at_ms: number | null;
   party_total_loot_silver?: number;
   zone_name: string | null;
   party_members: LiveCombatPlayer[];
@@ -989,12 +1042,22 @@ export interface BattleSummaryItem {
   contains_player_guild: boolean;
 }
 
+export interface BattlePage {
+  recent_offset: number | null;
+  fame_offset: number | null;
+  weekly: boolean;
+  strict: boolean;
+  fresh: boolean;
+}
+
 export interface BattleListResponse {
   server: AlbionServer;
   scope: BattleScope | string;
   battles: BattleSummaryItem[];
   cached: boolean;
-  warning: string | null;
+  warning: "partial" | "empty" | "saved" | null;
+  delayed_since: string | null;
+  next_page: BattlePage | null;
 }
 
 export interface BattleGuildStat {

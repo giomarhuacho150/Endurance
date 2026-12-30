@@ -1,19 +1,28 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import {
   CENTER_FRAME,
+  HD_ART,
   clampFrame,
+  computeBannerDrawRect,
+  getBannerSafeArea,
   type BannerFrame,
-} from "../lib/profileShowcase";
+} from "../lib/bannerCatalog";
 
-// The bundled paintings reserve one corner for the logo. Limit the source
-// rectangle before computing cover, so even dragging to an edge stays inside it.
-function safeArea(src: string) {
-  const match = /\/banners\/banner-(\d+)\.jpg$/.exec(src);
-  if (!match) return { top: 0, height: 1 };
-  return { top: ["21", "24"].includes(match[1]) ? 0.28 : 0, height: 0.72 };
+const aspectCache = new Map<string, number>();
+
+// Only the boot artwork is pinned. Editors continue to load the gallery on demand.
+const warmImages = new Map<string, HTMLImageElement>();
+export function warmArtwork(src: string) {
+  if (warmImages.has(src)) return;
+  const image = new Image();
+  warmImages.set(src, image);
+  image.src = src;
+  void image.decode().then(() => {
+    if (image.naturalHeight) aspectCache.set(src, image.naturalWidth / image.naturalHeight);
+  }).catch(() => warmImages.delete(src));
 }
 
-export function BannerArt({
+export const BannerArt = memo(function BannerArt({
   src,
   frame = CENTER_FRAME,
   onFrame,
@@ -24,26 +33,36 @@ export function BannerArt({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [image, setImage] = useState({ src: "", aspect: 1 });
+  const [image, setImage] = useState<{ src: string; aspect: number }>();
   const drag = useRef<{ x: number; y: number; frame: BannerFrame } | null>(
     null,
   );
+
   useLayoutEffect(() => {
     const node = box.current!;
-    const observer = new ResizeObserver(([entry]) => {
-      const { width, height } = entry.contentRect;
-      setSize({ width, height });
-    });
+    const measure = ({ width, height }: DOMRectReadOnly) => {
+      if (!width || !height) return;
+      setSize((prev) => prev.width === width && prev.height === height
+        ? prev : { width, height });
+    };
+    measure(node.getBoundingClientRect());
+    const observer = new ResizeObserver(([entry]) => measure(entry.contentRect));
     observer.observe(node);
     return () => observer.disconnect();
   }, []);
-  const safe = safeArea(src);
-  const height = Math.max(size.width / image.aspect, size.height / safe.height);
-  const width = height * image.aspect;
-  const dx = Math.max(0, width * frame.zoom - size.width);
-  const dy = Math.max(0, height * safe.height * frame.zoom - size.height);
-  const x = (-dx * frame.x) / 100;
-  const y = (-dy * frame.y) / 100 - height * safe.top * frame.zoom;
+
+  const safe = getBannerSafeArea(src);
+  const hd = HD_ART.get(src);
+  const activeAspect = hd ? hd.width / hd.height : image?.src === src ? image.aspect : aspectCache.get(src);
+  const { x, y, width, height, dx, dy } = computeBannerDrawRect(
+    size.width,
+    size.height,
+    activeAspect ?? 16 / 9,
+    frame,
+    safe,
+  );
+  const measured = !!activeAspect && size.width > 0 && size.height > 0;
+
   return (
     <div
       ref={box}
@@ -88,42 +107,63 @@ export function BannerArt({
         alt=""
         src={src}
         draggable={false}
-        decoding="async"
+        decoding="sync"
+        loading="eager"
         className="absolute top-0 left-0 max-w-none origin-top-left"
-        onLoad={(e) =>
-          setImage({
-            src,
-            aspect:
-              e.currentTarget.naturalWidth / e.currentTarget.naturalHeight,
-          })
-        }
-        style={{
-          width,
-          height,
-          visibility: image.src === src ? "visible" : "hidden",
+        onLoad={(e) => {
+          const nw = e.currentTarget.naturalWidth;
+          const nh = e.currentTarget.naturalHeight;
+          if (nw > 0 && nh > 0) {
+            const aspect = nw / nh;
+            aspectCache.set(src, aspect);
+            if (activeAspect !== aspect) setImage({ src, aspect });
+          }
+        }}
+        style={measured ? {
+          width: width / frame.zoom,
+          height: height / frame.zoom,
           transform: `translate3d(${x}px,${y}px,0) scale(${frame.zoom})`,
+        } : {
+          width: "100%",
+          height: `${100 / safe.height}%`,
+          top: `${-100 * safe.top / safe.height}%`,
+          objectFit: "cover",
+          objectPosition: safe.top ? "bottom" : "top",
         }}
       />
     </div>
   );
-}
+});
+
+// These subjects share a vertical band with the logo. Right-aligning a
+// 128% wide box cuts at least 175px off the left of the 800px originals,
+// keeping both the dragon's horns and the mage at the foot of the portal.
+const focalCrops = {
+  dragon: "h-full w-[128%] object-[70%_top]",
+  mage: "h-full w-[128%] object-[42%_bottom]",
+  castle: "h-[140%] w-full object-[47%_top]",
+};
 
 // Static card art uses the same logo-free area, without observers or drag state.
-export function CardArt({
+export const CardArt = memo(function CardArt({
   src,
   className = "",
+  crop,
   onLoad,
   onError,
 }: {
   src: string;
   className?: string;
+  crop?: keyof typeof focalCrops;
   onLoad?: () => void;
   onError?: () => void;
 }) {
-  const safe = safeArea(src);
+  const safe = getBannerSafeArea(src);
+  const hd = HD_ART.get(src);
   return (
     <span
       aria-hidden
+      style={hd ? { containerType: "size" } : undefined}
       className={
         "pointer-events-none absolute inset-0 overflow-hidden " + className
       }
@@ -132,11 +172,18 @@ export function CardArt({
         src={src}
         alt=""
         draggable={false}
-        decoding="async"
+        loading="eager"
+        decoding={src.startsWith("/assets/") ? "sync" : "async"}
         onLoad={onLoad}
         onError={onError}
-        className="h-full w-full object-cover"
-        style={{
+        className={hd ? "server-art absolute top-1/2 h-auto max-w-none" : crop
+          ? "absolute top-0 right-0 max-w-none object-cover " + focalCrops[crop]
+          : "h-full w-full object-cover"}
+        style={hd ? {
+          "--safe-width": `${100 * hd.width / hd.safeHeight}cqh`,
+          "--focus": hd.landscapeFocus,
+          transform: `translateY(${-50 * safe.height}%)`,
+        } as CSSProperties : crop ? undefined : {
           transform: "scale(" + 1 / safe.height + ")",
           transformOrigin: safe.top ? "bottom" : "top",
           objectPosition: safe.top ? "bottom" : "top",
@@ -144,4 +191,4 @@ export function CardArt({
       />
     </span>
   );
-}
+});

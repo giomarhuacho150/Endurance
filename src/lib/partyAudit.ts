@@ -1,14 +1,13 @@
-import { api } from "./tauri";
-import type { ReceiptMissingPlayer } from "./splitReceipt";
+import { api } from "./tauri.ts";
+import type { ReceiptMissingPlayer } from "./splitReceipt.ts";
 import type {
   AuditReport,
+  ChestDetectedWindow,
   ChestParseResult,
-  CombatLootLiveUpdate,
   DeathLossEntry,
   ExternalLootEvent,
   Language,
   LiveCombatPlayer,
-  PartyLootFeedItem,
   ManualResolution,
 } from "../types/pandora";
 
@@ -27,10 +26,23 @@ export function auditPendingReturns(
 ) {
   const returns = new Map<string, ReceiptMissingPlayer>();
   const party = new Set(members.map((p) => p.player_name.toLowerCase()));
+  const standalone = report.merge_summary.total_raw_events === 0;
   for (const player of report.players) {
-    if (party.size && !party.has(player.player_name.toLowerCase())) continue;
+    const key = player.player_name.toLowerCase();
+    if (party.size && !party.has(key)) continue;
     if (!player.total_missing) continue;
-    returns.set(player.player_name.toLowerCase(), {
+    if (standalone) {
+      const playerMissingItems = report.items.filter(
+        (i) => i.player_name.toLowerCase() === key && i.quantity_missing > 0,
+      );
+      if (
+        playerMissingItems.length > 0 &&
+        playerMissingItems.every((i) => Boolean(i.clearing_sweep))
+      ) {
+        continue;
+      }
+    }
+    returns.set(key, {
       playerName: player.player_name,
       missingCount: player.total_missing,
       missingSilver: player.estimated_missing_silver,
@@ -39,6 +51,7 @@ export function auditPendingReturns(
   // With no loot batches, Rust already includes net withdrawals in total_missing.
   if (report.merge_summary.total_raw_events > 0) {
     for (const withdrawal of report.suspicious_withdrawals) {
+      if (withdrawal.clearing_sweep) continue;
       const key = withdrawal.player_name.toLowerCase();
       if (!party.has(key)) continue;
       const row = returns.get(key) ?? {
@@ -81,6 +94,7 @@ export function reviewPartyChest(
         item.enchantment,
       ),
       enchantment: item.enchantment,
+      quality: item.quality,
       quantity: item.quantity,
       estimated_value: item.estimated_unit_value,
       looted_from: null,
@@ -122,61 +136,167 @@ export type AuditWindow = {
   first: number | null;
 };
 
-export function firstPartyPickup(
-  members: LiveCombatPlayer[],
-  feed: PartyLootFeedItem[],
-) {
-  let earliest = Infinity;
-  for (const event of feed) {
-    if (event.picked_at_ms > 0)
-      earliest = Math.min(earliest, event.picked_at_ms);
-  }
-  for (const member of members)
-    for (const item of member.looted_items) {
-      const t = Date.parse(item.timestamp_utc);
-      if (Number.isFinite(t)) earliest = Math.min(earliest, t);
-    }
-  return Number.isFinite(earliest) ? earliest : null;
+const SHORT_MONTHS_ES = [
+  "ene",
+  "feb",
+  "mar",
+  "abr",
+  "may",
+  "jun",
+  "jul",
+  "ago",
+  "sep",
+  "oct",
+  "nov",
+  "dic",
+] as const;
+
+const SHORT_MONTHS_EN = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+] as const;
+
+function parseWindowUtcMs(stamp: string): number {
+  return Date.parse(stamp.replace(" ", "T") + "Z");
 }
 
-// The live feed is newest first and rolls over. Keep a bounded, immutable
-// history for the current party. No overlapping pickup means a new group or
-// a discontinuity, so we must not carry observations across that boundary.
-type PartyHistory = { feed: PartyLootFeedItem[]; first: number | null };
-let history: PartyHistory = { feed: [], first: null };
-
-export function observeParty(snapshot: CombatLootLiveUpdate): PartyHistory {
-  const feed = snapshot.in_party ? (snapshot.party_loot_feed ?? []) : [];
-  if (!feed.length) {
-    if (history.feed.length) history = { feed: [], first: null };
-    return history;
+/**
+ * Selects the best automatically detected chest window on paste:
+ * - When opened from a live/recorded party session, matches the deposit burst
+ *   nearest to that session's UTC timeframe (within 6h).
+ * - Otherwise follows Rust's recommended main deposit burst (excluding post-run
+ *   bulk clearing sweeps and stray unrelated-day deposits).
+ */
+export function pickAutoDetectedWindow(
+  windows: readonly ChestDetectedWindow[],
+  recommendedId: string | null | undefined,
+  sessionStartMs: number | null,
+  sessionEndMs?: number | null,
+): ChestDetectedWindow | null {
+  if (!windows.length) return null;
+  const depositBursts = windows.filter((w) => w.kind === "deposit_burst");
+  if (!depositBursts.length) {
+    return windows.find((w) => w.id === recommendedId) ?? windows[windows.length - 1] ?? null;
   }
-  const last = history.feed[0];
-  const overlap = last
-    ? feed.findIndex(
-        (e) => e.id === last.id && e.picked_at_ms === last.picked_at_ms,
-      )
-    : -1;
-  if (
-    overlap === 0 &&
-    feed.every((e, i) => e.player_name === history.feed[i]?.player_name)
-  )
-    return history;
-  const first =
-    overlap < 0
-      ? firstPartyPickup(snapshot.party_members, feed)
-      : history.first;
-  history = {
-    feed:
-      overlap < 0
-        ? feed
-        : [...feed, ...history.feed.slice(feed.length - overlap)].slice(
-            0,
-            4096,
-          ),
-    first,
-  };
-  return history;
+
+  if (sessionStartMs !== null && Number.isFinite(sessionStartMs)) {
+    const endAnchor =
+      sessionEndMs !== undefined && sessionEndMs !== null && Number.isFinite(sessionEndMs)
+        ? Math.max(sessionStartMs, sessionEndMs)
+        : sessionStartMs;
+    const minWindow = sessionStartMs - 15 * 60_000;
+    const maxWindow = endAnchor + 90 * 60_000;
+    const maxDistMs = 6 * 3600_000;
+
+    let best: { win: ChestDetectedWindow; dist: number } | null = null;
+    for (const win of depositBursts) {
+      const start = parseWindowUtcMs(win.start_utc);
+      const end = parseWindowUtcMs(win.end_utc);
+      if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
+      const dist =
+        end >= minWindow && start <= maxWindow
+          ? 0
+          : start > maxWindow
+            ? start - maxWindow
+            : minWindow - end;
+      if (dist > maxDistMs) continue;
+      if (
+        !best ||
+        dist < best.dist ||
+        (dist === best.dist && win.depositor_count > best.win.depositor_count) ||
+        (dist === best.dist &&
+          win.depositor_count === best.win.depositor_count &&
+          win.end_utc > best.win.end_utc)
+      ) {
+        best = { win, dist };
+      }
+    }
+    if (best) return best.win;
+  }
+
+  if (recommendedId) {
+    const match = windows.find((w) => w.id === recommendedId);
+    if (match) return match;
+  }
+
+  const maxDepositors = Math.max(...depositBursts.map((w) => w.depositor_count));
+  const main = depositBursts.filter((w) =>
+    maxDepositors >= 3
+      ? w.depositor_count >= 2 &&
+        (w.depositor_count * 2 >= maxDepositors || w.depositor_count >= 3)
+      : maxDepositors === 2
+        ? w.depositor_count === 2
+        : true,
+  );
+  const pool = main.length ? main : depositBursts;
+  return [...pool].sort(
+    (a, b) =>
+      b.end_utc.localeCompare(a.end_utc) ||
+      b.depositor_count - a.depositor_count ||
+      b.total_deposits - a.total_deposits,
+  )[0] ?? null;
+}
+
+export function formatWindowClockRange(
+  startUtc: string,
+  endUtc: string,
+  language: Language,
+): { dateLabel: string; timeRange: string } {
+  const sm = startUtc.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+  const em = endUtc.match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}:\d{2})/);
+  if (!sm) return { dateLabel: "", timeRange: startUtc };
+  const monthIdx = Math.max(0, Math.min(11, Number(sm[2]) - 1));
+  const day = Number(sm[3]);
+  const dateLabel =
+    language === "es"
+      ? `${day} ${SHORT_MONTHS_ES[monthIdx]}`
+      : `${SHORT_MONTHS_EN[monthIdx]} ${day}`;
+  const startHHMM = sm[4];
+  const endHHMM = em?.[4] ?? startHHMM;
+  const timeRange = startHHMM === endHHMM ? startHHMM : `${startHHMM}–${endHHMM}`;
+  return { dateLabel, timeRange };
+}
+
+export function formatDetectedWindowLabel(
+  win: ChestDetectedWindow,
+  language: Language,
+): string {
+  const es = language === "es";
+  const { dateLabel, timeRange } = formatWindowClockRange(
+    win.start_utc,
+    win.end_utc,
+    language,
+  );
+  if (win.kind === "clearing_sweep") {
+    const actor = win.primary_player ? ` · ${win.primary_player}` : "";
+    return `${es ? "Vaciado" : "Cleared"} · ${timeRange}${actor} (-${win.total_withdrawals})`;
+  }
+  if (win.kind === "withdrawal_only") {
+    return `${es ? "Retiros" : "Withdrawals"} · ${dateLabel} · ${timeRange} (-${win.total_withdrawals})`;
+  }
+  const players =
+    win.depositor_count > 0 ? win.depositor_count : win.player_count;
+  const unit = es ? "jug." : players === 1 ? "pl." : "pl.";
+  return `${dateLabel} · ${timeRange} UTC · ${players} ${unit}`;
+}
+
+export function isValidUtcRangeInput(value: string): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return (
+    /^([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(trimmed) ||
+    /^\d{4}-\d{2}-\d{2}[ T]([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(trimmed)
+  );
 }
 
 // Manual times go directly to SinceUtc, including its previous-day rollover.
@@ -219,34 +339,4 @@ export async function parseAuditLog(
         hours: Number(period) / 60,
       });
   }
-}
-
-// The roster merges repeated drops, retaining only their latest timestamp.
-// For a short window count confirmed pickups within it, capped by the roster.
-// An unfiltered review always uses the complete authoritative totals.
-export function pickupsSince(
-  members: LiveCombatPlayer[],
-  feed: PartyLootFeedItem[],
-  start: number,
-) {
-  if (!Number.isFinite(start)) return members;
-  const picked = new Map<string, number>();
-  const key = (player: string, id: string, q: number) =>
-    JSON.stringify([player.toLowerCase(), id, q]);
-  for (const event of feed) {
-    if (event.picked_at_ms < start) continue;
-    const k = key(event.player_name, event.item_id, event.quality);
-    picked.set(k, (picked.get(k) ?? 0) + event.quantity);
-  }
-  return members.map((member) => ({
-    ...member,
-    looted_items: member.looted_items.flatMap((item) => {
-      if (Date.parse(item.timestamp_utc) < start) return [];
-      const confirmed = picked.get(
-        key(member.player_name, item.item_id, item.quality),
-      );
-      const quantity = Math.min(item.quantity, confirmed ?? item.quantity);
-      return quantity > 0 ? [{ ...item, quantity }] : [];
-    }),
-  }));
 }

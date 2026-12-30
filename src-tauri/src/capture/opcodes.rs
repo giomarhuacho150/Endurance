@@ -63,6 +63,26 @@ pub struct NewCharacterMapping {
     pub equipment_keys: Vec<u8>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CharacterEquipmentChangedMapping {
+    #[serde(default)]
+    pub event_codes: Vec<i32>,
+    #[serde(default)]
+    pub object_id_keys: Vec<u8>,
+    #[serde(default)]
+    pub equipment_keys: Vec<u8>,
+}
+
+impl Default for CharacterEquipmentChangedMapping {
+    fn default() -> Self {
+        Self {
+            event_codes: vec![90],
+            object_id_keys: vec![0],
+            equipment_keys: vec![2, 5, 40, 38],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct HealthUpdateMapping {
     #[serde(default)]
@@ -370,6 +390,8 @@ pub struct PhotonEventsConfig {
     pub change_cluster: ChangeClusterMapping,
     pub new_character: NewCharacterMapping,
     #[serde(default)]
+    pub character_equipment_changed: CharacterEquipmentChangedMapping,
+    #[serde(default)]
     pub update_fame: UpdateFameMapping,
     #[serde(default)]
     pub party_updates: PartyUpdatesMapping,
@@ -407,6 +429,7 @@ impl Default for PhotonEventsConfig {
             join_response: JoinResponseMapping::default(),
             change_cluster: ChangeClusterMapping::default(),
             new_character: NewCharacterMapping::default(),
+            character_equipment_changed: CharacterEquipmentChangedMapping::default(),
             update_fame: UpdateFameMapping::default(),
             party_updates: PartyUpdatesMapping::default(),
             health_update: HealthUpdateMapping::default(),
@@ -518,18 +541,23 @@ pub fn first_i64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<i64>> {
         .find_map(|k| params.get(k).and_then(Protocol16Value::as_i64_list))
 }
 
-pub fn first_f64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<f64>> {
+// A batch is a set of parallel columns. Never compact a column when an
+// individual slot is invalid, or the next hit will be credited to a different actor.
+pub fn first_f64_list(params: &ParameterMap, keys: &[u8]) -> Option<Vec<Option<f64>>> {
     keys.iter().find_map(|k| match params.get(k)? {
-        Protocol16Value::Array(items) => {
-            let vals: Vec<f64> = items.iter().filter_map(Protocol16Value::as_f64).collect();
-            if vals.is_empty() && !items.is_empty() {
-                None
-            } else {
-                Some(vals)
-            }
-        }
+        Protocol16Value::Array(items) => Some(items.iter().map(Protocol16Value::as_f64).collect()),
+        Protocol16Value::IntArray(items) => Some(items.iter().map(|&v| Some(f64::from(v))).collect()),
         _ => None,
     })
+}
+
+pub fn batch_id(params: &ParameterMap, keys: &[u8], slot: usize) -> Option<i64> {
+    match keys.iter().find_map(|key| params.get(key))? {
+        Protocol16Value::Array(items) => items.get(slot)?.as_i64(),
+        Protocol16Value::IntArray(items) => Some(i64::from(*items.get(slot)?)),
+        Protocol16Value::ByteArray(items) => Some(i64::from(*items.get(slot)?)),
+        single => single.as_i64(),
+    }
 }
 
 /// Extracts either a string Albion Item UniqueName (e.g. `"T1_ROCK"`) or a numeric item index.
@@ -550,7 +578,10 @@ pub fn first_item_ref(params: &ParameterMap, keys: &[u8]) -> Option<RawItemRef> 
                     continue;
                 }
                 if let Ok(idx) = clean.parse::<i32>() {
-                    return Some(RawItemRef::NumericIndex(idx));
+                    if idx > 0 {
+                        return Some(RawItemRef::NumericIndex(idx));
+                    }
+                    continue;
                 }
                 return Some(RawItemRef::UniqueName(clean.to_ascii_uppercase()));
             }

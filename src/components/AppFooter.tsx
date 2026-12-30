@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { useDismissLayer } from "../lib/shortcuts";
 import { createPortal } from "react-dom";
 import { ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
@@ -13,6 +14,7 @@ interface PandoraInfoDialogProps {
   language: Language;
   onClose: () => void;
   onOpenSettings?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 export function PandoraInfoDialog({
@@ -20,8 +22,45 @@ export function PandoraInfoDialog({
   language,
   onClose,
   onOpenSettings,
+  onNotify,
 }: PandoraInfoDialogProps) {
   const isEs = language === "es";
+  const [openingGithub, setOpeningGithub] = useState(false);
+  const githubLockRef = useRef(false);
+  const githubTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (githubTimerRef.current !== null) {
+        window.clearTimeout(githubTimerRef.current);
+        githubTimerRef.current = null;
+      }
+      githubLockRef.current = false;
+    };
+  }, []);
+
+  async function handleOpenGithub() {
+    if (githubLockRef.current) return;
+    githubLockRef.current = true;
+    setOpeningGithub(true);
+    if (githubTimerRef.current !== null) {
+      window.clearTimeout(githubTimerRef.current);
+      githubTimerRef.current = null;
+    }
+    try {
+      await api.openExternalUrl(GITHUB_REPO_URL);
+      onNotify?.(isEs ? "Abierto en tu navegador" : "Opened in your browser");
+      githubTimerRef.current = window.setTimeout(() => {
+        githubTimerRef.current = null;
+        githubLockRef.current = false;
+        setOpeningGithub(false);
+      }, 900);
+    } catch {
+      githubLockRef.current = false;
+      setOpeningGithub(false);
+      onNotify?.(isEs ? "No se pudo abrir el navegador." : "Could not open browser.");
+    }
+  }
 
   useDismissLayer(!!kind, onClose);
 
@@ -29,7 +68,7 @@ export function PandoraInfoDialog({
 
   return createPortal(
     <div
-      className="wl-animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+      className="pandora-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -52,8 +91,8 @@ export function PandoraInfoDialog({
                   ? "Guía de Windows"
                   : "Windows Guide"
                 : isEs
-                  ? "Privacidad y Cumplimiento ToS"
-                  : "Privacy & ToS Compliance"}
+                  ? "Privacidad y cumplimiento de Albion Online"
+                  : "Privacy & Albion Online compliance"}
             </h3>
           </div>
           <button
@@ -77,8 +116,8 @@ export function PandoraInfoDialog({
               <ol className="list-decimal space-y-2 pl-5 text-zinc-200">
                 <li>
                   {isEs
-                    ? "Instala Npcap con la opción «Install Npcap in WinPcap API-compatible Mode» marcada."
-                    : "Install Npcap with «Install Npcap in WinPcap API-compatible Mode» enabled."}
+                    ? "Instala Npcap y pulsa «Comprobar de nuevo» en Configuración."
+                    : "Install Npcap and select “Check again” in Settings."}
                 </li>
                 <li>
                   {isEs
@@ -108,7 +147,7 @@ export function PandoraInfoDialog({
                 <li>
                   {isEs
                     ? "Cumplimiento Albion Online: sin overlays sobre el juego, sin lectura de memoria, sin automatización ni inyección."
-                    : "Albion Online ToS safe: no in-game overlays, no memory reading, no automation or packet injection."}
+                    : "Albion Online compliance: no in-game overlays, no memory reading, no automation or packet injection."}
                 </li>
                 <li>
                   {isEs
@@ -136,10 +175,11 @@ export function PandoraInfoDialog({
             )}
             <button
               type="button"
-              onClick={() => void api.openExternalUrl(GITHUB_REPO_URL)}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
+              disabled={openingGithub}
+              onClick={() => void handleOpenGithub()}
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] disabled:opacity-55"
             >
-              <span>GitHub</span>
+              <span>{openingGithub ? (isEs ? "Abriendo…" : "Opening…") : "GitHub"}</span>
               <ExternalLink className="h-3 w-3" />
             </button>
           </div>

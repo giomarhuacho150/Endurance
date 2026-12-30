@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import { canonicalItemId, itemSupportsQuality } from "./albionItems";
 import { api, copyToClipboard } from "./tauri";
 
 export interface AuditCardData {
@@ -25,9 +26,11 @@ export async function copyAuditCard(card: AuditCardData) {
 }
 
 async function sprite({ id, quality }: AuditCardData["items"][number]) {
-  if (!id) return;
+  const canonical = canonicalItemId(id);
+  if (!canonical) return;
+  const effectiveQuality = itemSupportsQuality(canonical) ? quality || 1 : 1;
   try {
-    const png = await api.getAuditSprite(id, quality);
+    const png = await api.getAuditSprite(canonical, effectiveQuality);
     const url = URL.createObjectURL(new Blob([png], { type: "image/png" }));
     try {
       const image = new Image();
@@ -60,7 +63,7 @@ async function cardSprites(items: AuditCardData["items"]) {
   await Promise.race([
     Promise.all(Array.from({ length: Math.min(items.length, 6) }, load)),
     new Promise<void>((resolve) => {
-      timer = window.setTimeout(resolve, 4000);
+      timer = window.setTimeout(resolve, 8000);
     }),
   ]);
   clearTimeout(timer);
@@ -136,8 +139,7 @@ export async function downloadAuditCard(card: AuditCardData) {
   );
   if (!blob) return false;
   if (isTauri()) {
-    await api.saveAuditCard(await blob.arrayBuffer());
-    return true;
+    return api.saveAuditCard(await blob.arrayBuffer());
   }
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);

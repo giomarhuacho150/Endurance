@@ -37,7 +37,7 @@ pub(super) fn summary(message: &PhotonMessage) -> String {
 }
 
 pub fn run() -> ExitCode {
-    let args: Vec<_> = std::env::args().skip(2).collect();
+    let args: Vec<_> = std::env::args_os().skip(2).map(|s| s.to_string_lossy().into_owned()).collect();
     let adapter = match args.as_slice() {
         [] => None,
         [flag, name] if flag == "--adapter" => Some(name.as_str()),
@@ -72,7 +72,7 @@ pub fn run() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        packets += 1;
+        packets = packets.saturating_add(1);
         let now = packet.timestamp_ms;
         let messages =
             decoder.decode_udp_payload(packet.src_port, packet.dst_port, &packet.payload, now);

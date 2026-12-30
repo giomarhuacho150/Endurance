@@ -20,9 +20,8 @@ export const SUPPORTERS_REMOTE_URL =
   "https://raw.githubusercontent.com/giomarhuacho150/Pandora/main/supporters.json";
 
 export const DEFAULT_SUPPORTERS_DATA: SupportersData = {
-  recipient: "giomarhuacho",
+  recipient: "",
   server: "América",
-  personalDiscord: "mrbackedmil",
   communityDiscordUrl: "",
   supporters: [],
 };

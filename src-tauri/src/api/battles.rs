@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use chrono::DateTime;
+use chrono::{DateTime, Utc};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -17,7 +17,17 @@ const LIST_CACHE_TTL: Duration = Duration::from_secs(60);
 const DETAIL_CACHE_TTL: Duration = Duration::from_secs(600);
 const RATE_LIMIT_COOLDOWN: Duration = Duration::from_millis(1200);
 const MIN_REQUEST_SPACING: Duration = Duration::from_millis(350);
-const ZVZ_MIN_PLAYERS: usize = 20;
+const ZVZ_MIN_PLAYERS: usize = 50;
+const ZVZ_QUIET_MIN: usize = 30;
+const ZVZ_MIN_MATCHES: usize = 5;
+const ZVZ_MAX_AGE: chrono::Duration = chrono::Duration::hours(42);
+const ZVZ_SOURCE_TIMEOUT: Duration = Duration::from_secs(5);
+// The recent feed can contain incomplete, single-party snapshots. Keep
+// these as candidates until the richer record for the same ID is merged.
+const PARTY_SIZE: usize = 20;
+const PAGE_SIZE: usize = 50;
+const MAX_ZVZ_PAGES: usize = 3;
+const FEED_DELAY: chrono::Duration = chrono::Duration::hours(2);
 const MAX_LIST_CACHE_ENTRIES: usize = 32;
 const MAX_DETAIL_CACHE_ENTRIES: usize = 64;
 const MAX_EVENTS_CACHE_ENTRIES: usize = 64;
@@ -84,7 +94,53 @@ pub struct BattleListResponse {
     pub scope: String,
     pub battles: Vec<BattleSummaryItem>,
     pub cached: bool,
-    pub warning: Option<String>,
+    pub warning: Option<BattleListWarning>,
+    /// Only set when the unfiltered regional feed itself is behind.
+    pub delayed_since: Option<DateTime<Utc>>,
+    pub next_page: Option<BattlePage>,
+    #[serde(skip)]
+    feed_head: Option<DateTime<Utc>>,
+}
+
+/// Separate offsets: the recent feed can consume several sparse pages while
+/// the leaderboard advances by one. None means that source is exhausted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BattlePage {
+    recent_offset: Option<usize>,
+    fame_offset: Option<usize>,
+    weekly: bool,
+    strict: bool,
+    fresh: bool,
+}
+
+impl BattleListResponse {
+    fn empty(server: AlbionServer, scope: BattleScope) -> Self {
+        Self {
+            server,
+            scope: scope.as_str().to_string(),
+            battles: Vec::new(),
+            cached: false,
+            warning: None,
+            delayed_since: None,
+            next_page: None,
+            feed_head: None,
+        }
+    }
+
+    fn track_recent(&mut self, offset: usize, count: usize) {
+        self.next_page = next_offset(offset, count).map(|offset| BattlePage {
+            recent_offset: Some(offset),
+            ..BattlePage::default()
+        });
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleListWarning {
+    Saved,
+    Empty,
+    Partial,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -185,7 +241,7 @@ pub struct BattleNotableKillsResponse {
 #[derive(Debug, Clone)]
 struct CachedBattleList {
     fetched_at: Instant,
-    battles: Vec<BattleSummaryItem>,
+    response: BattleListResponse,
 }
 
 #[derive(Debug, Clone)]
@@ -212,6 +268,7 @@ type DetailCacheKey = (AlbionServer, i64);
 pub struct BattlesClient {
     http: Client,
     list_cache: Mutex<HashMap<ListCacheKey, CachedBattleList>>,
+    fame_cache: Mutex<HashMap<AlbionServer, (String, CachedBattleList)>>,
     detail_cache: Mutex<HashMap<DetailCacheKey, CachedBattleDetail>>,
     events_cache: Mutex<HashMap<DetailCacheKey, CachedBattleEvents>>,
     rate_limit: Mutex<RateLimitState>,
@@ -226,6 +283,7 @@ impl Default for BattlesClient {
 impl BattlesClient {
     pub fn new() -> Self {
         let http = Client::builder()
+            .default_headers(super::http::json_headers())
             .user_agent("Pandora-Albion-Companion/1.0")
             .gzip(true)
             .connect_timeout(Duration::from_secs(6))
@@ -236,6 +294,7 @@ impl BattlesClient {
         Self {
             http,
             list_cache: Mutex::new(HashMap::new()),
+            fame_cache: Mutex::new(HashMap::new()),
             detail_cache: Mutex::new(HashMap::new()),
             events_cache: Mutex::new(HashMap::new()),
             rate_limit: Mutex::new(RateLimitState::default()),
@@ -283,20 +342,22 @@ impl BattlesClient {
         &self,
         key: &ListCacheKey,
         allow_stale: bool,
-    ) -> Option<Vec<BattleSummaryItem>> {
+    ) -> Option<BattleListResponse> {
         let guard = self
             .list_cache
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         let entry = guard.get(key)?;
         if allow_stale || entry.fetched_at.elapsed() < LIST_CACHE_TTL {
-            Some(entry.battles.clone())
+            let mut response = entry.response.clone();
+            response.cached = true;
+            Some(response)
         } else {
             None
         }
     }
 
-    fn write_list_cache(&self, key: ListCacheKey, battles: Vec<BattleSummaryItem>) {
+    fn write_list_cache(&self, key: ListCacheKey, response: BattleListResponse) {
         let mut guard = self
             .list_cache
             .lock()
@@ -319,7 +380,7 @@ impl BattlesClient {
             key,
             CachedBattleList {
                 fetched_at: Instant::now(),
-                battles,
+                response,
             },
         );
     }
@@ -412,139 +473,324 @@ impl BattlesClient {
         );
     }
 
-    /// Fetches battles for the given region and scope (`guild`, `zvz`, `recent`) with
-    /// 60s in-memory caching, polite rate limiting, and resilient JSON parsing.
     pub async fn fetch_battles(
         &self,
         server: AlbionServer,
         scope_raw: &str,
         guild_id: Option<&str>,
         query: Option<&str>,
+        force_refresh: bool,
     ) -> Result<BattleListResponse, String> {
         let scope = BattleScope::parse_lossy(scope_raw);
-        let clean_guild_id = guild_id
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(ToOwned::to_owned);
-        let clean_query = query.map(str::trim).unwrap_or("");
+        let key = (server, scope, guild_id.unwrap_or_default().trim().to_owned());
+        self.fetch_page(key, query, force_refresh, None).await
+    }
 
-        if scope == BattleScope::Guild && clean_guild_id.is_none() {
-            return Ok(BattleListResponse {
-                server,
-                scope: scope.as_str().to_string(),
-                battles: Vec::new(),
-                cached: false,
-                warning: None,
-            });
-        }
+    pub async fn fetch_more_battles(
+        &self,
+        server: AlbionServer,
+        scope_raw: &str,
+        guild_id: Option<&str>,
+        query: Option<&str>,
+        page: BattlePage,
+    ) -> Result<BattleListResponse, String> {
+        let scope = BattleScope::parse_lossy(scope_raw);
+        let key = (server, scope, guild_id.unwrap_or_default().trim().to_owned());
+        self.fetch_page(key, query, false, Some(page)).await
+    }
 
-        let cache_key: ListCacheKey = (
-            server,
-            scope,
-            clean_guild_id
-                .as_deref()
-                .unwrap_or_default()
-                .to_ascii_lowercase(),
-        );
-
-        if let Some(cached_list) = self.read_list_cache(&cache_key, false) {
-            return Ok(BattleListResponse {
-                server,
-                scope: scope.as_str().to_string(),
-                battles: filter_battles_by_query(&cached_list, clean_query),
-                cached: true,
-                warning: None,
-            });
-        }
-
-        if self.polite_wait().await.is_err() {
-            if let Some(stale) = self.read_list_cache(&cache_key, true) {
-                return Ok(BattleListResponse {
-                    server,
-                    scope: scope.as_str().to_string(),
-                    battles: filter_battles_by_query(&stale, clean_query),
-                    cached: true,
-                    warning: Some("Pausa breve de consultas; mostrando batallas recientes.".to_string()),
-                });
-            }
-            return Err("Muchas consultas seguidas. Espera unos segundos.".to_string());
-        }
-
-        let base = server.killboard_base_url();
-        let primary_url = match scope {
-            BattleScope::Guild => format!(
-                "{base}/battles?range=month&limit=30&offset=0&sort=recent&guildId={}",
-                encode_query_component(clean_guild_id.as_deref().unwrap_or_default())
-            ),
-            BattleScope::Zvz => format!("{base}/battles?range=day&limit=50&offset=0&sort=totalFame"),
-            BattleScope::Recent => format!("{base}/battles?range=day&limit=40&offset=0&sort=recent"),
+    async fn fetch_page(
+        &self,
+        key: ListCacheKey,
+        query: Option<&str>,
+        force_refresh: bool,
+        page: Option<BattlePage>,
+    ) -> Result<BattleListResponse, String> {
+        let (_, scope, ref guild_id) = key;
+        let guild = (!guild_id.is_empty()).then_some(guild_id.as_str());
+        let fetch = |url: String| async move {
+            self.fetch_raw_battle_list(&url, guild, force_refresh).await
         };
-
-        let mut parsed = match self.fetch_raw_battle_list(&primary_url, clean_guild_id.as_deref()).await {
-            Ok(list) => list,
-            Err(err) => {
-                if let Some(stale) = self.read_list_cache(&cache_key, true) {
-                    return Ok(BattleListResponse {
-                        server,
-                        scope: scope.as_str().to_string(),
-                        battles: filter_battles_by_query(&stale, clean_query),
-                        cached: true,
-                        warning: Some(err),
-                    });
-                }
-                return Err(err);
-            }
-        };
-
-        if scope == BattleScope::Zvz {
-            parsed.retain(|b| b.total_players >= ZVZ_MIN_PLAYERS);
-            // If fewer than 8 large ZvZs happened today, pull from the past week.
-            if parsed.len() < 8 && self.polite_wait().await.is_ok() {
-                let week_url = format!("{base}/battles?range=week&limit=50&offset=0&sort=totalFame");
-                if let Ok(mut week_list) =
-                    self.fetch_raw_battle_list(&week_url, clean_guild_id.as_deref()).await
-                {
-                    week_list.retain(|b| b.total_players >= ZVZ_MIN_PLAYERS);
-                    let mut by_id: HashMap<i64, BattleSummaryItem> = HashMap::new();
-                    for item in parsed.into_iter().chain(week_list) {
-                        by_id.entry(item.id).or_insert(item);
-                    }
-                    parsed = by_id.into_values().collect();
-                    parsed.sort_by(|a, b| {
-                        b.total_fame
-                            .cmp(&a.total_fame)
-                            .then_with(|| b.start_time.cmp(&a.start_time))
-                    });
-                }
-            }
+        let now = Utc::now();
+        // Keep the search and display order independent of the source offsets.
+        let mut response = if scope == BattleScope::Zvz {
+            self.load_zvz(&key, force_refresh, page, now, fetch).await?
+        } else if let Some(page) = page {
+            self.more_recent(&key, page.recent_offset, fetch).await?
         } else {
-            parsed.sort_by(|a, b| {
-                b.start_time
-                    .cmp(&a.start_time)
-                    .then_with(|| b.id.cmp(&a.id))
-            });
+            self.load_list(key.clone(), force_refresh, now, fetch).await?
+        };
+        if let Some(q) = query.map(str::trim).filter(|q| !q.is_empty()) {
+            response.battles = filter_battles_by_query(&response.battles, q);
+        }
+        Ok(response)
+    }
+
+    async fn more_recent<F: std::future::Future<Output = Result<Vec<BattleSummaryItem>, String>>>(
+        &self,
+        key: &ListCacheKey,
+        offset: Option<usize>,
+        fetch: impl FnOnce(String) -> F,
+    ) -> Result<BattleListResponse, String> {
+        let (server, scope, ref guild) = *key;
+        let mut response = BattleListResponse::empty(server, scope);
+        let Some(offset) = offset else { return Ok(response) };
+        if scope == BattleScope::Guild && guild.is_empty() {
+            return Ok(response);
+        }
+        let filter = (scope == BattleScope::Guild).then_some(guild.as_str());
+        let mut rows = fetch(recent_battles_url(server, filter, offset)).await?;
+        response.track_recent(offset, rows.len());
+        if scope == BattleScope::Guild {
+            rows.retain(|b| b.contains_player_guild);
+        }
+        response.battles = unique_battles(rows);
+        Ok(response)
+    }
+
+    async fn load_zvz<F: std::future::Future<Output = Result<Vec<BattleSummaryItem>, String>> + Send>(
+        &self,
+        key: &ListCacheKey,
+        force: bool,
+        page: Option<BattlePage>,
+        now: DateTime<Utc>,
+        fetch: impl Fn(String) -> F + Copy + Send,
+    ) -> Result<BattleListResponse, String> {
+        let (server, _, ref guild) = *key;
+        let recent = async {
+            if let Some(cursor) = page {
+                self.more_recent(key, cursor.recent_offset, fetch).await
+            } else {
+                self.load_list(key.clone(), force, now, fetch).await
+            }
+        };
+        let fame = self.load_fame(key, force, page, now, fetch);
+        let (recent, fame) = tokio::join!(
+            tokio::time::timeout(ZVZ_SOURCE_TIMEOUT, recent),
+            tokio::time::timeout(ZVZ_SOURCE_TIMEOUT, fame),
+        );
+        let recent = recent.unwrap_or_else(|_| Err("timeout".into()));
+        let fame = fame.unwrap_or_else(|_| Err("timeout".into()));
+        // An exhausted feed is not a successful fallback. Leave the cursor
+        // retryable when the only remaining source is temporarily unavailable.
+        if let Some(cursor) = page {
+            if cursor.recent_offset.is_none() {
+                fame.as_ref().map_err(Clone::clone)?;
+            }
+            if cursor.fame_offset.is_none() {
+                recent.as_ref().map_err(Clone::clone)?;
+            }
+        }
+        // A CTA already seen under the active guild is useful evidence when
+        // either regional snapshot is incomplete. Never mix servers or guilds.
+        let guild_rows = if page.is_none() && !guild.is_empty() {
+            self.read_list_cache(&(server, BattleScope::Guild, guild.clone()), true)
+                .map(|r| r.battles)
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+        combine_zvz(server, now, page.unwrap_or_default(), recent, fame, guild_rows)
+    }
+
+    async fn load_fame<F: std::future::Future<Output = Result<Vec<BattleSummaryItem>, String>>>(
+        &self,
+        key: &ListCacheKey,
+        force: bool,
+        page: Option<BattlePage>,
+        now: DateTime<Utc>,
+        fetch: impl Fn(String) -> F,
+    ) -> Result<BattleListResponse, String> {
+        let (server, _, ref guild) = *key;
+        let mut response = BattleListResponse::empty(server, BattleScope::Zvz);
+        let cursor = page.unwrap_or_default();
+        let Some(offset) = page.map_or(Some(0), |p| p.fame_offset) else { return Ok(response) };
+        let started = Instant::now();
+        let cached = if page.is_none() {
+            let cache = self.fame_cache.lock().unwrap_or_else(|p| p.into_inner());
+            cache.get(&server).filter(|(id, _)| id == guild).map(|(_, v)| v.clone())
+        } else {
+            None
+        };
+        if let Some(saved) = &cached {
+            if !force && saved.fetched_at.elapsed() < LIST_CACHE_TTL {
+                let mut hit = saved.response.clone();
+                hit.cached = true;
+                return Ok(hit);
+            }
         }
 
-        self.write_list_cache(cache_key, parsed.clone());
+        let mut weekly = cursor.weekly;
+        let mut rows = match fetch(fame_battles_url(server, offset, weekly)).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                let mut saved = cached.ok_or(error)?.response;
+                saved.warning = Some(BattleListWarning::Saved);
+                saved.cached = true;
+                return Ok(saved);
+            }
+        };
+        // Some GameInfo edges return the previous week for range=day. Only
+        // follow a replacement chart if its head really is newer.
+        if page.is_none() && !rows.iter().any(|b| fresh_battle(b, now)) {
+            match fetch(fame_battles_url(server, 0, true)).await {
+                Ok(check) if newest(&check) > newest(&rows) => {
+                    rows = check;
+                    weekly = true;
+                }
+                Err(_) => response.warning = Some(BattleListWarning::Partial),
+                _ => {}
+            }
+        }
+        response.next_page = next_offset(offset, rows.len()).map(|offset| BattlePage {
+            fame_offset: Some(offset),
+            weekly,
+            ..BattlePage::default()
+        });
+        response.battles = rows;
+        if page.is_none() {
+            let mut cache = self.fame_cache.lock().unwrap_or_else(|p| p.into_inner());
+            if let Some((id, saved)) = cache.get(&server) {
+                if id == guild && (saved.fetched_at > started
+                    || newest(&saved.response.battles) > newest(&response.battles))
+                {
+                    let mut hit = saved.response.clone();
+                    hit.cached = true;
+                    hit.warning = Some(BattleListWarning::Saved);
+                    return Ok(hit);
+                }
+            }
+            cache.insert(server, (guild.clone(), CachedBattleList {
+                fetched_at: started,
+                response: response.clone(),
+            }));
+        }
+        Ok(response)
+    }
 
-        Ok(BattleListResponse {
-            server,
-            scope: scope.as_str().to_string(),
-            battles: filter_battles_by_query(&parsed, clean_query),
-            cached: false,
-            warning: None,
-        })
+    async fn load_list<F: std::future::Future<Output = Result<Vec<BattleSummaryItem>, String>> + Send>(
+        &self,
+        key: ListCacheKey,
+        force_refresh: bool,
+        now: DateTime<Utc>,
+        mut fetch: impl FnMut(String) -> F + Send,
+    ) -> Result<BattleListResponse, String> {
+        let (server, scope, ref guild) = key;
+        let mut response = BattleListResponse::empty(server, scope);
+        if scope == BattleScope::Guild && guild.is_empty() {
+            return Ok(response);
+        }
+        if !force_refresh {
+            if let Some(hit) = self.read_list_cache(&key, false) {
+                return Ok(hit);
+            }
+        }
+
+        let guild_filter = (scope == BattleScope::Guild).then_some(guild.as_str());
+        let mut rows = match fetch(recent_battles_url(server, guild_filter, 0)).await {
+            Ok(rows) => rows,
+            Err(error) => {
+                let mut saved = self.read_list_cache(&key, true).ok_or(error)?;
+                saved.warning = Some(BattleListWarning::Saved);
+                saved.delayed_since = None;
+                return Ok(saved);
+            }
+        };
+        let mut head = rows.iter().filter_map(battle_time).max();
+        let mut confirmed = true;
+        // A GameInfo edge can serve an old page on the first hit while it
+        // revalidates. Try one other recent head, never a fame leaderboard.
+        if head.is_none_or(|t| now - t > FEED_DELAY) {
+            match fetch(battles_url(server, guild_filter, 0, "week")).await {
+                Ok(check) => {
+                    let checked_head = check.iter().filter_map(battle_time).max();
+                    confirmed = checked_head.is_some();
+                    if checked_head > head {
+                        rows = check;
+                        head = checked_head;
+                    }
+                }
+                Err(_) => {
+                    confirmed = false;
+                    response.warning = Some(BattleListWarning::Partial);
+                }
+            }
+        }
+        response.track_recent(0, rows.len());
+        let mut empty_feed = rows.is_empty();
+        if scope == BattleScope::Guild {
+            rows.retain(|b| b.contains_player_guild);
+            // A quiet guild is not evidence of an outage. Check the regional head
+            // and recover any missing guild rows before showing a delay notice.
+            if head.is_none_or(|t| now - t > FEED_DELAY) || rows.is_empty() {
+                head = None;
+                match fetch(recent_battles_url(server, None, 0)).await {
+                    Ok(regional) => {
+                        empty_feed = regional.is_empty();
+                        head = regional.iter().filter_map(battle_time).max();
+                        confirmed = head.is_some();
+                        rows.extend(regional.into_iter().filter(|b| b.contains_player_guild));
+                    }
+                    Err(_) => response.warning = Some(BattleListWarning::Partial),
+                }
+            }
+        } else if scope == BattleScope::Zvz {
+            // Sample sparse recent pages for party-size candidates. The strict
+            // regional threshold is applied once, after joining the charts.
+            rows.retain(|b| b.total_players >= PARTY_SIZE);
+            for _ in 1..MAX_ZVZ_PAGES {
+                let Some(offset) = response.next_page.and_then(|p| p.recent_offset) else { break };
+                if rows.iter().filter(|b| b.total_players >= ZVZ_MIN_PLAYERS).count() >= ZVZ_MIN_MATCHES {
+                    break;
+                }
+                match fetch(recent_battles_url(server, None, offset)).await {
+                    Ok(next) => {
+                        response.track_recent(offset, next.len());
+                        rows.extend(next.into_iter().filter(|b| b.total_players >= PARTY_SIZE));
+                    }
+                    Err(_) => {
+                        response.warning = Some(BattleListWarning::Partial);
+                        break;
+                    }
+                }
+            }
+        }
+        response.feed_head = head;
+        response.delayed_since = head.filter(|t| confirmed && now - *t > FEED_DELAY);
+        rows = unique_battles(rows);
+        if scope != BattleScope::Zvz { rows.truncate(PAGE_SIZE); }
+        if let Some(mut saved) = self.read_list_cache(&key, true) {
+            let previous = saved.battles.first().and_then(battle_time);
+            // Never replace a newer snapshot with an older edge response.
+            if previous > rows.first().and_then(battle_time)
+                && (scope != BattleScope::Zvz || !rows.is_empty() || empty_feed || response.warning.is_some())
+            {
+                saved.warning = Some(BattleListWarning::Saved);
+                saved.delayed_since = None;
+                return Ok(saved);
+            }
+        }
+        if empty_feed {
+            response.warning = Some(BattleListWarning::Empty);
+            return Ok(response);
+        }
+        response.battles = rows;
+        self.write_list_cache(key, response.clone());
+        Ok(response)
     }
 
     async fn fetch_raw_battle_list(
         &self,
         url: &str,
         player_guild_id: Option<&str>,
+        force_refresh: bool,
     ) -> Result<Vec<BattleSummaryItem>, String> {
-        let resp = self
-            .http
-            .get(url)
-            .send()
+        self.polite_wait().await.map_err(|_| "Muchas consultas seguidas. Espera unos segundos.")?;
+        let mut request = self.http.get(url);
+        if force_refresh {
+            request = request.header(reqwest::header::CACHE_CONTROL, "no-cache");
+        }
+        let resp = request.send()
             .await
             .map_err(|_| "No se pudo conectar con los servidores de Albion.".to_string())?;
 
@@ -559,12 +805,10 @@ impl BattlesClient {
             ));
         }
 
-        let body = resp
-            .text()
-            .await
-            .map_err(|_| "No se pudo leer la respuesta de batallas.".to_string())?;
+        let bytes = super::http::json_bytes(resp, 32 * 1024 * 1024).await?;
+        let body = std::str::from_utf8(&bytes).map_err(|_| "No se pudo leer la respuesta de batallas.")?;
 
-        parse_battles_list_json(&body, player_guild_id)
+        parse_battles_list_json(body, player_guild_id)
             .map_err(|_| "No se pudo interpretar la lista de batallas.".to_string())
     }
 
@@ -619,12 +863,10 @@ impl BattlesClient {
             ));
         }
 
-        let body = resp
-            .text()
-            .await
-            .map_err(|_| "No se pudo leer el detalle de la batalla.".to_string())?;
+        let bytes = super::http::json_bytes(resp, 32 * 1024 * 1024).await?;
+        let body = std::str::from_utf8(&bytes).map_err(|_| "No se pudo leer el detalle de la batalla.")?;
 
-        let detail = parse_battle_detail_json(&body, server)
+        let detail = parse_battle_detail_json(body, server)
             .map_err(|_| "No se pudo interpretar el detalle de la batalla.".to_string())?;
 
         self.write_detail_cache(cache_key, detail.clone());
@@ -641,17 +883,13 @@ impl BattlesClient {
         }
         self.polite_wait().await?;
         let url = format!("{}/events/{}", server.killboard_base_url(), event_id);
-        let response = self.http.get(url).send().await.map_err(|e| e.to_string())?;
+        let response = self.http.get(url).send().await.map_err(|_| "No se pudo consultar la baja.")?;
         if response.status() == StatusCode::TOO_MANY_REQUESTS {
             self.record_rate_limit();
-            return Err("rate_limited".into());
+            return Err("Muchas consultas seguidas. Espera unos segundos.".into());
         }
-        let event = response
-            .error_for_status()
-            .map_err(|e| e.to_string())?
-            .json::<Value>()
-            .await
-            .map_err(|e| e.to_string())?;
+        let data = super::http::json_bytes(response, 2 * 1024 * 1024).await?;
+        let event: Value = serde_json::from_slice(&data).map_err(|_| "No se pudo leer la baja.")?;
         parse_kill_detail(&event, event_id).ok_or_else(|| "No se pudo leer la baja.".to_string())
     }
 
@@ -735,12 +973,10 @@ impl BattlesClient {
             ));
         }
 
-        let body = resp
-            .text()
-            .await
-            .map_err(|_| "No se pudieron leer las bajas de la batalla.".to_string())?;
+        let bytes = super::http::json_bytes(resp, 32 * 1024 * 1024).await?;
+        let body = std::str::from_utf8(&bytes).map_err(|_| "No se pudieron leer las bajas de la batalla.")?;
 
-        let kills = parse_battle_notable_kills_json(&body)
+        let kills = parse_battle_notable_kills_json(body)
             .map_err(|_| "No se pudieron interpretar las bajas de la batalla.".to_string())?;
 
         self.write_events_cache(cache_key, kills.clone());
@@ -751,6 +987,113 @@ impl BattlesClient {
             cached: false,
         })
     }
+}
+
+fn next_offset(offset: usize, received: usize) -> Option<usize> {
+    if received < PAGE_SIZE { return None; }
+    offset.checked_add(PAGE_SIZE)
+}
+
+fn newest(rows: &[BattleSummaryItem]) -> Option<DateTime<Utc>> {
+    rows.iter().filter_map(battle_time).max()
+}
+
+fn fresh_battle(battle: &BattleSummaryItem, now: DateTime<Utc>) -> bool {
+    battle_time(battle).is_some_and(|time| now - time <= ZVZ_MAX_AGE)
+}
+
+fn unique_battles(mut rows: Vec<BattleSummaryItem>) -> Vec<BattleSummaryItem> {
+    // At equal timestamps prefer the complete snapshot. Preserve the guild
+    // marker if one of the feeds omitted the guild list.
+    rows.sort_by_cached_key(|row| std::cmp::Reverse((
+        battle_time(row), row.total_players, row.total_fame, row.total_kills,
+    )));
+    let mut by_id = HashMap::new();
+    for row in rows {
+        by_id.entry(row.id)
+            .and_modify(|b: &mut BattleSummaryItem| b.contains_player_guild |= row.contains_player_guild)
+            .or_insert(row);
+    }
+    let mut rows: Vec<_> = by_id.into_values().collect();
+    sort_battles(&mut rows);
+    rows
+}
+
+fn combine_zvz(
+    server: AlbionServer,
+    now: DateTime<Utc>,
+    cursor: BattlePage,
+    recent: Result<BattleListResponse, String>,
+    fame: Result<BattleListResponse, String>,
+    guild: Vec<BattleSummaryItem>,
+) -> Result<BattleListResponse, String> {
+    let empty = || BattleListResponse::empty(server, BattleScope::Zvz);
+    let mut result = empty();
+    let mut partial = recent.is_err() || fame.is_err();
+    let (recent, fame) = match (recent, fame) {
+        (Err(error), Err(_)) if guild.is_empty() => return Err(error),
+        (recent, fame) => (recent.unwrap_or_else(|_| empty()), fame.unwrap_or_else(|_| empty())),
+    };
+    result.cached = recent.cached && fame.cached;
+    partial |= [recent.warning, fame.warning].into_iter().any(|w| {
+        matches!(w, Some(BattleListWarning::Partial | BattleListWarning::Saved))
+    });
+    let head = [recent.feed_head, newest(&recent.battles), newest(&fame.battles), newest(&guild)]
+        .into_iter().flatten().max();
+    let fresh = cursor.fresh || head.is_some_and(|time| now - time <= ZVZ_MAX_AGE);
+    result.delayed_since = recent.delayed_since.filter(|time| Some(*time) == head);
+    let mut rows = recent.battles;
+    rows.extend(fame.battles);
+    rows.extend(guild);
+    let empty_feed = rows.is_empty() && head.is_none();
+    if fresh {
+        rows.retain(|b| fresh_battle(b, now));
+    }
+    let mut rows = unique_battles(rows);
+    let strict = cursor.strict ||
+        rows.iter().filter(|b| b.total_players >= ZVZ_MIN_PLAYERS).count() >= ZVZ_MIN_MATCHES;
+    let floor = if strict { ZVZ_MIN_PLAYERS } else { ZVZ_QUIET_MIN };
+    rows.retain(|b| b.total_players >= floor);
+    result.battles = rows;
+    let recent_offset = recent.next_page.and_then(|p| p.recent_offset);
+    let fame_offset = fame.next_page.and_then(|p| p.fame_offset);
+    if recent_offset.is_some() || fame_offset.is_some() {
+        result.next_page = Some(BattlePage {
+            recent_offset,
+            fame_offset,
+            weekly: fame.next_page.is_some_and(|p| p.weekly),
+            strict,
+            fresh,
+        });
+    }
+    result.warning = if partial {
+        Some(BattleListWarning::Partial)
+    } else if empty_feed {
+        Some(BattleListWarning::Empty)
+    } else {
+        None
+    };
+    Ok(result)
+}
+
+fn fame_battles_url(server: AlbionServer, offset: usize, weekly: bool) -> String {
+    let base = server.killboard_base_url();
+    let range = if weekly { "week" } else { "day" };
+    format!("{base}/battles?range={range}&limit={PAGE_SIZE}&offset={offset}&sort=totalFame")
+}
+
+pub(super) fn recent_battles_url(server: AlbionServer, guild: Option<&str>, offset: usize) -> String {
+    battles_url(server, guild, offset, "day")
+}
+
+fn battles_url(server: AlbionServer, guild: Option<&str>, offset: usize, range: &str) -> String {
+    let base = server.killboard_base_url();
+    let mut url = format!("{base}/battles?range={range}&limit={PAGE_SIZE}&offset={offset}&sort=recent");
+    if let Some(id) = guild {
+        url.push_str("&guildId=");
+        url.push_str(&encode_query_component(id));
+    }
+    url
 }
 
 fn encode_query_component(raw: &str) -> String {
@@ -835,7 +1178,7 @@ fn val_i64(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> i64 {
 }
 
 fn val_u32(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> u32 {
-    val_i64(obj, keys).max(0) as u32
+    val_i64(obj, keys).clamp(0, i64::from(u32::MAX)) as u32
 }
 
 fn collect_object_entries(node: Option<&Value>) -> Vec<(String, &serde_json::Map<String, Value>)> {
@@ -851,6 +1194,20 @@ fn collect_object_entries(node: Option<&Value>) -> Vec<(String, &serde_json::Map
             .collect(),
         _ => Vec::new(),
     }
+}
+
+fn battle_time(battle: &BattleSummaryItem) -> Option<DateTime<Utc>> {
+    [&battle.end_time, &battle.start_time].iter().find_map(|raw| {
+        let time = raw.trim();
+        if time.is_empty() || time.starts_with("0001") { return None; }
+        DateTime::parse_from_rfc3339(time)
+            .or_else(|_| DateTime::parse_from_rfc3339(&format!("{time}Z")))
+            .ok().map(|t| t.to_utc())
+    })
+}
+
+fn sort_battles(list: &mut [BattleSummaryItem]) {
+    list.sort_by_cached_key(|battle| std::cmp::Reverse((battle_time(battle), battle.id)));
 }
 
 fn compute_duration_secs(start_time: &str, end_time: &str) -> i64 {
@@ -910,7 +1267,7 @@ fn parse_battle_object(
     let total_kills = val_u32(obj, &["totalKills", "TotalKills"]);
 
     // 1. Parse players map/array
-    let raw_players = collect_object_entries(obj.get("players"));
+    let raw_players = collect_object_entries(obj.get("players").or_else(|| obj.get("Players")));
     let mut players: Vec<BattlePlayerMvp> = Vec::with_capacity(raw_players.len());
     let mut players_by_guild_id: HashMap<String, usize> = HashMap::new();
     let mut players_by_guild_name: HashMap<String, usize> = HashMap::new();
@@ -950,10 +1307,12 @@ fn parse_battle_object(
     }
 
     // 2. Parse guilds map/array
-    let raw_guilds = collect_object_entries(obj.get("guilds"));
+    let raw_guilds = collect_object_entries(obj.get("guilds").or_else(|| obj.get("Guilds")));
     let mut guilds: Vec<BattleGuildStat> = Vec::with_capacity(raw_guilds.len());
     let mut alliance_set: BTreeMap<String, String> = BTreeMap::new();
-    let mut contains_player_guild = false;
+    let mut contains_player_guild = player_guild_id.is_some_and(|id| {
+        !id.is_empty() && players.iter().any(|p| p.guild_id.as_deref() == Some(id))
+    });
 
     for (map_key, g_obj) in raw_guilds {
         let guild_id = val_opt_str(g_obj, &["id", "Id"]).unwrap_or(map_key);
@@ -978,7 +1337,7 @@ fn parse_battle_object(
             .unwrap_or_else(|| val_u32(g_obj, &["count", "players", "playerCount"]) as usize);
 
         if let Some(target_gid) = player_guild_id {
-            if !target_gid.is_empty() && guild_id.eq_ignore_ascii_case(target_gid) {
+            if !target_gid.is_empty() && guild_id == target_gid {
                 contains_player_guild = true;
             }
         }
@@ -1090,7 +1449,7 @@ fn parse_battle_object(
             kill_fame: 0,
         });
         acc.guilds_count += 1;
-        acc.players += g.players;
+        acc.players = acc.players.saturating_add(g.players);
         acc.kills = acc.kills.saturating_add(g.kills);
         acc.deaths = acc.deaths.saturating_add(g.deaths);
         acc.kill_fame = acc.kill_fame.saturating_add(g.kill_fame);
@@ -1128,8 +1487,8 @@ fn parse_battle_object(
     let total_players = if !players.is_empty() {
         players.len()
     } else {
-        guilds.iter().map(|g| g.players).sum()
-    };
+        guilds.iter().map(|g| g.players).fold(0, |sum, n| n.saturating_add(sum))
+    }.max(val_u32(obj, &["playerCount", "PlayerCount", "totalPlayers", "TotalPlayers"]) as usize);
 
     let side_a = sides.first().cloned();
     let side_b = sides.get(1).cloned();
@@ -1166,7 +1525,7 @@ pub fn parse_battles_list_json(
 ) -> Result<Vec<BattleSummaryItem>, serde_json::Error> {
     let root: Value = serde_json::from_str(raw_json)?;
     let Some(arr) = root.as_array() else {
-        return Ok(Vec::new());
+        return Err(serde::de::Error::custom("Lista de batallas incompleta"));
     };
 
     let mut out = Vec::with_capacity(arr.len());
@@ -1195,6 +1554,9 @@ pub fn parse_battles_list_json(
         }
     }
 
+    if !arr.is_empty() && out.is_empty() {
+        return Err(serde::de::Error::custom("Lista de batallas sin registros válidos"));
+    }
     Ok(out)
 }
 
@@ -1252,7 +1614,7 @@ pub fn parse_battle_detail_json(
         guilds: core.guilds,
         top_killers,
         top_fame,
-        weapons: collect_object_entries(obj.get("players"))
+        weapons: collect_object_entries(obj.get("players").or_else(|| obj.get("Players")))
             .into_iter()
             .filter_map(|(_, player)| battle_weapon(player))
             .collect(),
@@ -1432,6 +1794,254 @@ pub fn parse_battle_notable_kills_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sorts_by_completion_in_utc_and_falls_back_to_start() {
+        let mut rows = parse_battles_list_json(r#"[
+            {"id":1,"totalFame":30,"endTime":"2026-03-15T17:00:00+02:00"},
+            {"id":2,"totalFame":10,"startTime":"2026-03-15T10:00:00Z","endTime":"2026-03-15T16:00:00Z"},
+            {"id":3,"totalFame":20,"startTime":"2026-03-15T15:40:00","endTime":"0001-01-01T00:00:00Z"},
+            {"id":4,"endTime":"unknown"}
+        ]"#, None).unwrap();
+        sort_battles(&mut rows);
+        assert_eq!(rows.iter().map(|b| b.id).collect::<Vec<_>>(), [2,3,1,4]);
+    }
+
+    #[test]
+    fn regional_feed_uses_recent_and_encodes_opaque_ids() {
+        for (server, suffix) in [
+            (AlbionServer::Americas, ""), (AlbionServer::Europe, "-ams"),
+            (AlbionServer::Asia, "-sgp"),
+        ] {
+            let url = recent_battles_url(server, Some("A/B+&C="), 50);
+            assert_eq!(url, format!("https://gameinfo{suffix}.albiononline.com/api/gameinfo/battles?range=day&limit=50&offset=50&sort=recent&guildId=A%2FB%2B%26C%3D"));
+            assert!(!recent_battles_url(server, None, 0).contains("guildId"));
+        }
+    }
+
+    fn clock() -> DateTime<Utc> {
+        "2026-12-30T06:25:00Z".parse().unwrap()
+    }
+
+    fn feed() -> Vec<BattleSummaryItem> {
+        parse_battles_list_json(r#"[
+            {"id":1,"playerCount":250,"totalFame":9999,"endTime":"2026-12-27T23:50:00Z"},
+            {"id":2,"playerCount":20,"endTime":"2026-12-30T06:18:49.300079500Z"},
+            {"id":3,"playerCount":19,"endTime":"2026-12-30T06:20:49Z"}
+        ]"#, None).unwrap()
+    }
+
+    #[tokio::test]
+    async fn manual_refresh_bypasses_warm_cache_and_keeps_saved_rows_on_failure() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Europe, BattleScope::Zvz, String::new());
+        let mut calls = 0;
+        let mut fetch = |_| {
+            calls += 1;
+            let mut rows = feed();
+            if calls <= 2 { rows.truncate(1); }
+            std::future::ready(Ok(rows))
+        };
+        let old = client.load_list(key.clone(), false, clock(), &mut fetch).await.unwrap();
+        assert_eq!(old.delayed_since, battle_time(&feed()[0]));
+        let cached = client.load_list(key.clone(), false, clock(), &mut fetch).await.unwrap();
+        assert!(cached.cached);
+        assert_eq!(cached.delayed_since, old.delayed_since);
+        let fresh = client.load_list(key.clone(), true, clock(), &mut fetch).await.unwrap();
+        assert_eq!(calls, 3);
+        assert!(!fresh.cached);
+        assert_eq!(fresh.delayed_since, None);
+        assert_eq!(fresh.battles.iter().map(|b| b.id).collect::<Vec<_>>(), [2, 1]);
+        for failure in [Ok(vec![]), Err("offline".to_owned())] {
+            let saved = client.load_list(key.clone(), true, clock(), |_| std::future::ready(failure.clone())).await.unwrap();
+            assert!(saved.cached);
+            assert_eq!(saved.battles, fresh.battles);
+            assert_eq!(saved.warning, Some(BattleListWarning::Saved));
+            assert_eq!(saved.delayed_since, None);
+        }
+        client.list_cache.lock().unwrap().get_mut(&key).unwrap().fetched_at -= LIST_CACHE_TTL;
+        assert!(client.read_list_cache(&key, false).is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_edge_is_rechecked_before_warning_and_never_replaces_newer_data() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Europe, BattleScope::Recent, String::new());
+        let latest = client.load_list(key.clone(), true, clock(), |url: String| async move {
+            Ok(if url.contains("range=day") { vec![feed()[0].clone()] } else { feed() })
+        }).await.unwrap();
+        assert_eq!(latest.delayed_since, None);
+        assert_eq!(latest.battles[0].id, 3);
+        let older = client.load_list(key, true, clock(), |_| async { Ok(vec![feed()[0].clone()]) }).await.unwrap();
+        assert_eq!(older.battles, latest.battles);
+        assert_eq!(older.warning, Some(BattleListWarning::Saved));
+    }
+
+    #[tokio::test]
+    async fn empty_and_quiet_scopes_are_not_mistaken_for_regional_delay() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Asia, BattleScope::Recent, String::new());
+        let empty = client.load_list(key, false, clock(), |_| async { Ok(vec![]) }).await.unwrap();
+        assert_eq!(empty.warning, Some(BattleListWarning::Empty));
+        assert_eq!(empty.delayed_since, None);
+        let key = (AlbionServer::Asia, BattleScope::Guild, "g".to_owned());
+        let mut old = feed()[0].clone();
+        old.contains_player_guild = true;
+        let quiet = client.load_list(key.clone(), true, clock(), |url: String| {
+            std::future::ready(Ok(if url.contains("guildId=g") { vec![old.clone()] } else { feed() }))
+        }).await.unwrap();
+        assert_eq!(quiet.battles.len(), 1);
+        assert_eq!(quiet.delayed_since, None);
+        let delayed = client.load_list(key, true, clock(), |_| std::future::ready(Ok(vec![old.clone()]))).await.unwrap();
+        assert_eq!(delayed.delayed_since, battle_time(&old));
+        let key = (AlbionServer::Asia, BattleScope::Zvz, String::new());
+        let small = client.load_list(key, false, clock(), |_| async { Ok(vec![feed()[2].clone()]) }).await.unwrap();
+        assert!(small.battles.is_empty());
+        assert_eq!((small.warning, small.delayed_since), (None, None));
+    }
+
+    #[tokio::test]
+    async fn zvz_paging_is_bounded_and_reports_partial_results() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Americas, BattleScope::Zvz, String::new());
+        let mut offsets = Vec::new();
+        let page = client.load_list(key, true, clock(), |url: String| {
+            offsets.push(url);
+            if offsets.len() == 3 { return std::future::ready(Err("429".into())); }
+            let mut rows = vec![feed()[2].clone(); PAGE_SIZE];
+            rows[0] = feed()[1].clone();
+            std::future::ready(Ok(rows))
+        }).await.unwrap();
+        assert_eq!(page.warning, Some(BattleListWarning::Partial));
+        assert_eq!(page.battles.len(), 1);
+        assert!(offsets[2].contains("offset=100"));
+    }
+
+    fn cta(id: i64, size: usize, hours: i64) -> BattleSummaryItem {
+        let mut row = feed()[1].clone();
+        row.id = id;
+        row.total_players = size;
+        row.end_time = (clock() - chrono::Duration::hours(hours)).to_rfc3339();
+        row
+    }
+
+    #[tokio::test]
+    async fn zvz_joins_the_two_sources_and_deduplicates_before_counting() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Europe, BattleScope::Zvz, String::new());
+        let barrier = tokio::sync::Barrier::new(2);
+        let barrier = &barrier;
+        let page = client.load_zvz(&key, false, None, clock(), |url| async move {
+            let fame = url.contains("sort=totalFame");
+            assert!(url.contains("range=day"));
+            assert!(fame || url.contains("sort=recent"));
+            barrier.wait().await;
+            Ok(if fame {
+                vec![cta(1, 500, 12), cta(2, 150, 8), cta(3, 70, 5), cta(4, 50, 2)]
+            } else {
+                let mut duplicate = cta(1, 100, 12);
+                duplicate.contains_player_guild = true;
+                vec![cta(5, 37, 0), duplicate, cta(6, 21, 0)]
+            })
+        }).await.unwrap();
+        assert_eq!(page.warning, None);
+        assert_eq!(page.battles.iter().map(|b| b.id).collect::<Vec<_>>(), [5, 4, 3, 2, 1]);
+        let large = page.battles.last().unwrap();
+        assert_eq!(large.total_players, 500);
+        assert!(large.contains_player_guild);
+        assert!(page.next_page.is_none());
+    }
+
+    #[tokio::test]
+    async fn zvz_recovers_a_stale_day_chart_and_filters_old_snapshots_before_ranking() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Europe, BattleScope::Zvz, "g".to_owned());
+        let mut guild = BattleListResponse::empty(key.0, BattleScope::Guild);
+        guild.battles = vec![cta(500, 500, 10), cta(800, 800, 80)];
+        client.write_list_cache((key.0, BattleScope::Guild, key.2.clone()), guild);
+        let page = client.load_zvz(&key, true, None, clock(), |url| async move {
+            if url.contains("sort=recent") {
+                return Ok(vec![cta(1, 49, 0), cta(2, 50, 1), cta(3, 30, 0)]);
+            }
+            if url.contains("range=week") {
+                return Ok(vec![cta(4, 100, 9), cta(5, 250, 11), cta(6, 150, 42), cta(7, 700, 43)]);
+            }
+            Ok(vec![cta(8, 999, 55)])
+        }).await.unwrap();
+        assert_eq!(page.battles.iter().map(|b| b.id).collect::<Vec<_>>(), [2, 4, 500, 5, 6]);
+        assert!(page.battles.iter().all(|b| b.total_players >= 50));
+        assert_eq!(page.delayed_since, None);
+    }
+
+    #[tokio::test]
+    async fn zvz_keeps_either_successful_source_and_only_falls_back_to_thirty() {
+        let key = (AlbionServer::Americas, BattleScope::Zvz, String::new());
+        for fail_fame in [true, false] {
+            let client = BattlesClient::new();
+            let page = client.load_zvz(&key, true, None, clock(), |url| async move {
+                if url.contains("sort=totalFame") == fail_fame {
+                    Err(if fail_fame { "429" } else { "timeout" }.into())
+                } else {
+                    Ok(vec![cta(1, 29, 0), cta(2, 30, 1), cta(3, 295, 9), cta(4, 500, 68)])
+                }
+            }).await.unwrap();
+            assert_eq!(page.warning, Some(BattleListWarning::Partial));
+            assert_eq!(page.battles.iter().map(|b| b.id).collect::<Vec<_>>(), [2, 3]);
+        }
+        let empty = BattlesClient::new().load_zvz(&key, true, None, clock(),
+            |_| async { Err("offline".into()) }).await;
+        assert!(empty.is_err());
+    }
+
+    #[tokio::test]
+    async fn zvz_continues_each_source_at_its_own_offset_without_relaxing_the_floor() {
+        let client = BattlesClient::new();
+        let key = (AlbionServer::Asia, BattleScope::Zvz, String::new());
+        let page = client.load_zvz(&key, false, None, clock(), |url| async move {
+            if url.contains("sort=recent") {
+                return Ok(vec![cta(42, 29, 0); PAGE_SIZE]);
+            }
+            if url.contains("range=day") {
+                return Ok(vec![cta(10, 300, 58)]);
+            }
+            Ok((0..50).map(|id| cta(id + 100, 170, 12)).collect())
+        }).await.unwrap();
+        let cursor = page.next_page.unwrap();
+        assert_eq!(cursor.recent_offset, Some(150));
+        assert_eq!(cursor.fame_offset, Some(50));
+        assert!(cursor.weekly && cursor.strict && cursor.fresh);
+        let next = client.load_zvz(&key, false, Some(cursor), clock(), |url| async move {
+            if url.contains("sort=recent") {
+                assert!(url.contains("offset=150"));
+                return Ok(vec![cta(99, 32, 2)]);
+            }
+            assert!(url.contains("range=week") && url.contains("offset=50"));
+            Ok(vec![cta(200, 201, 15), cta(201, 400, 62)])
+        }).await.unwrap();
+        assert_eq!(next.battles.iter().map(|b| b.id).collect::<Vec<_>>(), [200]);
+        assert_eq!(next.next_page, None);
+        assert_eq!(next_offset(usize::MAX, PAGE_SIZE), None);
+    }
+
+    #[tokio::test]
+    #[ignore = "live GameInfo smoke test, requires internet"]
+    async fn live_recent_battles_and_guild_filters() {
+        let client = BattlesClient::new();
+        for server in [AlbionServer::Americas, AlbionServer::Europe, AlbionServer::Asia] {
+            let rows = client.fetch_battles(server, "recent", None, None, true).await.unwrap().battles;
+            let latest = battle_time(&rows[0]).unwrap();
+            assert!(rows.windows(2).all(|pair| battle_time(&pair[0]) >= battle_time(&pair[1])));
+            let detail = client.fetch_battle_detail(server, rows[0].id).await.unwrap();
+            assert_eq!(detail.total_players, rows[0].total_players);
+            if let Some(guild) = detail.guilds.first() {
+                let guild_rows = client.fetch_battles(server, "guild", Some(&guild.guild_id), None, true).await.unwrap().battles;
+                assert!(!guild_rows.is_empty() && guild_rows.iter().all(|b| b.contains_player_guild));
+            }
+            let zvz = client.fetch_battles(server, "zvz", None, None, true).await.unwrap();
+            assert!(zvz.battles.iter().all(|b| b.total_players >= ZVZ_MIN_PLAYERS));
+            eprintln!("{server:?} latest {latest}, {} battles, {} ZvZ", rows.len(), zvz.battles.len());
+        }
+    }
 
     const SAMPLE_BATTLE_JSON: &str = r#"{
       "id": 123456789,

@@ -17,13 +17,15 @@ use crate::core::config::AlbionServer;
 use crate::storage::db::{Database, PriceCacheEntry, StorageError};
 
 const DEFAULT_RATE_LIMIT_COOLDOWN_SECS: u64 = 5;
-const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 10;
+const MAX_RATE_LIMIT_COOLDOWN_SECS: u64 = 300;
 const HISTORY_CACHE_TTL_SECS: i64 = 900;
 const MAX_HISTORY_CACHE_ENTRIES: usize = 128;
 pub const LOOT_PRICE_CACHE_TTL_SECS: i64 = 600;
 const MAX_UNIT_PRICE_CACHE_ENTRIES: usize = 2048;
 const MAX_DEDUPE_RECENT_ENTRIES: usize = 512;
 const MAX_ITEMS_PER_AODP_BATCH: usize = 4;
+const MAX_CRAFT_ITEMS_PER_BATCH: usize = 16;
+const MAX_QUOTE_AGE_SECS: i64 = 24 * 60 * 60;
 const MAX_CATALOG_SLICE_ITEMS: usize = 32;
 const MAX_CATALOG_SLICE_IDS_CHARS: usize = 1600;
 const LIVE_FETCH_DEDUPE_WINDOW: Duration = Duration::from_secs(5);
@@ -44,11 +46,11 @@ pub const MARKET_CITIES: &[&str] = &[
 
 #[derive(Debug, Error)]
 pub enum AodpError {
-    #[error("Error HTTP consultando precios de mercado: {0}")]
+    #[error("No se pudieron consultar los precios.")]
     Http(#[from] reqwest::Error),
-    #[error("Error de caché local: {0}")]
+    #[error("No se pudieron leer los precios guardados.")]
     Storage(#[from] StorageError),
-    #[error("Debe especificar al menos un item_id para consultar precios")]
+    #[error("Elige un objeto para consultar precios.")]
     EmptyItemList,
 }
 
@@ -61,6 +63,30 @@ struct AodpRawPrice {
     sell_price_min_date: String,
     buy_price_max: i64,
     buy_price_max_date: String,
+}
+
+// A single malformed quote should not discard every other city in the batch.
+fn valid_rows<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<Vec<T>, serde_json::Error> {
+    let rows = serde_json::from_slice::<Vec<serde_json::Value>>(bytes)?;
+    let empty = rows.is_empty();
+    let valid: Vec<T> = rows.into_iter().filter_map(|row| serde_json::from_value(row).ok()).collect();
+    if !empty && valid.is_empty() {
+        return Err(serde::de::Error::custom("Datos de mercado incompletos"));
+    }
+    Ok(valid)
+}
+
+async fn read_prices(response: reqwest::Response, ids: &[String]) -> Result<Vec<AodpRawPrice>, &'static str> {
+    let bytes = super::http::json_bytes(response, 8 * 1024 * 1024).await?;
+    let mut rows = valid_rows::<AodpRawPrice>(&bytes).map_err(|_| "Precios incompletos")?;
+    let empty = rows.is_empty();
+    rows.retain(|row| (1..=5).contains(&row.quality)
+        && ids.iter().any(|id| id.eq_ignore_ascii_case(&row.item_id))
+        && MARKET_CITIES.iter().any(|city| city.eq_ignore_ascii_case(&row.city)));
+    if !empty && rows.is_empty() {
+        return Err("Sin cotizaciones válidas");
+    }
+    Ok(rows)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -81,7 +107,7 @@ struct AodpRawHistorySeries {
     item_id: String,
     #[serde(default = "default_history_quality")]
     quality: u8,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::http::de_vec_skip_invalid")]
     data: Vec<AodpRawHistoryPoint>,
 }
 
@@ -162,18 +188,38 @@ pub fn parse_aodp_history_json_with_scale(
     days: usize,
     time_scale: u8,
 ) -> Result<Vec<CityPriceHistory>, serde_json::Error> {
-    let raw_series: Vec<AodpRawHistorySeries> = serde_json::from_str(raw)?;
+    parse_market_history(raw.as_bytes(), days, time_scale, None)
+}
+
+fn parse_market_history(
+    bytes: &[u8],
+    days: usize,
+    time_scale: u8,
+    requested: Option<(&str, &[String], u8)>,
+) -> Result<Vec<CityPriceHistory>, serde_json::Error> {
+    let raw_series = valid_rows::<AodpRawHistorySeries>(bytes)?;
     let max_points = max_history_points_for_scale(days, time_scale);
     let mut result = Vec::new();
 
     for entry in raw_series {
-        if entry.location.trim().is_empty() || entry.item_id.trim().is_empty() {
+        if entry.location.trim().is_empty() || entry.item_id.trim().is_empty() || !(1..=5).contains(&entry.quality) {
             continue;
+        }
+        if let Some((id, cities, quality)) = requested {
+            if !entry.item_id.eq_ignore_ascii_case(id)
+                || (quality > 0 && entry.quality != quality)
+                || !cities.iter().any(|city| city.eq_ignore_ascii_case(&entry.location)) {
+                continue;
+            }
         }
         let mut points: Vec<PriceHistoryPoint> = entry
             .data
             .into_iter()
-            .filter(|pt| pt.avg_price > 0 && !pt.timestamp.trim().is_empty())
+            .filter(|pt| pt.avg_price > 0 && (
+                chrono::NaiveDateTime::parse_from_str(&pt.timestamp, "%Y-%m-%dT%H:%M:%S%.f").is_ok()
+                || chrono::DateTime::parse_from_rfc3339(&pt.timestamp).is_ok()
+                || chrono::NaiveDate::parse_from_str(&pt.timestamp, "%Y-%m-%d").is_ok()
+            ))
             .map(|pt| PriceHistoryPoint {
                 timestamp: pt.timestamp,
                 avg_price: pt.avg_price,
@@ -235,27 +281,23 @@ pub fn aggregate_history_points_with_scale(
     let normalized_scale = normalize_history_time_scale(time_scale);
     // Group by timestamp bucket (YYYY-MM-DD for daily, YYYY-MM-DDTHH:00:00 for 1h/6h)
     // using volume-weighted average price when item_count > 0.
-    let mut by_bucket: BTreeMap<String, (i128, i64, i64, i64)> = BTreeMap::new();
+    let mut by_bucket: BTreeMap<String, (u128, u128, i64)> = BTreeMap::new();
     for city_series in series {
         for pt in &city_series.points {
             let bucket_key = history_bucket_key(&pt.timestamp, normalized_scale);
-            let entry = by_bucket.entry(bucket_key).or_insert((0, 0, 0, 0));
-            let weight = pt.item_count.max(1);
-            entry.0 += i128::from(pt.avg_price) * i128::from(weight);
+            if pt.avg_price <= 0 { continue; }
+            let entry = by_bucket.entry(bucket_key).or_default();
+            let weight = pt.item_count.max(1) as u128;
+            entry.0 = entry.0.saturating_add(pt.avg_price as u128 * weight);
             entry.1 += weight;
-            entry.2 += pt.item_count;
-            entry.3 += 1;
+            entry.2 = entry.2.saturating_add(pt.item_count.max(0));
         }
     }
 
     let mut aggregated: Vec<PriceHistoryPoint> = by_bucket
         .into_iter()
-        .map(|(bucket, (weighted_sum, total_weight, total_count, _))| {
-            let avg_price = if total_weight > 0 {
-                (weighted_sum / i128::from(total_weight)) as i64
-            } else {
-                0
-            };
+        .map(|(bucket, (weighted_sum, total_weight, total_count))| {
+            let avg_price = weighted_sum.checked_div(total_weight).unwrap_or(0) as i64;
             PriceHistoryPoint {
                 timestamp: bucket,
                 avg_price,
@@ -287,6 +329,8 @@ pub struct CityPriceQuote {
     pub buy_price_max_date: String,
     pub fetched_at: i64,
     pub is_stale: bool,
+    pub sell_stale: bool,
+    pub buy_stale: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -312,6 +356,49 @@ pub struct ItemMarketComparison {
     pub black_market_buy_quality: u8,
     pub black_market_sell_price: i64,
     pub arbitrage_profit_silver: i64,
+    pub resale: Option<Resale>,
+    pub premium_resale: Option<Resale>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resale {
+    pub from: String,
+    pub to: String,
+    pub quality: u8,
+    pub cost: i64,
+    pub profit: i64,
+    pub quoted_at: i64,
+}
+
+// Match an actual sell listing to a buy order of the SAME quality, including
+// the Black Market. Filling an existing order incurs sales tax but no setup.
+fn best_resale(entries: &[PriceCacheEntry], cities: &[String], quality: u8, premium: bool, now: i64) -> Option<Resale> {
+    let mut asks: [Option<&PriceCacheEntry>; 5] = [None; 5];
+    let mut bids: [Option<&PriceCacheEntry>; 5] = [None; 5];
+    for entry in entries {
+        if !(1..=5).contains(&entry.quality) || (quality != 0 && quality != entry.quality)
+            || !cities.iter().any(|city| city.eq_ignore_ascii_case(&entry.city)) {
+            continue;
+        }
+        let i = usize::from(entry.quality - 1);
+        if !entry.city.eq_ignore_ascii_case("Black Market") && entry.sell_price_min > 0
+            && !quote_stale(&entry.sell_price_min_date, now)
+            && asks[i].is_none_or(|old| entry.sell_price_min < old.sell_price_min) {
+            asks[i] = Some(entry);
+        }
+        if entry.buy_price_max > 0 && !quote_stale(&entry.buy_price_max_date, now) && bids[i].is_none_or(|old| entry.buy_price_max > old.buy_price_max) {
+            bids[i] = Some(entry);
+        }
+    }
+    asks.into_iter().zip(bids).filter_map(|(ask, bid)| {
+        let (ask, bid) = (ask?, bid?);
+        let tax = super::recipes::market_fees(bid.buy_price_max, if premium { 400 } else { 800 });
+        Some(Resale {
+            from: ask.city.clone(), to: bid.city.clone(), quality: ask.quality,
+            cost: ask.sell_price_min, profit: bid.buy_price_max - tax - ask.sell_price_min,
+            quoted_at: quote_timestamp(&ask.sell_price_min_date)?.min(quote_timestamp(&bid.buy_price_max_date)?),
+        })
+    }).max_by_key(|route| route.profit)
 }
 
 fn default_supports_enchantment() -> bool {
@@ -338,6 +425,8 @@ pub struct CatalogSlicePriceQuote {
     pub best_sell_city: Option<String>,
     pub best_buy_price: i64,
     pub best_buy_city: Option<String>,
+    pub sell_stale: bool,
+    pub buy_stale: bool,
     pub from_cache: bool,
 }
 
@@ -359,10 +448,22 @@ struct ThrottleState {
     history_cooldown_until: Option<Instant>,
 }
 
-type HistoryCacheKey = (AlbionServer, String, u8, u8, usize);
+type HistoryCacheKey = (AlbionServer, String, u8, u8, usize, Vec<String>);
 type UnitPriceCacheKey = (AlbionServer, String, u8);
-type LivePriceDedupeKey = (AlbionServer, String, QueryQualityMode);
-type LiveHistoryDedupeKey = (AlbionServer, String, QueryQualityMode, u8, usize);
+type LivePriceDedupeKey = (AlbionServer, String, QueryQualityMode, u16);
+
+// Request order does not change the set of locations represented by a quote.
+fn city_mask(cities: &[String]) -> u16 {
+    MARKET_CITIES.iter().enumerate().fold(0, |mask, (index, city)| {
+        if cities.iter().any(|c| c.eq_ignore_ascii_case(city)) { mask | (1 << index) } else { mask }
+    })
+}
+
+fn is_market_id(id: &str) -> bool {
+    !id.is_empty() && !id.starts_with("ITEM_") && !id.starts_with("UNIQUE_UNLOCK_")
+}
+
+type LiveHistoryDedupeKey = (AlbionServer, String, QueryQualityMode, u8, usize, Vec<String>);
 
 #[derive(Debug, Clone, Copy)]
 struct CachedUnitPrice {
@@ -547,9 +648,28 @@ pub fn build_aodp_history_url(
     url
 }
 
-fn is_valid_aodp_date(date: &str) -> bool {
-    let trimmed = date.trim();
-    !trimmed.is_empty() && !trimmed.starts_with("0001")
+// AODP reports when each side was observed (usually ISO without a zone, in
+// UTC). A successful HTTP/SQLite refresh does not renew an old order.
+fn quote_timestamp(date: &str) -> Option<i64> {
+    let date = date.trim();
+    if date.is_empty() || date.starts_with("0001") { return None; }
+    chrono::DateTime::parse_from_rfc3339(date).map(|d| d.timestamp()).ok()
+        .or_else(|| chrono::NaiveDateTime::parse_from_str(date, "%Y-%m-%dT%H:%M:%S%.f")
+            .ok().map(|d| d.and_utc().timestamp()))
+}
+
+fn quote_stale(date: &str, now: i64) -> bool {
+    quote_timestamp(date).is_none_or(|t| !(-300..=MAX_QUOTE_AGE_SECS).contains(&now.saturating_sub(t)))
+}
+
+fn best_ask(quotes: &[CityPriceQuote]) -> Option<&CityPriceQuote> {
+    quotes.iter().filter(|q| !q.city.eq_ignore_ascii_case("Black Market") && q.sell_price_min > 0)
+        .min_by_key(|q| (q.sell_stale, q.sell_price_min))
+}
+
+fn best_bid(quotes: &[CityPriceQuote]) -> Option<&CityPriceQuote> {
+    quotes.iter().filter(|q| q.buy_price_max > 0)
+        .min_by_key(|q| (q.buy_stale, std::cmp::Reverse(q.buy_price_max)))
 }
 
 /// Aggregates cached/live AODP price entries per target city.
@@ -586,55 +706,21 @@ pub fn aggregate_city_quotes(
             .filter(|e| e.city.eq_ignore_ascii_case(city))
             .collect();
 
-        let mut best_sell: Option<&PriceCacheEntry> = None;
-        let mut best_buy: Option<&PriceCacheEntry> = None;
-        let mut latest_fetched = 0i64;
-
-        for entry in city_entries {
-            if entry.fetched_at > latest_fetched {
-                latest_fetched = entry.fetched_at;
-            }
-            if entry.sell_price_min > 0 {
-                let replace = match best_sell {
-                    None => true,
-                    Some(cur) => {
-                        if entry.sell_price_min != cur.sell_price_min {
-                            entry.sell_price_min < cur.sell_price_min
-                        } else if is_valid_aodp_date(&entry.sell_price_min_date)
-                            && is_valid_aodp_date(&cur.sell_price_min_date)
-                            && entry.sell_price_min_date != cur.sell_price_min_date
-                        {
-                            entry.sell_price_min_date > cur.sell_price_min_date
-                        } else {
-                            entry.quality > cur.quality
-                        }
-                    }
-                };
-                if replace {
-                    best_sell = Some(entry);
-                }
-            }
-            if entry.buy_price_max > 0 {
-                let replace = match best_buy {
-                    None => true,
-                    Some(cur) => {
-                        if entry.buy_price_max != cur.buy_price_max {
-                            entry.buy_price_max > cur.buy_price_max
-                        } else if is_valid_aodp_date(&entry.buy_price_max_date)
-                            && is_valid_aodp_date(&cur.buy_price_max_date)
-                            && entry.buy_price_max_date != cur.buy_price_max_date
-                        {
-                            entry.buy_price_max_date > cur.buy_price_max_date
-                        } else {
-                            entry.quality < cur.quality
-                        }
-                    }
-                };
-                if replace {
-                    best_buy = Some(entry);
-                }
-            }
-        }
+        let latest_fetched = city_entries.iter().map(|e| e.fetched_at).max().unwrap_or(0);
+        // Prefer actionable observations. Retain the best older quote as a
+        // labelled reference when that city has nothing from the last day.
+        let best_sell = city_entries.iter().copied().filter(|e| e.sell_price_min > 0)
+            .min_by_key(|e| (
+                quote_stale(&e.sell_price_min_date, now), e.sell_price_min,
+                std::cmp::Reverse(quote_timestamp(&e.sell_price_min_date)), std::cmp::Reverse(e.quality),
+            ));
+        let best_buy = city_entries.iter().copied().filter(|e| e.buy_price_max > 0)
+            .min_by_key(|e| (
+                quote_stale(&e.buy_price_max_date, now), std::cmp::Reverse(e.buy_price_max),
+                std::cmp::Reverse(quote_timestamp(&e.buy_price_max_date)), e.quality,
+            ));
+        let sell_stale = best_sell.is_some_and(|q| quote_stale(&q.sell_price_min_date, now));
+        let buy_stale = best_buy.is_some_and(|q| quote_stale(&q.buy_price_max_date, now));
 
         let (sell_price_min, sell_price_min_date, sell_quality) = match best_sell {
             Some(e) => (e.sell_price_min, e.sell_price_min_date.clone(), e.quality),
@@ -663,7 +749,10 @@ pub fn aggregate_city_quotes(
             buy_price_max,
             buy_price_max_date,
             fetched_at: latest_fetched,
-            is_stale: latest_fetched == 0 || (now - latest_fetched) > ttl,
+            is_stale: sell_stale || buy_stale || latest_fetched == 0
+                || now.saturating_sub(latest_fetched) > ttl,
+            sell_stale,
+            buy_stale,
         });
     }
 
@@ -701,31 +790,28 @@ fn merge_history_series_by_city(
 fn cache_is_fresh_for_mode(
     entries: Option<&Vec<PriceCacheEntry>>,
     mode: QueryQualityMode,
+    requested: &[String],
     now: i64,
     ttl: i64,
 ) -> bool {
     let Some(list) = entries else {
         return false;
     };
-    match mode {
-        QueryQualityMode::NoFilter => list
-            .iter()
-            .map(|e| e.fetched_at)
-            .max()
-            .is_some_and(|latest| now - latest <= ttl),
-        QueryQualityMode::Single(q) => list
-            .iter()
-            .filter(|e| e.quality == q)
-            .map(|e| e.fetched_at)
-            .max()
-            .is_some_and(|latest| now - latest <= ttl),
-        QueryQualityMode::AllQualities => (1u8..=5u8).all(|q| {
-            list.iter()
-                .filter(|e| e.quality == q)
-                .map(|e| e.fetched_at)
-                .max()
-                .is_some_and(|latest| now - latest <= ttl)
-        }),
+    let covers = |city: Option<&str>| {
+        let fresh = |entry: &PriceCacheEntry| {
+            city.is_none_or(|name| entry.city.eq_ignore_ascii_case(name))
+                && (0..=ttl).contains(&now.saturating_sub(entry.fetched_at))
+        };
+        match mode {
+            QueryQualityMode::NoFilter => list.iter().any(fresh),
+            QueryQualityMode::Single(q) => list.iter().any(|e| e.quality == q && fresh(e)),
+            QueryQualityMode::AllQualities => (1..=5).all(|q| list.iter().any(|e| e.quality == q && fresh(e))),
+        }
+    };
+    if requested.is_empty() {
+        covers(None)
+    } else {
+        requested.iter().all(|city| covers(Some(city)))
     }
 }
 
@@ -774,18 +860,6 @@ fn format_retry_after_debug(resp: &reqwest::Response) -> String {
         (Some(ra), None) => ra.to_string(),
         (None, Some(rs)) => format!("none (ratelimit-reset={rs})"),
         (None, None) => "none".to_string(),
-    }
-}
-
-#[cfg(debug_assertions)]
-fn body_snippet(body: &str) -> String {
-    let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
-    const MAX_CHARS: usize = 200;
-    if collapsed.chars().count() > MAX_CHARS {
-        let truncated: String = collapsed.chars().take(MAX_CHARS).collect();
-        format!("{truncated}...")
-    } else {
-        collapsed
     }
 }
 
@@ -1062,6 +1136,26 @@ impl AodpClient {
         catalog: &ItemCatalog,
         req: &MarketPriceRequest<'_>,
     ) -> Result<MarketQueryResponse, AodpError> {
+        self.fetch_price_batch(db, catalog, req, false).await
+    }
+
+    /// Keep a recipe and its ingredients together, without splitting requests by quality.
+    pub async fn fetch_crafting_prices_batched(
+        &self,
+        db: &Database,
+        catalog: &ItemCatalog,
+        req: &MarketPriceRequest<'_>,
+    ) -> Result<MarketQueryResponse, AodpError> {
+        self.fetch_price_batch(db, catalog, req, true).await
+    }
+
+    async fn fetch_price_batch(
+        &self,
+        db: &Database,
+        catalog: &ItemCatalog,
+        req: &MarketPriceRequest<'_>,
+        combine_qualities: bool,
+    ) -> Result<MarketQueryResponse, AodpError> {
         let server = req.server;
         let item_ids = req.item_ids;
         let locations = req.locations;
@@ -1073,7 +1167,7 @@ impl AodpClient {
         let mut normalized_ids: Vec<String> = Vec::new();
         for raw in item_ids {
             let norm = sanitize_market_item_id(raw);
-            if !norm.is_empty() && !normalized_ids.contains(&norm) {
+            if is_market_id(&norm) && !normalized_ids.contains(&norm) {
                 normalized_ids.push(norm);
             }
         }
@@ -1089,15 +1183,6 @@ impl AodpClient {
         let now = Utc::now().timestamp();
         let ttl = ttl_secs.max(60);
 
-        let effective_qualities: HashMap<String, u8> = normalized_ids
-            .iter()
-            .map(|id| (id.clone(), effective_quality_for_item(id, quality)))
-            .collect();
-        let query_modes: HashMap<String, QueryQualityMode> = normalized_ids
-            .iter()
-            .map(|id| (id.clone(), query_quality_mode_for_item(id, quality)))
-            .collect();
-
         // Always serve SQLite cache first before touching AODP.
         let cached_all = db.get_cached_prices(server, &normalized_ids)?;
         let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
@@ -1108,19 +1193,14 @@ impl AodpClient {
                 .push(entry);
         }
 
+        // Use the same per-item dedupe keys in Market, crafting and the
+        // catalog. Batch the union of requested qualities only after locking.
+        let mode_for = |id: &str| query_quality_mode_for_item(id, if combine_qualities { 0 } else { quality });
         let mut missing_by_mode: BTreeMap<QueryQualityMode, Vec<String>> = BTreeMap::new();
         if !cache_only {
             for id in &normalized_ids {
-                let mode = query_modes
-                    .get(id)
-                    .copied()
-                    .unwrap_or(QueryQualityMode::NoFilter);
-                if force_refresh {
-                    missing_by_mode.entry(mode).or_default().push(id.clone());
-                    continue;
-                }
-                let entries = cache_by_item.get(id);
-                if !cache_is_fresh_for_mode(entries, mode, now, ttl) {
+                let mode = mode_for(id);
+                if force_refresh || !cache_is_fresh_for_mode(cache_by_item.get(id), mode, &target_cities, now, ttl) {
                     missing_by_mode.entry(mode).or_default().push(id.clone());
                 }
             }
@@ -1137,11 +1217,12 @@ impl AodpClient {
                 rate_limited = true;
                 cooldown_secs = rem;
             } else {
+                let mask = city_mask(&target_cities);
                 let candidate_keys: Vec<LivePriceDedupeKey> = missing_by_mode
                     .iter()
                     .flat_map(|(mode, ids)| {
                         ids.iter()
-                            .map(move |id| (server, id.clone(), *mode))
+                            .map(move |id| (server, id.clone(), *mode, mask))
                     })
                     .collect();
 
@@ -1167,13 +1248,15 @@ impl AodpClient {
                 } else if !keys_to_fetch.is_empty() {
                     let mut deduped_by_mode: BTreeMap<QueryQualityMode, Vec<String>> =
                         BTreeMap::new();
-                    for (_, id, mode) in keys_to_fetch {
-                        deduped_by_mode.entry(mode).or_default().push(id);
+                    for (_, id, mode, _) in keys_to_fetch {
+                        let batch = if combine_qualities { QueryQualityMode::AllQualities } else { mode };
+                        deduped_by_mode.entry(batch).or_default().push(id);
                     }
 
                     'outer: for (mode, ids_for_mode) in deduped_by_mode {
                         let qualities_param = mode.qualities_param();
-                        for chunk in ids_for_mode.chunks(MAX_ITEMS_PER_AODP_BATCH) {
+                        let size = if combine_qualities { MAX_CRAFT_ITEMS_PER_BATCH } else { MAX_ITEMS_PER_AODP_BATCH };
+                        for chunk in ids_for_mode.chunks(size) {
                             if let Some(rem) = self.remaining_prices_cooldown_secs() {
                                 rate_limited = true;
                                 cooldown_secs = rem;
@@ -1194,14 +1277,10 @@ impl AodpClient {
                                     let retry = parse_retry_after_secs(&resp);
                                     #[cfg(debug_assertions)]
                                     {
-                                        let status = resp.status();
+                                        let _status = resp.status();
                                         let elapsed_ms = started.elapsed().as_millis();
                                         let retry_hdr = format_retry_after_debug(&resp);
-                                        let body = resp.text().await.unwrap_or_default();
-                                        eprintln!(
-                                            "[AODP] GET {url} -> {status} ({elapsed_ms}ms) Retry-After={retry_hdr} body={:?}",
-                                            body_snippet(&body)
-                                        );
+                                        eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms) Retry-After={retry_hdr}");
                                     }
                                     cooldown_secs = self.record_prices_rate_limit(retry);
                                     rate_limited = true;
@@ -1210,17 +1289,16 @@ impl AodpClient {
                                 Ok(resp) if resp.status().is_success() => {
                                     #[cfg(debug_assertions)]
                                     {
-                                        let status = resp.status();
+                                        let _status = resp.status();
                                         let elapsed_ms = started.elapsed().as_millis();
-                                        eprintln!("[AODP] GET {url} -> {status} ({elapsed_ms}ms)");
+                                        eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms)");
                                     }
-                                    did_live_request = true;
                                     record_recent_dedupe(
                                         &self.price_dedupe,
-                                        chunk.iter().map(|id| (server, id.clone(), mode)),
+                                        chunk.iter().map(|id| (server, id.clone(), mode_for(id), mask)),
                                         LIVE_FETCH_DEDUPE_WINDOW,
                                     );
-                                    match resp.json::<Vec<AodpRawPrice>>().await {
+                                    match read_prices(resp, chunk).await {
                                         Ok(raw_prices) => {
                                             let new_entries: Vec<PriceCacheEntry> = raw_prices
                                                 .into_iter()
@@ -1237,6 +1315,7 @@ impl AodpClient {
                                                 })
                                                 .collect();
 
+                                            did_live_request = true;
                                             fetched_live_count += new_entries.len();
                                             if !new_entries.is_empty() {
                                                 db.upsert_cached_prices(&new_entries)?;
@@ -1261,53 +1340,43 @@ impl AodpClient {
                                                 }
                                             }
                                         }
-                                        Err(e) => {
+                                        Err(_error) => {
                                             #[cfg(debug_assertions)]
                                             eprintln!(
-                                                "[AODP] GET {url} -> JSON_PARSE_ERR ({}ms) err={e}",
+                                                "[AODP] GET {url} -> JSON_PARSE_ERR ({}ms) err={_error}",
                                                 started.elapsed().as_millis()
                                             );
-                                            warning = Some(format!(
-                                                "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
-                                            ));
+                                            warning = Some("Respuesta inesperada del servidor de precios. Se muestran los precios guardados.".to_string());
                                         }
                                     }
                                 }
                                 Ok(resp) => {
-                                    let status = resp.status();
+                                    let _status = resp.status();
                                     #[cfg(debug_assertions)]
                                     {
                                         let elapsed_ms = started.elapsed().as_millis();
                                         let retry_hdr = format_retry_after_debug(&resp);
-                                        let body = resp.text().await.unwrap_or_default();
-                                        eprintln!(
-                                            "[AODP] GET {url} -> {status} ({elapsed_ms}ms) Retry-After={retry_hdr} body={:?}",
-                                            body_snippet(&body)
-                                        );
+                                        eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms) Retry-After={retry_hdr}");
                                     }
                                     record_recent_dedupe(
                                         &self.price_dedupe,
-                                        chunk.iter().map(|id| (server, id.clone(), mode)),
+                                        chunk.iter().map(|id| (server, id.clone(), mode_for(id), mask)),
                                         LIVE_ERROR_DEDUPE_WINDOW,
                                     );
-                                    warning = Some(format!(
-                                        "El servidor de precios devolvió HTTP {status}. Mostrando caché local."
-                                    ));
+                                    warning = Some("Mercado no disponible. Se muestran los precios guardados.".into());
                                 }
-                                Err(e) => {
+                                Err(_error) => {
                                     #[cfg(debug_assertions)]
                                     eprintln!(
-                                        "[AODP] GET {url} -> ERROR ({}ms) err={e}",
+                                        "[AODP] GET {url} -> ERROR ({}ms) err={_error}",
                                         started.elapsed().as_millis()
                                     );
                                     record_recent_dedupe(
                                         &self.price_dedupe,
-                                        chunk.iter().map(|id| (server, id.clone(), mode)),
+                                        chunk.iter().map(|id| (server, id.clone(), mode_for(id), mask)),
                                         LIVE_ERROR_DEDUPE_WINDOW,
                                     );
-                                    warning = Some(format!(
-                                        "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
-                                    ));
+                                    warning = Some("Sin conexión con el servidor de precios. Se muestran los precios guardados.".to_string());
                                 }
                             }
                         }
@@ -1321,7 +1390,7 @@ impl AodpClient {
 
         let mut comparisons = Vec::with_capacity(normalized_ids.len());
         for id in &normalized_ids {
-            let effective_q = effective_qualities.get(id).copied().unwrap_or(1);
+            let effective_q = effective_quality_for_item(id, quality);
             let supports_q = item_supports_quality(id);
             let supports_ench = item_supports_enchantment(id);
             let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
@@ -1329,49 +1398,12 @@ impl AodpClient {
             let ordered_quotes =
                 aggregate_city_quotes(entries, &target_cities, effective_q, supports_q, now, ttl);
 
-            let mut cheapest_sell: Option<(String, i64, u8)> = None;
-            let mut highest_buy: Option<(String, i64, u8)> = None;
-            let mut bm_buy = 0i64;
-            let mut bm_buy_quality = 0u8;
-            let mut bm_sell = 0i64;
-
-            for q in &ordered_quotes {
-                if q.city.eq_ignore_ascii_case("Black Market") {
-                    bm_buy = q.buy_price_max;
-                    bm_buy_quality = q.buy_quality;
-                    bm_sell = q.sell_price_min;
-                } else if q.sell_price_min > 0 {
-                    match &cheapest_sell {
-                        Some((_, cur, _)) if q.sell_price_min >= *cur => {}
-                        _ => cheapest_sell = Some((q.city.clone(), q.sell_price_min, q.sell_quality)),
-                    }
-                }
-                if q.buy_price_max > 0 {
-                    match &highest_buy {
-                        Some((_, cur, _)) if q.buy_price_max <= *cur => {}
-                        _ => highest_buy = Some((q.city.clone(), q.buy_price_max, q.buy_quality)),
-                    }
-                }
-            }
-
-            let (cheapest_sell_city, cheapest_sell_price, cheapest_sell_quality) =
-                match cheapest_sell {
-                    Some((c, p, qual)) => (Some(c), p, qual),
-                    None => (None, 0, 0),
-                };
-            let (highest_buy_city, highest_buy_price, highest_buy_quality) = match highest_buy {
-                Some((c, p, qual)) => (Some(c), p, qual),
-                None => (None, 0, 0),
-            };
-
-            let best_exit = bm_buy.max(highest_buy_price);
-            let arbitrage_profit_silver =
-                if cheapest_sell_price > 0 && best_exit > cheapest_sell_price {
-                    best_exit - cheapest_sell_price
-                } else {
-                    0
-                };
-
+            let ask = best_ask(&ordered_quotes);
+            let bid = best_bid(&ordered_quotes);
+            let black_market = ordered_quotes.iter().find(|q| q.city.eq_ignore_ascii_case("Black Market"));
+            let resale = best_resale(entries, &target_cities, effective_q, false, now);
+            let premium_resale = best_resale(entries, &target_cities, effective_q, true, now);
+            let arbitrage_profit_silver = resale.as_ref().map_or(0, |route| route.profit);
             let (display_name_en, display_name_es) = catalog.resolve_display_names(id);
 
             comparisons.push(ItemMarketComparison {
@@ -1381,17 +1413,19 @@ impl AodpClient {
                 quality: effective_q,
                 supports_quality: supports_q,
                 supports_enchantment: supports_ench,
+                cheapest_sell_city: ask.map(|q| q.city.clone()),
+                cheapest_sell_price: ask.map_or(0, |q| q.sell_price_min),
+                cheapest_sell_quality: ask.map_or(0, |q| q.sell_quality),
+                highest_buy_city: bid.map(|q| q.city.clone()),
+                highest_buy_price: bid.map_or(0, |q| q.buy_price_max),
+                highest_buy_quality: bid.map_or(0, |q| q.buy_quality),
+                black_market_buy_price: black_market.map_or(0, |q| q.buy_price_max),
+                black_market_buy_quality: black_market.map_or(0, |q| q.buy_quality),
+                black_market_sell_price: black_market.map_or(0, |q| q.sell_price_min),
                 quotes: ordered_quotes,
-                cheapest_sell_city,
-                cheapest_sell_price,
-                cheapest_sell_quality,
-                highest_buy_city,
-                highest_buy_price,
-                highest_buy_quality,
-                black_market_buy_price: bm_buy,
-                black_market_buy_quality: bm_buy_quality,
-                black_market_sell_price: bm_sell,
                 arbitrage_profit_silver,
+                resale,
+                premium_resale,
             });
         }
 
@@ -1418,7 +1452,7 @@ impl AodpClient {
         req: &MarketHistoryRequest<'_>,
     ) -> Result<MarketHistoryResponse, AodpError> {
         let item_id = sanitize_market_item_id(req.item_id);
-        if item_id.is_empty() {
+        if !is_market_id(&item_id) {
             return Err(AodpError::EmptyItemList);
         }
 
@@ -1437,6 +1471,7 @@ impl AodpClient {
             target_quality,
             time_scale,
             days,
+            target_cities.clone(),
         );
 
         // Serve fresh in-memory history cache first so item/timeframe switches don't trigger extra AODP calls.
@@ -1490,6 +1525,7 @@ impl AodpClient {
             history_mode,
             time_scale,
             days,
+            target_cities.clone(),
         );
         let (keys_to_fetch, inflight_guard, waited_for_inflight) =
             acquire_dedupe_slots(&self.history_dedupe, std::slice::from_ref(&dedupe_key)).await;
@@ -1577,19 +1613,25 @@ impl AodpClient {
         #[cfg(debug_assertions)]
         let started = Instant::now();
 
+        let fallback = || {
+            let (series, aggregated) = cached_entry.as_ref()
+                .map(|cached| (cached.series.clone(), cached.aggregated.clone())).unwrap_or_default();
+            MarketHistoryResponse {
+                server: req.server, item_id: item_id.clone(), quality: target_quality,
+                days, time_scale, series, aggregated,
+                warning: Some("Historial no disponible por el momento.".into()),
+                rate_limited: false, cooldown_secs: 0,
+            }
+        };
         let result = match self.http.get(&url).send().await {
             Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
                 let retry = parse_retry_after_secs(&resp);
                 #[cfg(debug_assertions)]
                 {
-                    let status = resp.status();
+                    let _status = resp.status();
                     let elapsed_ms = started.elapsed().as_millis();
                     let retry_hdr = format_retry_after_debug(&resp);
-                    let body = resp.text().await.unwrap_or_default();
-                    eprintln!(
-                        "[AODP] GET {url} -> {status} ({elapsed_ms}ms) Retry-After={retry_hdr} body={:?}",
-                        body_snippet(&body)
-                    );
+                    eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms) Retry-After={retry_hdr}");
                 }
                 let rem = self.record_history_rate_limit(retry);
                 let (series, aggregated) = cached_entry
@@ -1611,17 +1653,18 @@ impl AodpClient {
             Ok(resp) if resp.status().is_success() => {
                 #[cfg(debug_assertions)]
                 {
-                    let status = resp.status();
+                    let _status = resp.status();
                     let elapsed_ms = started.elapsed().as_millis();
-                    eprintln!("[AODP] GET {url} -> {status} ({elapsed_ms}ms)");
+                    eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms)");
                 }
                 record_recent_dedupe(
                     &self.history_dedupe,
                     [dedupe_key],
                     LIVE_FETCH_DEDUPE_WINDOW,
                 );
-                match resp.text().await {
-                    Ok(body) => match parse_aodp_history_json_with_scale(&body, days, time_scale) {
+                match super::http::json_bytes(resp, 16 * 1024 * 1024).await {
+                    Ok(body) => match parse_market_history(&body, days, time_scale, Some((&item_id, &target_cities, target_quality))) {
+                        Ok(raw_series) if raw_series.is_empty() && cached_entry.is_some() => Ok(fallback()),
                         Ok(raw_series) => {
                             let series = if target_quality == 0 || !item_supports_quality(&item_id)
                             {
@@ -1688,71 +1731,30 @@ impl AodpClient {
                                 cooldown_secs: 0,
                             })
                         }
-                        Err(e) => Ok(MarketHistoryResponse {
-                            server: req.server,
-                            item_id,
-                            quality: target_quality,
-                            days,
-                            time_scale,
-                            series: Vec::new(),
-                            aggregated: Vec::new(),
-                            warning: Some(format!(
-                                "No se pudo interpretar el historial de precios ({e})."
-                            )),
-                            rate_limited: false,
-                            cooldown_secs: 0,
-                        }),
+                        Err(_) => Ok(fallback()),
                     },
-                    Err(e) => Ok(MarketHistoryResponse {
-                        server: req.server,
-                        item_id,
-                        quality: target_quality,
-                        days,
-                        time_scale,
-                        series: Vec::new(),
-                        aggregated: Vec::new(),
-                        warning: Some(format!("Error leyendo respuesta histórica ({e}).")),
-                        rate_limited: false,
-                        cooldown_secs: 0,
-                    }),
+                    Err(_) => Ok(fallback()),
                 }
             }
             Ok(resp) => {
-                let status = resp.status();
+                let _status = resp.status();
                 #[cfg(debug_assertions)]
                 {
                     let elapsed_ms = started.elapsed().as_millis();
                     let retry_hdr = format_retry_after_debug(&resp);
-                    let body = resp.text().await.unwrap_or_default();
-                    eprintln!(
-                        "[AODP] GET {url} -> {status} ({elapsed_ms}ms) Retry-After={retry_hdr} body={:?}",
-                        body_snippet(&body)
-                    );
+                    eprintln!("[AODP] GET {url} -> {_status} ({elapsed_ms}ms) Retry-After={retry_hdr}");
                 }
                 record_recent_dedupe(
                     &self.history_dedupe,
                     [dedupe_key],
                     LIVE_ERROR_DEDUPE_WINDOW,
                 );
-                Ok(MarketHistoryResponse {
-                    server: req.server,
-                    item_id,
-                    quality: target_quality,
-                    days,
-                    time_scale,
-                    series: Vec::new(),
-                    aggregated: Vec::new(),
-                    warning: Some(format!(
-                        "El servidor de historial devolvió HTTP {status}."
-                    )),
-                    rate_limited: false,
-                    cooldown_secs: 0,
-                })
+                Ok(fallback())
             }
-            Err(e) => {
+            Err(_error) => {
                 #[cfg(debug_assertions)]
                 eprintln!(
-                    "[AODP] GET {url} -> ERROR ({}ms) err={e}",
+                    "[AODP] GET {url} -> ERROR ({}ms) err={_error}",
                     started.elapsed().as_millis()
                 );
                 record_recent_dedupe(
@@ -1760,309 +1762,13 @@ impl AodpClient {
                     [dedupe_key],
                     LIVE_ERROR_DEDUPE_WINDOW,
                 );
-                Ok(MarketHistoryResponse {
-                    server: req.server,
-                    item_id,
-                    quality: target_quality,
-                    days,
-                    time_scale,
-                    series: Vec::new(),
-                    aggregated: Vec::new(),
-                    warning: Some(format!(
-                        "Sin conexión para obtener tendencia histórica ({e})."
-                    )),
-                    rate_limited: false,
-                    cooldown_secs: 0,
-                })
+                Ok(fallback())
             }
         };
         drop(inflight_guard);
         result
     }
 
-    /// Fetches live AODP prices for a crafting target AND all its required materials in a
-    /// SINGLE batched HTTP GET request (no quality-mode splitting, zero 429 burst spam),
-    /// persisting every quote into SQLite cache.
-    pub async fn fetch_crafting_prices_batched(
-        &self,
-        db: &Database,
-        catalog: &ItemCatalog,
-        req: &MarketPriceRequest<'_>,
-    ) -> Result<MarketQueryResponse, AodpError> {
-        let server = req.server;
-        let ttl = req.ttl_secs.max(60);
-        let now = Utc::now().timestamp();
-
-        let mut normalized_ids: Vec<String> = Vec::new();
-        for raw in req.item_ids {
-            let norm = sanitize_market_item_id(raw);
-            if !norm.is_empty() && !normalized_ids.contains(&norm) {
-                normalized_ids.push(norm);
-            }
-        }
-        if normalized_ids.is_empty() {
-            return Err(AodpError::EmptyItemList);
-        }
-
-        let target_cities: Vec<String> = if req.locations.is_empty() {
-            MARKET_CITIES.iter().map(|c| (*c).to_string()).collect()
-        } else {
-            req.locations.to_vec()
-        };
-
-        let cached_all = db.get_cached_prices(server, &normalized_ids)?;
-        let mut cache_by_item: HashMap<String, Vec<PriceCacheEntry>> = HashMap::new();
-        for entry in cached_all {
-            cache_by_item
-                .entry(entry.item_id.clone())
-                .or_default()
-                .push(entry);
-        }
-
-        let mut missing_ids: Vec<String> = Vec::new();
-        if !req.cache_only {
-            for id in &normalized_ids {
-                if req.force_refresh {
-                    missing_ids.push(id.clone());
-                    continue;
-                }
-                let mode = query_quality_mode_for_item(id, req.quality);
-                if !cache_is_fresh_for_mode(cache_by_item.get(id), mode, now, ttl) {
-                    missing_ids.push(id.clone());
-                }
-            }
-        }
-
-        let mut fetched_live_count = 0usize;
-        let mut did_live_request = false;
-        let mut warning: Option<String> = None;
-        let mut rate_limited = false;
-        let mut cooldown_secs = 0u64;
-
-        if !missing_ids.is_empty() {
-            if let Some(rem) = self.remaining_prices_cooldown_secs() {
-                rate_limited = true;
-                cooldown_secs = rem;
-            } else {
-                let candidate_keys: Vec<LivePriceDedupeKey> = missing_ids
-                    .iter()
-                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter))
-                    .collect();
-
-                let (keys_to_fetch, inflight_guard, waited_for_inflight) =
-                    acquire_dedupe_slots(&self.price_dedupe, &candidate_keys).await;
-
-                if waited_for_inflight {
-                    let refreshed = db.get_cached_prices(server, &normalized_ids)?;
-                    cache_by_item.clear();
-                    for entry in refreshed {
-                        cache_by_item
-                            .entry(entry.item_id.clone())
-                            .or_default()
-                            .push(entry);
-                    }
-                }
-
-                if let Some(rem) = self.remaining_prices_cooldown_secs() {
-                    drop(inflight_guard);
-                    rate_limited = true;
-                    cooldown_secs = rem;
-                } else if !keys_to_fetch.is_empty() {
-                    let batch_ids: Vec<String> =
-                        keys_to_fetch.into_iter().map(|(_, id, _)| id).collect();
-                    // Single batched request omitting `qualities=` returns quality 1 for materials
-                    // AND qualities 1..5 for gear in ONE HTTP call.
-                    let url = build_aodp_prices_url(server, &batch_ids, &target_cities, None);
-                    #[cfg(debug_assertions)]
-                    let started = Instant::now();
-
-                    match self.http.get(&url).send().await {
-                        Ok(resp) if resp.status() == StatusCode::TOO_MANY_REQUESTS => {
-                            let retry = parse_retry_after_secs(&resp);
-                            cooldown_secs = self.record_prices_rate_limit(retry);
-                            rate_limited = true;
-                        }
-                        Ok(resp) if resp.status().is_success() => {
-                            #[cfg(debug_assertions)]
-                            eprintln!(
-                                "[AODP-CRAFT] GET {url} -> {} ({}ms)",
-                                resp.status(),
-                                started.elapsed().as_millis()
-                            );
-                            did_live_request = true;
-                            record_recent_dedupe(
-                                &self.price_dedupe,
-                                batch_ids
-                                    .iter()
-                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
-                                LIVE_FETCH_DEDUPE_WINDOW,
-                            );
-                            match resp.json::<Vec<AodpRawPrice>>().await {
-                                Ok(raw_prices) => {
-                                    let new_entries: Vec<PriceCacheEntry> = raw_prices
-                                        .into_iter()
-                                        .map(|raw| PriceCacheEntry {
-                                            server,
-                                            item_id: raw.item_id.to_ascii_uppercase(),
-                                            city: raw.city,
-                                            quality: raw.quality,
-                                            sell_price_min: raw.sell_price_min.max(0),
-                                            sell_price_min_date: raw.sell_price_min_date,
-                                            buy_price_max: raw.buy_price_max.max(0),
-                                            buy_price_max_date: raw.buy_price_max_date,
-                                            fetched_at: now,
-                                        })
-                                        .collect();
-
-                                    fetched_live_count += new_entries.len();
-                                    if !new_entries.is_empty() {
-                                        db.upsert_cached_prices(&new_entries)?;
-                                    }
-                                    for entry in new_entries {
-                                        let list = cache_by_item
-                                            .entry(entry.item_id.clone())
-                                            .or_default();
-                                        if let Some(existing) = list.iter_mut().find(|e| {
-                                            e.city.eq_ignore_ascii_case(&entry.city)
-                                                && e.quality == entry.quality
-                                        }) {
-                                            *existing = entry;
-                                        } else {
-                                            list.push(entry);
-                                        }
-                                    }
-                                }
-                                Err(e) => {
-                                    warning = Some(format!(
-                                        "Respuesta inesperada del servidor de precios ({e}). Mostrando caché local."
-                                    ));
-                                }
-                            }
-                        }
-                        Ok(resp) => {
-                            let status = resp.status();
-                            record_recent_dedupe(
-                                &self.price_dedupe,
-                                batch_ids
-                                    .iter()
-                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
-                                LIVE_ERROR_DEDUPE_WINDOW,
-                            );
-                            warning = Some(format!(
-                                "El servidor de precios devolvió HTTP {status}. Mostrando caché local."
-                            ));
-                        }
-                        Err(e) => {
-                            record_recent_dedupe(
-                                &self.price_dedupe,
-                                batch_ids
-                                    .iter()
-                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
-                                LIVE_ERROR_DEDUPE_WINDOW,
-                            );
-                            warning = Some(format!(
-                                "Sin conexión con el servidor de precios ({e}). Mostrando caché local."
-                            ));
-                        }
-                    }
-                    drop(inflight_guard);
-                } else {
-                    drop(inflight_guard);
-                }
-            }
-        }
-
-        let mut comparisons = Vec::with_capacity(normalized_ids.len());
-        for id in &normalized_ids {
-            let effective_q = effective_quality_for_item(id, req.quality);
-            let supports_q = item_supports_quality(id);
-            let supports_ench = item_supports_enchantment(id);
-            let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
-
-            let ordered_quotes =
-                aggregate_city_quotes(entries, &target_cities, effective_q, supports_q, now, ttl);
-
-            let mut cheapest_sell: Option<(String, i64, u8)> = None;
-            let mut highest_buy: Option<(String, i64, u8)> = None;
-            let mut bm_buy = 0i64;
-            let mut bm_buy_quality = 0u8;
-            let mut bm_sell = 0i64;
-
-            for q in &ordered_quotes {
-                if q.city.eq_ignore_ascii_case("Black Market") {
-                    bm_buy = q.buy_price_max;
-                    bm_buy_quality = q.buy_quality;
-                    bm_sell = q.sell_price_min;
-                } else if q.sell_price_min > 0 {
-                    match &cheapest_sell {
-                        Some((_, cur, _)) if q.sell_price_min >= *cur => {}
-                        _ => {
-                            cheapest_sell =
-                                Some((q.city.clone(), q.sell_price_min, q.sell_quality))
-                        }
-                    }
-                }
-                if q.buy_price_max > 0 {
-                    match &highest_buy {
-                        Some((_, cur, _)) if q.buy_price_max <= *cur => {}
-                        _ => {
-                            highest_buy = Some((q.city.clone(), q.buy_price_max, q.buy_quality))
-                        }
-                    }
-                }
-            }
-
-            let (cheapest_sell_city, cheapest_sell_price, cheapest_sell_quality) =
-                match cheapest_sell {
-                    Some((c, p, qual)) => (Some(c), p, qual),
-                    None => (None, 0, 0),
-                };
-            let (highest_buy_city, highest_buy_price, highest_buy_quality) = match highest_buy {
-                Some((c, p, qual)) => (Some(c), p, qual),
-                None => (None, 0, 0),
-            };
-
-            let best_exit = bm_buy.max(highest_buy_price);
-            let arbitrage_profit_silver =
-                if cheapest_sell_price > 0 && best_exit > cheapest_sell_price {
-                    best_exit - cheapest_sell_price
-                } else {
-                    0
-                };
-
-            let (display_name_en, display_name_es) = catalog.resolve_display_names(id);
-
-            comparisons.push(ItemMarketComparison {
-                item_id: id.clone(),
-                display_name_en,
-                display_name_es,
-                quality: effective_q,
-                supports_quality: supports_q,
-                supports_enchantment: supports_ench,
-                quotes: ordered_quotes,
-                cheapest_sell_city,
-                cheapest_sell_price,
-                cheapest_sell_quality,
-                highest_buy_city,
-                highest_buy_price,
-                highest_buy_quality,
-                black_market_buy_price: bm_buy,
-                black_market_buy_quality: bm_buy_quality,
-                black_market_sell_price: bm_sell,
-                arbitrage_profit_silver,
-            });
-        }
-
-        Ok(MarketQueryResponse {
-            server,
-            items: comparisons,
-            from_cache_only: !did_live_request,
-            fetched_live_count,
-            warning,
-            rate_limited,
-            cooldown_secs,
-        })
-    }
 
     /// Lightweight visible-slice batch price loader for Mercado catalog tiles.
     /// Reads SQLite cache first, then fetches ONLY missing/stale items for the visible
@@ -2073,13 +1779,15 @@ impl AodpClient {
         db: &Database,
         server: AlbionServer,
         item_ids: &[String],
+        quality: u8,
         ttl_secs: i64,
         cache_only: bool,
     ) -> Result<CatalogSlicePricesResponse, AodpError> {
+        let requested_quality = quality.min(5);
         let mut normalized_ids: Vec<String> = Vec::new();
         for raw in item_ids {
             let norm = sanitize_market_item_id(raw);
-            if !norm.is_empty() && !normalized_ids.contains(&norm) {
+            if is_market_id(&norm) && !normalized_ids.contains(&norm) {
                 normalized_ids.push(norm);
                 if normalized_ids.len() >= MAX_CATALOG_SLICE_ITEMS {
                     break;
@@ -2110,12 +1818,15 @@ impl AodpClient {
                 .push(entry);
         }
 
+        let slice_mode_for = |id: &str| query_quality_mode_for_item(id, requested_quality);
+
         let mut missing_ids: Vec<String> = Vec::new();
         if !cache_only {
             for id in &normalized_ids {
                 if !cache_is_fresh_for_mode(
                     cache_by_item.get(id),
-                    QueryQualityMode::NoFilter,
+                    slice_mode_for(id),
+                    &target_cities,
                     now,
                     ttl,
                 ) {
@@ -2150,9 +1861,10 @@ impl AodpClient {
                     bounded_missing.push(id);
                 }
 
+                let mask = city_mask(&target_cities);
                 let candidate_keys: Vec<LivePriceDedupeKey> = bounded_missing
                     .iter()
-                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter))
+                    .map(|id| (server, id.clone(), slice_mode_for(id), mask))
                     .collect();
 
                 let (keys_to_fetch, inflight_guard, waited_for_inflight) =
@@ -2175,8 +1887,8 @@ impl AodpClient {
                     cooldown_secs = rem;
                 } else if !keys_to_fetch.is_empty() {
                     let batch_ids: Vec<String> =
-                        keys_to_fetch.into_iter().map(|(_, id, _)| id).collect();
-                    let url = build_aodp_prices_url(server, &batch_ids, &target_cities, None);
+                        keys_to_fetch.into_iter().map(|(_, id, _, _)| id).collect();
+                    let url = build_aodp_prices_url(server, &batch_ids, &target_cities, Some("1,2,3,4,5"));
                     #[cfg(debug_assertions)]
                     let started = Instant::now();
 
@@ -2194,15 +1906,14 @@ impl AodpClient {
                                 resp.status(),
                                 started.elapsed().as_millis()
                             );
-                            did_live_request = true;
                             record_recent_dedupe(
                                 &self.price_dedupe,
                                 batch_ids
                                     .iter()
-                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                    .map(|id| (server, id.clone(), slice_mode_for(id), mask)),
                                 LIVE_FETCH_DEDUPE_WINDOW,
                             );
-                            if let Ok(raw_prices) = resp.json::<Vec<AodpRawPrice>>().await {
+                            if let Ok(raw_prices) = read_prices(resp, &batch_ids).await {
                                 let new_entries: Vec<PriceCacheEntry> = raw_prices
                                     .into_iter()
                                     .map(|raw| PriceCacheEntry {
@@ -2218,6 +1929,7 @@ impl AodpClient {
                                     })
                                     .collect();
 
+                                did_live_request = true;
                                 fetched_live_count += new_entries.len();
                                 if !new_entries.is_empty() {
                                     db.upsert_cached_prices(&new_entries)?;
@@ -2243,7 +1955,7 @@ impl AodpClient {
                                 &self.price_dedupe,
                                 batch_ids
                                     .iter()
-                                    .map(|id| (server, id.clone(), QueryQualityMode::NoFilter)),
+                                    .map(|id| (server, id.clone(), slice_mode_for(id), mask)),
                                 LIVE_ERROR_DEDUPE_WINDOW,
                             );
                         }
@@ -2258,50 +1970,19 @@ impl AodpClient {
         let mut quotes = Vec::with_capacity(normalized_ids.len());
         for id in &normalized_ids {
             let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
-            let mut best_royal_sell: Option<(String, i64)> = None;
-            let mut best_any_sell: Option<(String, i64)> = None;
-            let mut best_buy: Option<(String, i64)> = None;
-
-            for entry in entries {
-                let is_bm = entry.city.eq_ignore_ascii_case("Black Market");
-                if entry.sell_price_min > 0 {
-                    match &best_any_sell {
-                        Some((_, cur)) if entry.sell_price_min >= *cur => {}
-                        _ => best_any_sell = Some((entry.city.clone(), entry.sell_price_min)),
-                    }
-                    if !is_bm {
-                        match &best_royal_sell {
-                            Some((_, cur)) if entry.sell_price_min >= *cur => {}
-                            _ => {
-                                best_royal_sell = Some((entry.city.clone(), entry.sell_price_min));
-                            }
-                        }
-                    }
-                }
-                if entry.buy_price_max > 0 {
-                    match &best_buy {
-                        Some((_, cur)) if entry.buy_price_max <= *cur => {}
-                        _ => best_buy = Some((entry.city.clone(), entry.buy_price_max)),
-                    }
-                }
-            }
-
-            let chosen_sell = best_royal_sell.or(best_any_sell);
-            let (best_sell_city, best_sell_price) = match chosen_sell {
-                Some((c, p)) => (Some(c), p),
-                None => (None, 0),
-            };
-            let (best_buy_city, best_buy_price) = match best_buy {
-                Some((c, p)) => (Some(c), p),
-                None => (None, 0),
-            };
-
+            let supports_q = item_supports_quality(id);
+            let effective_q = if supports_q { requested_quality } else { 1 };
+            let city_quotes = aggregate_city_quotes(entries, &target_cities, effective_q, supports_q, now, ttl);
+            let ask = best_ask(&city_quotes);
+            let bid = best_bid(&city_quotes);
             quotes.push(CatalogSlicePriceQuote {
                 item_id: id.clone(),
-                best_sell_price,
-                best_sell_city,
-                best_buy_price,
-                best_buy_city,
+                best_sell_price: ask.map_or(0, |q| q.sell_price_min),
+                best_sell_city: ask.map(|q| q.city.clone()),
+                best_buy_price: bid.map_or(0, |q| q.buy_price_max),
+                best_buy_city: bid.map(|q| q.city.clone()),
+                sell_stale: ask.is_some_and(|q| q.sell_stale),
+                buy_stale: bid.is_some_and(|q| q.buy_stale),
                 from_cache: !live_updated_ids.contains(id),
             });
         }
@@ -2320,6 +2001,179 @@ impl AodpClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // A real all-cities response includes explicit zeroes for vacant cells.
+    fn seed_empty_market(db: &Database, server: AlbionServer, item: &str, now: i64) {
+        let mut empty = Vec::new();
+        for city in MARKET_CITIES {
+            for quality in 1..=5 {
+                empty.push(PriceCacheEntry {
+                    server, item_id: item.into(), city: (*city).into(), quality, fetched_at: now,
+                    sell_price_min: 0, buy_price_max: 0,
+                    sell_price_min_date: String::new(), buy_price_max_date: String::new(),
+                });
+            }
+        }
+        db.upsert_cached_prices(&empty).unwrap();
+    }
+
+    #[test]
+    fn market_dates_belong_to_each_side_and_old_orders_do_not_create_flips() {
+        let now = quote_timestamp("2027-01-01T00:00:00Z").unwrap();
+        assert!(!quote_stale("2026-12-31T00:00:00", now));
+        assert!(quote_stale("2026-12-31T00:59:59+01:00", now));
+        for date in ["0001-01-01T00:00:00", "bad", "2027-01-02T00:00:00"] {
+            assert!(quote_stale(date, now));
+        }
+        let cities: Vec<String> = vec!["Thetford".into(), "Black Market".into()];
+        let mut entries = vec![PriceCacheEntry {
+            server: AlbionServer::Americas, item_id: "T8_2H_HALBERD".into(), city: cities[0].clone(),
+            quality: 2, fetched_at: now, sell_price_min: 50, buy_price_max: 0,
+            sell_price_min_date: "2026-12-29T05:30:00".into(), buy_price_max_date: String::new(),
+        }];
+        entries.push(PriceCacheEntry {
+            city: cities[1].clone(), sell_price_min: 0, buy_price_max: 500,
+            buy_price_max_date: "2026-12-31T23:10:00".into(), ..entries[0].clone()
+        });
+        let quotes = aggregate_city_quotes(&entries, &cities, 0, true, now, 900);
+        assert!(quotes[0].sell_stale && quotes[0].is_stale);
+        assert!(!quotes[1].buy_stale);
+        assert!(best_resale(&entries, &cities, 0, true, now).is_none());
+        entries.push(PriceCacheEntry {
+            quality: 3, sell_price_min: 100, sell_price_min_date: "2026-12-31T23:10:00".into(),
+            ..entries[0].clone()
+        });
+        let quotes = aggregate_city_quotes(&entries, &cities, 0, true, now, 900);
+        assert_eq!((quotes[0].sell_price_min, quotes[0].sell_quality), (100, 3));
+        assert!(!quotes[0].sell_stale);
+        assert!(best_resale(&entries, &cities, 0, true, now).is_none());
+    }
+
+    #[tokio::test]
+    async fn crafted_halberds_keep_correct_tier_enchantment_city_and_quality() {
+        let db = Database::open_in_memory().unwrap();
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let server = AlbionServer::Americas;
+        let now = Utc::now();
+        let mut ids = Vec::new();
+        for tier in [7, 8] {
+            for level in 0..=4 {
+                let base = format!("T{tier}_2H_HALBERD");
+                let id = if level == 0 { base } else { format!("{base}@{level}") };
+                seed_empty_market(&db, server, &id, now.timestamp());
+                let quote = PriceCacheEntry {
+                    server, item_id: id.clone(), city: "Thetford".into(), quality: 2,
+                    sell_price_min: 349832 + level, buy_price_max: 0, fetched_at: now.timestamp(),
+                    sell_price_min_date: now.to_rfc3339(), buy_price_max_date: String::new(),
+                };
+                db.upsert_cached_prices(&[quote.clone(), PriceCacheEntry {
+                    city: "Black Market".into(), quality: 3, sell_price_min: 0, buy_price_max: 500000,
+                    buy_price_max_date: now.to_rfc3339(), ..quote
+                }]).unwrap();
+                ids.push(id);
+            }
+        }
+        let req = MarketPriceRequest {
+            server, item_ids: &ids, locations: &[], quality: 0,
+            force_refresh: false, cache_only: false, ttl_secs: 900,
+        };
+        let response = aodp.fetch_crafting_prices_batched(&db, &catalog, &req).await.unwrap();
+        assert_eq!(response.items.len(), 10);
+        assert!(response.from_cache_only && response.warning.is_none());
+        for (i, cmp) in response.items.iter().enumerate() {
+            assert_eq!(cmp.item_id, ids[i]);
+            assert_eq!((cmp.cheapest_sell_price, cmp.cheapest_sell_quality), (349832 + i as i64 % 5, 2));
+            assert_eq!((cmp.black_market_buy_price, cmp.black_market_buy_quality), (500000, 3));
+            assert!(cmp.resale.is_none());
+        }
+        let normal = aodp.fetch_multi_city_prices(&db, &catalog,
+            &MarketPriceRequest { quality: 1, ..req }).await.unwrap();
+        assert!(normal.items.iter().all(|i| i.cheapest_sell_price == 0 && i.highest_buy_price == 0));
+    }
+
+    #[tokio::test]
+    #[ignore = "live AODP crafting smoke test, one batch per region"]
+    async fn live_crafting_halberds_all_regions() {
+        let db = Database::open_in_memory().unwrap();
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let ids = ["T7_2H_HALBERD", "T8_2H_HALBERD", "T7_2H_HALBERD@1", "T8_2H_HALBERD@4",
+            "T8_PLANKS", "T8_METALBAR", "T7_PLANKS_LEVEL1@1"].map(String::from);
+        for server in [AlbionServer::Americas, AlbionServer::Europe, AlbionServer::Asia] {
+            let req = MarketPriceRequest { server, item_ids: &ids, locations: &[], quality: 0,
+                force_refresh: true, cache_only: false, ttl_secs: 900 };
+            let res = aodp.fetch_crafting_prices_batched(&db, &catalog, &req).await.unwrap();
+            assert!(!res.rate_limited && !res.from_cache_only && res.fetched_live_count > 0);
+            assert_eq!(res.items.len(), ids.len());
+            for cmp in &res.items[..4] {
+                assert_eq!(cmp.quotes.len(), MARKET_CITIES.len());
+                eprintln!("{server:?} {}: {} asks, {} bids", cmp.item_id,
+                    cmp.quotes.iter().filter(|q| q.sell_price_min > 0).count(),
+                    cmp.quotes.iter().filter(|q| q.buy_price_max > 0).count());
+            }
+        }
+    }
+
+    #[test]
+    fn regional_quotes_require_matching_cities_quality_and_nonzero_ask() {
+        let quote = |city: &str, quality, sell, buy| PriceCacheEntry {
+            server: AlbionServer::Europe, item_id: "T8_BAG".into(), city: city.into(),
+            quality, sell_price_min: sell, buy_price_max: buy, fetched_at: 20,
+            sell_price_min_date: "1970-01-01T00:00:20Z".into(), buy_price_max_date: "1970-01-01T00:00:20Z".into(),
+        };
+        let cities: Vec<String> = vec!["Thetford".into(), "Black Market".into()];
+        let mut entries = vec![quote("Thetford", 4, 0, 0), quote("Black Market", 4, 1, 200_000)];
+        assert!(best_resale(&entries, &cities, 0, true, 30).is_none());
+        entries.push(quote("Thetford", 3, 10_000, 0));
+        assert!(best_resale(&entries, &cities, 0, true, 30).is_none());
+        entries.push(quote("Thetford", 4, 100_000, 0));
+        assert_eq!(best_resale(&entries, &cities, 4, true, 30).unwrap().profit, 92_000);
+        assert_eq!(best_resale(&entries, &cities, 4, false, 30).unwrap().profit, 84_000);
+        let mode = QueryQualityMode::Single(4);
+        assert!(cache_is_fresh_for_mode(Some(&entries), mode, &cities, 30, 60));
+        assert!(!cache_is_fresh_for_mode(Some(&entries), mode, &["Lymhurst".into()], 30, 60));
+        assert_ne!(city_mask(&cities), city_mask(&["Thetford".into()]));
+        assert_eq!(city_mask(&cities), city_mask(&["Black Market".into(), "Thetford".into()]));
+    }
+
+    #[tokio::test]
+    async fn malformed_and_foreign_quotes_cannot_pollute_market_or_history() {
+        let sample = r#"[
+            null, {"city": 10},
+            {"item_id":"T8_BAG","city":"Thetford","quality":2,"sell_price_min":15,"sell_price_min_date":"","buy_price_max":10,"buy_price_max_date":""},
+            {"item_id":"T4_BAG","city":"Thetford","quality":1,"sell_price_min":19,"sell_price_min_date":"","buy_price_max":10,"buy_price_max_date":""}
+        ]"#;
+        let response = axum::http::Response::new(sample).into();
+        let prices = read_prices(response, &["T8_BAG".into()]).await.unwrap();
+        assert_eq!(prices.len(), 1);
+        assert_eq!(prices[0].sell_price_min, 15);
+        for bad in ["ITEM_602", "UNIQUE_UNLOCK_X", ""] {
+            assert!(!is_market_id(bad));
+        }
+        let history = br#"[
+            {"item_id":"T8_BAG","location":"Thetford","quality":2,"data":[
+                null, {"avg_price":44,"timestamp":"yesterday"},
+                {"avg_price":16,"timestamp":"2026-03-15T00:00:00Z","item_count":5}
+            ]},
+            {"item_id":"T4_BAG","location":"Thetford","quality":2,"data":[{"avg_price":19,"timestamp":"2026-03-15"}]}
+        ]"#;
+        let cities = ["Thetford".to_string()];
+        let series = parse_market_history(history, 7, 24, Some(("T8_BAG", &cities, 2))).unwrap();
+        assert_eq!(series.len(), 1);
+        assert_eq!(series[0].points.len(), 1);
+        assert_eq!(series[0].points[0].avg_price, 16);
+        assert!(parse_market_history(history, 7, 24, Some(("T8_BAG", &cities, 3))).unwrap().is_empty());
+    }
+
+    #[test]
+    fn huge_market_volumes_never_wrap_negative() {
+        let point = PriceHistoryPoint { timestamp: "2026-03-12".into(), avg_price: i64::MAX, item_count: i64::MAX };
+        let series = CityPriceHistory { city: "Martlock".into(), quality: 1, points: vec![point.clone(), point] };
+        let history = aggregate_history_points(&[series], 7);
+        assert_eq!(history[0].avg_price, i64::MAX);
+        assert_eq!(history[0].item_count, i64::MAX);
+    }
 
     #[test]
     fn parses_and_aggregates_aodp_history_payload() {
@@ -2556,6 +2410,7 @@ mod tests {
         let aodp = AodpClient::new();
         let now = Utc::now().timestamp();
 
+        seed_empty_market(&db, AlbionServer::Americas, "T8_2H_CLEAVER_HELL@1", now);
         // Seed all 5 qualities across cities with mixed zeros so quality=0 must pick
         // the lowest non-zero sell (with its sell_quality) and highest non-zero buy (with its buy_quality).
         let seed = vec![
@@ -2577,9 +2432,9 @@ mod tests {
                 city: "Caerleon".to_string(),
                 quality: 2,
                 sell_price_min: 480_000,
-                sell_price_min_date: "2026-03-14T11:00:00".to_string(),
+                sell_price_min_date: Utc::now().to_rfc3339(),
                 buy_price_max: 390_000,
-                buy_price_max_date: "2026-03-14T11:00:00".to_string(),
+                buy_price_max_date: Utc::now().to_rfc3339(),
                 fetched_at: now,
             },
             PriceCacheEntry {
@@ -2588,9 +2443,9 @@ mod tests {
                 city: "Caerleon".to_string(),
                 quality: 3,
                 sell_price_min: 450_000,
-                sell_price_min_date: "2026-03-14T12:00:00".to_string(),
+                sell_price_min_date: Utc::now().to_rfc3339(),
                 buy_price_max: 410_000,
-                buy_price_max_date: "2026-03-14T12:00:00".to_string(),
+                buy_price_max_date: Utc::now().to_rfc3339(),
                 fetched_at: now,
             },
             PriceCacheEntry {
@@ -2599,9 +2454,9 @@ mod tests {
                 city: "Caerleon".to_string(),
                 quality: 4,
                 sell_price_min: 520_000,
-                sell_price_min_date: "2026-03-14T12:05:00".to_string(),
+                sell_price_min_date: Utc::now().to_rfc3339(),
                 buy_price_max: 430_000,
-                buy_price_max_date: "2026-03-14T12:05:00".to_string(),
+                buy_price_max_date: Utc::now().to_rfc3339(),
                 fetched_at: now,
             },
             PriceCacheEntry {
@@ -2622,9 +2477,9 @@ mod tests {
                 city: "Fort Sterling".to_string(),
                 quality: 2,
                 sell_price_min: 420_000,
-                sell_price_min_date: "2026-03-14T12:10:00".to_string(),
+                sell_price_min_date: Utc::now().to_rfc3339(),
                 buy_price_max: 370_000,
-                buy_price_max_date: "2026-03-14T12:10:00".to_string(),
+                buy_price_max_date: Utc::now().to_rfc3339(),
                 fetched_at: now,
             },
             // Black Market: Q3 buy=510k (highest buy & BM exit!)
@@ -2636,7 +2491,7 @@ mod tests {
                 sell_price_min: 0,
                 sell_price_min_date: "0001-01-01T00:00:00".to_string(),
                 buy_price_max: 510_000,
-                buy_price_max_date: "2026-03-14T12:15:00".to_string(),
+                buy_price_max_date: Utc::now().to_rfc3339(),
                 fetched_at: now,
             },
         ];
@@ -2671,7 +2526,12 @@ mod tests {
         assert_eq!(cmp.highest_buy_quality, 3);
         assert_eq!(cmp.black_market_buy_price, 510_000);
         assert_eq!(cmp.black_market_buy_quality, 3);
-        assert_eq!(cmp.arbitrage_profit_silver, 90_000);
+        // Q2 cannot fill the Q3 buy order. Q3 costs 450k and sells for 510k before tax.
+        assert_eq!(cmp.arbitrage_profit_silver, 19_200);
+        let route = cmp.premium_resale.as_ref().unwrap();
+        assert_eq!((route.cost, route.profit, route.quality), (450_000, 39_600, 3));
+        assert_eq!(route.to, "Black Market");
+        assert!(best_resale(&seed, &["Black Market".into()], 0, false, now).is_none());
 
         // Verify Caerleon picked Q3 for best sell (450k) and Q4 for best buy (430k)
         let caerleon = cmp.quotes.iter().find(|q| q.city == "Caerleon").expect("Caerleon row");
@@ -2708,7 +2568,7 @@ mod tests {
         let req = MarketPriceRequest {
             server: AlbionServer::Asia,
             item_ids: &items,
-            locations: &[],
+            locations: &["Caerleon".into()],
             quality: 0,
             force_refresh: false,
             cache_only: false,
@@ -2752,7 +2612,7 @@ mod tests {
         let req = MarketPriceRequest {
             server: AlbionServer::Americas,
             item_ids: &items,
-            locations: &[],
+            locations: &["Fort Sterling".into()],
             quality: 4, // User had Excellent selected; must coerce to 1 for ORE
             force_refresh: false,
             cache_only: false,
@@ -2860,6 +2720,7 @@ mod tests {
             AlbionServer::Americas,
             "T8_2H_TOOL_TRACKING".to_string(),
             QueryQualityMode::NoFilter,
+            (1 << MARKET_CITIES.len()) - 1,
         );
         record_recent_dedupe(&aodp.price_dedupe, [key], LIVE_FETCH_DEDUPE_WINDOW);
 
@@ -2899,6 +2760,7 @@ mod tests {
             AlbionServer::Americas,
             "T8_2H_TOOL_TRACKING".to_string(),
             QueryQualityMode::NoFilter,
+            (1 << MARKET_CITIES.len()) - 1,
         );
         let (tx, rx) = watch::channel(false);
         {
@@ -2967,6 +2829,8 @@ mod tests {
         let aodp = AodpClient::new();
         let now = Utc::now().timestamp();
 
+        seed_empty_market(&db, AlbionServer::Europe, "T6_2H_CLEAVER_HELL@1", now);
+        seed_empty_market(&db, AlbionServer::Europe, "T4_ORE", now);
         db.upsert_cached_prices(&[
             PriceCacheEntry {
                 server: AlbionServer::Europe,
@@ -3011,6 +2875,7 @@ mod tests {
                 &db,
                 AlbionServer::Europe,
                 &["T6_2H_CLEAVER_HELL@1".to_string()],
+                0,
                 900,
                 false,
             )
@@ -3029,10 +2894,82 @@ mod tests {
         );
         assert!(resp.quotes[0].from_cache);
 
+        // Filtering by specific quality returns only quotes for that quality.
+        let q2_resp = aodp
+            .fetch_catalog_slice_prices(
+                &db,
+                AlbionServer::Europe,
+                &["T6_2H_CLEAVER_HELL@1".to_string()],
+                2,
+                900,
+                false,
+            )
+            .await
+            .expect("quality 2 slice query should succeed from fresh cache");
+        assert_eq!(q2_resp.quotes[0].best_sell_price, 315_000);
+        assert_eq!(q2_resp.quotes[0].best_sell_city.as_deref(), Some("Martlock"));
+        assert_eq!(q2_resp.quotes[0].best_buy_price, 330_000);
+
+        let q3_resp = aodp
+            .fetch_catalog_slice_prices(
+                &db,
+                AlbionServer::Europe,
+                &["T6_2H_CLEAVER_HELL@1".to_string()],
+                3,
+                900,
+                false,
+            )
+            .await
+            .expect("quality 3 slice query should succeed from fresh cache");
+        assert_eq!(q3_resp.quotes[0].best_sell_price, 298_000);
+        assert_eq!(q3_resp.quotes[0].best_sell_city.as_deref(), Some("Lymhurst"));
+        assert_eq!(q3_resp.quotes[0].best_buy_price, 280_000);
+
+        let q5_resp = aodp
+            .fetch_catalog_slice_prices(
+                &db,
+                AlbionServer::Europe,
+                &["T6_2H_CLEAVER_HELL@1".to_string()],
+                5,
+                900,
+                true,
+            )
+            .await
+            .expect("quality 5 cache_only query should succeed");
+        assert_eq!(q5_resp.quotes[0].best_sell_price, 0);
+        assert_eq!(q5_resp.quotes[0].best_buy_price, 0);
+
+        // Non-quality resources coerce cleanly to quality 1 even when quality=5 is requested.
+        db.upsert_cached_prices(&[PriceCacheEntry {
+            server: AlbionServer::Europe,
+            item_id: "T4_ORE".to_string(),
+            city: "Fort Sterling".to_string(),
+            quality: 1,
+            sell_price_min: 145,
+            sell_price_min_date: "2026-12-27T09:00:00".to_string(),
+            buy_price_max: 130,
+            buy_price_max_date: "2026-12-27T09:00:00".to_string(),
+            fetched_at: now,
+        }])
+        .expect("seed resource cache");
+        let resource_q5 = aodp
+            .fetch_catalog_slice_prices(
+                &db,
+                AlbionServer::Europe,
+                &["T4_ORE".to_string()],
+                5,
+                900,
+                false,
+            )
+            .await
+            .expect("resource slice query should coerce to quality 1");
+        assert_eq!(resource_q5.quotes[0].best_sell_price, 145);
+        assert_eq!(resource_q5.quotes[0].best_buy_price, 130);
+
         // Oversized slices are strictly capped at MAX_CATALOG_SLICE_ITEMS
         let oversized: Vec<String> = (1..=50).map(|i| format!("T4_ITEM_{i}")).collect();
         let capped = aodp
-            .fetch_catalog_slice_prices(&db, AlbionServer::Europe, &oversized, 900, true)
+            .fetch_catalog_slice_prices(&db, AlbionServer::Europe, &oversized, 0, 900, true)
             .await
             .expect("capped cache_only query should succeed");
         assert_eq!(capped.quotes.len(), MAX_CATALOG_SLICE_ITEMS);

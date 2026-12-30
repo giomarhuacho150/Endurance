@@ -1,3 +1,17 @@
+// Older saved sessions may contain the humanized label instead of the item ID.
+export function isUnlockNotification(id: string): boolean {
+  return /^\s*UNIQUE[_\s]+UNLOCK[_\s]+/i.test(id);
+}
+
+// Until the catalog resolves a numeric pickup, use the local package icon.
+// The renderer returns a valid question-mark image for these placeholders.
+export function liveLootDisplay(id: string, name: string, es: boolean) {
+  if (/^ITEM_\d+$/i.test(id.trim())) {
+    return { icon: "", name: es ? "Objeto sin identificar" : "Unidentified item" };
+  }
+  return { icon: id, name };
+}
+
 const ENCHANTABLE_RESOURCE_STEMS = new Set([
   "ORE",
   "WOOD",
@@ -175,7 +189,7 @@ export function stripEnchantmentFromItemId(itemId: string): string {
 
 export function replaceItemTier(itemId: string, newTier: number): string | null {
   const clean = stripEnchantmentFromItemId(itemId);
-  if (!/^T[1-8]_/.test(clean) || newTier < 1 || newTier > 8) return null;
+  if (!/^T[1-8]_/.test(clean) || !Number.isInteger(newTier) || newTier < 1 || newTier > 8) return null;
   return `T${newTier}_${clean.slice(3)}`;
 }
 
@@ -194,7 +208,7 @@ export function stripTierPrefix(baseId: string): string {
 export function maxEnchantmentForItem(itemId: string): number {
   const tier = parseItemTier(itemId);
   const rest = stripTierPrefix(itemId);
-  if (!rest) return 0;
+  if (!rest || !tier) return 0;
 
   if (NON_ENCHANT_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
     return 0;
@@ -261,7 +275,7 @@ export function itemSupportsEnchantment(itemId: string): boolean {
  */
 export function itemSupportsQuality(itemId: string): boolean {
   const rest = stripTierPrefix(itemId);
-  if (!rest) return false;
+  if (!rest || /^ITEM_\d+$/.test(rest)) return false;
 
   for (const stem of NON_QUALITY_RESOURCE_STEMS) {
     if (
@@ -323,10 +337,10 @@ export function buildEnchantedItemId(
 
   const ruleMax = maxEnchantmentForItem(cleanBase);
   const maxEnch =
-    maxEnchantOverride !== undefined
+    maxEnchantOverride !== undefined && Number.isFinite(maxEnchantOverride)
       ? Math.min(ruleMax, Math.max(0, Math.trunc(maxEnchantOverride)))
       : ruleMax;
-  if (maxEnch <= 0) {
+  if (maxEnch <= 0 || !Number.isFinite(enchantment)) {
     return cleanBase;
   }
 
@@ -340,6 +354,73 @@ export function buildEnchantedItemId(
     return `${cleanBase}_LEVEL${ench}@${ench}`;
   }
   return `${cleanBase}@${ench}`;
+}
+
+export function canonicalItemId(value: string) {
+  const id = value?.trim().toUpperCase();
+  if (!id || id.length > 128 || !/^[A-Z0-9_]+(?:@[0-4])?$/.test(id)
+    || /^ITEM_|^T\d+_(?!.)|^T(?:0|9|\d{2,})_/.test(id) || isUnlockNotification(id)) return "";
+  return buildEnchantedItemId(id, parseEnchantmentFromItemId(id));
+}
+
+export function buildAlbionItemIconUrl(itemId: string, quality = 1, renderSize = 128): string {
+  const id = canonicalItemId(itemId);
+  if (!id) return "";
+  const q = Number.isFinite(quality) && itemSupportsQuality(id)
+    ? Math.max(1, Math.min(5, Math.trunc(quality))) : 1;
+  const px = renderSize > 64 ? 128 : 64;
+  return `https://render.albiononline.com/v1/item/${encodeURIComponent(id)}.png?quality=${q}&size=${px}`;
+}
+
+/**
+ * Returns true ONLY for Albion Online items eligible to be bought by the Black Market:
+ * combat weapons, off-hands, helmets/armor/shoes, bags, and capes (T2+).
+ * Explicitly excludes gathering tools, fishing rods, kits, mounts, gatherer gear,
+ * consumables, furniture, resources, refined materials, crests, artifacts, journals,
+ * tokens, vanity items, and silver bags.
+ */
+export function isBlackMarketEligible(itemId: string): boolean {
+  const clean = stripEnchantmentFromItemId(itemId);
+  const tier = parseItemTier(clean);
+  const rest = stripTierPrefix(clean);
+  if (!rest || tier < 2) return false;
+
+  if (
+    rest.includes("TOOL_") ||
+    rest.includes("_TOOL") ||
+    rest.includes("FISHINGROD") ||
+    rest.includes("SIEGEHAMMER") ||
+    rest.includes("DEMOLITION") ||
+    rest.includes("GATHERER") ||
+    rest.includes("BACKPACK_") ||
+    rest.includes("REPAIRKIT") ||
+    rest.includes("TRACKING") ||
+    rest.endsWith("_BP") ||
+    rest.includes("_ARTEFACT") ||
+    rest.includes("_ARTIFACT") ||
+    rest.includes("MOUNT") ||
+    rest.includes("SILVERBAG") ||
+    rest.includes("VANITY_") ||
+    rest.includes("SKIN_") ||
+    rest.includes("FURNITUREITEM_") ||
+    rest.includes("JOURNAL") ||
+    rest.includes("TOKEN")
+  ) {
+    return false;
+  }
+
+  return (
+    rest.startsWith("MAIN_") ||
+    rest.startsWith("2H_") ||
+    rest.startsWith("OFF_") ||
+    rest.startsWith("HEAD_") ||
+    rest.startsWith("ARMOR_") ||
+    rest.startsWith("SHOES_") ||
+    rest === "BAG" ||
+    rest.startsWith("BAG_") ||
+    rest === "CAPE" ||
+    rest.startsWith("CAPEITEM_")
+  );
 }
 
 /**

@@ -128,6 +128,7 @@ function readStorageEnvelope(): PersistedLayoutPrefsV1 {
       !parsed ||
       parsed.version !== SCHEMA_VERSION ||
       typeof parsed.sections !== "object" ||
+      Array.isArray(parsed.sections) ||
       parsed.sections === null
     ) {
       return { version: SCHEMA_VERSION, sections: {} };

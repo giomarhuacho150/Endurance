@@ -82,6 +82,7 @@ fn player_url(server: AlbionServer, nick: &str, path: &[&str]) -> Option<Url> {
 async fn get(client: &Client, url: Url) -> Option<Value> {
     client
         .get(url)
+        .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
         .ok()?

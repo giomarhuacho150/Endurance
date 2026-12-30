@@ -1,4 +1,7 @@
+import { computeHourlyRate, nonNegative } from "./combatMath";
+export { computeHourlyRate };
 import { listen } from "@tauri-apps/api/event";
+import { isUnlockNotification } from "./albionItems";
 import type {
   CombatLootLiveUpdate,
   LanQrStatus,
@@ -88,8 +91,9 @@ export function createIdleLiveSession(): LiveSessionState {
 }
 
 function clampNonNegInt(val: unknown): number {
+  if (typeof val !== "number" && typeof val !== "string") return 0;
   const n = Number(val);
-  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+  return Number.isFinite(n) && n > 0 ? Math.min(Number.MAX_SAFE_INTEGER, Math.trunc(n)) : 0;
 }
 
 function normalizeLootList(
@@ -103,7 +107,8 @@ function normalizeLootList(
       (item): item is LiveLootHighlight =>
         Boolean(item) &&
         typeof item.itemId === "string" &&
-        item.itemId.trim().length > 0,
+        item.itemId.trim().length > 0 &&
+        !isUnlockNotification(item.itemId),
     )
     .map(
       (item, idx): LiveLootHighlight => ({
@@ -173,7 +178,7 @@ export function normalizeLiveSession(
   const startedAt =
     typeof raw.startedAt === "number" &&
     Number.isFinite(raw.startedAt) &&
-    raw.startedAt > 0
+    raw.startedAt > 0 && raw.startedAt <= 8.64e15
       ? raw.startedAt
       : null;
 
@@ -318,7 +323,7 @@ export async function subscribeLanQrStatus(
 }
 
 export function formatDurationHms(elapsedMs: number): string {
-  const totalSecs = Math.max(0, Math.floor(elapsedMs / 1000));
+  const totalSecs = Math.floor(nonNegative(elapsedMs) / 1000);
   const hh = Math.floor(totalSecs / 3600);
   const mm = Math.floor((totalSecs % 3600) / 60);
   const ss = totalSecs % 60;
@@ -348,12 +353,4 @@ export function recordSessionPace(session: LiveSessionState) {
   if (paceSession === session.startedAt && paceSamples[paceSamples.length - 1]?.bucket === bucket) return;
   paceSamples = sessionPace(session, session.elapsedMs);
   paceSession = session.startedAt;
-}
-
-export function computeHourlyRate(
-  total: number,
-  elapsedMs: number,
-): number | null {
-  if (elapsedMs < 60_000) return null;
-  return Math.round((total * 3_600_000) / elapsedMs);
 }

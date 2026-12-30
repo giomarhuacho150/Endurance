@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -8,15 +8,19 @@ import {
   ShieldCheck,
   Wifi,
   Copy,
-  Power,
   QrCode,
   MonitorSmartphone,
+  Smartphone,
+  Tablet,
   Sun,
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
+import { AstraToggle } from "../components/AstraToggle";
 import { PandoraShieldMark } from "../components/TopNav";
 import { SilverIcon } from "../components/icons/SilverIcon";
 import { FameIcon } from "../components/icons/FameIcon";
+import { fraction, nonNegative, perSecond } from "../lib/combatMath";
+import { listenWithSnapshot } from "../lib/liveSnapshot";
 import { formatCompactSilver } from "../lib/i18n";
 import {
   computeHourlyRate,
@@ -34,14 +38,13 @@ import type {
   LanQrStatus,
   Language,
   MobileViewMode,
+  PartyRole,
 } from "../types/pandora";
 
 interface MobileQrViewProps {
   language: Language;
   onNotify: (msg: string) => void;
 }
-
-const DEFAULT_LAN_PORT = 47920;
 
 const EMPTY_STATUS: LanQrStatus = {
   running: false,
@@ -55,20 +58,131 @@ const EMPTY_STATUS: LanQrStatus = {
   error: null,
 };
 
+type MobilePrefs = { mode: MobileViewMode; awake: boolean };
+
+// LAN preferences are app-wide. Serialize writes even across a quick unmount,
+// skipping superseded clicks that haven't reached the desktop yet.
+let pendingPrefs: MobilePrefs | null = null;
+let prefsWrite = Promise.resolve();
+function saveMobilePrefs(next: MobilePrefs) {
+  pendingPrefs = next;
+  prefsWrite = prefsWrite.then(async () => {
+    if (pendingPrefs !== next) return;
+    try {
+      await api.updateLanQrPrefs(next.mode, next.awake);
+    } catch {
+      // The local preview also works outside the desktop runtime.
+    } finally {
+      if (pendingPrefs === next) pendingPrefs = null;
+    }
+  });
+}
+
+const ModeSwitch = memo(function ModeSwitch({
+  mode, es, compact = false, onChange,
+}: {
+  mode: MobileViewMode;
+  es: boolean;
+  compact?: boolean;
+  onChange: (mode: MobileViewMode) => void;
+}) {
+  const modes = [
+    ["solo", es ? "En solitario" : "Solo"],
+    ["party", es ? "Grupo" : "Party"],
+    ["loot", es ? "Botín" : "Loot"],
+  ] as const;
+  const index = modes.findIndex(([id]) => id === mode);
+  return (
+    <div
+      role="group"
+      aria-label={es ? "Vista del móvil" : "Phone view"}
+      className={`rounded-full border border-white/10 bg-white/[0.06] p-1 ${compact
+        ? "my-2 shrink-0 text-[10px]" : "w-full max-w-[340px] text-xs"}`}
+    >
+      <div className="relative grid grid-cols-3">
+        <span
+          aria-hidden
+          className="wl-slide pointer-events-none absolute inset-y-0 left-0 w-1/3 rounded-full border border-ice/25 bg-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+          style={{ transform: `translate3d(${index * 100}%,0,0)` }}
+        />
+        {modes.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={mode === id}
+            className={`pandora-press relative min-w-0 rounded-full text-center font-semibold whitespace-nowrap text-zinc-300 hover:text-white aria-pressed:text-ice ${compact ? "py-1" : "py-1.5"}`}
+            onClick={() => onChange(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+});
+
 function formatCompactNum(v: number): string {
   if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(1)}M`;
   if (v >= 1_000) return `${(v / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   return String(Math.trunc(v));
 }
 
+function previewRoleMeta(role: PartyRole, isEs: boolean) {
+  switch (role) {
+    case "healer":
+      return { label: "Healer", color: "#34D399", tint: "rgba(52, 211, 153, 0.22)" };
+    case "support":
+      return { label: isEs ? "Soporte" : "Support", color: "#818CF8", tint: "rgba(129, 140, 248, 0.22)" };
+    case "tank":
+      return { label: isEs ? "Tanque" : "Tank", color: "#FBBF24", tint: "rgba(251, 191, 36, 0.22)" };
+    case "dps":
+      return { label: "DPS", color: "#38BDF8", tint: "rgba(56, 189, 248, 0.22)" };
+    default:
+      return { label: "—", color: "#CBD5E1", tint: "rgba(255,255,255,0.08)" };
+  }
+}
+
+function PreviewPaceChart({ silver, height = 44 }: { silver: number; height?: number }) {
+  const val = nonNegative(silver);
+  const [history, setHistory] = useState([val, val]);
+  useEffect(() => {
+    setHistory((previous) => {
+      const last = previous[previous.length - 1];
+      if (val === last) return previous;
+      return val < last ? [val, val] : [...previous.slice(-23), val];
+    });
+  }, [val]);
+  const pts = history.map((v) => fraction(v, val));
+  const w = 240;
+  const h = 64;
+  const line = pts
+    .map((p, i) => `${i === 0 ? "M" : "L"}${(i * w) / (pts.length - 1)} ${(h - 6 - p * (h - 14)).toFixed(1)}`)
+    .join(" ");
+  const area = `${line} L${w} ${h} L0 ${h} Z`;
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="w-full" style={{ height }} aria-hidden>
+      <defs>
+        <linearGradient id="qrPreviewPace" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#7DD3FC" stopOpacity="0.34" />
+          <stop offset="100%" stopColor="#38BDF8" stopOpacity="0.02" />
+        </linearGradient>
+      </defs>
+      <path d={area} fill="url(#qrPreviewPace)" />
+      <path d={line} fill="none" stroke="#7DD3FC" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
 export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   const isEs = language === "es";
   const [status, setStatus] = useState<LanQrStatus>(EMPTY_STATUS);
-  const [viewMode, setViewMode] = useState<MobileViewMode>("solo");
-  const [keepAwake, setKeepAwake] = useState<boolean>(true);
+  const [prefs, setPrefs] = useState<MobilePrefs>(() => pendingPrefs ?? { mode: "solo", awake: true });
+  const [previewDevice, setPreviewDevice] = useState<"phone" | "tablet">("phone");
+  const { mode: viewMode, awake: keepAwake } = prefs;
+  const latest = useRef(prefs);
+  const localChoice = useRef(pendingPrefs !== null);
   const [busy, setBusy] = useState(false);
   const [copiedUrl, setCopiedUrl] = useState(false);
-  const [copiedFirewall, setCopiedFirewall] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
 
   // The local preview works even when LAN sharing is off.
@@ -80,92 +194,53 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const copyUrlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyFwTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const toggling = useRef(false);
 
   useEffect(() => {
     return () => {
       if (copyUrlTimerRef.current) clearTimeout(copyUrlTimerRef.current);
-      if (copyFwTimerRef.current) clearTimeout(copyFwTimerRef.current);
     };
   }, []);
 
+  // Initial status, events and the start/stop response race each other. A
+  // completed toggle also invalidates a slow initial snapshot.
+  const connectionRevision = useRef(0);
+  const acceptStatus = useCallback((next: LanQrStatus) => {
+    connectionRevision.current++;
+    setStatus(next);
+    if (localChoice.current) return;
+    latest.current = {
+      mode: next.view_mode ?? latest.current.mode,
+      awake: next.keep_screen_awake ?? latest.current.awake,
+    };
+    setPrefs(latest.current);
+  }, []);
+
   useEffect(() => {
-    let active = true;
-    api
-      .getLanQrStatus()
-      .then((st) => {
-        if (!active) return;
-        setStatus(st);
-        if (st.view_mode) setViewMode(st.view_mode);
-        if (typeof st.keep_screen_awake === "boolean") {
-          setKeepAwake(st.keep_screen_awake);
-        }
-      })
-      .catch(() => {
-        /* ignore outside desktop runtime */
-      });
-
-    api
-      .getLiveSessionState()
-      .then((snap) => {
-        if (active && snap) setSession(normalizeLiveSession(snap));
-      })
-      .catch(() => {
-        /* ignore */
-      });
-
-    api
-      .getCombatLootLiveState()
-      .then((cl) => {
-        if (active) setCombatLoot(cl);
-      })
-      .catch(() => {
-        /* ignore */
-      });
-
-    let unlistenQr = () => {};
-    let unlistenSession = () => {};
-    let unlistenCombat = () => {};
-    void subscribeLanQrStatus((next) => {
-      if (!active) return;
-      setStatus(next);
-      if (next.view_mode) setViewMode(next.view_mode);
-      if (typeof next.keep_screen_awake === "boolean") {
-        setKeepAwake(next.keep_screen_awake);
-      }
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlistenQr = fn;
-      }
+    const initialRevision = connectionRevision.current;
+    const unlistenQr = listenWithSnapshot(subscribeLanQrStatus, api.getLanQrStatus, (next, isEvent) => {
+      if (!isEvent && connectionRevision.current !== initialRevision) return;
+      // An older write may echo after a newer mode or connection was chosen.
+      if (isEvent && localChoice.current && (
+        (next.view_mode && next.view_mode !== latest.current.mode) ||
+        (next.keep_screen_awake != null && next.keep_screen_awake !== latest.current.awake)
+      )) return;
+      acceptStatus(next);
     });
-    void subscribeLiveSessionUpdates((next) => {
-      if (active) setSession(next);
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlistenSession = fn;
-      }
-    });
-    void subscribeCombatLootUpdates((next) => {
-      if (active) setCombatLoot(next);
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlistenCombat = fn;
-      }
-    });
-
+    const unlistenSession = listenWithSnapshot(
+      subscribeLiveSessionUpdates,
+      async () => normalizeLiveSession(await api.getLiveSessionState()),
+      (session) => setSession(session),
+    );
+    const unlistenCombat = listenWithSnapshot(
+      subscribeCombatLootUpdates, api.getCombatLootLiveState, (next) => setCombatLoot(next),
+    );
     return () => {
-      active = false;
       unlistenQr();
       unlistenSession();
       unlistenCombat();
     };
-  }, []);
+  }, [acceptStatus]);
 
   useEffect(() => {
     const interval =
@@ -200,39 +275,42 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     };
   }, [session.status, session.startedAt]);
 
-  async function syncMobilePrefs(nextMode: MobileViewMode, nextAwake: boolean) {
-    setViewMode(nextMode);
-    setKeepAwake(nextAwake);
-    try {
-      const updated = await api.updateLanQrPrefs(nextMode, nextAwake);
-      setStatus(updated);
-    } catch {
-      /* gracefully allow preview outside desktop runtime */
-    }
-  }
+  const syncMobilePrefs = useCallback((change: Partial<MobilePrefs>) => {
+    const next = { ...latest.current, ...change };
+    latest.current = next;
+    localChoice.current = true;
+    setPrefs(next);
+    saveMobilePrefs(next);
+  }, []);
+  const selectMode = useCallback((mode: MobileViewMode) => {
+    if (!localChoice.current || mode !== latest.current.mode) syncMobilePrefs({ mode });
+  }, [syncMobilePrefs]);
 
   async function handleToggle() {
+    if (toggling.current) return;
+    toggling.current = true;
     setBusy(true);
     try {
       if (status.running) {
         const next = await api.stopLanQr();
-        setStatus(next);
+        acceptStatus(next);
         onNotify(
           isEs ? "Pantalla móvil desactivada." : "Mobile screen stopped.",
         );
       } else {
         const next = await api.startLanQr(language);
-        setStatus(next);
-        await api.updateLanQrPrefs(viewMode, keepAwake).catch(() => null);
+        acceptStatus(next);
+        // The LAN service retains preferences across starts and stops.
         onNotify(
           isEs
             ? "Pantalla móvil lista. Escanea el QR con tu móvil."
             : "Mobile screen ready. Scan the QR code with your phone.",
         );
       }
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(isEs ? "No se pudo cambiar la conexión. Inténtalo de nuevo." : "Could not change the connection. Please try again.");
     } finally {
+      toggling.current = false;
       setBusy(false);
     }
   }
@@ -247,21 +325,9 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     copyUrlTimerRef.current = setTimeout(() => setCopiedUrl(false), 1800);
   }
 
-  const activePort = status.port ?? DEFAULT_LAN_PORT;
-  const linuxFirewallCmd = `sudo ufw allow ${activePort}/tcp`;
-
-  async function handleCopyFirewallCmd() {
-    const ok = await copyToClipboard(linuxFirewallCmd);
-    if (!ok) return;
-    setCopiedFirewall(true);
-    onNotify(isEs ? "Comando copiado." : "Command copied.");
-    if (copyFwTimerRef.current) clearTimeout(copyFwTimerRef.current);
-    copyFwTimerRef.current = setTimeout(() => setCopiedFirewall(false), 1800);
-  }
-
-  const qrImageSrc = status.qr_svg
+  const qrImageSrc = useMemo(() => status.qr_svg
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(status.qr_svg)}`
-    : null;
+    : null, [status.qr_svg]);
 
   const statusText = status.running
     ? isEs
@@ -289,19 +355,19 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     session.recentPickups.length > 0
       ? session.recentPickups
       : session.highlightedLoot;
-  const partyMembers = combatLoot?.in_party ? combatLoot.party_members : [];
-  const maxPartyDmg = Math.max(1, ...partyMembers.map((m) => m.damage));
-  const maxPartyHeal = Math.max(1, ...partyMembers.map((m) => m.healing));
+  const partyMembers = useMemo(() => (combatLoot?.in_party ? combatLoot.party_members : [])
+    .map((member) => ({
+      ...member,
+      value: nonNegative(member.role === "healer" ? member.healing : member.damage),
+    }))
+    .sort((a, b) => b.value - a.value), [combatLoot]);
+  const maxMetric = partyMembers[0]?.value ?? 0;
 
   const famePerHour =
     effectiveElapsedMs === session.elapsedMs && session.famePerHour !== null
       ? session.famePerHour
       : computeHourlyRate(session.totalFame, effectiveElapsedMs);
-  const modes = [
-    ["solo", isEs ? "En solitario" : "Solo"],
-    ["party", isEs ? "Grupo" : "Party"],
-    ["loot", isEs ? "Botín" : "Loot"],
-  ] as const;
+  const connected = status.running && status.connected_clients > 0;
   const zone = session.zoneName || combatLoot?.zone_name;
   const live = session.status === "active";
   const rate = (n: number | null) =>
@@ -314,61 +380,55 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   });
 
   return (
-    <div className="wl-animate-fade flex min-h-[calc(100vh-120px)] items-center justify-center">
-      <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-10 lg:grid-cols-[1.24fr_1fr]">
-        <section className="rounded-xl border border-white/[0.08] bg-surface px-[clamp(22px,2.1vw,40px)]">
-          <header className="flex items-center justify-between gap-3 border-b border-white/[0.08] py-5 2xl:py-7">
+    <div className="[&_:focus-visible]:outline-ice flex tabular-nums min-h-[calc(100vh-120px)] items-center justify-center">
+      <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-10 gap-x-8 xl:gap-x-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1.12fr)]">
+        <section className="pandora-glass rounded-2xl px-[clamp(22px,2.1vw,40px)] [text-shadow:0_1px_2px_rgba(4,8,16,0.40)]">
+          <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] py-5 2xl:py-7">
             <div>
-              <h2 className="text-[22px] font-semibold 2xl:text-[26px]">
+              <h2 className="font-display text-[22px] font-semibold 2xl:text-[26px]">
                 {isEs ? "Pantalla móvil" : "Mobile display"}
               </h2>
-              <p className="mt-1 flex items-center gap-2 text-[12px] text-zinc-400">
+              <p className="mt-1 flex items-center gap-2 text-[12px] text-zinc-300">
                 <span
                   className={
                     "size-1.5 rounded-full " +
-                    (status.running ? "bg-[#52B788]" : "bg-zinc-500")
+                    (connected ? "bg-[#52B788]" : status.running ? "bg-ice-sky" : "bg-zinc-500")
                   }
                 />
-                {isEs ? "Red local" : "Local network"} · {statusText}
+                {statusText}
               </p>
             </div>
-            <button
-              type="button"
-              className={
-                (status.running ? "wl-btn-secondary" : "wl-gold-action") +
-                " flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5 text-[13px]"
-              }
-              disabled={busy}
-              onClick={handleToggle}
-            >
-              <Power size={15} />
-              {status.running
-                ? isEs
-                  ? "Desactivar"
-                  : "Turn off"
-                : isEs
-                  ? "Activar pantalla móvil"
-                  : "Enable mobile display"}
-            </button>
+            <div className="flex shrink-0 items-center gap-3">
+              <span className={`text-[13px] font-semibold motion-safe:transition-colors ${status.running ? "text-ice" : "text-zinc-200"}`}>
+                {isEs ? "Activar pantalla móvil" : "Enable mobile display"}
+              </span>
+              <AstraToggle
+                checked={status.running}
+                disabled={busy}
+                busy={busy}
+                ariaLabel={isEs ? "Activar pantalla móvil" : "Enable mobile display"}
+                onChange={handleToggle}
+              />
+            </div>
           </header>
           <div className="flex items-center gap-6 py-6 2xl:gap-9 2xl:py-9">
             {status.running && qrImageSrc ? (
               <img
-                className="aspect-square w-[clamp(176px,16vw,264px)] shrink-0 rounded-xl bg-white"
+                className="mobile-preview aspect-square w-[clamp(176px,16vw,264px)] shrink-0 rounded-xl bg-white p-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] [image-rendering:pixelated]"
                 src={qrImageSrc}
                 alt={isEs ? "Código QR de Pandora" : "Pandora QR code"}
               />
             ) : (
-              <div className="relative grid aspect-square w-[clamp(176px,16vw,264px)] shrink-0 place-items-center rounded-xl bg-canvas">
+              <div className="relative grid aspect-square w-[clamp(176px,16vw,264px)] shrink-0 place-items-center rounded-xl border border-white/[0.14] bg-white/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
                 <QrCode
-                  className="size-[55%] text-zinc-600"
+                  className="size-[55%] text-zinc-300"
                   strokeWidth={1.15}
                 />
                 {[0, 1, 2, 3].map((i) => (
                   <span
                     key={i}
                     style={{ transform: "rotate(" + i * 90 + "deg)" }}
-                    className="absolute inset-4 before:absolute before:top-0 before:left-0 before:size-6 before:rounded-tl-lg before:border-t-2 before:border-l-2 before:border-zinc-400"
+                    className="absolute inset-4 before:absolute before:top-0 before:left-0 before:size-6 before:rounded-tl-lg before:border-t-2 before:border-l-2 before:border-white/25"
                   />
                 ))}
               </div>
@@ -383,35 +443,29 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     ? "Conecta tu móvil"
                     : "Connect your phone"}
               </h3>
-              <p className="mt-2 text-[13px] leading-relaxed text-zinc-400 2xl:text-sm">
+              <p className="mt-2 text-[13px] leading-relaxed text-zinc-300 2xl:text-sm">
                 {status.running
                   ? isEs
-                    ? "Abre la cámara del móvil desde la misma red Wi-Fi que tu PC."
+                    ? "Conecta el móvil a la misma red que tu PC. Escanea el código con la cámara y abre el enlace."
                     : "Open your phone camera on the same Wi-Fi network as your PC."
                   : isEs
                     ? "Conecta el móvil y el PC a la misma red. Activa la pantalla móvil para generar el código QR."
                     : "Connect your phone and PC to the same network. Enable the mobile display to get a QR code."}
               </p>
-              {status.running && status.url && (
-                <div className="mt-4 flex min-w-0 items-center gap-2">
-                  <input
-                    readOnly
-                    aria-label={isEs ? "Enlace temporal" : "Temporary link"}
-                    value={status.url}
-                    onFocus={(e) => e.target.select()}
-                    className="wl-input h-9 min-w-0 flex-1 rounded-lg px-2.5"
-                  />
+              <div className="mt-4 flex min-h-8 min-w-0 items-center gap-2">
+                {status.running && status.url && (
                   <button
                     type="button"
                     aria-label={copyLabel}
                     title={copyLabel}
-                    className="wl-btn-secondary rounded-lg p-2.5"
+                    className="pandora-press pandora-sunlight-hover relative border border-white/[0.12] bg-white/[0.06] text-zinc-200 hover:text-white inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
                     onClick={handleCopyUrl}
                   >
                     {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
+                    {copyLabel}
                   </button>
-                </div>
-              )}
+                )}
+              </div>
               <span className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold text-zinc-300">
                 <ShieldCheck size={14} />
                 {isEs
@@ -421,269 +475,410 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             </div>
           </div>
           {status.error && (
-            <p className="pb-3 text-xs text-[#D9535F]" role="alert">
-              {status.error}
+            <p className="pb-3 text-xs text-zinc-200" role="alert">
+              {isEs ? "Comprueba la conexión Wi-Fi y vuelve a intentarlo." : "Check your Wi-Fi and try again."}
             </p>
           )}
           <div className="flex items-center justify-between gap-3 border-t border-white/[0.08] py-4 2xl:py-5">
             <span className="flex items-center gap-2.5 text-[13px] font-medium">
-              <MonitorSmartphone size={16} className="text-zinc-400" />
+              <MonitorSmartphone size={16} className="text-zinc-300" />
               {modeLabel}
             </span>
-            <div
-              className="flex gap-0.5 rounded-lg bg-canvas p-1"
-              role="group"
-              aria-label={modeLabel}
-            >
-              {modes.map(([id, label]) => (
-                <button
-                  type="button"
-                  key={id}
-                  aria-pressed={viewMode === id}
-                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-white aria-pressed:bg-elevated aria-pressed:text-white 2xl:px-5"
-                  onClick={() => void syncMobilePrefs(id, keepAwake)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <ModeSwitch es={isEs} mode={viewMode} onChange={selectMode} />
           </div>
           <button
             type="button"
-            className="flex w-full items-center gap-2.5 border-t border-white/[0.08] py-4 text-[13px] font-medium 2xl:py-5"
+            className="flex w-full items-center gap-2.5 hover:text-white focus-visible:text-ice border-t border-white/[0.08] py-4 text-[13px] font-medium 2xl:py-5"
             role="switch"
             aria-checked={keepAwake}
-            onClick={() => void syncMobilePrefs(viewMode, !keepAwake)}
+            onClick={() => syncMobilePrefs({ awake: !latest.current.awake })}
           >
-            <Sun size={16} className="text-zinc-400" />
+            <Sun size={16} className="text-zinc-300" />
             {isEs ? "Mantener la pantalla encendida" : "Keep screen awake"}
             <span
               className={
-                "ml-auto flex h-5 w-9 items-center rounded-full p-0.5 " +
-                (keepAwake ? "bg-white" : "bg-zinc-700")
+                "ml-auto flex h-5 w-9 items-center rounded-full border p-0.5 motion-safe:transition-colors " +
+                (keepAwake ? "border-ice/30 bg-ice-sky/20" : "border-white/12 bg-white/12")
               }
             >
               <span
                 className={
-                  "wl-slide size-4 rounded-full bg-surface " +
-                  (keepAwake ? "[transform:translateX(1rem)]" : "")
+                  "wl-slide size-3.5 rounded-full " +
+                  (keepAwake ? "bg-ice [transform:translateX(1rem)]" : "bg-zinc-200")
                 }
               />
             </span>
           </button>
           <button
-            className="flex w-full items-center gap-2.5 border-t border-white/[0.08] py-4 text-[13px] text-zinc-400 hover:text-white 2xl:py-5"
+            className="flex w-full items-center gap-2.5 hover:text-white focus-visible:text-ice border-t border-white/[0.08] py-4 text-[13px] text-zinc-300 2xl:py-5"
             type="button"
             onClick={() => setHelpOpen(!helpOpen)}
             aria-expanded={helpOpen}
           >
             <Wifi size={16} />
-            {isEs ? "Red y conexión" : "Network and connection"}
-            <span className="ml-auto text-xs">
-              {status.lan_ip
-                ? status.lan_ip + ":" + activePort
-                : "TCP " + activePort}
-            </span>
+            {isEs ? "¿No se conecta?" : "Having trouble connecting?"}
             <ChevronDown
               className={
-                "wl-slide " + (helpOpen ? "[transform:rotate(180deg)]" : "")
+                "wl-slide ml-auto " + (helpOpen ? "[transform:rotate(180deg)]" : "")
               }
               size={15}
             />
           </button>
           {helpOpen && (
-            <div className="wl-animate-card space-y-3 pb-5 text-xs leading-relaxed text-zinc-400">
+            <div className="pandora-swap space-y-3 pb-5 text-xs leading-relaxed text-zinc-300">
               <p>
                 {isEs
-                  ? "Al desactivar la pantalla se anula el enlace. Si el móvil no conecta, permite Pandora en redes privadas en el firewall de Windows."
-                  : "Turning the display off invalidates the link. If the connection fails, allow Pandora on private networks in Windows Firewall."}
+                  ? "Comprueba que ambos dispositivos estén en la misma red Wi-Fi. Si no se conectan, desactiva la pantalla móvil y vuelve a activarla para crear otro enlace."
+                  : "Check that both devices are on the same Wi-Fi network. If they still won't connect, turn the mobile display off and back on to create a new link."}
               </p>
-              <div className="flex items-center gap-3">
-                <span>Linux · UFW</span>
-                <code>{linuxFirewallCmd}</code>
-                <button
-                  type="button"
-                  className="wl-btn-secondary rounded-md p-1.5"
-                  aria-label={isEs ? "Copiar comando" : "Copy command"}
-                  onClick={handleCopyFirewallCmd}
-                >
-                  {copiedFirewall ? <Check size={14} /> : <Copy size={14} />}
-                </button>
-              </div>
             </div>
           )}
         </section>
 
-        <div className="flex flex-col items-center gap-3">
-          <div className="companion-phone">
-            <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[5px] border-black bg-canvas px-[7%] pb-2">
-              <div
-                aria-hidden
-                className="relative flex h-[8%] shrink-0 items-center justify-between text-[11px] font-semibold"
-              >
-                <span className="pl-2">{phoneTime}</span>
-                <div className="absolute left-1/2 flex h-5 w-[32%] -translate-x-1/2 items-center justify-end rounded-full bg-black pr-2">
-                  <span className="size-2 rounded-full bg-[#171924] ring-1 ring-white/10" />
-                </div>
-                <span className="flex items-center gap-1">
-                  <Signal size={12} />
-                  <Wifi size={12} />
-                  <BatteryFull size={15} />
-                </span>
-              </div>
-              <div className="flex h-[10%] shrink-0 items-center gap-2">
-                <PandoraShieldMark size={26} />
-                <span className="font-display text-[17px] font-bold">
-                  Pandora
-                </span>
-                <span className="ml-auto flex items-center gap-1.5 text-[10px] text-zinc-400">
-                  <span
-                    className={
-                      "size-1.5 rounded-full " +
-                      (live ? "bg-[#52B788]" : "bg-zinc-600")
-                    }
-                  />
-                  {live
-                    ? isEs
-                      ? "En vivo"
-                      : "Live"
-                    : isEs
-                      ? "En espera"
-                      : "Idle"}
-                </span>
-              </div>
-              <div className="flex h-[20%] shrink-0 flex-col justify-center border-y border-white/[0.08]">
-                <span className="flex items-center gap-1.5 text-[12px] text-zinc-400">
-                  <MapPin size={13} className="shrink-0" />
-                  <span className="truncate">
-                    {zone || (isEs ? "Esperando zona" : "Waiting for zone")}
-                  </span>
-                </span>
-                <div className="font-display mt-1 text-[clamp(34px,5vh,46px)] leading-tight font-semibold">
-                  {formatDurationHms(effectiveElapsedMs)}
-                </div>
-              </div>
-              <div className="flex h-[20%] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08]">
-                <div>
-                  <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                    <SilverIcon width="15" height="15" />
-                    {isEs ? "Plata/h" : "Silver/h"}
-                  </span>
-                  <p className="font-display mt-1 text-[clamp(22px,3.2vh,29px)] font-bold text-[#D4B475]">
-                    {rate(silverPerHour)}
-                  </p>
-                </div>
-                <div>
-                  <span className="flex items-center gap-1.5 text-[11px] text-zinc-400">
-                    <FameIcon width="15" height="15" />
-                    {isEs ? "Fama/h" : "Fame/h"}
-                  </span>
-                  <p className="font-display mt-1 text-[clamp(22px,3.2vh,29px)] font-semibold">
-                    {rate(famePerHour)}
-                  </p>
-                </div>
-              </div>
-              <div
-                key={viewMode}
-                className="wl-animate-fade flex min-h-0 flex-1 flex-col justify-evenly text-[12px]"
-              >
-                {viewMode === "solo" ? (
-                  <>
-                    {[
-                      [
-                        isEs ? "Plata total" : "Total silver",
-                        session.estimatedSilver,
-                      ],
-                      [isEs ? "Fama total" : "Total fame", session.totalFame],
-                      [isEs ? "Cofres abiertos" : "Chests opened", totalChests],
-                      [
-                        isEs ? "Daño infligido" : "Damage dealt",
-                        session.damageDealt,
-                      ],
-                    ].map(([label, n]) => (
-                      <div
-                        className="flex items-center justify-between text-zinc-400"
-                        key={label}
-                      >
-                        <span>{label}</span>
-                        <strong className="font-display text-[15px] text-zinc-100">
-                          {rate(Number(n))}
-                        </strong>
-                      </div>
-                    ))}
-                  </>
-                ) : viewMode === "party" ? (
-                  <>
-                    {!partyMembers.length && (
-                      <span className="text-center text-zinc-400">
-                        {isEs ? "Esperando al grupo" : "Waiting for party"}
-                      </span>
-                    )}
-                    {partyMembers.slice(0, 4).map((p) => (
-                      <div
-                        key={p.player_name}
-                        className="flex items-center gap-2"
-                      >
-                        <span className="w-24 truncate">{p.player_name}</span>
-                        <span className="flex-1 space-y-1">
-                          <span
-                            className="block h-1 rounded-sm bg-zinc-400"
-                            style={{
-                              width: (100 * p.damage) / maxPartyDmg + "%",
-                            }}
-                          />
-                          <span
-                            className="block h-1 rounded-sm bg-zinc-600"
-                            style={{
-                              width: (100 * p.healing) / maxPartyHeal + "%",
-                            }}
-                          />
-                        </span>
-                        {formatCompactNum(p.damage)}
-                      </div>
-                    ))}
-                  </>
-                ) : (
-                  <>
-                    {!recentDrops.length && (
-                      <span className="text-center text-zinc-400">
-                        {isEs ? "Sin botín reciente" : "No recent loot"}
-                      </span>
-                    )}
-                    {recentDrops.slice(0, 3).map((drop) => (
-                      <div key={drop.id} className="flex items-center gap-2">
-                        <AlbionItemIcon
-                          size={28}
-                          itemId={drop.itemId}
-                          quality={drop.quality}
-                        />
-                        <span className="flex-1 truncate">
-                          {isEs ? drop.nameEs : drop.nameEn}
-                        </span>
-                        {rate(drop.estimatedSilver)}
-                      </div>
-                    ))}
-                  </>
-                )}
-              </div>
-              <div className="flex shrink-0 justify-between border-t border-white/[0.08] py-3 text-[10px] font-semibold">
-                {modes.map(([id, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    aria-pressed={id === viewMode}
-                    className="text-zinc-500 hover:text-white aria-pressed:text-white"
-                    onClick={() => void syncMobilePrefs(id, keepAwake)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="mx-auto h-1 w-[45%] shrink-0 rounded-full bg-zinc-300" />
-            </div>
+        <div className="flex flex-col items-center gap-3.5">
+          {/* Móvil / Tablet device preview toggle */}
+          <div
+            role="group"
+            aria-label={isEs ? "Tamaño de vista previa" : "Preview device"}
+            className="pandora-glass relative grid w-[204px] grid-cols-2 rounded-full p-1 text-xs"
+          >
+            <span
+              aria-hidden
+              className="wl-slide pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/2)] rounded-full border border-ice/30 bg-ice-sky/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.20)]"
+              style={{
+                transform: `translate3d(${previewDevice === "tablet" ? 100 : 0}%,0,0)`,
+              }}
+            />
+            <button
+              type="button"
+              aria-pressed={previewDevice === "phone"}
+              onClick={() => setPreviewDevice("phone")}
+              className="pandora-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
+            >
+              <Smartphone size={13} />
+              {isEs ? "Móvil" : "Phone"}
+            </button>
+            <button
+              type="button"
+              aria-pressed={previewDevice === "tablet"}
+              onClick={() => setPreviewDevice("tablet")}
+              className="pandora-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
+            >
+              <Tablet size={13} />
+              {isEs ? "Tablet" : "Tablet"}
+            </button>
           </div>
-          <span className="text-xs text-zinc-500">
-            {isEs ? "Vista previa" : "Preview"}
+
+          {previewDevice === "phone" ? (
+            <div key="phone" className="companion-phone pandora-glass mobile-preview">
+              <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.44),rgba(12,17,28,0.50))] px-[7%] pb-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
+                <div
+                  aria-hidden
+                  className="relative flex h-[7%] shrink-0 items-center justify-between text-[11px] font-semibold"
+                >
+                  <span className="pl-2">{phoneTime}</span>
+                  <div className="absolute left-1/2 flex h-5 w-[32%] -translate-x-1/2 items-center justify-end rounded-full border border-white/[0.08] bg-black/45 pr-2">
+                    <span className="size-2 rounded-full bg-white/12 ring-1 ring-white/12" />
+                  </div>
+                  <span className="flex items-center gap-1">
+                    <Signal size={12} />
+                    <Wifi size={12} />
+                    <BatteryFull size={15} />
+                  </span>
+                </div>
+                <div className="flex h-[9%] shrink-0 items-center gap-2">
+                  <PandoraShieldMark size={24} />
+                  <span className="font-display text-[16px] font-bold">
+                    Pandora
+                  </span>
+                  <span className="ml-auto flex items-center gap-1.5 text-[10px] text-zinc-300">
+                    <span
+                      className={
+                        "size-1.5 rounded-full " +
+                        (live ? "bg-ice-sky" : "bg-zinc-500")
+                      }
+                    />
+                    {live
+                      ? isEs
+                        ? "En vivo"
+                        : "Live"
+                      : isEs
+                        ? "En espera"
+                        : "Idle"}
+                  </span>
+                </div>
+                <div className="flex h-[18%] shrink-0 flex-col justify-center border-y border-white/[0.08]">
+                  <span className="flex items-center gap-1.5 text-[11.5px] text-zinc-300">
+                    <MapPin size={12} className="shrink-0" />
+                    <span className="truncate">
+                      {zone || (isEs ? "Esperando zona" : "Waiting for zone")}
+                    </span>
+                  </span>
+                  <div className="font-display mt-0.5 text-[clamp(30px,4.5vh,42px)] leading-tight font-semibold">
+                    {formatDurationHms(effectiveElapsedMs)}
+                  </div>
+                </div>
+                <div className="flex h-[18%] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08]">
+                  <div>
+                    <span className="flex items-center gap-1.5 text-[10.5px] text-zinc-300">
+                      <SilverIcon width="14" height="14" />
+                      {isEs ? "Plata/h" : "Silver/h"}
+                    </span>
+                    <p className="font-display mt-0.5 text-[clamp(20px,3vh,26px)] font-bold text-white">
+                      {rate(silverPerHour)}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="flex items-center gap-1.5 text-[10.5px] text-zinc-300">
+                      <FameIcon width="14" height="14" />
+                      {isEs ? "Fama/h" : "Fame/h"}
+                    </span>
+                    <p className="font-display mt-0.5 text-[clamp(20px,3vh,26px)] font-semibold">
+                      {rate(famePerHour)}
+                    </p>
+                  </div>
+                </div>
+                <div
+                  key={viewMode}
+                  className="mobile-preview flex tabular-nums min-h-0 flex-1 flex-col justify-evenly text-[12px]"
+                >
+                  {viewMode === "solo" ? (
+                    <>
+                      <div className="rounded-lg border border-white/[0.08] bg-white/[0.04] p-2">
+                        <PreviewPaceChart silver={session.estimatedSilver} height={42} />
+                      </div>
+                      {[
+                        [
+                          isEs ? "Plata total" : "Total silver",
+                          session.estimatedSilver,
+                        ],
+                        [isEs ? "Fama total" : "Total fame", session.totalFame],
+                        [isEs ? "Cofres abiertos" : "Chests opened", totalChests],
+                      ].map(([label, n]) => (
+                        <div
+                          className="flex items-center justify-between text-zinc-300"
+                          key={label}
+                        >
+                          <span>{label}</span>
+                          <strong className="font-display text-[14.5px] text-white">
+                            {rate(Number(n))}
+                          </strong>
+                        </div>
+                      ))}
+                    </>
+                  ) : viewMode === "party" ? (
+                    <>
+                      {!partyMembers.length && (
+                        <span className="text-center text-zinc-300">
+                          {isEs ? "Esperando al grupo" : "Waiting for party"}
+                        </span>
+                      )}
+                      {partyMembers.slice(0, 4).map((p) => {
+                        const role = previewRoleMeta(p.role, isEs);
+                        const val = p.value;
+                        return (
+                          <div
+                            key={p.player_name}
+                            className="relative flex items-center gap-2 overflow-hidden rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-1.5"
+                          >
+                            <span
+                              aria-hidden
+                              className="absolute inset-0 origin-left"
+                              style={{
+                                transform: `scaleX(${fraction(val, maxMetric)})`,
+                                background: role.tint,
+                              }}
+                            />
+                            <AlbionItemIcon
+                              size={24}
+                              itemId={p.weapon_id ?? ""}
+                              className="relative border-white/10"
+                            />
+                            <span className="relative flex-1 truncate font-medium">
+                              {p.player_name}
+                            </span>
+                            <span
+                              className="relative text-[11px] font-bold"
+                              style={{ color: role.color }}
+                            >
+                              {formatCompactNum(val)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </>
+                  ) : (
+                    <>
+                      {!recentDrops.length && (
+                        <span className="text-center text-zinc-300">
+                          {isEs ? "Sin botín reciente" : "No recent loot"}
+                        </span>
+                      )}
+                      {recentDrops.slice(0, 4).map((drop) => (
+                        <div key={drop.id} className="flex items-center gap-2">
+                          <AlbionItemIcon
+                            size={28}
+                            itemId={drop.itemId}
+                            quality={drop.quality}
+                          />
+                          <span className="flex-1 truncate">
+                            {isEs ? drop.nameEs : drop.nameEn}
+                          </span>
+                          <span className="font-semibold text-white">{rate(drop.estimatedSilver)}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
+                </div>
+                <ModeSwitch compact es={isEs} mode={viewMode} onChange={selectMode} />
+                <div className="mx-auto h-1 w-[45%] shrink-0 rounded-full bg-zinc-300" />
+              </div>
+            </div>
+          ) : (
+            <div key="tablet" className="companion-tablet pandora-glass mobile-preview">
+              <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.46),rgba(12,17,28,0.52))] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
+                {/* Landscape Tablet Header */}
+                <div className="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-white/[0.045] px-3 py-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <PandoraShieldMark size={20} />
+                    <div className="min-w-0">
+                      <div className="font-display text-[13px] font-bold leading-none text-white">
+                        Pandora
+                      </div>
+                      <div className="mt-0.5 truncate text-[9.5px] text-zinc-300">
+                        {zone || (isEs ? "Esperando zona" : "Waiting for zone")}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px]">
+                    <span className="rounded-md border border-white/[0.1] bg-white/[0.06] px-2 py-0.5 font-display font-bold text-white">
+                      {formatDurationHms(effectiveElapsedMs)}
+                    </span>
+                    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-semibold ${live ? "border-ice/35 bg-ice-sky/15 text-ice" : "border-white/10 bg-white/5 text-zinc-300"}`}>
+                      <span className={`size-1.5 rounded-full ${live ? "bg-ice-sky" : "bg-zinc-500"}`} />
+                      {live ? (isEs ? "En vivo" : "Live") : (isEs ? "En espera" : "Idle")}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Landscape 2-Column Second-Screen Dashboard */}
+                <div className="mt-2.5 grid min-h-0 flex-1 grid-cols-[1.15fr_1fr] gap-2.5">
+                  <div className="flex min-h-0 flex-col gap-2.5">
+                    <div className="grid grid-cols-3 divide-x divide-white/[0.08] rounded-xl border border-white/[0.1] bg-white/[0.045] py-2">
+                      <div className="px-2.5">
+                        <div className="text-[9px] text-zinc-300">{isEs ? "Plata/h" : "Silver/h"}</div>
+                        <div className="font-display text-[15px] font-bold text-white">{rate(silverPerHour)}</div>
+                      </div>
+                      <div className="px-2.5">
+                        <div className="text-[9px] text-zinc-400">{isEs ? "Fama/h" : "Fame/h"}</div>
+                        <div className="font-display text-[15px] font-bold text-white">{rate(famePerHour)}</div>
+                      </div>
+                      <div className="px-2.5">
+                        <div className="text-[9px] text-zinc-400">DPS</div>
+                        <div className="font-display text-[15px] font-bold text-white">{formatCompactNum(perSecond(session.damageDealt, effectiveElapsedMs))}</div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-white/[0.1] bg-white/[0.045] p-2.5">
+                      <div className="mb-1 flex items-center justify-between text-[9.5px] font-semibold text-zinc-300">
+                        <span>{isEs ? "Ritmo de la sesión" : "Session pace"}</span>
+                        <span className="text-white">{rate(session.estimatedSilver)}</span>
+                      </div>
+                      <PreviewPaceChart silver={session.estimatedSilver} height={58} />
+                    </div>
+
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-white/[0.045]">
+                      <div className="border-b border-white/[0.08] px-2.5 py-1.5 text-[9.5px] font-semibold text-zinc-200">
+                        {isEs ? "Rendimiento del grupo" : "Party performance"}
+                      </div>
+                      <div className="flex flex-1 flex-col justify-center gap-1 p-2 text-[10px]">
+                        {!partyMembers.length ? (
+                          <div className="text-center text-zinc-400">
+                            {isEs ? "Esperando actividad de grupo" : "Waiting for party activity"}
+                          </div>
+                        ) : (
+                          partyMembers.slice(0, 3).map((p) => {
+                            const role = previewRoleMeta(p.role, isEs);
+                            const val = p.value;
+                            return (
+                              <div key={p.player_name} className="relative flex items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-1">
+                                <span
+                                  aria-hidden
+                                  className="absolute inset-0 origin-left"
+                                  style={{
+                                    transform: `scaleX(${fraction(val, maxMetric)})`,
+                                    background: role.tint,
+                                  }}
+                                />
+                                <AlbionItemIcon size={18} itemId={p.weapon_id ?? ""} className="relative border-0" />
+                                <span className="relative flex-1 truncate font-medium text-white">{p.player_name}</span>
+                                <span className="relative text-[8.5px] font-bold" style={{ color: role.color }}>{role.label}</span>
+                                <span className="relative font-semibold text-white">{formatCompactNum(val)}</span>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex min-h-0 flex-col gap-2.5">
+                    <div className="rounded-xl border border-white/[0.1] bg-white/[0.045] p-2.5">
+                      <div className="mb-1.5 flex items-center justify-between text-[9.5px] font-semibold text-zinc-200">
+                        <span>{isEs ? "Cofres y bolsas" : "Chests & bags"}</span>
+                        <span className="text-zinc-400">{totalChests}</span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5 text-center text-[9.5px]">
+                        {[
+                          [isEs ? "V" : "G", session.chests.green, "#34D399"],
+                          [isEs ? "A" : "B", session.chests.blue, "#38BDF8"],
+                          [isEs ? "M" : "P", session.chests.purple, "#C084FC"],
+                          [isEs ? "D" : "Go", session.chests.gold, "#F5C06B"],
+                        ].map(([lbl, cnt, col]) => (
+                          <div key={String(lbl)} className="rounded-md border border-white/[0.07] bg-white/[0.04] py-1">
+                            <div className="font-bold" style={{ color: String(col) }}>{lbl}</div>
+                            <div className="font-display text-[12px] font-bold text-white">{cnt}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.1] bg-white/[0.045]">
+                      <div className="flex items-center justify-between border-b border-white/[0.08] px-2.5 py-1.5 text-[9.5px] font-semibold text-zinc-200">
+                        <span>{isEs ? "Botín en vivo" : "Live loot"}</span>
+                        <span className="text-zinc-400">{recentDrops.length}</span>
+                      </div>
+                      <div className="flex flex-1 flex-col gap-1.5 overflow-hidden p-2 text-[10px]">
+                        {!recentDrops.length ? (
+                          <div className="flex flex-1 items-center justify-center text-center text-zinc-400">
+                            {isEs ? "Sin botín reciente" : "No recent loot"}
+                          </div>
+                        ) : (
+                          recentDrops.slice(0, 4).map((drop) => (
+                            <div key={drop.id} className="flex items-center gap-1.5">
+                              <AlbionItemIcon size={22} itemId={drop.itemId} quality={drop.quality} />
+                              <span className="flex-1 truncate text-zinc-200">
+                                {isEs ? drop.nameEs : drop.nameEn}
+                              </span>
+                              <span className="font-semibold text-white">{rate(drop.estimatedSilver)}</span>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+          <span className="text-xs text-zinc-300">
+            {isEs
+              ? previewDevice === "tablet"
+                ? "Vista previa · Tablet / Segundo monitor"
+                : "Vista previa · Móvil"
+              : previewDevice === "tablet"
+                ? "Preview · Tablet / Second monitor"
+                : "Preview · Phone"}
           </span>
         </div>
       </div>

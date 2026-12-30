@@ -45,10 +45,20 @@ pub fn assists(participants: &[KillboardActor], killer: &str, victim: &str) -> V
         })
         .collect();
     // Shares refer to the reported sample, including the killer when listed.
-    let damage: f64 = players.iter().filter_map(|p| p.damage_done).sum();
-    let healing: f64 = players.iter().filter_map(|p| p.healing_done).sum();
-    let share =
-        |value: Option<f64>, total: f64| value.filter(|_| total > 0.0).map(|v| 100.0 * v / total);
+    // Scale before summing so two independently finite values cannot overflow
+    // their denominator. Invalid inputs are absent, zero is a valid observation.
+    let totals = |get: fn(&KillboardActor) -> Option<f64>| {
+        let values = players.iter().filter_map(|p| get(p)).filter(|n| n.is_finite() && *n >= 0.0);
+        let max = values.clone().fold(0.0_f64, f64::max);
+        let sum = if max > 0.0 { values.map(|n| n / max).sum::<f64>() } else { 0.0 };
+        (max, sum)
+    };
+    let damage = totals(|p| p.damage_done);
+    let healing = totals(|p| p.healing_done);
+    let share = |value: Option<f64>, (max, sum): (f64, f64)| {
+        value.filter(|v| v.is_finite() && *v >= 0.0 && sum > 0.0)
+            .map(|v| (v / max / sum * 100.0).clamp(0.0, 100.0))
+    };
     players
         .into_iter()
         .filter(|p| !p.name.trim().eq_ignore_ascii_case(killer))
@@ -70,4 +80,26 @@ pub fn assists(participants: &[KillboardActor], killer: &str, victim: &str) -> V
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contribution_handles_zero_invalid_and_very_large_damage() {
+        let players: Vec<_> = [0.0, -1.0, f64::NAN, f64::MAX, f64::MAX]
+            .into_iter().enumerate()
+            .map(|(i, value)| KillboardActor {
+                name: format!("Player{i}"), damage_done: Some(value), healing_done: Some(0.0),
+                ..Default::default()
+            }).collect();
+        let stats = assists(&players, "Killer", "Victim");
+        assert!(stats.iter().all(|p| p.healing_pct.is_none()));
+        assert_eq!(stats[0].damage_pct, Some(0.0));
+        assert_eq!(stats[1].damage_pct, None);
+        assert_eq!(stats[2].damage_pct, None);
+        assert_eq!(stats[3].damage_pct, Some(50.0));
+        assert_eq!(stats[4].damage_pct, Some(50.0));
+    }
 }

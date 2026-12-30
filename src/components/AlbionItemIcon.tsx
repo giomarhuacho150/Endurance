@@ -1,24 +1,25 @@
-import { memo, useEffect, useState, type ComponentType } from "react";
-import { Package } from "lucide-react";
+import { memo, type ComponentType } from "react";
+import { FlaskConical, Gem, Package, Shield, Swords } from "lucide-react";
+import { buildAlbionItemIconUrl } from "../lib/albionItems";
+
+export { buildAlbionItemIconUrl };
 
 interface AlbionItemIconProps {
   itemId: string;
   quality?: number;
   size?: number;
   alt?: string;
+  hideTitle?: boolean;
   className?: string;
   fallbackIcon?: ComponentType<{ className?: string }>;
 }
 
-export function buildAlbionItemIconUrl(
-  itemId: string,
-  quality = 1,
-  renderSize = 128,
-): string {
-  const cleanId = encodeURIComponent(itemId.trim().toUpperCase());
-  const q = Math.min(5, Math.max(1, Math.trunc(quality || 1)));
-  const px = renderSize > 64 ? 128 : 64;
-  return `https://render.albiononline.com/v1/item/${cleanId}.png?quality=${q}&size=${px}`;
+function categoryIcon(id: string) {
+  if (/_(MAIN|2H|1H)_/i.test(id)) return Swords;
+  if (/_(OFF|HEAD|ARMOR|SHOES|CAPE)_/i.test(id)) return Shield;
+  if (/_POTION_/i.test(id)) return FlaskConical;
+  if (/_(RUNE|SOUL|RELIC|ORE|GEM)\b/i.test(id)) return Gem;
+  return Package;
 }
 
 export const AlbionItemIcon = memo(function AlbionItemIcon({
@@ -26,48 +27,39 @@ export const AlbionItemIcon = memo(function AlbionItemIcon({
   quality = 1,
   size = 40,
   alt,
+  hideTitle,
   className = "",
-  fallbackIcon: FallbackIcon = Package,
+  fallbackIcon: FallbackIcon = categoryIcon(itemId),
 }: AlbionItemIconProps) {
-  const renderSize = size >= 36 ? 128 : 64;
-  const src = buildAlbionItemIconUrl(itemId, quality, renderSize);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-  }, [src]);
-
-  const tierMatch = itemId.trim().toUpperCase().match(/^T([1-8])_/);
-  const tierBadge = tierMatch ? `T${tierMatch[1]}` : null;
-
-  if (failed || !itemId.trim()) {
-    return (
-      <div
-        style={{ width: size, height: size }}
-        className={`flex shrink-0 flex-col items-center justify-center rounded-md border border-white/[0.08] bg-elevated text-zinc-400 ${className}`}
-        title={alt ?? itemId}
-      >
-        <FallbackIcon className="h-1/2 w-1/2" />
-        {tierBadge && size >= 44 && (
-          <span className="tabular-nums mt-0.5 text-[10px] font-semibold leading-none text-zinc-300">
-            {tierBadge}
-          </span>
-        )}
-      </div>
-    );
-  }
-
+  const src = buildAlbionItemIconUrl(itemId, quality, size >= 36 ? 128 : 64);
+  // A new keyed image starts transparent. The SVG stays visible while
+  // loading, on a slow connection and on error. No timers or list re-renders.
   return (
-    <img
-      src={src}
-      alt={alt ?? itemId}
-      width={size}
-      height={size}
-      loading="lazy"
-      decoding="async"
-      onError={() => setFailed(true)}
+    <span
+      role="img"
+      aria-label={alt || itemId}
+      title={hideTitle ? undefined : alt || itemId}
       style={{ width: size, height: size }}
-      className={`shrink-0 rounded-md border border-white/[0.08] bg-elevated object-contain ${className}`}
-    />
+      className={`relative inline-grid shrink-0 place-items-center rounded-md border border-white/[0.08] bg-elevated text-zinc-400 ${className}`}
+    >
+      {src && (
+        <img
+          key={src}
+          alt=""
+          src={src}
+          width={size}
+          height={size}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          className="peer absolute inset-0 size-full rounded-[inherit] object-contain opacity-0 data-[ready]:opacity-100"
+          onLoad={({ currentTarget }) => {
+            if (currentTarget.naturalWidth) currentTarget.dataset.ready = "1";
+          }}
+          onError={({ currentTarget }) => { delete currentTarget.dataset.ready; }}
+        />
+      )}
+      <FallbackIcon className="size-1/2 peer-data-[ready]:invisible" />
+    </span>
   );
 });

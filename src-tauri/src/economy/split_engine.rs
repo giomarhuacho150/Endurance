@@ -9,6 +9,8 @@ pub const BPS_DENOMINATOR: i128 = 10_000;
 pub enum SplitError {
     #[error("No hay participantes para calcular el split")]
     NoParticipants,
+    #[error("El total supera el límite de plata admitido")]
+    SilverOverflow,
     #[error("Monto de plata negativo no permitido en {field}: {value}")]
     NegativeSilver { field: &'static str, value: i64 },
     #[error("Porcentaje en puntos básicos inválido en {field}: {value} (debe ser 0..=10000)")]
@@ -185,6 +187,9 @@ pub struct SplitResult {
     pub fines_to_guild_silver: i64,
     pub fines_redistributed_silver: i64,
     pub rounding_remainder_silver: i64,
+    /// Single-silver allocations already included in the payouts, never a fee.
+    #[serde(default)]
+    pub rounding_distributed_silver: i64,
     pub total_guild_silver: i64,
     pub total_players_payout_silver: i64,
     pub fine_destination: FineDestination,
@@ -197,27 +202,31 @@ fn percentage(pool: i64, bps: u32) -> i64 {
 }
 
 /// Largest fractional shares receive one silver first. Stable ties follow roster order.
-fn allocate(pool: i64, units: &[i128]) -> Vec<i64> {
-    let total: i128 = units.iter().sum();
+fn allocate(pool: i64, units: &[i128]) -> Result<(Vec<i64>, i64), SplitError> {
+    let total = units.iter().try_fold(0i128, |sum, &w| sum.checked_add(w))
+        .ok_or(SplitError::SilverOverflow)?;
     let mut shares = vec![0; units.len()];
     if pool == 0 || total == 0 {
-        return shares;
+        return Ok((shares, 0));
     }
     let mut remainder = pool;
     let mut fractions = Vec::new();
-    for (i, &weight) in units.iter().enumerate() {
-        let product = i128::from(pool) * weight;
-        shares[i] = (product / total) as i64;
-        remainder -= shares[i];
-        if product % total != 0 {
-            fractions.push((i, product % total));
+    for (i, (&weight, share)) in units.iter().zip(&mut shares).enumerate() {
+        let product = i128::from(pool).checked_mul(weight).ok_or(SplitError::SilverOverflow)?;
+        *share = i64::try_from(product / total).map_err(|_| SplitError::SilverOverflow)?;
+        remainder = remainder.checked_sub(*share).ok_or(SplitError::SilverOverflow)?;
+        let fraction = product % total;
+        if fraction != 0 {
+            fractions.push((i, fraction));
         }
     }
     fractions.sort_by_key(|&(_, fraction)| std::cmp::Reverse(fraction));
-    for (i, _) in fractions.into_iter().take(remainder as usize) {
-        shares[i] += 1;
+    let pennies = usize::try_from(remainder).map_err(|_| SplitError::SilverOverflow)?;
+    for (i, _) in fractions.into_iter().take(pennies) {
+        let share = shares.get_mut(i).ok_or(SplitError::SilverOverflow)?;
+        *share = share.checked_add(1).ok_or(SplitError::SilverOverflow)?;
     }
-    shares
+    Ok((shares, remainder))
 }
 
 fn role_pool(bonus: RoleBonus, count: i64, pool: i64) -> Result<i64, SplitError> {
@@ -317,7 +326,7 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
                 value: expense.amount_silver,
             });
         }
-        expenses_total_silver = expenses_total_silver.saturating_add(expense.amount_silver);
+        expenses_total_silver = expenses_total_silver.checked_add(expense.amount_silver).ok_or(SplitError::SilverOverflow)?;
     }
 
     let mut warnings = Vec::new();
@@ -381,9 +390,15 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
                 weight_bps,
                 minutes_played,
             } => {
-                let units = (weight_bps as i128) * (minutes_played as i128);
-                total_units += units;
-                share_units.push(units);
+                if p.role == ParticipantRole::Scout {
+                    // Scouts operate outside the party and earn only their Scout share.
+                    share_units.push(0);
+                } else {
+                    // Two u32 factors fit exactly in i128, even at their maxima.
+                    let units = i128::from(weight_bps) * i128::from(minutes_played);
+                    total_units = total_units.checked_add(units).ok_or(SplitError::SilverOverflow)?;
+                    share_units.push(units);
+                }
             }
         }
     }
@@ -421,126 +436,58 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
         });
     }
 
-    let caller_shares = allocate(caller_bonus_silver, &callers);
-    let scout_shares = allocate(scout_bonus_silver, &scouts);
-    let mut pre_fine_payouts = allocate(weighted_pool_silver, &share_units);
+    let (caller_shares, caller_rounding) = allocate(caller_bonus_silver, &callers)?;
+    let (scout_shares, scout_rounding) = allocate(scout_bonus_silver, &scouts)?;
+    let (base_shares, base_rounding) = allocate(weighted_pool_silver, &share_units)?;
+    let mut rounding_distributed_silver = base_rounding.checked_add(caller_rounding)
+        .and_then(|n| n.checked_add(scout_rounding)).ok_or(SplitError::SilverOverflow)?;
     let base_per_person_silver =
         weighted_pool_silver / (share_units.iter().filter(|&&u| u > 0).count() as i64).max(1);
-    for (idx, p) in input.participants.iter().enumerate() {
-        if p.role == ParticipantRole::Excluded {
-            continue;
-        }
-        if let ParticipantPayMode::FixedPay { amount_silver } = p.pay_mode {
-            pre_fine_payouts[idx] = amount_silver;
-        }
-        pre_fine_payouts[idx] += caller_shares[idx] + scout_shares[idx];
-    }
 
-    // Individual fines and configurable destination (GuildFund vs RedistributeToParty).
-    let mut fines_applied: Vec<i64> = Vec::with_capacity(input.participants.len());
-    let mut unpaid_debts: Vec<i64> = Vec::with_capacity(input.participants.len());
-    let mut fine_reasons_list: Vec<Vec<String>> = Vec::with_capacity(input.participants.len());
-    let mut fines_collected_silver: i64 = 0;
-
-    for (idx, p) in input.participants.iter().enumerate() {
-        let requested_fine: i64 = p
-            .fines
-            .iter()
-            .filter(|_| p.role != ParticipantRole::Excluded)
-            .map(|f| {
-                f.amount_silver
-                    .saturating_add(percentage(pre_fine_payouts[idx], f.percent_bps))
-            })
-            .fold(0i64, i64::saturating_add);
-        let applied = requested_fine.min(pre_fine_payouts[idx]);
-        let debt = requested_fine - applied;
+    // Every allocation preserves roster order, including excluded rows. Construct
+    // the payout once so fines and debts cannot drift into another player's row.
+    let mut payouts = Vec::with_capacity(input.participants.len());
+    let mut fines_collected_silver = 0i64;
+    let participants = input.participants.iter().zip(&share_units);
+    let roles = caller_shares.into_iter().zip(scout_shares);
+    for (((p, &units), weighted), (caller, scout)) in participants.zip(base_shares).zip(roles) {
+        let included = p.role != ParticipantRole::Excluded;
+        let (is_fixed_pay, weight_bps, minutes_played, base) = match p.pay_mode {
+            ParticipantPayMode::FixedPay { amount_silver } =>
+                (true, 0, 0, if included { amount_silver } else { 0 }),
+            ParticipantPayMode::WeightedShare { weight_bps, minutes_played } =>
+                (false, weight_bps, minutes_played, weighted),
+        };
+        let role_bonus_silver = caller.checked_add(scout).ok_or(SplitError::SilverOverflow)?;
+        let before_fines = base.checked_add(role_bonus_silver).ok_or(SplitError::SilverOverflow)?;
+        let requested_fine = p.fines.iter().filter(|_| included).try_fold(0i64, |sum, fine| {
+            sum.checked_add(fine.amount_silver)?
+                .checked_add(percentage(before_fines, fine.percent_bps))
+        }).ok_or(SplitError::SilverOverflow)?;
+        let applied = requested_fine.min(before_fines);
+        let debt = requested_fine.saturating_sub(applied);
         if debt > 0 {
             warnings.push(format!(
-                "{}: la multa ({requested_fine}) excede su pago base ({}); queda deuda pendiente de {debt}.",
-                p.player_name, pre_fine_payouts[idx]
+                "{} tiene una multa de {requested_fine} y un pago de {before_fines}. Queda una deuda de {debt}.",
+                p.player_name
             ));
         }
-        fines_applied.push(applied);
-        unpaid_debts.push(debt);
-        fine_reasons_list.push(
-            p.fines
-                .iter()
-                .filter(|f| {
-                    p.role != ParticipantRole::Excluded
-                        && (f.amount_silver > 0 || f.percent_bps > 0)
-                })
-                .map(|f| {
-                    if f.percent_bps > 0 {
-                        format!("{} ({}%)", f.reason.trim(), f.percent_bps as f64 / 100.0)
-                    } else if f.reason.trim().is_empty() {
-                        format!("{}", f.amount_silver)
-                    } else {
-                        format!("{} ({})", f.reason.trim(), f.amount_silver)
-                    }
-                })
-                .collect(),
-        );
-        fines_collected_silver = fines_collected_silver.saturating_add(applied);
-    }
-
-    let mut fine_bonuses: Vec<i64> = vec![0; input.participants.len()];
-    let mut fines_to_guild_silver: i64 = 0;
-    let mut fines_redistributed_silver: i64 = 0;
-
-    match input.fine_destination {
-        FineDestination::GuildFund => {
-            fines_to_guild_silver = fines_collected_silver;
-        }
-        FineDestination::RedistributeToParty => {
-            if fines_collected_silver > 0 {
-                // Eligible recipients: weighted participants with zero fines requested.
-                let eligible: Vec<_> = share_units
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &units)| {
-                        if fines_applied[i] == 0 && unpaid_debts[i] == 0 {
-                            units
-                        } else {
-                            0
-                        }
-                    })
-                    .collect();
-                if eligible.iter().any(|&u| u > 0) {
-                    fine_bonuses = allocate(fines_collected_silver, &eligible);
-                    fines_redistributed_silver = fines_collected_silver;
+        let fine_reasons = p.fines.iter()
+            .filter(|f| included && (f.amount_silver > 0 || f.percent_bps > 0))
+            .map(|f| {
+                if f.percent_bps > 0 {
+                    format!("{} ({}%)", f.reason.trim(), f.percent_bps as f64 / 100.0)
+                } else if f.reason.trim().is_empty() {
+                    f.amount_silver.to_string()
                 } else {
-                    // Fallback: if all weighted participants were fined, route to guild fund cleanly.
-                    fines_to_guild_silver = fines_collected_silver;
-                    warnings.push(
-                        "Todos los participantes ponderados tienen multa; las multas recaudadas pasan al fondo del gremio."
-                            .to_string(),
-                    );
+                    format!("{} ({})", f.reason.trim(), f.amount_silver)
                 }
-            }
-        }
-    }
-
-    // Assemble final deterministic payouts.
-    let mut payouts = Vec::with_capacity(input.participants.len());
-    let mut total_players_payout_silver: i64 = 0;
-
-    for (idx, p) in input.participants.iter().enumerate() {
-        let (is_fixed_pay, weight_bps, minutes_played) = match p.pay_mode {
-            ParticipantPayMode::FixedPay { .. } => (true, 0, 0),
-            ParticipantPayMode::WeightedShare {
-                weight_bps,
-                minutes_played,
-            } => (false, weight_bps, minutes_played),
-        };
-        let share_ratio_bps = if !is_fixed_pay && total_units > 0 {
-            ((share_units[idx] * BPS_DENOMINATOR) / total_units) as u32
-        } else {
-            0
-        };
-        let role_bonus_silver = caller_shares[idx] + scout_shares[idx];
-        let net_payout = pre_fine_payouts[idx] - fines_applied[idx] + fine_bonuses[idx];
-        total_players_payout_silver = total_players_payout_silver.saturating_add(net_payout);
-
+            }).collect();
+        fines_collected_silver = fines_collected_silver.checked_add(applied)
+            .ok_or(SplitError::SilverOverflow)?;
+        let share_ratio_bps = if total_units > 0 {
+            (units * BPS_DENOMINATOR / total_units) as u32
+        } else { 0 };
         payouts.push(ParticipantPayout {
             player_name: p.player_name.clone(),
             role: p.role,
@@ -548,21 +495,49 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
             weight_bps,
             minutes_played,
             share_ratio_bps,
-            base_payout_silver: pre_fine_payouts[idx] - role_bonus_silver,
+            base_payout_silver: base,
             role_bonus_silver,
-            fine_bonus_silver: fine_bonuses[idx],
-            fines_applied_silver: fines_applied[idx],
-            unpaid_fine_debt_silver: unpaid_debts[idx],
-            net_payout_silver: net_payout,
-            fine_reasons: fine_reasons_list[idx].clone(),
+            fine_bonus_silver: 0,
+            fines_applied_silver: applied,
+            unpaid_fine_debt_silver: debt,
+            net_payout_silver: before_fines.saturating_sub(applied),
+            fine_reasons,
         });
     }
 
-    let total_guild_silver = guild_tax_silver + fines_to_guild_silver;
-    debug_assert_eq!(
-        effective_gross_silver,
-        expenses_total_silver + total_guild_silver + total_players_payout_silver
-    );
+    let mut fines_to_guild_silver = fines_collected_silver;
+    let mut fines_redistributed_silver = 0;
+    if input.fine_destination == FineDestination::RedistributeToParty && fines_collected_silver > 0 {
+        let eligible: Vec<_> = share_units.iter().zip(&payouts).map(|(&units, row)| {
+            if row.fines_applied_silver == 0 && row.unpaid_fine_debt_silver == 0 { units } else { 0 }
+        }).collect();
+        if eligible.iter().any(|&u| u > 0) {
+            let (bonuses, rounding) = allocate(fines_collected_silver, &eligible)?;
+            for (payout, bonus) in payouts.iter_mut().zip(bonuses) {
+                payout.fine_bonus_silver = bonus;
+                payout.net_payout_silver = payout.net_payout_silver.checked_add(bonus)
+                    .ok_or(SplitError::SilverOverflow)?;
+            }
+            rounding_distributed_silver = rounding_distributed_silver.checked_add(rounding)
+                .ok_or(SplitError::SilverOverflow)?;
+            fines_to_guild_silver = 0;
+            fines_redistributed_silver = fines_collected_silver;
+        } else {
+            warnings.push("Todos los participantes ponderados tienen multa. La recaudación pasa al fondo del gremio.".into());
+        }
+    }
+
+    let total_players_payout_silver = payouts.iter()
+        .try_fold(0i64, |sum, p| sum.checked_add(p.net_payout_silver))
+        .ok_or(SplitError::SilverOverflow)?;
+    let total_guild_silver = guild_tax_silver.checked_add(fines_to_guild_silver)
+        .ok_or(SplitError::SilverOverflow)?;
+    let total_deductions_silver = expenses_total_silver.checked_add(total_guild_silver)
+        .ok_or(SplitError::SilverOverflow)?;
+    if payouts.len() != input.participants.len() ||
+        total_deductions_silver.checked_add(total_players_payout_silver) != Some(effective_gross_silver) {
+        return Err(SplitError::SilverOverflow);
+    }
 
     Ok(SplitResult {
         session_title: input.session_title.clone(),
@@ -580,11 +555,12 @@ pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
         fines_to_guild_silver,
         fines_redistributed_silver,
         rounding_remainder_silver: 0,
+        rounding_distributed_silver,
         uncovered_expenses_silver,
         caller_bonus_silver,
         scout_bonus_silver,
         net_after_expenses_silver: effective_gross_silver - expenses_total_silver,
-        total_deductions_silver: expenses_total_silver + total_guild_silver,
+        total_deductions_silver,
         scout_count,
         per_scout_bonus_silver: scout_bonus_silver / scout_count.max(1),
         base_per_person_silver,
@@ -944,6 +920,69 @@ mod tests {
     }
 
     #[test]
+    fn zero_players_zero_weights_and_unrepresentable_expenses_are_rejected() {
+        assert_eq!(calculate_split(&equal_split(0)), Err(SplitError::NoParticipants));
+        let mut input = equal_split(1);
+        input.participants[0].role = ParticipantRole::Excluded;
+        assert_eq!(calculate_split(&input), Err(SplitError::NoParticipants));
+        input.participants[0].role = ParticipantRole::Member;
+        input.participants[0].pay_mode = ParticipantPayMode::WeightedShare {
+            weight_bps: 0,
+            minutes_played: 0,
+        };
+        assert!(matches!(calculate_split(&input), Err(SplitError::NoWeightedParticipants { .. })));
+        input.expenses.push(SplitExpense {
+            label: "Map".into(), amount_silver: i64::MAX, reimburse_to: None,
+        });
+        assert_eq!(calculate_split(&input), Err(SplitError::SilverOverflow));
+    }
+
+    #[test]
+    fn zero_and_maximum_chests_conserve_silver_with_taxes_repairs_and_scouts() {
+        let mut input = equal_split(200);
+        input.participants[0].role = ParticipantRole::Caller;
+        input.participants[1].role = ParticipantRole::Scout;
+        input.participants[2].role = ParticipantRole::Scout;
+        input.scout_bonus = RoleBonus::Percent { bps: 500 };
+        input.caller_bonus = RoleBonus::Percent { bps: 1_500 };
+        input.guild_tax_bps = 3_333;
+        for closed_silver in [0, 1, i64::MAX] {
+            input.valuation = ValuationMode::ManualClosedPrice { closed_silver };
+            for order in [RepairsOrder::BeforeTax, RepairsOrder::AfterTax] {
+                input.repairs_order = order;
+                let result = calculate_split(&input).unwrap();
+                assert_balanced(&result);
+                assert_eq!(result.payouts[1].base_payout_silver, 0);
+                assert_eq!(result.payouts[2].base_payout_silver, 0);
+            }
+        }
+        input.scout_bonus = RoleBonus::Fixed { amount_silver: i64::MAX };
+        assert!(matches!(calculate_split(&input), Err(SplitError::InsufficientPoolForFixedPay { .. })));
+        input.valuation = ValuationMode::ManualClosedPrice { closed_silver: i64::MIN };
+        assert!(matches!(calculate_split(&input), Err(SplitError::NegativeSilver { .. })));
+    }
+
+    #[test]
+    fn max_pool_and_weights_balance_exactly_without_float_rounding() {
+        let mut input = equal_split(3);
+        input.expenses.clear();
+        input.valuation = ValuationMode::ManualClosedPrice { closed_silver: i64::MAX };
+        for player in &mut input.participants {
+            player.pay_mode = ParticipantPayMode::WeightedShare {
+                weight_bps: u32::MAX, minutes_played: u32::MAX,
+            };
+        }
+        let result = calculate_split(&input).unwrap();
+        assert_balanced(&result);
+        assert_eq!(result.rounding_distributed_silver, 1);
+        assert_eq!(result.payouts[0].net_payout_silver, i64::MAX / 3 + 1);
+        input.participants[0].fines.push(ParticipantFine {
+            reason: "Fine".into(), amount_silver: i64::MAX, percent_bps: 10_000,
+        });
+        assert_eq!(calculate_split(&input), Err(SplitError::SilverOverflow));
+    }
+
+    #[test]
     fn exact_equal_remainders_for_12_13_14_players_and_no_phantom_role_costs() {
         for count in 12..=14 {
             let mut input = equal_split(count);
@@ -955,6 +994,7 @@ mod tests {
             assert_balanced(&result);
             assert_eq!(result.total_players_payout_silver, 56_422);
             assert_eq!(result.weighted_pool_silver, 56_422);
+            assert_eq!(result.rounding_distributed_silver, 56_422 % count as i64);
             for (i, payout) in result.payouts.iter().enumerate() {
                 assert_eq!(
                     payout.net_payout_silver as usize,
@@ -980,8 +1020,12 @@ mod tests {
         assert_balanced(&r);
         assert_eq!(r.payouts[0].role_bonus_silver, 5_642);
         assert_eq!(r.scout_bonus_silver, 2_821);
+        assert_eq!(r.payouts[1].base_payout_silver, 0);
         assert_eq!(r.payouts[1].role_bonus_silver, 1_411);
+        assert_eq!(r.payouts[1].net_payout_silver, 1_411);
+        assert_eq!(r.payouts[2].base_payout_silver, 0);
         assert_eq!(r.payouts[2].role_bonus_silver, 1_410);
+        assert_eq!(r.payouts[2].net_payout_silver, 1_410);
         assert_eq!(r.payouts[3].net_payout_silver, 0);
         input.caller_bonus = RoleBonus::Fixed { amount_silver: 321 };
         input.scout_bonus = RoleBonus::Fixed {
@@ -991,8 +1035,12 @@ mod tests {
         assert_balanced(&r);
         assert_eq!(r.caller_bonus_silver, 321);
         assert_eq!(r.scout_bonus_silver, 2_000);
+        assert_eq!(r.payouts[1].base_payout_silver, 0);
         assert_eq!(r.payouts[1].role_bonus_silver, 1_000);
+        assert_eq!(r.payouts[1].net_payout_silver, 1_000);
+        assert_eq!(r.payouts[2].base_payout_silver, 0);
         assert_eq!(r.payouts[2].role_bonus_silver, 1_000);
+        assert_eq!(r.payouts[2].net_payout_silver, 1_000);
     }
 
     #[test]
@@ -1073,7 +1121,122 @@ mod tests {
                 .iter()
                 .map(|p| p.net_payout_silver)
                 .collect::<Vec<_>>(),
-            [2, 1, 2, 0]
+            [3, 1, 1, 0]
         );
+    }
+
+    #[test]
+    fn scouts_earn_only_scout_share_and_are_excluded_from_base_pay_divisor() {
+        // 100,000,000 chest · 10 participants: 1 Caller (15%), 2 Scouts, 7 Normal
+        let mut participants = Vec::with_capacity(10);
+        participants.push(SplitParticipantInput {
+            player_name: "Caller1".into(),
+            role: ParticipantRole::Caller,
+            pay_mode: ParticipantPayMode::WeightedShare {
+                weight_bps: 10_000,
+                minutes_played: 1,
+            },
+            fines: vec![],
+        });
+        for i in 1..=2 {
+            participants.push(SplitParticipantInput {
+                player_name: format!("Scout{i}"),
+                role: ParticipantRole::Scout,
+                pay_mode: ParticipantPayMode::WeightedShare {
+                    weight_bps: 10_000,
+                    minutes_played: 1,
+                },
+                fines: vec![],
+            });
+        }
+        for i in 1..=7 {
+            participants.push(SplitParticipantInput {
+                player_name: format!("Normal{i}"),
+                role: ParticipantRole::Member,
+                pay_mode: ParticipantPayMode::WeightedShare {
+                    weight_bps: 10_000,
+                    minutes_played: 1,
+                },
+                fines: vec![],
+            });
+        }
+
+        // Case A: 2 Scouts at 5% total -> 5M pool -> 2.5M each; 8 party members split 80M -> 10M base pay
+        let mut input = SplitInput {
+            session_title: "World Boss 100M".into(),
+            activity: ActivityProfile::WorldBoss,
+            valuation: ValuationMode::ManualClosedPrice {
+                closed_silver: 100_000_000,
+            },
+            expenses: vec![],
+            guild_tax_bps: 0,
+            repairs_order: RepairsOrder::BeforeTax,
+            caller_bonus: RoleBonus::Percent { bps: 1500 },
+            scout_bonus: RoleBonus::Percent { bps: 500 },
+            fine_destination: FineDestination::RedistributeToParty,
+            participants,
+        };
+        let pct_res = calculate_split(&input).unwrap();
+        assert_balanced(&pct_res);
+        assert_eq!(pct_res.caller_bonus_silver, 15_000_000);
+        assert_eq!(pct_res.scout_count, 2);
+        assert_eq!(pct_res.scout_bonus_silver, 5_000_000);
+        assert_eq!(pct_res.per_scout_bonus_silver, 2_500_000);
+        assert_eq!(pct_res.weighted_pool_silver, 80_000_000);
+        assert_eq!(pct_res.base_per_person_silver, 10_000_000);
+        // Caller earns Pago base (10M) + Caller bonus (15M) = 25M
+        assert_eq!(pct_res.payouts[0].base_payout_silver, 10_000_000);
+        assert_eq!(pct_res.payouts[0].role_bonus_silver, 15_000_000);
+        assert_eq!(pct_res.payouts[0].net_payout_silver, 25_000_000);
+        // Both Scouts earn ONLY 2.5M each (no Pago base)
+        for idx in [1, 2] {
+            assert_eq!(pct_res.payouts[idx].base_payout_silver, 0);
+            assert_eq!(pct_res.payouts[idx].role_bonus_silver, 2_500_000);
+            assert_eq!(pct_res.payouts[idx].net_payout_silver, 2_500_000);
+        }
+        // All 7 Normal players earn exact Pago base = 10M
+        for payout in &pct_res.payouts[3..10] {
+            assert_eq!(payout.base_payout_silver, 10_000_000);
+            assert_eq!(payout.net_payout_silver, 10_000_000);
+        }
+
+        // Case B: 2 Scouts at fixed 1.5M each -> 3M pool; 8 party members split 82M -> 10.25M base pay
+        input.scout_bonus = RoleBonus::Fixed {
+            amount_silver: 1_500_000,
+        };
+        let fixed_res = calculate_split(&input).unwrap();
+        assert_balanced(&fixed_res);
+        assert_eq!(fixed_res.caller_bonus_silver, 15_000_000);
+        assert_eq!(fixed_res.scout_bonus_silver, 3_000_000);
+        assert_eq!(fixed_res.per_scout_bonus_silver, 1_500_000);
+        assert_eq!(fixed_res.weighted_pool_silver, 82_000_000);
+        assert_eq!(fixed_res.base_per_person_silver, 10_250_000);
+        assert_eq!(fixed_res.payouts[0].base_payout_silver, 10_250_000);
+        assert_eq!(fixed_res.payouts[0].role_bonus_silver, 15_000_000);
+        assert_eq!(fixed_res.payouts[0].net_payout_silver, 25_250_000);
+        for idx in [1, 2] {
+            assert_eq!(fixed_res.payouts[idx].base_payout_silver, 0);
+            assert_eq!(fixed_res.payouts[idx].role_bonus_silver, 1_500_000);
+            assert_eq!(fixed_res.payouts[idx].net_payout_silver, 1_500_000);
+        }
+        for payout in &fixed_res.payouts[3..10] {
+            assert_eq!(payout.base_payout_silver, 10_250_000);
+            assert_eq!(payout.net_payout_silver, 10_250_000);
+        }
+
+        // Case C: Adding an Excluded player changes nothing and pays them 0
+        input.participants.push(SplitParticipantInput {
+            player_name: "Excluded1".into(),
+            role: ParticipantRole::Excluded,
+            pay_mode: ParticipantPayMode::WeightedShare {
+                weight_bps: 10_000,
+                minutes_played: 1,
+            },
+            fines: vec![],
+        });
+        let with_excluded = calculate_split(&input).unwrap();
+        assert_balanced(&with_excluded);
+        assert_eq!(with_excluded.base_per_person_silver, 10_250_000);
+        assert_eq!(with_excluded.payouts[10].net_payout_silver, 0);
     }
 }

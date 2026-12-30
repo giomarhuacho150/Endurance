@@ -39,6 +39,11 @@
     "guild_name_keys": [8],
     "equipment_keys": [40, 38]
   },
+  "character_equipment_changed": {
+    "event_codes": [90],
+    "object_id_keys": [0],
+    "equipment_keys": [2, 5, 40, 38]
+  },
   "update_fame": {
     "event_codes": [82],
     "object_id_key": 0,

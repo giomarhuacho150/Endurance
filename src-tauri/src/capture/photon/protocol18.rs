@@ -36,7 +36,9 @@ impl Cursor<'_> {
         let mut map = ParameterMap::new();
         for _ in 0..self.read_u8()? {
             let key = self.read_u8()?;
-            map.insert(key, self.typed18(depth + 1)?);
+            if map.insert(key, self.typed18(depth + 1)?).is_some() {
+                return None;
+            }
         }
         Some(map)
     }
@@ -66,6 +68,7 @@ impl Cursor<'_> {
         if depth > MAX_PROTOCOL_DEPTH {
             return None;
         }
+        self.remaining_values = self.remaining_values.checked_sub(1)?;
         Some(match tag {
             2 => V::Bool(self.read_u8()? != 0),
             3 => V::Byte(self.read_u8()?),
@@ -131,15 +134,17 @@ impl Cursor<'_> {
             34 => V::Byte(0),
             66 => {
                 let n = self.count18()?;
+                self.remaining_values = self.remaining_values.checked_sub(n)?;
                 let bits = self.read_bytes(n.div_ceil(8))?;
                 V::Array(
-                    (0..n)
-                        .map(|i| V::Bool(bits[i / 8] & (1 << (i % 8)) != 0))
+                    bits.iter()
+                        .flat_map(|byte| (0..8).map(move |bit| V::Bool(byte & (1 << bit) != 0)))
+                        .take(n)
                         .collect(),
                 )
             }
             67 => V::ByteArray(self.bytes18()?.to_vec()),
-            23 | 64 | 68..=71 | 73 | 74 | 83..=85 => {
+            23 | 64 | 68..=71 | 73..=85 => {
                 // Dictionary arrays share a type header before the count.
                 let tags = if tag == 84 {
                     (self.read_u8()?, self.read_u8()?)

@@ -28,16 +28,18 @@ export function loadSavedProfiles(): SavedPlayerProfile[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const profiles = parsed
       .filter(
         (p): p is SavedPlayerProfile =>
           Boolean(p) &&
-          typeof p.server === "string" &&
+          ["americas", "europe", "asia"].includes(p.server) &&
           typeof p.playerId === "string" &&
           typeof p.playerName === "string" &&
-          p.playerId.trim().length > 0 &&
+          /^[a-zA-Z0-9_=-]{1,128}$/.test(p.playerId.trim()) &&
+          p.playerName.trim().length <= 128 && !/[\x00-\x1f]/.test(p.playerName) &&
           p.playerName.trim().length > 0,
       )
+      .slice(0, 12)
       .map((p) => ({
         key: makeProfileKey(p.server as AlbionServer, p.playerId),
         server: p.server as AlbionServer,
@@ -46,11 +48,12 @@ export function loadSavedProfiles(): SavedPlayerProfile[] {
         guildName: typeof p.guildName === "string" ? p.guildName : null,
         allianceName: typeof p.allianceName === "string" ? p.allianceName : null,
         mainWeaponId: typeof p.mainWeaponId === "string" ? p.mainWeaponId : null,
-        killFame: Number.isFinite(p.killFame) ? Number(p.killFame) : 0,
-        lastUsedAtMs: Number.isFinite(p.lastUsedAtMs)
+        killFame: Number.isSafeInteger(p.killFame) && p.killFame > 0 ? p.killFame : 0,
+        lastUsedAtMs: Number.isSafeInteger(p.lastUsedAtMs) && p.lastUsedAtMs > 0 && p.lastUsedAtMs <= 8.64e15
           ? Number(p.lastUsedAtMs)
           : 0,
       }));
+    return [...new Map(profiles.map(p => [p.key, p])).values()];
   } catch {
     return [];
   }

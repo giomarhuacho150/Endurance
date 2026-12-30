@@ -55,7 +55,7 @@ export function PlayerAvatar({
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full scale-[1.08] object-contain select-none"
+            className="pointer-events-none absolute -inset-[4%] z-10 h-[108%] w-[108%] max-w-none object-contain select-none"
           />
         )}
       </div>
@@ -63,10 +63,11 @@ export function PlayerAvatar({
   }
 
   // Case 1: Official Albion PNG ring overlay active -> center portrait behind transparent ring aperture
+  // Size via layout bounds rather than CSS transform: scale(...) so WebKitGTK rasterizes native 256px texels directly.
   if (frameImgSrc) {
     const innerImgCls =
       plainCircle || preRinged
-        ? "h-full w-full scale-[2.02] object-contain object-center select-none"
+        ? "absolute -top-[50.2%] -left-[51%] h-[202%] w-[202%] max-w-none object-contain select-none"
         : "h-full w-full object-cover object-center select-none";
 
     return (
@@ -74,7 +75,7 @@ export function PlayerAvatar({
         style={style}
         className={`relative inline-flex shrink-0 items-center justify-center bg-transparent drop-shadow-[0_6px_14px_rgba(0,0,0,0.68)] ${className}`}
       >
-        <div className="relative h-full w-full scale-[1.08]">
+        <div className="pointer-events-none absolute -inset-[4%] h-[108%] w-[108%]">
           <div
             className="absolute overflow-hidden rounded-full bg-surface"
             style={{
@@ -96,7 +97,7 @@ export function PlayerAvatar({
             alt=""
             aria-hidden="true"
             draggable={false}
-            className="pointer-events-none absolute inset-0 z-10 h-full w-full object-contain select-none"
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full max-w-none object-contain select-none"
           />
         </div>
       </div>
@@ -114,7 +115,7 @@ export function PlayerAvatar({
           src={resolved}
           alt={alt ?? playerName ?? "Player"}
           draggable={false}
-          className="h-full w-full scale-[1.04] object-contain object-center select-none"
+          className="absolute -inset-[2%] h-[104%] w-[104%] max-w-none object-contain select-none"
         />
       </div>
     );
@@ -132,7 +133,7 @@ export function PlayerAvatar({
         draggable={false}
         className={
           plainCircle
-            ? "h-full w-full scale-[2.0] object-contain object-center select-none"
+            ? "absolute -top-[49.2%] -left-1/2 h-[200%] w-[200%] max-w-none object-contain select-none"
             : "h-full w-full object-cover object-center select-none"
         }
       />

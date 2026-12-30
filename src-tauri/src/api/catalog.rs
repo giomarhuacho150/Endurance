@@ -167,6 +167,7 @@ struct IndexedCatalogItem {
 struct CatalogInner {
     entries: Vec<IndexedCatalogItem>,
     by_id: HashMap<String, usize>,
+    by_name: HashMap<String, Option<usize>>,
     by_index: HashMap<i32, String>,
     world_zones: HashMap<String, String>,
     source: CatalogSource,
@@ -196,6 +197,7 @@ impl CatalogInner {
         }
 
         let mut by_id = HashMap::with_capacity(items.len());
+        let mut by_name = HashMap::new();
         let mut entries = Vec::with_capacity(items.len());
         for mut item in items {
             let key = item.item_id.trim().to_ascii_uppercase();
@@ -232,6 +234,13 @@ impl CatalogInner {
             let norm_es = normalize_key(&item.name_es);
             let norm_cat = normalize_key(&item.category);
             by_id.insert(key, idx);
+            for name in [&norm_es, &norm_en] {
+                if !name.is_empty() {
+                    by_name.entry(name.clone()).and_modify(|previous| {
+                        if *previous != Some(idx) { *previous = None; }
+                    }).or_insert(Some(idx));
+                }
+            }
             entries.push(IndexedCatalogItem {
                 item,
                 norm_id,
@@ -243,6 +252,7 @@ impl CatalogInner {
         Self {
             entries,
             by_id,
+            by_name,
             by_index,
             world_zones,
             source,
@@ -271,7 +281,12 @@ impl ItemCatalog {
         let index_cache_path = app_data_dir.join(ITEM_INDEX_CACHE_FILENAME);
         let world_zones_cache_path = app_data_dir.join(WORLD_ZONES_CACHE_FILENAME);
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!(
+                "Pandora/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/giomarhuacho150/Pandora)"
+            ))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -313,7 +328,8 @@ impl ItemCatalog {
 
     pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -339,7 +355,8 @@ impl ItemCatalog {
         source: CatalogSource,
     ) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -511,21 +528,14 @@ impl ItemCatalog {
                     Ok(_) => self.status(Some(
                         "El catálogo remoto llegó vacío. Usando catálogo local.".to_string(),
                     )),
-                    Err(e) => self.status(Some(format!(
-                        "No se pudo procesar el catálogo remoto ({e}). Usando catálogo local."
-                    ))),
+                    Err(_) => self.status(Some("Datos incompletos. Se mantienen los datos guardados.".into())),
                 },
-                Err(e) => self.status(Some(format!(
-                    "Error leyendo el catálogo remoto ({e}). Usando catálogo local."
-                ))),
+                Err(_) => self.status(Some("Descarga interrumpida. Se mantienen los datos guardados.".into())),
             },
-            Ok(resp) => self.status(Some(format!(
-                "Catálogo remoto devolvió HTTP {}. Usando catálogo local.",
-                resp.status()
-            ))),
-            Err(e) => self.status(Some(format!(
-                "Sin conexión para actualizar el catálogo ({e}). Usando catálogo local."
-            ))),
+            Ok(response) if response.status().as_u16() == 429 => self.status(Some(
+                "Muchas consultas seguidas. Se mantienen los datos guardados.".into(),
+            )),
+            _ => self.status(Some("No se pudo actualizar. Se mantienen los datos guardados.".into())),
         }
     }
 
@@ -543,6 +553,14 @@ impl ItemCatalog {
             .by_id
             .get(&upper)
             .map(|&idx| guard.entries[idx].item.clone())
+    }
+
+    /// Only unambiguous exact matches are safe to put on a player's card.
+    pub fn id_by_name(&self, name: &str, enchantment: u8) -> Option<String> {
+        let guard = self.inner.read().unwrap_or_else(|p| p.into_inner());
+        let idx = guard.by_name.get(&normalize_key(name)).copied().flatten()?;
+        let item = &guard.entries.get(idx)?.item;
+        Some(build_enchanted_item_id(&item.item_id, enchantment))
     }
 
     /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4` and `_LEVEL1@1`).
@@ -948,6 +966,7 @@ pub fn trash_display_names(item_id: &str) -> Option<(String, String)> {
 }
 
 pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
+    let item_id = item_id.trim();
     let bytes = item_id.as_bytes();
     if bytes.len() >= 3
         && (bytes[0] == b'T' || bytes[0] == b't')
@@ -1136,7 +1155,7 @@ pub fn parse_enchantment_from_item_id(item_id: &str) -> u8 {
     let upper = item_id.trim().to_ascii_uppercase();
     if let Some((_, ench)) = upper.split_once('@') {
         if let Ok(n) = ench.trim().parse::<u8>() {
-            return n.min(4);
+            return if n <= 4 { n } else { 0 };
         }
     }
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
@@ -1448,7 +1467,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
 /// - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
 pub fn item_max_enchantment(item_id: &str) -> u8 {
     let (tier, rest) = split_tier_and_rest(item_id);
-    if rest.is_empty() || is_non_enchantable_misc(&rest) {
+    if tier == 0 || rest.is_empty() || is_non_enchantable_misc(&rest) {
         return 0;
     }
     if rest.starts_with("MEAL_") {
@@ -1476,8 +1495,17 @@ pub fn item_supports_enchantment(item_id: &str) -> bool {
 /// - Preserves regular gear enchantment IDs like `T8_2H_CLEAVER_HELL@2`.
 pub fn sanitize_market_item_id(item_id: &str) -> String {
     let upper = item_id.trim().to_ascii_uppercase();
-    if upper.is_empty() {
-        return upper;
+    if upper.is_empty() || upper.len() > 128
+        || !upper.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'@')
+        || upper.split_once('@').is_some_and(|(base, ench)| base.is_empty()
+            || !matches!(ench, "0" | "1" | "2" | "3" | "4"))
+        || upper.split_once('_').is_some_and(|(prefix, rest)| {
+            prefix.strip_prefix('T').is_some_and(|n| !n.is_empty()
+                && n.bytes().all(|c| c.is_ascii_digit())
+                && (parse_tier_from_item_id(&upper) == 0 || rest.is_empty()))
+        })
+    {
+        return String::new();
     }
     let ench = parse_enchantment_from_item_id(&upper);
     build_enchanted_item_id(&upper, ench)

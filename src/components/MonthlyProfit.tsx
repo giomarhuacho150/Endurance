@@ -1,23 +1,27 @@
 import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { CardArt } from "./BannerArt";
-import { ChestIcon } from "./ChestIcon";
-import { FameIcon } from "./icons/FameIcon";
-import { SilverIcon } from "./icons/SilverIcon";
+import { shiftMonth, utcMonth } from "../lib/farmingMonth";
 import { api } from "../lib/tauri";
 import { formatSilver } from "../lib/i18n";
 import type { AlbionServer, FarmingMonth, Language } from "../types/pandora";
 
+const monthlyGlass =
+  "pandora-glass pandora-sunlight-hover relative rounded-2xl tabular-nums";
+
+const monthButton =
+  "pandora-press pandora-sunlight-hover relative grid size-9 place-items-center rounded-xl text-slate-200 enabled:hover:text-ice disabled:opacity-35";
+
 const metricCard =
-  "relative isolate flex min-h-[clamp(268px,29vh,380px)] min-w-0 flex-col justify-end overflow-hidden rounded-xl border border-white/[0.08] bg-surface p-5 2xl:p-6";
+  `${monthlyGlass} show-card isolate flex min-h-[clamp(300px,34vh,420px)] min-w-0 flex-col justify-end overflow-hidden p-6 2xl:p-7`;
 
 function MetricArtwork({ src }: { src: string }) {
   return (
     <>
-      <CardArt src={src} className="-z-20" />
+      <CardArt src={src} className="show-art -z-20 opacity-80" />
       <span
         aria-hidden
-        className="absolute inset-0 -z-10 bg-[linear-gradient(180deg,rgba(22,27,38,0.10),rgba(22,27,38,0.20)_25%,rgba(22,27,38,0.82)_43%,#161B26)]"
+        className="absolute inset-0 -z-10 rounded-[inherit] bg-linear-to-t from-[#0b101b]/82 via-[#0e1524]/32 via-48% to-transparent"
       />
     </>
   );
@@ -34,21 +38,27 @@ export function MonthlyProfit({
 }) {
   const es = language === "es";
   const locale = es ? "es-ES" : "en-US";
-  const today = new Date().toISOString().slice(0, 7);
-  const [month, setMonth] = useState(today);
-  const [result, setResult] = useState<FarmingMonth | null>();
+  const [today, setToday] = useState(() => utcMonth());
+  // A null selection follows UTC month changes, including while the PC sleeps.
+  const [selected, select] = useState<string | null>(null);
+  const month = selected ?? today;
+  const [loaded, setLoaded] = useState<{ month: string; data: FarmingMonth | null }>();
+  const result = loaded?.month === month ? loaded.data : undefined;
   const [historical, setHistorical] = useState<number | null>();
   const first = new Date(month + "-01T00:00:00Z");
   const shift = (offset: number) => {
-    const date = new Date(first);
-    date.setUTCMonth(date.getUTCMonth() + offset);
-    setResult(undefined);
-    setMonth(date.toISOString().slice(0, 7));
+    const next = shiftMonth(month, offset);
+    select(next >= today ? null : next);
   };
 
   useEffect(() => {
     let active = true;
     const load = () => {
+      const current = utcMonth();
+      if (current !== today) {
+        setToday(current);
+        return;
+      }
       void api.getFarmingSummary(server, player, "total").then(
         (data) => {
           if (active) setHistorical(data.estimated_silver);
@@ -59,17 +69,20 @@ export function MonthlyProfit({
       );
       void api.getFarmingMonth(server, player, month).then(
         (data) => {
-          if (active) setResult(data);
+          if (active) setLoaded({ month, data });
         },
         () => {
-          if (active) setResult((prev) => prev ?? null);
+          if (active) setLoaded((prev) => prev?.month === month ? prev : { month, data: null });
         },
       );
     };
     load();
-    const timer = month === today ? setInterval(load, 30000) : undefined;
+    const refresh = () => month === today ? load() : setToday(utcMonth());
+    const timer = setInterval(refresh, 30000);
+    window.addEventListener("focus", refresh);
     return () => {
       active = false;
+      window.removeEventListener("focus", refresh);
       clearInterval(timer);
     };
   }, [month, today, server, player]);
@@ -87,7 +100,7 @@ export function MonthlyProfit({
   const unavailable = es ? "Sin datos" : "Unavailable";
   const readout = (value: number | null | undefined) =>
     value == null ? (
-      <span className="text-sm font-medium tracking-normal text-zinc-400">
+      <span className="text-sm font-medium tracking-normal text-slate-200">
         {value === undefined ? pending : unavailable}
       </span>
     ) : formatSilver(value, language);
@@ -95,41 +108,38 @@ export function MonthlyProfit({
     {
       field: "fame",
       label: es ? "Fama PvM" : "PvM fame",
-      art: <FameIcon className="size-20 drop-shadow-lg" />,
       background: "/assets/banners/banner-04.jpg",
     },
     {
       field: "chests",
       label: es ? "Cofres" : "Chests",
-      art: <ChestIcon rarity="gold" size={86} framed={false} alt="" />,
       background: "/assets/banners/banner-02.jpg",
     },
     {
       field: "loot_bags",
       label: es ? "Botín" : "Loot",
-      art: <ChestIcon rarity="purple" size={86} framed={false} alt="" />,
       background: "/assets/banners/banner-17.jpg",
     },
   ] as const;
 
   return (
-    <section className="wl-animate-fade space-y-4 tabular-nums">
+    <section className="space-y-5 tabular-nums">
       <header className="flex items-center justify-between gap-5">
-        <div className="flex items-center gap-1">
+        <div className={`${monthlyGlass} ${month !== today ? "pandora-sunlight-active text-ice" : ""} flex items-center gap-1 p-1`}>
           <button
             type="button"
-            className="wl-btn-secondary rounded-md p-1.5"
+            className={monthButton}
             aria-label={es ? "Mes anterior" : "Previous month"}
             onClick={() => shift(-1)}
           >
             <ChevronLeft size={17} />
           </button>
-          <h2 className="font-display w-36 text-center text-base font-semibold tracking-[-0.02em] capitalize xl:w-40 xl:text-lg">
+          <h2 key={month} className="pandora-swap font-display w-36 text-center text-base font-semibold tracking-[-0.02em] capitalize xl:w-40 xl:text-lg">
             {monthLabel}
           </h2>
           <button
             type="button"
-            className="wl-btn-secondary rounded-md p-1.5"
+            className={monthButton}
             aria-label={es ? "Mes siguiente" : "Next month"}
             disabled={month >= today}
             onClick={() => shift(1)}
@@ -137,7 +147,7 @@ export function MonthlyProfit({
             <ChevronRight size={17} />
           </button>
         </div>
-        <span className="text-xs text-zinc-400">
+        <span className="text-xs text-slate-200">
           {days.length > 0 && (
             <>
               {days.length}{" "}
@@ -150,41 +160,37 @@ export function MonthlyProfit({
         </span>
       </header>
 
-      <dl className="grid grid-cols-2 gap-3 lg:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))] 2xl:gap-5">
+      <dl className="grid grid-cols-2 gap-4 lg:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))] 2xl:gap-5">
         <div className={metricCard}>
           <MetricArtwork src="/assets/banners/banner-09.jpg" />
-          <dt className="flex items-center gap-2 text-base font-semibold text-zinc-100">
-            <SilverIcon className="size-8 drop-shadow-md" />
+          <dt className="mt-4 text-base font-semibold text-zinc-100 xl:text-lg">
             {es ? "Plata" : "Silver"} · {period}
           </dt>
-          <dd className="font-display mt-2 text-3xl font-semibold leading-none tracking-[-0.02em] text-[#D4B475] xl:text-4xl 2xl:text-[42px]">
+          <dd className="font-display mt-2 text-4xl font-bold leading-none tracking-[-0.02em] text-white xl:text-[44px] 2xl:text-5xl">
             {readout(result && result.estimated_silver)}
           </dd>
-          <dt className="mt-4 text-xs text-zinc-300">
+          <dt className="mt-4 border-t border-white/[0.10] pt-3.5 text-xs font-medium text-zinc-300">
             {es ? "Total histórico" : "All time"}
           </dt>
-          <dd className="font-display mt-1 text-xl font-semibold leading-none tracking-[-0.02em] text-white">
+          <dd className="font-display mt-1 text-xl font-bold leading-none tracking-[-0.02em] text-white xl:text-2xl">
             {readout(historical)}
           </dd>
         </div>
-        {categories.map(({ field, label, art, background }) => (
+        {categories.map(({ field, label, background }) => (
           <div key={field} className={metricCard}>
             <MetricArtwork src={background} />
-            <dt className="flex flex-col gap-3 text-base font-semibold text-zinc-100">
-              <span aria-hidden className="flex h-[86px] items-center pl-1">
-                {art}
-              </span>
+            <dt className="mt-4 text-base font-semibold text-zinc-100 xl:text-lg">
               {label}
             </dt>
             <dd
-              className="font-display mt-2 text-2xl font-semibold leading-none tracking-[-0.02em] text-white xl:text-3xl 2xl:text-4xl"
+              className="font-display mt-2 text-3xl font-bold leading-none tracking-[-0.02em] text-white xl:text-4xl 2xl:text-[44px]"
               title={days.some((day) => day[field] == null)
                 ? (es ? "Solo se suman los registros disponibles" : "Recorded values only")
                 : undefined}
             >
               {readout(result && (result[field] ?? 0))}
               {field === "loot_bags" && result && (
-                <span className="ml-2 text-xs font-medium tracking-normal text-zinc-400">
+                <span className="ml-2 text-xs font-medium tracking-normal text-slate-200">
                   {es
                     ? (result.loot_bags === 1 ? "bolsa" : "bolsas")
                     : (result.loot_bags === 1 ? "bag" : "bags")}

@@ -18,24 +18,52 @@ const GUILD_SEARCH_CACHE_TTL_SECS: u64 = 300;
 const MAX_GUILD_SEARCH_CACHE_ENTRIES: usize = 64;
 /// Increment whenever `PlayerProfileSnapshot` gains new Killboard fields (e.g. `victim_inventory`, `Food`, `Potion`)
 /// so stale SQLite snapshots automatically trigger a fresh background sync on first load.
-pub const SNAPSHOT_SCHEMA_VERSION: u32 = 3;
+pub const SNAPSHOT_SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Error)]
 pub enum KillboardError {
-    #[error("No se pudo conectar con los servidores de Albion ({0})")]
+    #[error("No se pudo conectar con los servidores de Albion. Comprueba tu conexión e inténtalo de nuevo.")]
     Http(#[from] reqwest::Error),
-    #[error("El servidor de Albion devolvió HTTP {0}")]
+    #[error("{}", format_http_status_es(*.0))]
     HttpStatus(u16),
-    #[error("Error de almacenamiento local: {0}")]
+    #[error("No se pudieron leer los datos guardados.")]
     Storage(#[from] StorageError),
-    #[error("Respuesta inesperada del servidor de Albion ({0})")]
+    #[error("El servidor de Albion devolvió una respuesta temporalmente incompleta. Inténtalo de nuevo en unos segundos.")]
     Json(#[from] serde_json::Error),
+    #[error("{0}")]
+    UnexpectedResponse(String),
     #[error("Fecha UTC inválida: {0}")]
     InvalidUtcTimestamp(String),
     #[error("Selecciona primero un gremio válido para cargar sus bajas")]
     MissingGuildFilter,
     #[error("No se encontró el personaje '{0}' en esa región")]
     PlayerNotFound(String),
+}
+
+fn format_http_status_es(code: u16) -> String {
+    match code {
+        429 => "Demasiadas consultas seguidas al servidor de Albion. Espera unos segundos e inténtalo de nuevo.".to_string(),
+        500..=599 => "El servidor de Albion de esta región está ocupado temporalmente. Inténtalo de nuevo en unos segundos.".to_string(),
+        _ => format!("El servidor de Albion no pudo completar la consulta (HTTP {code})."),
+    }
+}
+
+fn parse_json_bytes_safely<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, KillboardError> {
+    let trimmed = bytes.trim_ascii();
+    if trimmed.is_empty() || trimmed.starts_with(b"<") {
+        return Err(KillboardError::UnexpectedResponse(
+            "El servidor de Albion devolvió una respuesta temporalmente incompleta. Inténtalo de nuevo en unos segundos.".to_string(),
+        ));
+    }
+    serde_json::from_slice::<T>(trimmed).map_err(KillboardError::Json)
+}
+
+async fn decode_killboard_json<T: serde::de::DeserializeOwned>(
+    resp: reqwest::Response,
+) -> Result<T, KillboardError> {
+    let bytes = super::http::json_bytes(resp, 32 * 1024 * 1024)
+        .await.map_err(|e| KillboardError::UnexpectedResponse(e.into()))?;
+    parse_json_bytes_safely::<T>(&bytes)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -170,6 +198,8 @@ pub struct PlayerProfileSnapshot {
     pub guild_id: Option<String>,
     pub guild_name: Option<String>,
     pub alliance_name: Option<String>,
+    #[serde(default, rename = "allianceTag", alias = "alliance_tag")]
+    pub alliance_tag: Option<String>,
     pub kill_fame: i64,
     pub death_fame: i64,
     #[serde(default)]
@@ -187,11 +217,11 @@ pub struct PlayerProfileSnapshot {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EquipmentSlot {
-    #[serde(rename = "Type")]
+    #[serde(rename = "Type", default, deserialize_with = "de_lossy_string")]
     pub item_type: String,
-    #[serde(rename = "Quality", default)]
+    #[serde(rename = "Quality", default, deserialize_with = "de_lossy_u8")]
     pub quality: u8,
-    #[serde(rename = "Count", default)]
+    #[serde(rename = "Count", default, deserialize_with = "de_lossy_i64")]
     pub count: i64,
 }
 
@@ -200,6 +230,117 @@ where
     D: serde::Deserializer<'de>,
 {
     Ok(Option::<T>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+fn de_lossy_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::String(s)) => s,
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    })
+}
+
+fn de_lossy_opt_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::String(s)) => Some(s),
+        Some(serde_json::Value::Number(n)) => Some(n.to_string()),
+        _ => None,
+    })
+}
+
+fn de_lossy_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok()))
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64))
+            .unwrap_or(0),
+        Some(serde_json::Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| s.trim().parse::<f64>().ok().filter(|n| n.is_finite()).map(|f| f.round() as i64))
+            .unwrap_or(0),
+        _ => 0,
+    })
+}
+
+fn de_lossy_opt_i64<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Number(n)) => n
+            .as_i64()
+            .or_else(|| n.as_u64().and_then(|u| i64::try_from(u).ok()))
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(|f| f.round() as i64)),
+        Some(serde_json::Value::String(s)) => s
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .or_else(|| s.trim().parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| f.round() as i64)),
+        _ => None,
+    })
+}
+
+fn de_lossy_f64<'de, D>(deserializer: D) -> Result<f64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|f| f.is_finite()).unwrap_or(0.0),
+        Some(serde_json::Value::String(s)) => s
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|f| f.is_finite())
+            .unwrap_or(0.0),
+        _ => 0.0,
+    })
+}
+
+fn de_lossy_opt_f64<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(match val {
+        Some(serde_json::Value::Number(n)) => n.as_f64().filter(|f| f.is_finite()),
+        Some(serde_json::Value::String(s)) => {
+            s.trim().parse::<f64>().ok().filter(|f| f.is_finite())
+        }
+        _ => None,
+    })
+}
+
+fn de_lossy_u32<'de, D>(deserializer: D) -> Result<u32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let n = de_lossy_i64(deserializer)?;
+    Ok(u32::try_from(n.max(0)).unwrap_or(u32::MAX))
+}
+
+fn de_lossy_u8<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let n = de_lossy_i64(deserializer)?;
+    Ok(u8::try_from(n.clamp(0, i64::from(u8::MAX))).unwrap_or(0))
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -228,137 +369,140 @@ pub struct KillboardEquipment {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct KillboardActor {
-    #[serde(rename = "Id", default, deserialize_with = "null_default")]
+    #[serde(rename = "Id", default, deserialize_with = "de_lossy_string")]
     pub id: String,
-    #[serde(rename = "Name", default, deserialize_with = "null_default")]
+    #[serde(rename = "Name", default, deserialize_with = "de_lossy_string")]
     pub name: String,
-    #[serde(rename = "GuildId", default, deserialize_with = "null_default")]
+    #[serde(rename = "GuildId", default, deserialize_with = "de_lossy_string")]
     pub guild_id: String,
-    #[serde(rename = "GuildName", default, deserialize_with = "null_default")]
+    #[serde(rename = "GuildName", default, deserialize_with = "de_lossy_string")]
     pub guild_name: String,
-    #[serde(rename = "AllianceName", default, deserialize_with = "null_default")]
+    #[serde(rename = "AllianceName", default, deserialize_with = "de_lossy_string")]
     pub alliance_name: String,
-    #[serde(rename = "AllianceTag", default, deserialize_with = "null_default")]
+    #[serde(rename = "AllianceTag", default, deserialize_with = "de_lossy_string")]
     pub alliance_tag: String,
     #[serde(
         rename = "AverageItemPower",
         default,
-        deserialize_with = "null_default"
+        deserialize_with = "de_lossy_f64"
     )]
     pub average_item_power: f64,
     #[serde(rename = "Equipment", default, deserialize_with = "null_default")]
     pub equipment: KillboardEquipment,
     #[serde(rename = "Inventory", default, deserialize_with = "null_default")]
     pub inventory: Vec<Option<EquipmentSlot>>,
-    #[serde(rename = "DamageDone", alias = "damageDone", default)]
+    #[serde(
+        rename = "DamageDone",
+        alias = "damageDone",
+        default,
+        deserialize_with = "de_lossy_opt_f64"
+    )]
     pub damage_done: Option<f64>,
     #[serde(
         rename = "SupportHealingDone",
         alias = "HealingDone",
         alias = "supportHealingDone",
-        default
+        default,
+        deserialize_with = "de_lossy_opt_f64"
     )]
     pub healing_done: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KillboardEventRaw {
-    #[serde(rename = "EventId")]
+    #[serde(rename = "EventId", default, deserialize_with = "de_lossy_i64")]
     pub event_id: i64,
-    #[serde(rename = "TimeStamp")]
+    #[serde(rename = "TimeStamp", default, deserialize_with = "de_lossy_string")]
     pub timestamp: String,
-    #[serde(rename = "BattleId", default)]
+    #[serde(rename = "BattleId", default, deserialize_with = "de_lossy_i64")]
     pub battle_id: i64,
-    #[serde(rename = "TotalVictimKillFame", default)]
+    #[serde(
+        rename = "TotalVictimKillFame",
+        default,
+        deserialize_with = "de_lossy_i64"
+    )]
     pub total_victim_kill_fame: i64,
     #[serde(
         rename = "numberOfParticipants",
         alias = "NumberOfParticipants",
         default,
-        deserialize_with = "null_default"
+        deserialize_with = "de_lossy_u32"
     )]
     pub number_of_participants: u32,
     #[serde(
         rename = "groupMemberCount",
         alias = "GroupMemberCount",
         default,
-        deserialize_with = "null_default"
+        deserialize_with = "de_lossy_u32"
     )]
     pub group_member_count: u32,
-    #[serde(rename = "Killer", default)]
+    #[serde(rename = "Killer", default, deserialize_with = "null_default")]
     pub killer: KillboardActor,
-    #[serde(rename = "Victim", default)]
+    #[serde(rename = "Victim", default, deserialize_with = "null_default")]
     pub victim: KillboardActor,
     #[serde(
         rename = "Participants",
         alias = "participants",
         default,
-        deserialize_with = "null_default"
+        deserialize_with = "super::http::de_vec_skip_invalid"
     )]
     pub participants: Vec<KillboardActor>,
     #[serde(
         rename = "GroupMembers",
         alias = "groupMembers",
         default,
-        deserialize_with = "null_default"
+        deserialize_with = "super::http::de_vec_skip_invalid"
     )]
     pub group_members: Vec<KillGroupMember>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct SearchApiResponse {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::http::de_vec_skip_invalid")]
     guilds: Vec<SearchGuildRaw>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "super::http::de_vec_skip_invalid")]
     players: Vec<SearchPlayerRaw>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct SearchPlayerRaw {
-    #[serde(rename = "Id")]
+    #[serde(rename = "Id", default, deserialize_with = "de_lossy_string")]
     id: String,
-    #[serde(rename = "Name")]
+    #[serde(rename = "Name", default, deserialize_with = "de_lossy_string")]
     name: String,
-    #[serde(rename = "GuildId", default)]
+    #[serde(rename = "GuildId", default, deserialize_with = "de_lossy_opt_string")]
     guild_id: Option<String>,
-    #[serde(rename = "GuildName", default)]
+    #[serde(rename = "GuildName", default, deserialize_with = "de_lossy_opt_string")]
     guild_name: Option<String>,
-    #[serde(rename = "AllianceName", default)]
+    #[serde(rename = "AllianceName", default, deserialize_with = "de_lossy_opt_string")]
     alliance_name: Option<String>,
-    #[serde(rename = "KillFame", default)]
+    #[serde(rename = "KillFame", default, deserialize_with = "de_lossy_i64")]
     kill_fame: i64,
-    #[serde(rename = "DeathFame", default)]
+    #[serde(rename = "DeathFame", default, deserialize_with = "de_lossy_i64")]
     death_fame: i64,
-}
-
-fn de_opt_i64<'de, D>(deserializer: D) -> Result<i64, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Ok(Option::<i64>::deserialize(deserializer)?.unwrap_or(0))
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct PveStatisticsRaw {
-    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Total", default, deserialize_with = "de_lossy_i64")]
     total: i64,
-    #[serde(rename = "Royal", default)]
+    #[serde(rename = "Royal", default, deserialize_with = "de_lossy_opt_i64")]
     royal: Option<i64>,
-    #[serde(rename = "Outlands", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Outlands", default, deserialize_with = "de_lossy_i64")]
     outlands: i64,
-    #[serde(rename = "Avalon", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Avalon", default, deserialize_with = "de_lossy_i64")]
     avalon: i64,
-    #[serde(rename = "Mists", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Mists", default, deserialize_with = "de_lossy_i64")]
     mists: i64,
-    #[serde(rename = "Hellgate", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Hellgate", default, deserialize_with = "de_lossy_i64")]
     hellgate: i64,
-    #[serde(rename = "CorruptedDungeon", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "CorruptedDungeon", default, deserialize_with = "de_lossy_i64")]
     corrupted_dungeon: i64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct GatheringTotalRaw {
-    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Total", default, deserialize_with = "de_lossy_i64")]
     total: i64,
 }
 
@@ -370,7 +514,7 @@ struct GatheringStatisticsRaw {
 
 #[derive(Debug, Clone, Default, Deserialize)]
 struct CraftingStatisticsRaw {
-    #[serde(rename = "Total", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "Total", default, deserialize_with = "de_lossy_i64")]
     total: i64,
 }
 
@@ -382,31 +526,31 @@ struct LifetimeStatisticsRaw {
     gathering: Option<GatheringStatisticsRaw>,
     #[serde(rename = "Crafting", default)]
     crafting: Option<CraftingStatisticsRaw>,
-    #[serde(rename = "FishingFame", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "FishingFame", default, deserialize_with = "de_lossy_i64")]
     fishing_fame: i64,
-    #[serde(rename = "FarmingFame", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "FarmingFame", default, deserialize_with = "de_lossy_i64")]
     farming_fame: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct PlayerDetailRaw {
-    #[serde(rename = "Id")]
+    #[serde(rename = "Id", default, deserialize_with = "de_lossy_string")]
     id: String,
-    #[serde(rename = "Name")]
+    #[serde(rename = "Name", default, deserialize_with = "de_lossy_string")]
     name: String,
-    #[serde(rename = "GuildId", default)]
+    #[serde(rename = "GuildId", default, deserialize_with = "de_lossy_opt_string")]
     guild_id: Option<String>,
-    #[serde(rename = "GuildName", default)]
+    #[serde(rename = "GuildName", default, deserialize_with = "de_lossy_opt_string")]
     guild_name: Option<String>,
-    #[serde(rename = "AllianceName", default)]
+    #[serde(rename = "AllianceName", default, deserialize_with = "de_lossy_opt_string")]
     alliance_name: Option<String>,
-    #[serde(rename = "AllianceTag", default)]
+    #[serde(rename = "AllianceTag", default, deserialize_with = "de_lossy_opt_string")]
     alliance_tag: Option<String>,
-    #[serde(rename = "KillFame", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "KillFame", default, deserialize_with = "de_lossy_i64")]
     kill_fame: i64,
-    #[serde(rename = "DeathFame", default, deserialize_with = "de_opt_i64")]
+    #[serde(rename = "DeathFame", default, deserialize_with = "de_lossy_i64")]
     death_fame: i64,
-    #[serde(rename = "FameRatio", default)]
+    #[serde(rename = "FameRatio", default, deserialize_with = "de_lossy_f64")]
     fame_ratio: f64,
     #[serde(rename = "LifetimeStatistics", default)]
     lifetime_statistics: Option<LifetimeStatisticsRaw>,
@@ -414,28 +558,29 @@ struct PlayerDetailRaw {
 
 #[derive(Debug, Clone, Deserialize)]
 struct SearchGuildRaw {
-    #[serde(rename = "Id")]
+    #[serde(rename = "Id", default, deserialize_with = "de_lossy_string")]
     id: String,
-    #[serde(rename = "Name")]
+    #[serde(rename = "Name", default, deserialize_with = "de_lossy_string")]
     name: String,
-    #[serde(rename = "AllianceName")]
+    #[serde(rename = "AllianceName", default, deserialize_with = "de_lossy_opt_string")]
     alliance_name: Option<String>,
-    #[serde(rename = "KillFame", default)]
+    #[serde(rename = "KillFame", default, deserialize_with = "de_lossy_i64")]
     kill_fame: i64,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct GuildMemberRaw {
-    #[serde(rename = "Name")]
+    #[serde(rename = "Name", default, deserialize_with = "de_lossy_string")]
     name: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 struct BattleRaw {
+    #[serde(default, deserialize_with = "de_lossy_i64")]
     id: i64,
-    #[serde(rename = "startTime", default)]
+    #[serde(rename = "startTime", default, deserialize_with = "de_lossy_string")]
     start_time: String,
-    #[serde(rename = "endTime", default)]
+    #[serde(rename = "endTime", default, deserialize_with = "de_lossy_string")]
     end_time: String,
 }
 
@@ -673,7 +818,12 @@ impl Default for KillboardClient {
 impl KillboardClient {
     pub fn new() -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!(
+                "Pandora/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/giomarhuacho150/Pandora)"
+            ))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(25))
             .pool_idle_timeout(Duration::from_secs(30))
@@ -701,7 +851,7 @@ impl KillboardClient {
                 Ok(resp) if resp.status().is_success() => return Ok(resp),
                 Ok(resp) => {
                     let code = resp.status().as_u16();
-                    let retryable = code == 408 || code == 429 || code >= 500;
+                    let retryable = code == 408 || code >= 500;
                     last_status = Some(code);
                     if !retryable || attempt == 2 {
                         return Err(KillboardError::HttpStatus(code));
@@ -750,10 +900,11 @@ impl KillboardClient {
 
         let url = format!("{}/search", server.killboard_base_url());
         let resp = self.get_with_retry(&url, &[("q", q)]).await?;
-        let parsed: SearchApiResponse = resp.json().await?;
+        let parsed: SearchApiResponse = decode_killboard_json(resp).await?;
         let hits: Vec<GuildSearchHit> = parsed
             .guilds
             .into_iter()
+            .filter(|g| !g.id.trim().is_empty() && !g.name.trim().is_empty())
             .map(|g| GuildSearchHit {
                 id: g.id,
                 name: g.name,
@@ -799,8 +950,12 @@ impl KillboardClient {
         }
         let url = format!("{}/guilds/{gid}/members", server.killboard_base_url());
         let resp = self.get_with_retry(&url, &[]).await?;
-        let members: Vec<GuildMemberRaw> = resp.json().await?;
-        Ok(members.into_iter().map(|m| m.name).collect())
+        let members: Vec<GuildMemberRaw> = decode_killboard_json(resp).await?;
+        Ok(members
+            .into_iter()
+            .map(|m| m.name)
+            .filter(|n| !n.trim().is_empty())
+            .collect())
     }
 
     pub async fn fetch_cta_deaths(
@@ -836,17 +991,18 @@ impl KillboardClient {
 
         // If guild_id is available, inspect recent guild battles overlapping the UTC window first.
         if let Some(gid) = clean_gid {
-            let battles_url = format!("{}/battles", server.killboard_base_url());
-            match self
-                .get_with_retry(
-                    &battles_url,
-                    &[("guildId", gid), ("limit", "30"), ("sort", "recent")],
-                )
-                .await
+            let battles_url = super::battles::recent_battles_url(server, Some(gid), 0);
+            match self.get_with_retry(&battles_url, &[]).await
             {
                 Ok(resp) => {
-                    if let Ok(battles) = resp.json::<Vec<BattleRaw>>().await {
-                        for battle in battles.into_iter().take(15) {
+                    if let Ok(mut battles) = decode_killboard_json::<Vec<BattleRaw>>(resp).await {
+                        battles.sort_by_cached_key(|b| std::cmp::Reverse((
+                            DateTime::parse_from_rfc3339(&b.end_time)
+                                .or_else(|_| DateTime::parse_from_rfc3339(&b.start_time)).ok(),
+                            b.id,
+                        )));
+                        let mut remaining = 15;
+                        for battle in battles.into_iter().filter(|b| b.id > 0) {
                             let battle_overlaps = {
                                 let b_start = DateTime::parse_from_rfc3339(&battle.start_time)
                                     .ok()
@@ -868,6 +1024,8 @@ impl KillboardClient {
                                 continue;
                             }
 
+                            if remaining == 0 { break; }
+                            remaining -= 1;
                             let ev_url = format!(
                                 "{}/events/battle/{}",
                                 server.killboard_base_url(),
@@ -877,11 +1035,19 @@ impl KillboardClient {
                                 .get_with_retry(&ev_url, &[("limit", "51"), ("offset", "0")])
                                 .await
                             {
-                                if let Ok(mut evs) = ev_resp.json::<Vec<KillboardEventRaw>>().await {
+                                if let Ok(mut evs) =
+                                    decode_killboard_json::<Vec<KillboardEventRaw>>(ev_resp).await
+                                {
                                     collected_events.append(&mut evs);
+                                } else {
+                                    warning = Some("Albion devolvió bajas incompletas.".to_string());
                                 }
+                            } else {
+                                warning = Some("No se pudieron consultar todas las bajas.".to_string());
                             }
                         }
+                    } else {
+                        warning = Some("Albion devolvió una lista de batallas incompleta.".to_string());
                     }
                 }
                 Err(KillboardError::HttpStatus(code)) => {
@@ -904,7 +1070,9 @@ impl KillboardClient {
                 .await
             {
                 Ok(resp) => {
-                    if let Ok(mut evs) = resp.json::<Vec<KillboardEventRaw>>().await {
+                    if let Ok(mut evs) =
+                        decode_killboard_json::<Vec<KillboardEventRaw>>(resp).await
+                    {
                         collected_events.append(&mut evs);
                     }
                 }
@@ -951,10 +1119,11 @@ impl KillboardClient {
         }
         let url = format!("{}/search", server.killboard_base_url());
         let resp = self.get_with_retry(&url, &[("q", q)]).await?;
-        let parsed: SearchApiResponse = resp.json().await?;
+        let parsed: SearchApiResponse = decode_killboard_json(resp).await?;
         Ok(parsed
             .players
             .into_iter()
+            .filter(|p| !p.id.trim().is_empty() && !p.name.trim().is_empty())
             .map(|p| PlayerSearchHit {
                 id: p.id,
                 name: p.name,
@@ -988,6 +1157,9 @@ impl KillboardClient {
                 (exact.id.clone(), Some(exact.name.clone()))
             };
 
+        if player_id.len() > 128 || !player_id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_=".contains(&c)) {
+            return Err(KillboardError::UnexpectedResponse("Personaje no válido.".into()));
+        }
         let base = server.killboard_base_url();
         let detail_url = format!("{base}/players/{player_id}");
         let kills_url = format!("{base}/players/{player_id}/kills");
@@ -1000,19 +1172,23 @@ impl KillboardClient {
         );
 
         let detail_resp = detail_res?;
-        let mut detail: PlayerDetailRaw = detail_resp.json().await?;
+        let mut detail: PlayerDetailRaw = decode_killboard_json(detail_resp).await?;
         if detail.name.trim().is_empty() {
             if let Some(official) = matched_official_name {
                 detail.name = official;
             }
         }
 
+        if detail.id != player_id || detail.name.trim().is_empty() {
+            return Err(KillboardError::UnexpectedResponse("El perfil recibido está incompleto.".into()));
+        }
+
         let kills: Vec<KillboardEventRaw> = match kills_res {
-            Ok(resp) => resp.json().await.unwrap_or_default(),
+            Ok(resp) => decode_killboard_json(resp).await.unwrap_or_default(),
             Err(_) => Vec::new(),
         };
         let deaths: Vec<KillboardEventRaw> = match deaths_res {
-            Ok(resp) => resp.json().await.unwrap_or_default(),
+            Ok(resp) => decode_killboard_json(resp).await.unwrap_or_default(),
             Err(_) => Vec::new(),
         };
 
@@ -1490,16 +1666,15 @@ fn build_player_snapshot(
         0.0
     };
 
+    let alliance_tag = detail
+        .alliance_tag
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let alliance_name = detail
         .alliance_name
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
-        .or_else(|| {
-            detail
-                .alliance_tag
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty())
-        });
+        .or_else(|| alliance_tag.clone());
 
     let raw_life = detail.lifetime_statistics.unwrap_or_default();
     let raw_pve = raw_life.pve.unwrap_or_default();
@@ -1538,6 +1713,7 @@ fn build_player_snapshot(
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
         alliance_name,
+        alliance_tag,
         kill_fame: detail.kill_fame.max(0),
         death_fame: detail.death_fame.max(0),
         pve_fame,
@@ -1782,6 +1958,23 @@ mod tests {
     }
 
     #[test]
+    fn profile_serializes_tag_separately_and_accepts_legacy_snapshots() {
+        let detail = serde_json::from_str(
+            r#"{
+            "Id":"p", "Name":"Player", "AllianceName":"Linea de eucalipto", "AllianceTag":" TIMBA "
+        }"#,
+        )
+        .unwrap();
+        let snap = build_player_snapshot(AlbionServer::Europe, detail, &[], &[], String::new());
+        let mut json = serde_json::to_value(snap).unwrap();
+        assert_eq!(json["allianceTag"], "TIMBA");
+        assert_eq!(json["alliance_name"], "Linea de eucalipto");
+        json.as_object_mut().unwrap().remove("allianceTag");
+        let legacy: PlayerProfileSnapshot = serde_json::from_value(json).unwrap();
+        assert_eq!(legacy.alliance_tag, None);
+    }
+
+    #[test]
     fn parses_pve_fame_and_alliance_tag_from_albion_player_json() {
         let raw = r#"{
             "Id": "p-99",
@@ -1989,5 +2182,81 @@ mod tests {
         assert_eq!(inv[1].type_id, "T8_BAG");
         assert_eq!(inv[1].quality, 3);
         assert_eq!(inv[1].count, 1);
+    }
+
+    #[test]
+    fn europe_null_fields_and_html_errors_decode_gracefully() {
+        let search_json = br#"{
+            "guilds": null,
+            "players": [
+                {
+                    "Id": "eu-1",
+                    "Name": "santiago",
+                    "GuildId": null,
+                    "GuildName": null,
+                    "AllianceName": null,
+                    "KillFame": null,
+                    "DeathFame": 12345.0
+                },
+                { "broken": true }
+            ]
+        }"#;
+        let parsed: SearchApiResponse =
+            parse_json_bytes_safely(search_json).expect("search parses despite nulls");
+        assert!(parsed.guilds.is_empty());
+        assert_eq!(parsed.players.len(), 2);
+        assert_eq!(parsed.players[0].name, "santiago");
+        assert_eq!(parsed.players[0].kill_fame, 0);
+        assert_eq!(parsed.players[0].death_fame, 12345);
+
+        let detail_json = br#"{
+            "Id": "eu-1",
+            "Name": "santiago",
+            "GuildId": null,
+            "GuildName": null,
+            "AllianceName": null,
+            "AllianceTag": null,
+            "KillFame": null,
+            "DeathFame": null,
+            "FameRatio": null,
+            "LifetimeStatistics": {
+                "PvE": { "Total": 55000.0, "Royal": null, "Outlands": 5000 },
+                "FishingFame": null,
+                "FarmingFame": null
+            }
+        }"#;
+        let detail: PlayerDetailRaw =
+            parse_json_bytes_safely(detail_json).expect("detail parses with null FameRatio");
+        assert_eq!(detail.name, "santiago");
+        assert_eq!(detail.fame_ratio, 0.0);
+        assert_eq!(detail.kill_fame, 0);
+        assert_eq!(
+            detail
+                .lifetime_statistics
+                .and_then(|l| l.pve)
+                .map(|p| p.total),
+            Some(55000)
+        );
+
+        let slot_json = br#"{ "Type": null, "Quality": null, "Count": null }"#;
+        let slot: EquipmentSlot = parse_json_bytes_safely(slot_json).expect("slot handles nulls");
+        assert_eq!(slot.item_type, "");
+        assert_eq!(slot.quality, 0);
+        assert_eq!(slot.count, 0);
+
+        let html_err = parse_json_bytes_safely::<SearchApiResponse>(b"  <html>502 Bad Gateway</html>")
+            .expect_err("html body rejected");
+        let msg = html_err.to_string();
+        assert!(!msg.to_lowercase().contains("error decoding response body"));
+        assert!(msg.contains("servidor de Albion"));
+
+        let empty_err = parse_json_bytes_safely::<SearchApiResponse>(b"   ")
+            .expect_err("empty body rejected");
+        assert!(!empty_err.to_string().to_lowercase().contains("error decoding response body"));
+
+        assert!(!KillboardError::HttpStatus(429)
+            .to_string()
+            .to_lowercase()
+            .contains("error decoding"));
     }
 }

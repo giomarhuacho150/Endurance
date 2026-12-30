@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { useAnchoredLayer } from "../lib/useAnchoredLayer";
 import {
   ChevronDown,
   HeartPulse,
   Shield,
   Sword,
-  Swords,
   Users,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
@@ -64,23 +65,44 @@ function GearSlot({
   index: number;
   language: Language;
 }) {
-  const [name, setName] = useState("");
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [resolved, setResolved] = useState<{id: string; language: Language; name: string}>();
+  const anchor = useRef<HTMLDivElement>(null);
+  const tooltip = useRef<HTMLSpanElement>(null);
+  const tipId = useId();
   const id = slot?.Type ?? "";
   const tier = parseItemTier(id);
   const enchantment = parseEnchantmentFromItemId(id);
   const level = tier ? "T" + tier + (enchantment ? "." + enchantment : "") : "";
-  async function resolve() {
-    if (!id || name) return;
-    const item = await api
-      .lookupCatalogItem(stripEnchantmentFromItemId(id))
-      .catch(() => null);
-    if (item) setName(language === "es" ? item.name_es : item.name_en);
-  }
+  const open = !!id && (hovered || focused);
+  const name = resolved?.id === id && resolved.language === language ? resolved.name : "";
+  useAnchoredLayer(open, anchor, tooltip, "tip");
+  useEffect(() => {
+    if (!open || name) return;
+    let active = true;
+    void api.lookupCatalogItem(stripEnchantmentFromItemId(id)).then((item) => {
+      if (active && item) setResolved({ id, language, name: language === "es" ? item.name_es : item.name_en });
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [open, name, id, language]);
   return (
     <div
+      ref={anchor}
+      aria-describedby={open ? tipId : undefined}
       tabIndex={id ? 0 : undefined}
-      onFocus={resolve}
-      onMouseEnter={resolve}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}
+      onKeyDown={(event) => {
+        if (open && event.key === "Escape") {
+          event.stopPropagation();
+          event.preventDefault();
+          setFocused(false);
+          setHovered(false);
+        }
+      }}
       className="wl-animate-card gear-slot aspect-square h-auto! w-full! min-w-0 grid-cols-1 grid-rows-1"
       style={{
         borderColor: borders[enchantment],
@@ -94,6 +116,7 @@ function GearSlot({
             quality={slot?.Quality}
             size={90}
             alt={name || label}
+            hideTitle
             className="size-full! border-0! bg-transparent!"
           />
           {slot && slot.Count > 1 && (
@@ -103,9 +126,12 @@ function GearSlot({
       ) : (
         <span className="text-[10px] text-zinc-500">{label}</span>
       )}
-      <span role="tooltip" className="gear-tip">
-        {name || label} {level && " · " + level}
-      </span>
+      {open && createPortal(
+        <span ref={tooltip} id={tipId} popover="manual" role="tooltip" className="gear-tip">
+          {name || label} {level && " · " + level}
+        </span>,
+        anchor.current?.closest("dialog") ?? document.body,
+      )}
     </div>
   );
 }
@@ -182,15 +208,23 @@ function Contributors({
   assists,
   group,
   language,
+  defaultCollapsed = false,
 }: {
   killer: DuelPlayer;
   assists: KillAssist[];
   group: KillGroupMember[];
   language: Language;
+  defaultCollapsed?: boolean;
 }) {
   const members = group.filter((member) => member.name?.trim());
   const [panel, setPanel] = useState<"assists" | "group" | null>(
-    assists.length ? "assists" : members.length ? "group" : null,
+    defaultCollapsed
+      ? null
+      : assists.length
+        ? "assists"
+        : members.length
+          ? "group"
+          : null,
   );
   const es = language === "es";
   if (!assists.length && !members.length)
@@ -344,6 +378,8 @@ export function KillDuel({
   assists = [],
   inventory = [],
   language,
+  outcome = "kill",
+  defaultContributorsCollapsed = false,
 }: {
   killer: DuelPlayer;
   victim: DuelPlayer;
@@ -354,6 +390,8 @@ export function KillDuel({
   assists?: KillAssist[];
   inventory?: VictimInventoryItem[];
   language: Language;
+  outcome?: "kill" | "death";
+  defaultContributorsCollapsed?: boolean;
 }) {
   const es = language === "es";
   const groupSize =
@@ -366,7 +404,25 @@ export function KillDuel({
       <div className="duel-grid">
         <PaperDoll killer player={killer} language={language} />
         <div className="flex flex-col justify-center border-x border-white/[0.08] bg-canvas/60 px-3 py-4 text-center 2xl:px-5">
-          <Swords size={19} className="mx-auto mb-2 text-zinc-400" />
+          {outcome === "death" ? (
+            <img
+              src="/assets/icons/albion/CURSOR_execute_crystal.png"
+              alt=""
+              width={30}
+              height={30}
+              draggable={false}
+              className="mx-auto mb-2 size-[30px] shrink-0 object-contain"
+            />
+          ) : (
+            <img
+              src="/assets/icons/albion/icon_module_attack.png"
+              alt=""
+              width={32}
+              height={32}
+              draggable={false}
+              className="mx-auto mb-2 size-8 shrink-0 object-contain"
+            />
+          )}
           <span className="text-xs text-zinc-400">
             {es ? "Fama de baja" : "Kill fame"}
           </span>
@@ -422,6 +478,7 @@ export function KillDuel({
               assists={assists}
               group={groupMembers}
               language={language}
+              defaultCollapsed={defaultContributorsCollapsed}
             />
           )}
         </div>

@@ -12,7 +12,7 @@ import {
 import { PlayerAvatar } from "./PlayerAvatar";
 import {
   DiagonalServerSelector,
-  serverArtworkPath,
+  ServerArtwork,
 } from "./ServerSelectorModal";
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
@@ -165,24 +165,19 @@ export function WelcomeGate({
     );
   }
 
-  const activeArtwork = serverArtworkPath(selectedServer);
-
   return (
     <div className="relative isolate h-screen w-screen overflow-y-auto bg-canvas">
-      <img
-        key={activeArtwork}
-        className="wl-animate-fade pointer-events-none fixed inset-0 -z-20 h-full w-full object-cover"
-        src={activeArtwork}
-        alt=""
-      />
+      <div className="server-landscape pointer-events-none fixed inset-0 -z-20 overflow-hidden">
+        <ServerArtwork server={selectedServer} />
+      </div>
       <div
         aria-hidden
-        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,#161B2666,#161B26D9),linear-gradient(transparent_35%,#161B2680)]"
+        className="pointer-events-none fixed inset-0 -z-10 bg-[radial-gradient(ellipse_at_center,#10162370,#10162335),linear-gradient(transparent_48%,#10162366)]"
       />
       <button
         type="button"
         disabled={verifying}
-        className="absolute top-5 left-6 flex items-center gap-2 py-2 text-[13px] font-medium text-zinc-300 drop-shadow-md hover:text-white"
+        className="pandora-press absolute top-5 left-6 flex items-center gap-2 rounded-full bg-canvas/45 px-3 py-2 text-[13px] font-medium text-white hover:bg-canvas/60"
         onClick={() => setStep("server")}
       >
         <ArrowLeft size={16} />
@@ -232,88 +227,135 @@ export function WelcomeGate({
               </div>
             );
           })}
-          {addingAccount ? (
-            <form
-              onSubmit={handleSubmitAddAccount}
-              className="wl-animate-card relative flex min-h-[var(--portrait)] w-72 flex-col justify-center gap-4 rounded-xl border border-white/[0.16] bg-surface p-5"
-            >
+          <button
+            type="button"
+            disabled={verifying}
+            onClick={() => {
+              setAddingAccount(true);
+              setErrorMsg(null);
+            }}
+            className="profile-choice group flex w-[var(--portrait)] flex-col items-center text-zinc-200 hover:text-white focus:outline-none"
+          >
+            <span className="grid size-[var(--portrait)] place-items-center">
+              <span className="relative grid size-[78%] place-items-center rounded-full border border-white/25 bg-[radial-gradient(circle_at_35%_22%,rgba(255,255,255,0.17),rgba(18,24,38,0.36)_70%)] text-white/85 shadow-[inset_0_1px_0_rgba(255,255,255,0.32),0_12px_32px_rgba(6,10,18,0.44)] motion-safe:transition-[border-color,box-shadow,color] motion-safe:duration-300 group-hover:border-ice/65 group-hover:text-white group-hover:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(186,230,253,0.14),0_16px_38px_rgba(6,10,18,0.52)] group-focus-visible:border-ice/65 group-focus-visible:shadow-[inset_0_1px_0_rgba(255,255,255,0.44),0_0_0_4px_rgba(186,230,253,0.20),0_16px_38px_rgba(6,10,18,0.52)]">
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-2.5 rounded-full border border-white/[0.11] motion-safe:transition-colors motion-safe:duration-300 group-hover:border-ice/35"
+                />
+                <Plus strokeWidth={1.5} size={42} />
+              </span>
+            </span>
+            <span className="font-display mt-4 text-[17px] leading-8 font-medium tracking-[-0.01em] drop-shadow-lg">
+              {isEs ? "Añadir personaje" : "Add character"}
+            </span>
+          </button>
+        </div>
+      </main>
+
+      {addingAccount && (
+        <div
+          className="fixed inset-0 z-30 flex items-center justify-center p-5"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !verifying) {
+              setAddingAccount(false);
+            }
+          }}
+        >
+          <div
+            aria-hidden="true"
+            className="pandora-modal-scrim pointer-events-none absolute inset-0"
+          />
+          <form
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="link-character-title"
+            onSubmit={handleSubmitAddAccount}
+            className="pandora-obsidian-shell relative z-10 flex w-full max-w-[440px] flex-col gap-5 overflow-hidden rounded-2xl p-6 text-white sm:p-7"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="space-y-1">
+                <span className="block text-[12px] font-semibold tracking-[0.03em] text-zinc-300">
+                  {serverLabel(selectedServer, language)}
+                </span>
+                <h2
+                  id="link-character-title"
+                  className="font-display text-[24px] leading-tight font-semibold tracking-[-0.025em] text-white"
+                >
+                  {isEs ? "Vincular personaje" : "Link character"}
+                </h2>
+              </div>
+
               <button
                 type="button"
+                disabled={verifying}
                 aria-label={isEs ? "Cerrar" : "Close"}
-                className="absolute top-3 right-3 p-1 text-zinc-400 hover:text-white"
+                className="pandora-press -mt-0.5 -mr-1 flex size-8 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
                 onClick={() => setAddingAccount(false)}
               >
                 <X size={16} />
               </button>
-              <h2 className="text-lg font-semibold">
-                {isEs ? "Vincular personaje" : "Link character"}
-              </h2>
-              <label className="relative">
-                <User
-                  className="absolute top-1/2 left-3 -translate-y-1/2 text-zinc-500"
-                  size={16}
-                />
-                <input
-                  value={nick}
-                  onChange={(e) => {
-                    setNick(e.target.value);
-                    setErrorMsg(null);
-                  }}
-                  placeholder={isEs ? "Nombre en Albion" : "Character name"}
-                  aria-label={t.homeNickPlaceholder}
-                  autoFocus
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={verifying}
-                  className="wl-input w-full rounded-lg py-3 pr-2 pl-9"
-                />
-              </label>
+            </div>
+
+            <label className="group relative block">
+              <User
+                className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-zinc-300 group-focus-within:text-ice"
+                size={18}
+              />
+              <input
+                value={nick}
+                onChange={(e) => {
+                  setNick(e.target.value);
+                  setErrorMsg(null);
+                }}
+                placeholder={isEs ? "Nombre exacto en Albion" : "Exact character name"}
+                aria-label={t.homeNickPlaceholder}
+                autoFocus
+                autoComplete="off"
+                spellCheck={false}
+                disabled={verifying}
+                className="h-[50px] w-full rounded-xl border border-white/[0.16] bg-black/26 pr-4 pl-11.5 text-[15px] font-medium text-white shadow-[inset_0_1px_2px_rgba(0,0,0,0.28)] placeholder:font-normal placeholder:text-zinc-400 hover:border-white/[0.24] focus:border-ice-sky/65 focus:bg-black/34 focus:shadow-[0_0_0_3px_rgba(125,211,252,0.14),inset_0_1px_0_rgba(255,255,255,0.10)] focus:outline-none disabled:opacity-55"
+              />
+            </label>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="wl-animate-fade relative flex items-start gap-2.5 rounded-xl border border-[#D9535F]/35 bg-[#D9535F]/14 px-3.5 py-2.5 text-[12.5px] leading-relaxed text-zinc-100"
+              >
+                <AlertCircle size={16} className="mt-0.5 shrink-0 text-[#f87171]" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2.5 pt-0.5">
+              <button
+                type="button"
+                disabled={verifying}
+                onClick={() => setAddingAccount(false)}
+                className="pandora-press inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 text-[13.5px] font-medium text-zinc-200 hover:border-white/[0.22] hover:bg-white/[0.10] hover:text-white disabled:opacity-40"
+              >
+                <ArrowLeft size={15} />
+                {isEs ? "Volver" : "Back"}
+              </button>
+
               <button
                 type="submit"
                 disabled={verifying || !nick.trim()}
-                className="wl-gold-action flex items-center justify-center gap-2 rounded-lg py-2.5 text-[13px]"
+                className="wl-btn-primary relative flex h-11 flex-1 items-center justify-center gap-2 rounded-xl px-5 text-[14.5px] shadow-[inset_0_1px_0_#ffffff,0_8px_22px_rgba(6,10,18,0.28)]"
               >
                 {verifying ? (
                   <RefreshCw size={16} className="animate-spin" />
                 ) : (
                   <>
-                    {t.homeStartBtn}
+                    <span>{t.homeStartBtn}</span>
                     <ArrowRight size={16} />
                   </>
                 )}
               </button>
-              {errorMsg && (
-                <div
-                  role="alert"
-                  className="wl-animate-fade flex items-start gap-2 text-xs text-zinc-300"
-                >
-                  <AlertCircle size={16} className="shrink-0 text-[#D9535F]" />
-                  {errorMsg}
-                </div>
-              )}
-            </form>
-          ) : (
-            <button
-              type="button"
-              disabled={verifying}
-              onClick={() => {
-                setAddingAccount(true);
-                setErrorMsg(null);
-              }}
-              className="profile-choice flex w-[var(--portrait)] flex-col items-center text-zinc-300 hover:text-white"
-            >
-              <span className="grid size-[var(--portrait)] place-items-center">
-                <span className="grid size-3/5 place-items-center rounded-full border border-white/30 bg-canvas/40">
-                  <Plus strokeWidth={1.4} size={44} />
-                </span>
-              </span>
-              <span className="mt-4 text-[15px] leading-8 font-medium drop-shadow-lg">
-                {isEs ? "Añadir personaje" : "Add character"}
-              </span>
-            </button>
-          )}
+            </div>
+          </form>
         </div>
-      </main>
+      )}
     </div>
   );
 }

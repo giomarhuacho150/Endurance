@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { memo, useId, useRef, useState } from "react";
 import {
   Backpack,
   Castle,
@@ -7,8 +7,12 @@ import {
   PackageOpen,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
+import { BannerArt } from "./BannerArt";
+import { SlidingIndicator } from "./TopNav";
 import { ChestIcon } from "./ChestIcon";
+import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
+import { liveLootDisplay } from "../lib/albionItems";
 import { formatCompactFame, formatSilver } from "../lib/i18n";
 import {
   computeHourlyRate,
@@ -41,7 +45,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
   const fame = computeHourlyRate(session.totalFame, elapsedMs);
   const max = Math.max(1, ...history.flatMap((p) => [p.silver, p.fame]));
   return (
-    <section className="flex items-center gap-6 rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
+    <section className="flex items-center gap-6 pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
       <dl className="min-w-[136px] space-y-2 text-xs">
         {(["silver", "fame"] as const).map((metric, i) => {
           const value = i ? fame : silver;
@@ -54,7 +58,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
                 <span
                   className={
                     "h-0.5 w-3 rounded " +
-                    (i ? "bg-[#9CB6CF]" : "bg-[#F4F4F5]")
+                    (i ? "bg-[#9CB6CF]" : "bg-ice-sky")
                   }
                 />
                 {i ? (es ? "Fama/h" : "Fame/h") : es ? "Plata/h" : "Silver/h"}
@@ -94,7 +98,7 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
                 )
                 .join(" ")}
               fill="none"
-              stroke={i ? "#9CB6CF" : "#F4F4F5"}
+              stroke={i ? "#9CB6CF" : "#7DD3FC"}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
               strokeLinejoin="round"
@@ -111,34 +115,188 @@ function Pace({ session, elapsedMs, language }: SessionProps) {
   );
 }
 
-export function CombatLootSession({
+// Keep sorting and the scrollable table independent of the one-second clock.
+const SessionLoot = memo(function SessionLoot({
+  recent, highlighted, language,
+}: {
+  recent: LiveSessionState["recentPickups"];
+  highlighted: LiveSessionState["highlightedLoot"];
+  language: Language;
+}) {
+  const [byValue, setByValue] = useState(false);
+  const items = byValue ? highlighted : recent;
+  const es = language === "es";
+  const number = (value: number) => formatSilver(value, language);
+  const sources = es
+    ? { bag: "Bolsa", chest: "Cofre", pickup: "Recogida" }
+    : { bag: "Bag", chest: "Chest", pickup: "Pickup" };
+  return (
+    <section
+      aria-labelledby="loot-heading"
+      className="session-loot relative isolate flex min-h-0 flex-col pandora-glass rounded-2xl"
+    >
+      <header className="relative isolate flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
+        <h2
+          id="loot-heading"
+          className="font-display text-lg font-semibold tracking-tight"
+        >
+          {es ? "Botín de la sesión" : "Session loot"}
+        </h2>
+        <div
+          role="group"
+          aria-labelledby="loot-heading"
+          className="relative isolate flex gap-1 rounded-full bg-white/[0.05] p-1"
+        >
+          <SlidingIndicator active={byValue ? "value" : "recent"} />
+          {[false, true].map((value) => (
+            <button
+              key={String(value)}
+              type="button"
+              aria-pressed={byValue === value}
+              onClick={() => setByValue(value)}
+              className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-ice aria-pressed:text-ice"
+            >
+              {value
+                ? es
+                  ? "Mayor valor"
+                  : "Highest value"
+                : es
+                  ? "Reciente"
+                  : "Recent"}
+            </button>
+          ))}
+        </div>
+      </header>
+      <div className="min-h-0 flex-1 overflow-auto rounded-b-2xl border-t border-white/[0.08]">
+        {!!items.length && (
+          <table className="w-full min-w-[640px] table-fixed text-left text-[13px]">
+            <thead className="sticky top-0 z-10 bg-[rgba(24,29,41,0.94)] text-xs text-slate-300">
+              <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
+                <th className="w-24">{es ? "Hora" : "Time"}</th>
+                <th>{es ? "Objeto" : "Item"}</th>
+                <th className="w-[14%] text-right">
+                  {es ? "Cantidad" : "Quantity"}
+                </th>
+                <th className="w-[18%]">{es ? "Origen" : "Source"}</th>
+                <th className="w-[20%] text-right">
+                  {es ? "Valor en plata" : "Silver value"}
+                </th>
+              </tr>
+            </thead>
+            <tbody className="pandora-rows divide-y divide-white/[0.08]">
+              {items.map((item) => {
+                const { icon, name } = liveLootDisplay(item.itemId, es ? item.nameEs : item.nameEn, es);
+                const rarity = chests.find(
+                  ([key]) => key === item.chestRarity,
+                );
+                return (
+                  <tr
+                    key={item.id}
+                    className="[&>td]:px-3 [&>td]:py-2.5"
+                  >
+                    <td className="font-display text-zinc-400">
+                      {item.pickedAtMs
+                        ? new Date(item.pickedAtMs)
+                            .toTimeString()
+                            .slice(0, 8)
+                        : "—"}
+                    </td>
+                    <td>
+                      <div className="flex items-center gap-3">
+                        <AlbionItemIcon
+                          itemId={icon}
+                          quality={item.quality}
+                          size={40}
+                          alt=""
+                        />
+                        <span
+                          className="truncate font-medium text-zinc-100"
+                          title={name}
+                        >
+                          {name}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="font-display text-right text-sm text-zinc-200">
+                      {number(item.quantity)}
+                    </td>
+                    <td className="text-zinc-400">
+                      {sources[item.source]}
+                      {rarity && ` · ${rarity[es ? 1 : 2]}`}
+                    </td>
+                    <td className="font-display text-right text-[15px] font-semibold text-ice wrap-anywhere">
+                      {item.estimatedSilver > 0
+                        ? number(item.estimatedSilver)
+                        : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+        {!items.length && (
+          <div className="relative isolate flex min-h-full flex-col items-start justify-end overflow-hidden p-[clamp(28px,3vw,60px)]">
+            <div className="absolute inset-0 -z-20 opacity-70">
+              <BannerArt src="/assets/banners/banner-26.jpg" />
+            </div>
+            <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_55%_30%,transparent,rgba(14,17,24,0.22)_80%),linear-gradient(180deg,rgba(14,17,24,0.18),transparent_25%,rgba(14,17,24,0.56)_93%)]" />
+            <PackageOpen
+              className="mb-4 text-zinc-300"
+              size={32}
+              strokeWidth={1.5}
+            />
+            <h3 className="text-[clamp(26px,2.1vw,38px)] font-semibold tracking-tight">
+              {es ? "Aún no hay botín" : "No loot yet"}
+            </h3>
+            <p className="mt-2 text-[13px] text-zinc-300 2xl:text-[15px]">
+              {es
+                ? "Los objetos aparecerán aquí cuando los recojas en Albion."
+                : "Items will appear here as you pick them up in Albion."}
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+});
+
+export const CombatLootSession = memo(function CombatLootSession({
   session,
   elapsedMs,
   language,
 }: SessionProps) {
-  const [byValue, setByValue] = useState(false);
   const es = language === "es";
   const number = (value: number) => formatSilver(value, language);
-  const items = byValue ? session.highlightedLoot : session.recentPickups;
   const bags = session.lootBags;
+  const topDrops = session.highlightedLoot.slice(0, 3).map((item) => ({
+    ...item,
+    ...liveLootDisplay(item.itemId, es ? item.nameEs : item.nameEn, es),
+  }));
   const counters = [
-    { icon: Backpack, values: [[es ? "Bolsas" : "Bags", bags.bagsOpened]] },
     {
-      icon: null,
       values: [
-        [es ? "Runas" : "Runes", bags.runes],
-        [es ? "Almas" : "Souls", bags.souls],
-        [es ? "Reliquias" : "Relics", bags.relics],
+        [es ? "Bolsas" : "Bags", bags.bagsOpened, "T4_SILVERBAG_NONTRADABLE", Backpack],
       ],
     },
     {
-      icon: Castle,
-      values: [[es ? "Mazmorras" : "Dungeons", session.dungeonsCompleted]],
+      values: [
+        [es ? "Runas" : "Runes", bags.runes, "T4_RUNE", Gem],
+        [es ? "Almas" : "Souls", bags.souls, "T4_SOUL", Gem],
+        [es ? "Reliquias" : "Relics", bags.relics, "T4_RELIC", Gem],
+      ],
+    },
+    {
+      values: [
+        [
+          es ? "Mazmorras" : "Dungeons",
+          session.dungeonsCompleted,
+          "T6_RANDOM_DUNGEON_SOLO_TOKEN_1",
+          Castle,
+        ],
+      ],
     },
   ] as const;
-  const sources = es
-    ? { bag: "Bolsa", chest: "Cofre", pickup: "Recogida" }
-    : { bag: "Bag", chest: "Chest", pickup: "Pickup" };
   const time = formatDurationHms(elapsedMs);
   // Keep the rates moving between Photon snapshots, including the first minute boundary.
   const fameRate =
@@ -148,7 +306,7 @@ export function CombatLootSession({
   const dps =
     elapsedMs === session.elapsedMs
       ? session.dps
-      : Math.round((session.damageDealt * 1000) / Math.max(1, elapsedMs));
+      : perSecond(session.damageDealt, elapsedMs);
   const metrics = [
     {
       label: es ? "Tiempo" : "Time",
@@ -178,8 +336,8 @@ export function CombatLootSession({
   ];
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <dl className="grid shrink-0 grid-cols-2 gap-y-4 divide-white/[0.08] border-b border-white/[0.08] py-3 md:grid-cols-[0.88fr_1.08fr_0.96fr_1.22fr] md:divide-x 2xl:py-5">
+    <div className="flex min-h-0 flex-1 flex-col tabular-nums">
+      <dl className="pandora-glass mt-4 grid shrink-0 grid-cols-2 gap-y-4 divide-white/[0.08] rounded-2xl px-5 py-3 md:grid-cols-[0.88fr_1.08fr_0.96fr_1.22fr] md:divide-x 2xl:py-5">
         {metrics.map(
           ({
             label,
@@ -199,7 +357,7 @@ export function CombatLootSession({
                 {label}
               </dt>
               <dd
-                className={`font-display my-2 tabular-nums leading-none ${currency ? "text-3xl font-bold text-white xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
+                className={`font-display my-2 wrap-anywhere tabular-nums leading-tight ${currency ? "text-3xl font-bold text-ice xl:text-4xl" : "text-2xl font-semibold text-zinc-100 xl:text-3xl"}`}
               >
                 {value}
               </dd>
@@ -245,134 +403,11 @@ export function CombatLootSession({
       </dl>
 
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-5 pt-4 2xl:gap-6 2xl:pt-6">
-        <section
-          aria-labelledby="loot-heading"
-          className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface"
-        >
-          <header className="flex shrink-0 items-center justify-between px-5 py-3">
-            <h2
-              id="loot-heading"
-              className="text-[17px] font-semibold tracking-tight"
-            >
-              {es ? "Botín de la sesión" : "Session loot"}
-            </h2>
-            <div className="flex rounded-lg border border-white/[0.08] bg-inset p-0.5">
-              {[false, true].map((value) => (
-                <button
-                  key={String(value)}
-                  type="button"
-                  aria-pressed={byValue === value}
-                  onClick={() => setByValue(value)}
-                  className="rounded-md px-3 py-1.5 text-xs font-medium text-zinc-400 hover:text-zinc-100 aria-pressed:bg-elevated aria-pressed:text-zinc-100"
-                >
-                  {value
-                    ? es
-                      ? "Mayor valor"
-                      : "Highest value"
-                    : es
-                      ? "Reciente"
-                      : "Recent"}
-                </button>
-              ))}
-            </div>
-          </header>
-          <div
-            key={byValue ? "value" : "recent"}
-            className="min-h-0 flex-1 overflow-y-auto border-t border-white/[0.08]"
-          >
-            {!!items.length && (
-              <table className="w-full table-fixed text-left text-[13px]">
-                <thead className="sticky top-0 z-10 bg-inset text-xs text-zinc-400">
-                  <tr className="[&>th]:px-3 [&>th]:py-2.5 [&>th]:font-medium">
-                    <th className="w-24">{es ? "Hora" : "Time"}</th>
-                    <th>{es ? "Objeto" : "Item"}</th>
-                    <th className="w-[14%] text-right">
-                      {es ? "Cantidad" : "Quantity"}
-                    </th>
-                    <th className="w-[18%]">{es ? "Origen" : "Source"}</th>
-                    <th className="w-[20%] text-right">
-                      {es ? "Valor en plata" : "Silver value"}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/[0.08]">
-                  {items.map((item) => {
-                    const name = es ? item.nameEs : item.nameEn;
-                    const rarity = chests.find(
-                      ([key]) => key === item.chestRarity,
-                    );
-                    return (
-                      <tr
-                        key={item.id}
-                        className="hover:bg-elevated [&>td]:px-3 [&>td]:py-2"
-                      >
-                        <td className="font-display text-zinc-400">
-                          {item.pickedAtMs
-                            ? new Date(item.pickedAtMs)
-                                .toTimeString()
-                                .slice(0, 8)
-                            : "—"}
-                        </td>
-                        <td>
-                          <div className="flex items-center gap-3">
-                            <AlbionItemIcon
-                              itemId={item.itemId}
-                              quality={item.quality}
-                              size={34}
-                              alt=""
-                            />
-                            <span
-                              className="truncate font-medium text-zinc-100"
-                              title={name}
-                            >
-                              {name}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="font-display text-right text-sm text-zinc-200">
-                          {number(item.quantity)}
-                        </td>
-                        <td className="text-zinc-400">
-                          {sources[item.source]}
-                          {rarity && ` · ${rarity[es ? 1 : 2]}`}
-                        </td>
-                        <td className="font-display text-right text-[15px] font-semibold text-white">
-                          {item.estimatedSilver > 0
-                            ? number(item.estimatedSilver)
-                            : "—"}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-            {!items.length && (
-              <div className="relative isolate flex h-full flex-col items-start justify-end overflow-hidden p-[clamp(28px,3vw,60px)]">
-                <img
-                  src="/assets/banners/banner-26.jpg"
-                  className="absolute inset-0 -z-20 h-full w-full object-cover object-[30%_center] opacity-70 grayscale-[85%]"
-                  alt=""
-                  decoding="async"
-                />
-                <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_55%_30%,transparent,#12141B65_80%),linear-gradient(180deg,#12141B33,transparent_25%,#1A1E28_93%)]" />
-                <PackageOpen
-                  className="mb-4 text-zinc-300"
-                  size={32}
-                  strokeWidth={1.5}
-                />
-                <h3 className="text-[clamp(26px,2.1vw,38px)] font-semibold tracking-tight">
-                  {es ? "Aún no hay botín" : "No loot yet"}
-                </h3>
-                <p className="mt-2 text-[13px] text-zinc-300 2xl:text-[15px]">
-                  {es
-                    ? "Los objetos aparecerán aquí cuando los recojas en Albion."
-                    : "Items will appear here as you pick them up in Albion."}
-                </p>
-              </div>
-            )}
-          </div>
-        </section>
+        <SessionLoot
+          recent={session.recentPickups}
+          highlighted={session.highlightedLoot}
+          language={language}
+        />
 
         <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto 2xl:gap-5 [&>section]:shrink-0">
           <Pace
@@ -381,31 +416,31 @@ export function CombatLootSession({
             elapsedMs={elapsedMs}
             language={language}
           />
-          <section className="flex flex-col rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
-            <h3 className="mb-1 text-[15px] font-semibold tracking-tight 2xl:text-lg">
+          <section className="flex flex-col pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
+            <h3 className="font-display mb-1 text-base font-semibold tracking-tight 2xl:text-lg">
               {es ? "Los 3 objetos más valiosos" : "Top 3 drops"}
             </h3>
-            {session.highlightedLoot.length ? (
+            {topDrops.length ? (
               <ol className="flex flex-1 flex-col divide-y divide-white/[0.08]">
-                {session.highlightedLoot.slice(0, 3).map((item, i) => (
+                {topDrops.map((item, i) => (
                   <li
-                    className="flex min-h-14 items-center gap-3 py-1 text-[13px] 2xl:py-3 2xl:text-sm"
+                    className="pandora-sunlight-hover relative flex min-h-14 items-center gap-3 rounded-lg px-1 py-2 text-[13px] 2xl:py-3 2xl:text-sm"
                     key={item.id}
                   >
                     <span className={i ? "text-zinc-400" : "text-zinc-100"}>
                       {i + 1}
                     </span>
                     <AlbionItemIcon
-                      itemId={item.itemId}
+                      itemId={item.icon}
                       quality={item.quality}
-                      size={32}
+                      size={40}
                       alt=""
                     />
-                    <span className="truncate">
-                      {es ? item.nameEs : item.nameEn}
+                    <span className="truncate" title={item.name}>
+                      {item.name}
                     </span>
                     <span className="text-zinc-400">×{item.quantity}</span>
-                    <strong className="font-display ml-auto text-sm font-semibold text-zinc-100">
+                    <strong className="font-display ml-auto shrink-0 text-sm font-semibold text-ice">
                       {number(item.estimatedSilver)}
                     </strong>
                   </li>
@@ -418,15 +453,15 @@ export function CombatLootSession({
               </div>
             )}
           </section>
-          <section className="rounded-xl border border-white/[0.08] bg-surface px-4 py-2 2xl:px-6 2xl:py-5">
-            <h3 className="mb-2 text-[15px] font-semibold 2xl:mb-4 2xl:text-lg">
+          <section className="pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
+            <h3 className="font-display mb-2 text-base font-semibold 2xl:mb-4 2xl:text-lg">
               {es ? "Cofres abiertos" : "Chests opened"}
             </h3>
-            <dl className="grid grid-cols-4 divide-x divide-white/[0.08]">
+            <dl className="grid grid-cols-2 gap-y-3 xl:grid-cols-4 xl:divide-x xl:divide-white/[0.08]">
               {chests.map(([key, spanish, english]) => (
                 <div
                   key={key}
-                  className="flex items-center justify-center gap-1.5 2xl:gap-3"
+                  className="flex flex-wrap items-center justify-center gap-1.5 2xl:gap-3"
                 >
                   <ChestIcon
                     rarity={key}
@@ -447,19 +482,28 @@ export function CombatLootSession({
               ))}
             </dl>
           </section>
-          <dl className="grid grid-cols-[1fr_2.7fr_1.2fr] gap-2 text-center text-xs text-zinc-400 2xl:gap-4">
-            {counters.map(({ icon: Icon, values }) => (
+          <dl className="pandora-glass grid grid-cols-[1fr_2.7fr_1.2fr] divide-x divide-white/[0.08] rounded-2xl text-center text-xs text-zinc-400">
+            {counters.map(({ values }) => (
               <div
                 key={values[0][0]}
-                className="flex items-center justify-evenly gap-1 rounded-xl border border-white/[0.08] bg-elevated px-1 py-2 2xl:py-5"
+                className="flex flex-wrap items-center justify-evenly gap-2 px-1.5 py-3 2xl:py-4.5"
               >
-                {values.map(([title, n]) => (
-                  <div key={title}>
-                    <dt className="flex items-center justify-center gap-1">
-                      {Icon && <Icon size={13} className="hidden 2xl:block" />}
-                      {title}
-                    </dt>
-                    <dd className="font-display mt-1 text-base font-semibold text-zinc-100 2xl:text-xl">
+                {values.map(([title, n, itemId, FallbackIcon]) => (
+                  <div
+                    key={title}
+                    className="flex flex-col items-center gap-1"
+                  >
+                    <AlbionItemIcon
+                      itemId={itemId}
+                      quality={1}
+                      size={32}
+                      alt={title}
+                      hideTitle
+                      fallbackIcon={FallbackIcon}
+                      className="border-0! bg-transparent! 2xl:!size-10"
+                    />
+                    <dt className="text-[11.5px] text-zinc-300">{title}</dt>
+                    <dd className="font-display text-base leading-none font-semibold text-zinc-100 2xl:text-xl">
                       {number(n)}
                     </dd>
                   </div>
@@ -471,7 +515,7 @@ export function CombatLootSession({
       </div>
     </div>
   );
-}
+});
 
 type SessionSnapshot = Awaited<ReturnType<typeof api.resetLiveSession>>;
 
@@ -552,7 +596,7 @@ export function EndSessionButton({
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
-        className="m-auto w-[min(420px,92vw)] rounded-xl border border-white/[0.08] bg-surface p-5 text-zinc-100 backdrop:bg-black/75"
+        className="m-auto w-[min(420px,92vw)] pandora-glass-elevated rounded-2xl p-5 text-zinc-100 pandora-scrim"
       >
         <h2 id={titleId} className="text-lg font-semibold tracking-tight">
           {es ? "¿Terminar sesión?" : "End session?"}

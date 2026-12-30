@@ -1,0 +1,115 @@
+import {
+  buildEnchantedItemId,
+  canonicalItemId,
+  isUnlockNotification,
+  parseEnchantmentFromItemId,
+} from "./albionItems.ts";
+import type { AuditReport, LiveCombatPlayer } from "../types/pandora";
+
+/**
+ * Resolves the canonical Albion icon ID for an audited chest/loot row.
+ * Always preserves a verified `itemId` already produced by Rust or live capture,
+ * falling back to an exact catalog lookup only when `itemId` is absent.
+ */
+export function resolveAuditIconId(
+  itemId: string | null | undefined,
+  itemName: string,
+  enchantment: number,
+  catalog: Record<string, string>,
+): string {
+  const direct = itemId?.trim() || "";
+  if (direct) {
+    const canonical = canonicalItemId(direct);
+    if (canonical) {
+      const ench = enchantment || parseEnchantmentFromItemId(canonical);
+      return ench ? buildEnchantedItemId(canonical, ench) : canonical;
+    }
+  }
+  const base = catalog[itemName] || "";
+  return base ? buildEnchantedItemId(base, enchantment) : "";
+}
+
+export function lootOverview(members: LiveCombatPlayer[], includeDirect: boolean) {
+  let silver = 0;
+  let quantity = 0;
+  let unpriced = 0;
+  let direct = 0;
+  for (const player of members) {
+    if (includeDirect) direct += Math.max(0, player.direct_silver || 0);
+    for (const item of player.looted_items) {
+      if (item.quantity <= 0 || isUnlockNotification(item.item_id)) continue;
+      quantity += item.quantity;
+      if (item.estimated_unit_value > 0) silver += item.quantity * item.estimated_unit_value;
+      else unpriced += item.quantity;
+    }
+  }
+  return { silver: silver + direct, direct, quantity, unpriced, players: members.length };
+}
+
+function byPlayer<T extends { player_name: string }>(entries: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const entry of entries) {
+    const key = entry.player_name.toLowerCase();
+    const group = groups.get(key);
+    if (group) group.push(entry);
+    else groups.set(key, [entry]);
+  }
+  return groups;
+}
+
+export function reviewPlayers(report: AuditReport) {
+  const names = new Map<string, string>();
+  for (const row of [...report.players, ...report.suspicious_withdrawals])
+    names.set(row.player_name.toLowerCase(), row.player_name);
+  const items = byPlayer(report.items);
+  const players = new Map(report.players.map(p => [p.player_name.toLowerCase(), p]));
+  const withdrawals = byPlayer(report.suspicious_withdrawals);
+  const standalone = report.merge_summary.total_raw_events === 0;
+  return Array.from(names, ([key, name]) => {
+    const player = players.get(key);
+    const moves = withdrawals.get(key) ?? [];
+    const withdrawn = moves.reduce((n, w) => n + w.net_withdrawn, 0);
+    // Standalone logs carry net withdrawals in both the warnings and items.
+    const missing = standalone ? 0 : player?.total_missing ?? 0;
+    const lost = player?.total_lost_on_death ?? 0;
+    const records = items.get(key) ?? [];
+    const deposited = records.reduce((sum, item) => sum + item.quantity_deposited, 0);
+    const resolved = player?.total_resolved ?? 0;
+    const clearingOnly =
+      missing === 0 &&
+      withdrawn > 0 &&
+      moves.every((w) => Boolean(w.clearing_sweep)) &&
+      records.every((item) => !item.quantity_missing || Boolean(item.clearing_sweep));
+    const status: 0 | 1 | 2 | 3 = clearingOnly
+      ? 3
+      : missing || withdrawn
+        ? 0
+        : lost
+          ? 1
+          : 2;
+    return {
+      key, name, deposited, missing, withdrawn, lost, resolved, clearingOnly,
+      items: records, withdrawals: standalone ? [] : moves,
+      status,
+    };
+  }).sort((a, b) => a.status - b.status ||
+    (b.missing + b.withdrawn) - (a.missing + a.withdrawn) ||
+    a.name.localeCompare(b.name));
+}
+
+export type PlayerReview = ReturnType<typeof reviewPlayers>[number];
+
+export function playerSummary(row: PlayerReview, es: boolean) {
+  return [
+    row.deposited > 0 || !row.clearingOnly
+      ? (es ? "Depositado " : "Deposited ") + row.deposited
+      : "",
+    row.missing && (es ? "Falta " : "Missing ") + row.missing,
+    row.withdrawn &&
+      (row.clearingOnly
+        ? (es ? "Vaciado de cofre " : "Chest clearing ") + row.withdrawn
+        : (es ? "Retiro neto " : "Net withdrawal ") + row.withdrawn),
+    row.lost && (es ? "Perdido " : "Lost ") + row.lost,
+    row.resolved && (es ? "Devuelto " : "Returned ") + row.resolved,
+  ].filter(Boolean).join(" · ");
+}

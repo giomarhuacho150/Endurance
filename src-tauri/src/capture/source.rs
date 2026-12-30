@@ -1,8 +1,12 @@
 use std::collections::VecDeque;
+#[cfg(not(windows))]
 use std::net::IpAddr;
 
 use chrono::Utc;
-use pcap::{Active, Capture, ConnectionStatus, Device, Linktype};
+#[cfg(not(windows))]
+use pcap::{Active, Capture, ConnectionStatus, Device};
+#[cfg(windows)]
+mod windows;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -68,15 +72,23 @@ pub enum CaptureSourceError {
     DriverMissing(String),
     #[error("No se encontró ningún adaptador de red activo")]
     NoAdapters,
+    #[error("Actualizando adaptadores de red")]
+    NetworkChanged,
     #[error("No se encontró el adaptador seleccionado ({0})")]
     AdapterNotFound(String),
     #[error("No se pudo iniciar la lectura de red: {0}")]
     CaptureFailed(String),
 }
 
+pub type StopHook = Box<dyn FnOnce() + Send>;
+
 /// Abstract passive UDP packet source so unit tests can inject deterministic fixtures
 /// without root privileges or live network access.
 pub trait PacketSource: Send {
+    /// Wake a blocked read without closing a handle borrowed by another thread.
+    fn stop_hook(&mut self) -> Option<StopHook> {
+        None
+    }
     fn adapter_id(&self) -> &str;
     fn adapter_label(&self) -> &str;
     /// Returns the next Albion UDP datagram, or `Ok(None)` on read timeout / EOF.
@@ -120,84 +132,56 @@ impl PacketSource for MockPacketSource {
 
 /// Strictly passive OS packet capture filtered exclusively to Albion UDP ports 5055, 5056, 5058.
 pub struct PcapPacketSource {
-    adapter_id: String,
-    adapter_label: String,
-    datalink: Linktype,
-    capture: Capture<Active>,
+    devices: Vec<InterfaceCapture>,
+    preferred: Option<String>,
+    candidates: Vec<NetworkAdapterInfo>,
+    selection: InterfaceSelection,
+    last_poll_ms: i64,
+    last_scan_ms: i64,
 }
 
-#[cfg(target_os = "windows")]
-mod windows_wpcap {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use std::sync::Mutex;
+// Poll handles on one worker. A tunnel and its Ethernet uplink may both
+// observe the same traffic. Use just one feed until it actually goes quiet.
+#[derive(Default)]
+struct InterfaceSelection {
+    active: usize,
+    last_active: Option<i64>,
+}
 
-    use super::CaptureSourceError;
-
-    static WPCAP_LOADED: Mutex<bool> = Mutex::new(false);
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn LoadLibraryW(lp_lib_file_name: *const u16) -> *mut std::ffi::c_void;
-        fn SetDllDirectoryW(lp_path_name: *const u16) -> i32;
-    }
-
-    fn to_wide_null(s: &OsStr) -> Vec<u16> {
-        s.encode_wide().chain(std::iter::once(0)).collect()
-    }
-
-    /// Safely probes `wpcap.dll` via `LoadLibraryW` (also checking `%SystemRoot%\System32\Npcap`)
-    /// BEFORE any delay-loaded `pcap` function is called, preventing fatal startup or SEH crashes
-    /// on Windows PCs without Npcap installed.
-    pub fn ensure_available() -> Result<(), CaptureSourceError> {
-        {
-            let loaded = WPCAP_LOADED
-                .lock()
-                .unwrap_or_else(|p| p.into_inner());
-            if *loaded {
-                return Ok(());
-            }
+impl InterfaceSelection {
+    fn accepts(&mut self, device: usize, now_ms: i64) -> bool {
+        if device != self.active && self.last_active.is_some_and(|ts| now_ms.saturating_sub(ts) < 3_000) {
+            return false;
         }
-
-        let dll_wide = to_wide_null(OsStr::new("wpcap.dll"));
-        // SAFETY: `dll_wide` is a valid NUL-terminated UTF-16 string.
-        let mut handle = unsafe { LoadLibraryW(dll_wide.as_ptr()) };
-
-        if handle.is_null() {
-            let sys_root = std::env::var_os("SystemRoot")
-                .unwrap_or_else(|| std::ffi::OsString::from(r"C:\Windows"));
-            let npcap_dir = std::path::PathBuf::from(sys_root)
-                .join("System32")
-                .join("Npcap");
-            if npcap_dir.is_dir() {
-                let dir_wide = to_wide_null(npcap_dir.as_os_str());
-                // SAFETY: `dir_wide` and `dll_wide` are valid NUL-terminated UTF-16 strings.
-                unsafe {
-                    let _ = SetDllDirectoryW(dir_wide.as_ptr());
-                    handle = LoadLibraryW(dll_wide.as_ptr());
-                }
-            }
-        }
-
-        if handle.is_null() {
-            return Err(CaptureSourceError::DriverMissing(
-                "wpcap.dll no encontrado (Npcap no está instalado)".to_string(),
-            ));
-        }
-
-        let mut loaded = WPCAP_LOADED
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        *loaded = true;
-        Ok(())
+        self.active = device;
+        self.last_active = Some(now_ms);
+        true
     }
+}
+
+struct InterfaceCapture {
+    adapter_id: String,
+    adapter_label: String,
+    datalink: i32,
+    #[cfg(not(windows))]
+    capture: Capture<Active>,
+    #[cfg(windows)]
+    capture: windows::Capture,
+}
+
+const SNAPLEN: i32 = 262_144;
+
+struct Frame<'a> {
+    seconds: i64,
+    micros: i64,
+    data: &'a [u8],
 }
 
 /// Ensures OS-level packet capture runtime dependencies are loadable before invoking `pcap`.
 pub fn ensure_pcap_runtime_available() -> Result<(), CaptureSourceError> {
     #[cfg(target_os = "windows")]
     {
-        windows_wpcap::ensure_available()
+        windows::ensure_available()
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -232,54 +216,94 @@ pub fn is_pkexec_available() -> bool {
     }
 }
 
+fn capture_candidates(
+    mut infos: Vec<NetworkAdapterInfo>,
+    preferred: Option<&str>,
+) -> Result<Vec<NetworkAdapterInfo>, CaptureSourceError> {
+    if let Some(id) = preferred {
+        return infos.into_iter().find(|info| info.id == id)
+            .map(|info| vec![info])
+            .ok_or_else(|| CaptureSourceError::AdapterNotFound(id.to_owned()));
+    }
+    infos.retain(|info| !info.is_loopback);
+    if infos.is_empty() {
+        return Err(CaptureSourceError::NoAdapters);
+    }
+    infos.sort_by_key(|info| std::cmp::Reverse(adapter_priority(info)));
+    // Linux's "any" already receives all interfaces. Otherwise listen on a
+    // bounded set of active interfaces, respecting a manual selection above.
+    if infos[0].kind == AdapterKind::Any {
+        infos.truncate(1);
+    } else {
+        if infos.iter().any(|info| info.is_up && info.is_running) {
+            infos.retain(|info| info.is_up && info.is_running);
+        }
+        infos.truncate(4);
+    }
+    Ok(infos)
+}
+
+fn poll_interrupted(previous_ms: i64, now_ms: i64) -> bool {
+    // Use wall clock, not a monotonic timer that may stop during suspension.
+    !(-5_000..=45_000).contains(&now_ms.saturating_sub(previous_ms))
+}
+
 impl PcapPacketSource {
     pub fn open(preferred_adapter_id: Option<&str>) -> Result<Self, CaptureSourceError> {
-        ensure_pcap_runtime_available()?;
-        let devices = Device::list().map_err(classify_pcap_error)?;
-        if devices.is_empty() {
-            return Err(CaptureSourceError::NoAdapters);
-        }
-
-        let infos = build_adapter_infos(&devices);
-        let selected_id = match preferred_adapter_id
-            .map(str::trim)
-            .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("auto"))
-        {
-            Some(wanted) => {
-                if infos.iter().any(|info| info.id == wanted) {
-                    wanted.to_string()
-                } else {
-                    return Err(CaptureSourceError::AdapterNotFound(wanted.to_string()));
-                }
+        let preferred = preferred_adapter_id.map(str::trim)
+            .filter(|id| !id.is_empty() && !id.eq_ignore_ascii_case("auto"));
+        let candidates = capture_candidates(list_network_adapters()?, preferred)?;
+        let mut devices = Vec::new();
+        let mut error = CaptureSourceError::NoAdapters;
+        for info in &candidates {
+            match InterfaceCapture::open(info) {
+                Ok(capture) => devices.push(capture),
+                Err(e) => error = e,
             }
-            None => choose_best_adapter_id(&infos).ok_or(CaptureSourceError::NoAdapters)?,
+        }
+        if devices.is_empty() {
+            return Err(error);
+        }
+        let now = Utc::now().timestamp_millis();
+        Ok(Self {
+            devices,
+            preferred: preferred.map(str::to_owned),
+            candidates,
+            selection: InterfaceSelection::default(),
+            last_poll_ms: now,
+            last_scan_ms: now,
+        })
+    }
+
+    pub fn datalink_id(&self) -> i32 {
+        self.devices[self.selection.active].datalink
+    }
+}
+
+impl InterfaceCapture {
+    fn open(info: &NetworkAdapterInfo) -> Result<Self, CaptureSourceError> {
+        let selected_id = info.id.clone();
+        let label = info.label.clone();
+        #[cfg(not(windows))]
+        let (capture, datalink) = {
+            let mut capture = Capture::from_device(selected_id.as_str())
+                .map_err(classify_pcap_error)?
+                .promisc(false)
+                .snaplen(SNAPLEN)
+                .timeout(25)
+                .immediate_mode(true)
+                .open()
+                // An idle adapter does not necessarily honour the packet timeout.
+                .and_then(Capture::setnonblock)
+                .map_err(classify_pcap_error)?;
+            capture
+                .filter(ALBION_BPF_FILTER, true)
+                .map_err(classify_pcap_error)?;
+            let datalink = capture.get_datalink().0;
+            (capture, datalink)
         };
-
-        let device = devices
-            .into_iter()
-            .find(|d| d.name == selected_id)
-            .ok_or_else(|| CaptureSourceError::AdapterNotFound(selected_id.clone()))?;
-
-        let label = infos
-            .iter()
-            .find(|info| info.id == selected_id)
-            .map(|info| info.label.clone())
-            .unwrap_or_else(|| selected_id.clone());
-
-        let mut capture = Capture::from_device(device)
-            .map_err(classify_pcap_error)?
-            .promisc(false)
-            .snaplen(262_144)
-            .timeout(200)
-            .immediate_mode(true)
-            .open()
-            .map_err(classify_pcap_error)?;
-
-        capture
-            .filter(ALBION_BPF_FILTER, true)
-            .map_err(classify_pcap_error)?;
-
-        let datalink = capture.get_datalink();
+        #[cfg(windows)]
+        let (capture, datalink) = windows::Capture::open(&selected_id)?;
         Ok(Self {
             adapter_id: selected_id,
             adapter_label: label,
@@ -288,9 +312,6 @@ impl PcapPacketSource {
         })
     }
 
-    pub fn datalink_id(&self) -> i32 {
-        self.datalink.0
-    }
 }
 
 pub fn datalink_label(datalink: i32) -> &'static str {
@@ -308,62 +329,136 @@ pub fn datalink_label(datalink: i32) -> &'static str {
 }
 
 impl PacketSource for PcapPacketSource {
+    #[cfg(windows)]
+    fn stop_hook(&mut self) -> Option<StopHook> {
+        let hooks: Vec<_> = self.devices.iter().map(|d| d.capture.stop_hook()).collect();
+        Some(Box::new(move || {
+            for hook in hooks {
+                hook();
+            }
+        }))
+    }
+
     fn adapter_id(&self) -> &str {
-        &self.adapter_id
+        &self.devices[self.selection.active].adapter_id
     }
 
     fn adapter_label(&self) -> &str {
-        &self.adapter_label
+        &self.devices[self.selection.active].adapter_label
     }
 
     fn next_datagram(&mut self) -> Result<Option<RawUdpDatagram>, CaptureSourceError> {
-        match self.capture.next_packet() {
-            Ok(packet) => {
-                #[allow(clippy::unnecessary_cast)]
-                let ts_sec = packet.header.ts.tv_sec as i64;
-                #[allow(clippy::unnecessary_cast)]
-                let ts_usec = packet.header.ts.tv_usec as i64;
-                let ts_ms = ts_sec
-                    .saturating_mul(1000)
-                    .saturating_add(ts_usec / 1000);
-                let ts = if ts_ms > 0 {
-                    ts_ms
-                } else {
-                    Utc::now().timestamp_millis()
-                };
-                if let Some((src_port, dst_port, payload)) =
-                    extract_albion_udp_from_frame(self.datalink.0, packet.data)
-                {
-                    return Ok(Some(RawUdpDatagram {
-                        src_port,
-                        dst_port,
-                        payload,
-                        timestamp_ms: ts,
-                    }));
-                }
-                Ok(None)
-            }
-            Err(pcap::Error::TimeoutExpired) => Ok(None),
-            Err(err) => Err(classify_pcap_error(err)),
+        let now = Utc::now().timestamp_millis();
+        let previous = std::mem::replace(&mut self.last_poll_ms, now);
+        if poll_interrupted(previous, now) {
+            return Err(CaptureSourceError::NetworkChanged);
         }
+        if now.saturating_sub(self.last_scan_ms) >= 15_000
+            && self.selection.last_active.is_none_or(|ts| now.saturating_sub(ts) > 5_000)
+            && self.candidates[0].kind != AdapterKind::Any {
+            self.last_scan_ms = now;
+            let current = capture_candidates(list_network_adapters()?, self.preferred.as_deref())?;
+            if self.candidates != current {
+                return Err(CaptureSourceError::NetworkChanged);
+            }
+        }
+        let mut accepted = None;
+        let mut idle = true;
+        for (index, device) in self.devices.iter_mut().enumerate() {
+            let frame = match device.read() {
+                Ok(frame) => frame,
+                // An unplugged secondary adapter must not kill an active feed.
+                Err(_) if index != self.selection.active && self.selection.last_active
+                    .is_some_and(|ts| now.saturating_sub(ts) < 3_000) => continue,
+                Err(error) => return Err(error),
+            };
+            if let Some(datagram) = frame {
+                idle = false;
+                if self.selection.accepts(index, now) {
+                    accepted = Some(datagram);
+                }
+            }
+        }
+        if idle {
+            std::thread::park_timeout(std::time::Duration::from_millis(25));
+        }
+        Ok(accepted)
+    }
+}
+
+impl InterfaceCapture {
+    fn read(&mut self) -> Result<Option<RawUdpDatagram>, CaptureSourceError> {
+        #[cfg(not(windows))]
+        let packet = match self.capture.next_packet() {
+            Ok(packet) => {
+                // timeval fields are 32 or 64 bits depending on the target.
+                #[allow(clippy::unnecessary_cast)]
+                Some(Frame {
+                    seconds: packet.header.ts.tv_sec as i64,
+                    micros: packet.header.ts.tv_usec as i64,
+                    data: packet.data,
+                })
+            }
+            Err(pcap::Error::TimeoutExpired) => None,
+            Err(error) => return Err(classify_pcap_error(error)),
+        };
+        #[cfg(windows)]
+        let packet = self.capture.next_frame()?;
+        let Some(frame) = packet else {
+            return Ok(None);
+        };
+        let ts = frame
+            .seconds
+            .saturating_mul(1000)
+            .saturating_add(frame.micros / 1000);
+        Ok(
+            extract_albion_udp_from_frame(self.datalink, frame.data).map(
+                |(src_port, dst_port, payload)| RawUdpDatagram {
+                    src_port,
+                    dst_port,
+                    payload,
+                    timestamp_ms: if ts > 0 {
+                        ts
+                    } else {
+                        Utc::now().timestamp_millis()
+                    },
+                },
+            ),
+        )
     }
 }
 
 /// Lists available network adapters (Ethernet, Wi-Fi, VPN/ExitLag, or `any` on Linux)
 /// without ever panicking if OS drivers or permissions are missing.
 pub fn list_network_adapters() -> Result<Vec<NetworkAdapterInfo>, CaptureSourceError> {
-    ensure_pcap_runtime_available()?;
-    let devices = Device::list().map_err(classify_pcap_error)?;
-    Ok(build_adapter_infos(&devices))
+    #[cfg(not(windows))]
+    let mut infos = build_adapter_infos(&Device::list().map_err(classify_pcap_error)?);
+    #[cfg(windows)]
+    let mut infos = windows::list_adapters()?;
+
+    infos.retain(|info| {
+        !info.is_loopback && !is_virtual_noise_adapter(&info.id, info.description.as_deref())
+    });
+    if let Some(best_id) = choose_best_adapter_id(&infos) {
+        for info in &mut infos {
+            info.recommended = info.id == best_id;
+        }
+    }
+    infos.sort_by(|a, b| {
+        b.recommended
+            .cmp(&a.recommended)
+            .then_with(|| adapter_priority(b).cmp(&adapter_priority(a)))
+            .then_with(|| a.label.cmp(&b.label))
+    });
+    Ok(infos)
 }
 
 /// Builds clean OS-specific permission setup guidance (displayed inside an expandable Settings helper).
 pub fn build_permission_diagnostic(needs_permission: bool) -> PermissionDiagnostic {
     let exe_path = std::env::current_exe()
         .ok()
-        .map(|p| p.display().to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "/path/to/pandora".to_string());
+        .and_then(|p| p.into_os_string().into_string().ok())
+        .unwrap_or_default();
     let appimage_path = std::env::var("APPIMAGE")
         .ok()
         .map(|s| s.trim().to_string())
@@ -379,6 +474,20 @@ pub fn build_permission_diagnostic(needs_permission: bool) -> PermissionDiagnost
     )
 }
 
+// The guide is copied into a shell. Even a literal directory named "$HOME"
+// must remain part of the executable path, never a substitution.
+fn quote_path(path: &str) -> Option<String> {
+    if path.is_empty() || path.chars().any(char::is_control) {
+        return None;
+    }
+    let escaped = path
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+        .replace('$', "\\$")
+        .replace('`', "\\`");
+    Some(format!("\"{escaped}\""))
+}
+
 pub fn build_permission_diagnostic_for_env(
     os: &str,
     needs_permission: bool,
@@ -388,9 +497,13 @@ pub fn build_permission_diagnostic_for_env(
 ) -> PermissionDiagnostic {
     if os == "linux" {
         if let Some(appimage) = appimage_path.map(str::trim).filter(|s| !s.is_empty()) {
-            let cmd = format!(
-                "\"{appimage}\" --appimage-extract && sudo setcap cap_net_raw,cap_net_admin=eip squashfs-root/usr/bin/pandora"
-            );
+            let cmd = std::path::Path::new(exe_path).file_name()
+                .and_then(|name| name.to_str())
+                .and_then(|name| {
+                    let source = quote_path(appimage)?;
+                    let target = quote_path(&format!("squashfs-root/usr/bin/{name}"))?;
+                    Some(format!("{source} --appimage-extract && sudo setcap cap_net_raw,cap_net_admin=eip {target}"))
+                });
             let (summary_es, summary_en) = if has_pkexec {
                 (
                     "Los archivos .AppImage son de solo lectura y no admiten setcap directo. Pulsa «Autorizar esta sesión» para conceder acceso solo al lector de red con tu contraseña del sistema, o extrae el AppImage una sola vez con el comando de abajo para hacerlo permanente.",
@@ -409,14 +522,15 @@ pub fn build_permission_diagnostic_for_env(
                 title_en: "AppImage network read permission".to_string(),
                 summary_es: summary_es.to_string(),
                 summary_en: summary_en.to_string(),
-                command_hint: Some(cmd),
+                command_hint: cmd,
                 is_appimage: true,
                 can_elevate_now: has_pkexec,
                 action_url: None,
             };
         }
 
-        let cmd = format!("sudo setcap cap_net_raw,cap_net_admin=eip \"{exe_path}\"");
+        let cmd = quote_path(exe_path)
+            .map(|path| format!("sudo setcap cap_net_raw,cap_net_admin=eip {path}"));
         let (summary_es, summary_en) = if has_pkexec {
             (
                 "Pulsa «Conceder permiso ahora» para guardar acceso de lectura de red de forma permanente con tu contraseña del sistema, o ejecuta este comando en tu terminal.",
@@ -435,7 +549,7 @@ pub fn build_permission_diagnostic_for_env(
             title_en: "Linux network read permission".to_string(),
             summary_es: summary_es.to_string(),
             summary_en: summary_en.to_string(),
-            command_hint: Some(cmd),
+            command_hint: cmd,
             is_appimage: false,
             can_elevate_now: has_pkexec,
             action_url: None,
@@ -446,8 +560,8 @@ pub fn build_permission_diagnostic_for_env(
             needs_permission,
             title_es: "Instalar Npcap en Windows".to_string(),
             title_en: "Install Npcap on Windows".to_string(),
-            summary_es: "Para activar la detección en vivo en Windows necesitas Npcap (controlador gratuito de solo lectura). Descárgalo desde npcap.com, marca «Install Npcap in WinPcap API-compatible Mode» y reinicia Pandora.".to_string(),
-            summary_en: "Live detection on Windows requires Npcap (free read-only capture driver). Download it from npcap.com, enable «Install Npcap in WinPcap API-compatible Mode», and restart Pandora.".to_string(),
+            summary_es: "Instala Npcap para detectar combate y botín en vivo. Después, vuelve a activar la detección. El resto de Pandora funciona sin Npcap.".to_string(),
+            summary_en: "Install Npcap for live combat and loot tracking, then enable detection again. The rest of Pandora works without Npcap.".to_string(),
             command_hint: Some("https://npcap.com/#download".to_string()),
             is_appimage: false,
             can_elevate_now: false,
@@ -472,8 +586,10 @@ pub fn build_permission_diagnostic_for_env(
             needs_permission,
             title_es: "Permiso de red necesario".to_string(),
             title_en: "Network permission required".to_string(),
-            summary_es: "Concede permiso de lectura de red a Pandora y reinicia la aplicación.".to_string(),
-            summary_en: "Grant passive network read permission to Pandora and restart the app.".to_string(),
+            summary_es: "Concede permiso de lectura de red a Pandora y reinicia la aplicación."
+                .to_string(),
+            summary_en: "Grant passive network read permission to Pandora and restart the app."
+                .to_string(),
             command_hint: None,
             is_appimage: false,
             can_elevate_now: false,
@@ -482,7 +598,7 @@ pub fn build_permission_diagnostic_for_env(
     }
 }
 
-fn classify_pcap_error(err: pcap::Error) -> CaptureSourceError {
+fn classify_pcap_error(err: impl std::fmt::Display) -> CaptureSourceError {
     let msg = err.to_string();
     let lower = msg.to_ascii_lowercase();
     if lower.contains("permission")
@@ -494,11 +610,12 @@ fn classify_pcap_error(err: pcap::Error) -> CaptureSourceError {
         || lower.contains("bpf")
     {
         CaptureSourceError::PermissionDenied(msg)
+    } else if lower.contains("no such device") || lower.contains("device is no longer") {
+        CaptureSourceError::NoAdapters
     } else if lower.contains("npcap")
         || lower.contains("wpcap")
         || lower.contains("packet.dll")
         || lower.contains("libpcap")
-        || lower.contains("no such device")
     {
         CaptureSourceError::DriverMissing(msg)
     } else {
@@ -591,17 +708,17 @@ fn format_adapter_label(name: &str, desc: Option<&str>, kind: AdapterKind) -> St
         AdapterKind::Other => "Red",
     };
     if let Some(d) = clean_desc {
-        if d.len() <= 42 {
+        if d.chars().count() <= 42 {
             return format!("{prefix} · {d}");
         }
     }
     format!("{prefix} ({name})")
 }
 
+#[cfg(not(windows))]
 fn build_adapter_infos(devices: &[Device]) -> Vec<NetworkAdapterInfo> {
-    let mut infos: Vec<NetworkAdapterInfo> = devices
+    devices
         .iter()
-        .filter(|dev| !is_virtual_noise_adapter(&dev.name, dev.desc.as_deref()))
         .map(|dev| {
             let kind = classify_adapter_kind(&dev.name, dev.desc.as_deref());
             let addresses: Vec<String> = dev
@@ -631,23 +748,7 @@ fn build_adapter_infos(devices: &[Device]) -> Vec<NetworkAdapterInfo> {
                 recommended: false,
             }
         })
-        .filter(|info| !info.is_loopback)
-        .collect();
-
-    if let Some(best_id) = choose_best_adapter_id(&infos) {
-        for info in &mut infos {
-            info.recommended = info.id == best_id;
-        }
-    }
-
-    infos.sort_by(|a, b| {
-        b.recommended
-            .cmp(&a.recommended)
-            .then_with(|| adapter_priority(b).cmp(&adapter_priority(a)))
-            .then_with(|| a.label.cmp(&b.label))
-    });
-
-    infos
+        .collect()
 }
 
 fn adapter_priority(info: &NetworkAdapterInfo) -> i32 {
@@ -691,167 +792,131 @@ pub fn choose_best_adapter_id(adapters: &[NetworkAdapterInfo]) -> Option<String>
 /// strictly verifying Albion Online UDP ports (`5055`, `5056`, `5058`).
 pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16, u16, Vec<u8>)> {
     let (ethertype, ip_slice) = match datalink {
-        // DLT_EN10MB (Ethernet)
         1 => parse_ethernet_payload(frame)?,
-        // DLT_NULL (BSD/macOS loopback, 4-byte host-endian AF)
-        0 => {
-            if frame.len() < 4 {
-                return None;
-            }
-            let af_le = u32::from_le_bytes([frame[0], frame[1], frame[2], frame[3]]);
-            let af_be = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]);
-            let et = if af_le == 2 || af_be == 2 {
-                0x0800
-            } else if matches!(af_le, 24 | 28 | 30) || matches!(af_be, 24 | 28 | 30) {
-                0x86DD
+        // DLT_NULL uses host byte order, DLT_LOOP uses big-endian.
+        0 | 108 => {
+            let (family, ip) = frame.split_first_chunk::<4>()?;
+            let af = u32::from_be_bytes(*family);
+            let family = if datalink == 0 && !matches!(af, 2 | 24 | 28 | 30) {
+                u32::from_le_bytes(*family)
             } else {
-                return None;
+                af
             };
-            (et, &frame[4..])
-        }
-        // DLT_LOOP (OpenBSD loopback, 4-byte big-endian AF)
-        108 => {
-            if frame.len() < 4 {
-                return None;
-            }
-            let af = u32::from_be_bytes([frame[0], frame[1], frame[2], frame[3]]);
-            let et = match af {
+            let kind = match family {
                 2 => 0x0800,
                 24 | 28 | 30 => 0x86DD,
                 _ => return None,
             };
-            (et, &frame[4..])
+            (kind, ip)
         }
-        // DLT_RAW (101 or 12) / DLT_IPV4 (228) / DLT_IPV6 (229) — VPN / TUN adapters
-        12 | 101 | 228 | 229 => {
-            let first = *frame.first()?;
-            match first >> 4 {
-                4 => (0x0800, frame),
-                6 => (0x86DD, frame),
-                _ => return None,
-            }
-        }
-        // DLT_LINUX_SLL (Linux cooked v1, used by `any`)
-        113 => {
-            if frame.len() < 16 {
-                return None;
-            }
-            let et = u16::from_be_bytes([frame[14], frame[15]]);
-            unwrap_vlan_tags(et, &frame[16..])?
-        }
-        // DLT_LINUX_SLL2 (Linux cooked v2, modern `any`)
-        276 => {
-            if frame.len() < 20 {
-                return None;
-            }
-            let et = u16::from_be_bytes([frame[0], frame[1]]);
-            unwrap_vlan_tags(et, &frame[20..])?
-        }
+        // DLT_RAW / DLT_IPV4 / DLT_IPV6 (VPN or TUN).
+        12 | 101 | 228 | 229 => match frame.first()? >> 4 {
+            4 => (0x0800, frame),
+            6 => (0x86DD, frame),
+            _ => return None,
+        },
+        // Linux cooked capture, versions 1 and 2.
+        113 => unwrap_vlan_tags(be16(frame, 14)?, frame.get(16..)?)?,
+        276 => unwrap_vlan_tags(be16(frame, 0)?, frame.get(20..)?)?,
         _ => return None,
     };
-
-    let udp_slice = match ethertype {
+    let udp = match ethertype {
         0x0800 => parse_ipv4_udp(ip_slice)?,
         0x86DD => parse_ipv6_udp(ip_slice)?,
         _ => return None,
     };
+    let src = be16(udp, 0)?;
+    let dst = be16(udp, 2)?;
+    if !ALBION_PHOTON_PORTS.contains(&src) && !ALBION_PHOTON_PORTS.contains(&dst) {
+        return None;
+    }
+    let len = usize::from(be16(udp, 4)?);
+    Some((src, dst, udp.get(8..len)?.to_vec()))
+}
 
-    if udp_slice.len() < 8 {
-        return None;
-    }
-    let src_port = u16::from_be_bytes([udp_slice[0], udp_slice[1]]);
-    let dst_port = u16::from_be_bytes([udp_slice[2], udp_slice[3]]);
-    if !ALBION_PHOTON_PORTS.contains(&src_port) && !ALBION_PHOTON_PORTS.contains(&dst_port) {
-        return None;
-    }
-
-    let udp_len = usize::from(u16::from_be_bytes([udp_slice[4], udp_slice[5]]));
-    if udp_len < 8 {
-        return None;
-    }
-    Some((src_port, dst_port, udp_slice.get(8..udp_len)?.to_vec()))
+fn be16(bytes: &[u8], offset: usize) -> Option<u16> {
+    Some(u16::from_be_bytes(*bytes.get(offset..)?.first_chunk()?))
 }
 
 fn parse_ethernet_payload(frame: &[u8]) -> Option<(u16, &[u8])> {
-    if frame.len() < 14 {
-        return None;
-    }
-    let ethertype = u16::from_be_bytes([frame[12], frame[13]]);
-    unwrap_vlan_tags(ethertype, &frame[14..])
+    unwrap_vlan_tags(be16(frame, 12)?, frame.get(14..)?)
 }
 
-fn unwrap_vlan_tags(mut ethertype: u16, mut slice: &[u8]) -> Option<(u16, &[u8])> {
-    // Unwrap up to 2 stacked 802.1Q / 802.1ad VLAN tags across Ethernet and Linux SLL/SLL2.
+fn unwrap_vlan_tags(mut kind: u16, mut slice: &[u8]) -> Option<(u16, &[u8])> {
     for _ in 0..2 {
-        if matches!(ethertype, 0x8100 | 0x88A8 | 0x9100) {
-            if slice.len() < 4 {
-                return None;
-            }
-            ethertype = u16::from_be_bytes([slice[2], slice[3]]);
-            slice = &slice[4..];
-        } else {
+        if !matches!(kind, 0x8100 | 0x88A8 | 0x9100) {
             break;
         }
+        kind = be16(slice, 2)?;
+        slice = slice.get(4..)?;
     }
-    Some((ethertype, slice))
+    Some((kind, slice))
 }
 
 fn parse_ipv4_udp(ip: &[u8]) -> Option<&[u8]> {
-    if ip.len() < 20 {
+    let first = ip.first()?;
+    let ihl = usize::from(first & 0x0F).checked_mul(4)?;
+    // Never forward an incomplete IP fragment as a complete UDP message.
+    if first >> 4 != 4 || ihl < 20 || *ip.get(9)? != 17 || be16(ip, 6)? & 0x3fff != 0 {
         return None;
     }
-    if (ip[0] >> 4) != 4 {
-        return None;
-    }
-    let ihl = usize::from(ip[0] & 0x0F) * 4;
-    if ihl < 20 || ip.len() < ihl {
-        return None;
-    }
-    if ip[9] != 17 {
-        return None;
-    }
-    let total_len = usize::from(u16::from_be_bytes([ip[2], ip[3]]));
-    // No IP reassembly here. Never forward a fragment as a complete UDP message.
-    if u16::from_be_bytes([ip[6], ip[7]]) & 0x3fff != 0 {
-        return None;
-    }
-    ip.get(ihl..total_len)
+    ip.get(ihl..usize::from(be16(ip, 2)?))
 }
 
 fn parse_ipv6_udp(ip: &[u8]) -> Option<&[u8]> {
-    if ip.len() < 40 || (ip[0] >> 4) != 6 {
+    if ip.first()? >> 4 != 6 {
         return None;
     }
-    let payload_len = usize::from(u16::from_be_bytes([ip[4], ip[5]]));
-    let end = 40 + payload_len;
-    ip.get(..end)?;
-    let mut next_hdr = ip[6];
-    let mut offset = 40usize;
+    let mut next = *ip.get(6)?;
+    let mut body = ip.get(40..)?.get(..usize::from(be16(ip, 4)?))?;
     for _ in 0..=4 {
-        match next_hdr {
-            17 => return Some(&ip[offset..end]),
-            // Hop-by-Hop (0), Routing (43), Destination Options (60)
-            0 | 43 | 60 => {
-                if offset + 2 > end {
-                    return None;
-                }
-                next_hdr = ip[offset];
-                let ext_len = (usize::from(ip[offset + 1]) + 1) * 8;
-                offset = offset.checked_add(ext_len)?;
-                if offset > end {
-                    return None;
-                }
-            }
-            // Fragment header (44)
-            44 => {
-                if offset + 8 > end || ip[offset + 2..offset + 4] != [0, 0] {
-                    return None;
-                }
-                next_hdr = ip[offset];
-                offset += 8;
-            }
+        let header_len = match next {
+            17 => return Some(body),
+            // Hop-by-hop, routing and destination options.
+            0 | 43 | 60 => usize::from(*body.get(1)?).checked_add(1)?.checked_mul(8)?,
+            44 if be16(body, 2)? == 0 => 8,
             _ => return None,
-        }
+        };
+        next = *body.first()?;
+        body = body.get(header_len..)?;
     }
     None
+}
+
+#[cfg(test)]
+mod interface_tests {
+    use super::*;
+
+    fn adapter(id: &str, kind: AdapterKind) -> NetworkAdapterInfo {
+        NetworkAdapterInfo {
+            id: id.into(), label: id.into(), kind, description: None,
+            addresses: vec!["10.1.1.1".into()], is_up: true, is_running: true,
+            is_loopback: false, recommended: false,
+        }
+    }
+
+    #[test]
+    fn auto_observes_multiple_interfaces_without_duplicate_packets_or_overriding_explicit_selection() {
+        let rows = vec![adapter("eth0", AdapterKind::Ethernet), adapter("wlan0", AdapterKind::Wifi),
+            adapter("wg0", AdapterKind::Vpn)];
+        assert_eq!(capture_candidates(rows.clone(), None).unwrap().len(), 3);
+        assert!(matches!(capture_candidates(rows.clone(), Some("offline")), Err(CaptureSourceError::AdapterNotFound(_))));
+        let pinned = capture_candidates(rows, Some("wlan0")).unwrap();
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, "wlan0");
+        let mut selection = InterfaceSelection::default();
+        assert!(selection.accepts(1, 123));
+        assert!(!selection.accepts(2, 124));
+        assert!(selection.accepts(1, 150));
+        assert!(selection.accepts(0, 3_151));
+        assert!(!selection.accepts(1, 3_152));
+    }
+
+    #[test]
+    fn suspension_and_clock_jumps_reopen_handles_but_normal_idle_polling_does_not() {
+        assert!(!poll_interrupted(100, 125));
+        assert!(!poll_interrupted(100, 5_100));
+        assert!(poll_interrupted(100, 3_600_100));
+        assert!(poll_interrupted(30_000, 10));
+    }
 }

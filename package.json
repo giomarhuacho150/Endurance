@@ -1,13 +1,14 @@
 {
   "name": "pandora",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.9.0",
   "description": "Cross-platform open-source Albion Online companion (Rust + Tauri v2 + React)",
   "license": "GPL-3.0",
   "packageManager": "pnpm@12.29.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "test": "node --experimental-strip-types --test",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri"

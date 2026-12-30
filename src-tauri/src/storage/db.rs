@@ -15,6 +15,8 @@ use crate::storage::migrations::run_migrations;
 
 #[derive(Debug, Error)]
 pub enum StorageError {
+    #[error("La sesión de almacenamiento ha terminado")]
+    Closed,
     #[error("Mes no válido. Usa AAAA-MM.")]
     InvalidMonth,
     #[error("Error de SQLite: {0}")]
@@ -273,6 +275,7 @@ pub struct FarmingMonth {
 #[derive(Default)]
 pub struct FarmingCounters {
     started_at: Option<i64>,
+    player: String,
     server: AlbionServer,
     fame: i64,
     bags: i64,
@@ -290,16 +293,6 @@ impl FarmingCounters {
         let Some(start) = session.started_at else {
             return Ok(());
         };
-        if self.started_at.is_some_and(|prev| prev > start) {
-            return Ok(());
-        }
-        if self.started_at != Some(start) {
-            *self = Self {
-                started_at: Some(start),
-                server: db.get_app_config()?.active_server,
-                ..Self::default()
-            };
-        }
         let Some(name) = session
             .detected_player_name
             .as_deref()
@@ -308,13 +301,25 @@ impl FarmingCounters {
         else {
             return Ok(());
         };
+        let same_profile = self.server == session.server && self.player.eq_ignore_ascii_case(name);
+        if same_profile && self.started_at.is_some_and(|prev| prev > start) {
+            return Ok(());
+        }
+        if !same_profile || self.started_at != Some(start) {
+            *self = Self {
+                started_at: Some(start),
+                server: session.server,
+                player: name.to_string(),
+                ..Self::default()
+            };
+        }
         let fame = session.total_fame.max(self.fame);
         let bags = i64::from(session.loot_bags.bags_opened).max(self.bags);
         let date = date.to_string();
         // This is a separate session total, never added to daily silver.
         // Attribute a session spanning midnight to the day it first earned silver.
         if self.session_silver != session.estimated_silver {
-            let conn = db.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let conn = db.connection()?;
             conn.execute(
                 "INSERT INTO farming_sessions
                  (server,player_name_key,started_at,date_utc,estimated_silver)
@@ -343,22 +348,22 @@ impl FarmingCounters {
                 return Ok(());
             }
         }
-        let conn = db.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = db.connection()?;
         conn.execute(
             "INSERT INTO daily_farming_stats
               (server,player_name_key,player_name,date_utc,fame,loot_bags,updated_at)
              VALUES (?1,?2,?3,?4,?5,?6,?7)
              ON CONFLICT(server,player_name_key,date_utc) DO UPDATE SET
-               fame=COALESCE(fame,0)+excluded.fame,
-               loot_bags=COALESCE(loot_bags,0)+excluded.loot_bags,
+               fame=CAST(COALESCE(fame,0)+excluded.fame AS INTEGER),
+               loot_bags=CAST(COALESCE(loot_bags,0)+excluded.loot_bags AS INTEGER),
                updated_at=excluded.updated_at",
             params![
                 self.server.as_str(),
                 name.to_ascii_lowercase(),
                 name,
                 date,
-                fame - self.fame,
-                bags - self.bags,
+                fame.saturating_sub(self.fame),
+                bags.saturating_sub(self.bags),
                 Utc::now().to_rfc3339()
             ],
         )?;
@@ -431,12 +436,65 @@ pub struct NewsArticleBodyCacheRecord {
 }
 
 pub struct Database {
-    conn: Mutex<Connection>,
+    conn: Mutex<Option<Connection>>,
+}
+
+// No raw database handle escapes the guard. Only close_on_exit can take the
+// connection and it cannot do so while a query or transaction holds this lock.
+struct ActiveConnection<'a>(std::sync::MutexGuard<'a, Option<Connection>>);
+
+impl std::ops::Deref for ActiveConnection<'_> {
+    type Target = Connection;
+
+    fn deref(&self) -> &Connection {
+        self.0.as_ref().expect("active connection guard")
+    }
+}
+
+impl std::ops::DerefMut for ActiveConnection<'_> {
+    fn deref_mut(&mut self) -> &mut Connection {
+        self.0.as_mut().expect("active connection guard")
+    }
 }
 
 const SQLITE_BUSY_TIMEOUT_MS: u64 = 5_000;
 
 impl Database {
+    fn connection(&self) -> Result<ActiveConnection<'_>, StorageError> {
+        let guard = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        if guard.is_none() {
+            return Err(StorageError::Closed);
+        }
+        Ok(ActiveConnection(guard))
+    }
+
+    /// Best effort only. Never wait for another writer or truncate another
+    /// reader's WAL. If busy, normal SQLite recovery/last-owner drop applies.
+    pub(crate) fn close_on_exit(&self) {
+        let Ok(mut guard) = self.conn.try_lock() else { return };
+        let Some(conn) = guard.take() else { return };
+        drop(guard);
+        let _ = conn.busy_timeout(Duration::ZERO);
+        if let Err(error) = conn.query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(())) {
+            eprintln!("SQLite WAL: {error}");
+        }
+        if let Err((_, error)) = conn.close() {
+            eprintln!("SQLite: {error}");
+        }
+    }
+
+    /// Keep a damaged or read-only user file intact. The UI explicitly reports
+    /// that writes go to this session only when the on-disk database is unavailable.
+    pub fn open_or_temporary(path: &Path) -> Result<(Self, bool), StorageError> {
+        match Self::open(path) {
+            Ok(db) => Ok((db, false)),
+            Err(error) => {
+                eprintln!("SQLite no disponible, se usará memoria temporal ({error})");
+                Self::open_in_memory().map(|db| (db, true))
+            }
+        }
+    }
+
     pub fn open(path: &Path) -> Result<Self, StorageError> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -445,7 +503,7 @@ impl Database {
         conn.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))?;
         run_migrations(&mut conn)?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
         };
         db.ensure_defaults()?;
         Ok(db)
@@ -456,15 +514,16 @@ impl Database {
         conn.busy_timeout(Duration::from_millis(SQLITE_BUSY_TIMEOUT_MS))?;
         run_migrations(&mut conn)?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Mutex::new(Some(conn)),
         };
         db.ensure_defaults()?;
         Ok(db)
     }
 
     fn ensure_defaults(&self) -> Result<(), StorageError> {
-        let profiles = self.list_guild_profiles()?;
-        if profiles.is_empty() {
+        let has_rows: bool = self.connection()?
+            .query_row("SELECT EXISTS(SELECT 1 FROM guild_profiles)", [], |r| r.get(0))?;
+        if !has_rows {
             let default_profile = GuildProfile::default_profile();
             self.upsert_guild_profile(&default_profile, true)?;
             let mut config = self.get_app_config()?;
@@ -475,22 +534,12 @@ impl Database {
     }
 
     pub fn get_app_config(&self) -> Result<AppConfig, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT value FROM app_settings WHERE key = 'app_config'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match raw {
-            Some(json) => Ok(serde_json::from_str(&json)?),
-            None => Ok(AppConfig::default()),
-        }
+        Ok(self.get_setting_raw("app_config")?
+            .as_deref().map(AppConfig::from_storage).unwrap_or_default())
     }
 
     pub fn save_app_config(&self, config: &AppConfig) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let json = serde_json::to_string(config)?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -504,19 +553,19 @@ impl Database {
 
     /// Reads a raw JSON value from the generic `app_settings` key/value table.
     pub fn get_setting_raw(&self, key: &str) -> Result<Option<String>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         Ok(conn
             .query_row(
                 "SELECT value FROM app_settings WHERE key = ?1",
                 params![key],
-                |row| row.get(0),
+                |row| Ok(row.get_ref(0)?.as_str().ok().map(str::to_owned)),
             )
-            .optional()?)
+            .optional()?.flatten())
     }
 
     /// Upserts a raw JSON value into the generic `app_settings` key/value table.
     pub fn set_setting_raw(&self, key: &str, value: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO app_settings (key, value, updated_at)
              VALUES (?1, ?2, ?3)
@@ -528,39 +577,36 @@ impl Database {
 
     /// Removes a key from the generic `app_settings` table.
     pub fn delete_setting_raw(&self, key: &str) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute("DELETE FROM app_settings WHERE key = ?1", params![key])?;
         Ok(affected > 0)
     }
 
     pub fn list_guild_profiles(&self) -> Result<Vec<GuildProfile>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let mut stmt = conn.prepare(
             "SELECT profile_json FROM guild_profiles ORDER BY is_active DESC, updated_at DESC",
         )?;
-        let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+        let mut rows = stmt.query([])?;
         let mut profiles = Vec::new();
-        for row in rows {
-            let json = row?;
-            let profile: GuildProfile = serde_json::from_str(&json)?;
+        while let Some(row) = rows.next()? {
+            let Ok(json) = row.get_ref(0)?.as_str() else { continue };
+            let Ok(profile) = serde_json::from_str::<GuildProfile>(json) else { continue };
+            if profile.id.trim().is_empty() || profile.validate().is_err() {
+                continue;
+            }
             profiles.push(profile);
+        }
+        // Never overwrite an unreadable profile just because it cannot be loaded.
+        if profiles.is_empty() {
+            profiles.push(GuildProfile::default_profile());
         }
         Ok(profiles)
     }
 
     pub fn get_active_guild_profile(&self) -> Result<GuildProfile, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let raw: Option<String> = conn
-            .query_row(
-                "SELECT profile_json FROM guild_profiles ORDER BY is_active DESC, updated_at DESC LIMIT 1",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
-        match raw {
-            Some(json) => Ok(serde_json::from_str(&json)?),
-            None => Ok(GuildProfile::default_profile()),
-        }
+        Ok(self.list_guild_profiles()?.into_iter().next()
+            .unwrap_or_else(GuildProfile::default_profile))
     }
 
     pub fn upsert_guild_profile(
@@ -568,7 +614,7 @@ impl Database {
         profile: &GuildProfile,
         set_active: bool,
     ) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         if set_active {
             tx.execute("UPDATE guild_profiles SET is_active = 0", [])?;
@@ -601,19 +647,21 @@ impl Database {
     }
 
     pub fn set_active_guild_profile(&self, profile_id: &str) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         tx.execute("UPDATE guild_profiles SET is_active = 0", [])?;
-        tx.execute(
+        if tx.execute(
             "UPDATE guild_profiles SET is_active = 1 WHERE id = ?1",
             params![profile_id],
-        )?;
+        )? == 0 {
+            return Err(rusqlite::Error::QueryReturnedNoRows.into());
+        }
         tx.commit()?;
         Ok(())
     }
 
     pub fn delete_guild_profile(&self, profile_id: &str) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "DELETE FROM guild_profiles WHERE id = ?1",
             params![profile_id],
@@ -626,7 +674,7 @@ impl Database {
         session: &AuditSessionRecord,
         items: &[AuditItemDbRow],
     ) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         tx.execute(
             "INSERT INTO audit_sessions (
@@ -693,7 +741,7 @@ impl Database {
     }
 
     pub fn list_audit_sessions(&self, limit: usize) -> Result<Vec<AuditSessionRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let mut stmt = conn.prepare(
             "SELECT id, guild_profile_id, title, activity_type, status,
                     raw_chest_logs, raw_loot_logs, summary_json, created_at, updated_at
@@ -719,7 +767,7 @@ impl Database {
     }
 
     pub fn save_split_record(&self, record: &SplitDbRecord) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO split_records (
                 id, session_id, guild_profile_id, title, activity_type,
@@ -754,7 +802,7 @@ impl Database {
     }
 
     pub fn list_split_records(&self, limit: usize) -> Result<Vec<SplitDbRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let mut stmt = conn.prepare(
             "SELECT id, session_id, guild_profile_id, title, activity_type,
                     gross_silver, valuation_mode, tab_discount_bps, expenses_silver,
@@ -787,13 +835,13 @@ impl Database {
     }
 
     pub fn delete_split_record(&self, id: &str) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute("DELETE FROM split_records WHERE id = ?1", params![id])?;
         Ok(affected > 0)
     }
 
     pub fn save_ping_split(&self, record: &PingSplitRecord) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO ping_splits (
                 id, title, activity_type, utc_stamp, gross_silver, bank_repair_silver,
@@ -851,7 +899,7 @@ impl Database {
         activity_type: Option<&str>,
         limit: usize,
     ) -> Result<Vec<PingSplitRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let filter = activity_type
             .map(str::trim)
             .filter(|s| !s.is_empty() && *s != "all");
@@ -911,13 +959,13 @@ impl Database {
     }
 
     pub fn delete_ping_split(&self, id: &str) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute("DELETE FROM ping_splits WHERE id = ?1", params![id])?;
         Ok(affected > 0)
     }
 
     pub fn upsert_regear_reviews(&self, records: &[RegearReviewRecord]) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         for rec in records {
             tx.execute(
@@ -962,7 +1010,7 @@ impl Database {
         server: Option<AlbionServer>,
         limit: usize,
     ) -> Result<Vec<RegearReviewRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let sql = if server.is_some() {
             "SELECT id, guild_profile_id, kill_event_id, server, victim_name, guild_name,
                     event_time_utc, assists_count, is_gank_alert, detected_role, item_power,
@@ -1020,7 +1068,7 @@ impl Database {
         reviewer_notes: &str,
         estimated_regear_silver: i64,
     ) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute(
             "UPDATE regear_reviews
              SET status = ?1, reviewer_notes = ?2, estimated_regear_silver = ?3, updated_at = ?4
@@ -1044,43 +1092,48 @@ impl Database {
         if item_ids.is_empty() {
             return Ok(Vec::new());
         }
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
-        let placeholders = (0..item_ids.len())
-            .map(|idx| format!("?{}", idx + 2))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let sql = format!(
-            "SELECT server, item_id, city, quality, sell_price_min, sell_price_min_date,
-                    buy_price_max, buy_price_max_date, fetched_at
-             FROM price_cache
-             WHERE server = ?1 AND item_id IN ({placeholders})"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let mut params_vec: Vec<rusqlite::types::Value> = Vec::with_capacity(item_ids.len() + 1);
-        params_vec.push(rusqlite::types::Value::Text(server.as_str().to_string()));
-        for id in item_ids {
-            params_vec.push(rusqlite::types::Value::Text(id.clone()));
+        let conn = self.connection()?;
+        // A catalog can exceed SQLite's bound parameter limit. Bind strings by
+        // reference and read in batches even on older SQLite builds.
+        let mut result = Vec::new();
+        for batch in item_ids.chunks(900) {
+            let placeholders = vec!["?"; batch.len()].join(", ");
+            let sql = format!(
+                "SELECT server, item_id, city, quality, sell_price_min, sell_price_min_date,
+                        buy_price_max, buy_price_max_date, fetched_at
+                 FROM price_cache
+                 WHERE server = ? AND item_id IN ({placeholders})"
+            );
+            let mut stmt = conn.prepare(&sql)?;
+            let params = std::iter::once(server.as_str()).chain(batch.iter().map(String::as_str));
+            let rows = stmt.query_map(rusqlite::params_from_iter(params), |row| {
+                Ok(PriceCacheEntry {
+                    server,
+                    item_id: row.get(1)?,
+                    city: row.get(2)?,
+                    quality: row.get::<_, u8>(3)?.clamp(1, 5),
+                    sell_price_min: row.get::<_, i64>(4)?.max(0),
+                    sell_price_min_date: row.get(5)?,
+                    buy_price_max: row.get::<_, i64>(6)?.max(0),
+                    buy_price_max_date: row.get(7)?,
+                    fetched_at: row.get(8)?,
+                })
+            })?;
+            for row in rows {
+                match row {
+                    Ok(entry) => result.push(entry),
+                    Err(rusqlite::Error::InvalidColumnType(..)
+                        | rusqlite::Error::IntegralValueOutOfRange(..)
+                        | rusqlite::Error::FromSqlConversionFailure(..)) => continue,
+                    Err(error) => return Err(error.into()),
+                }
+            }
         }
-
-        let rows = stmt.query_map(rusqlite::params_from_iter(params_vec), |row| {
-            let srv: String = row.get(0)?;
-            Ok(PriceCacheEntry {
-                server: AlbionServer::from_code(&srv),
-                item_id: row.get(1)?,
-                city: row.get(2)?,
-                quality: row.get::<_, i32>(3)? as u8,
-                sell_price_min: row.get(4)?,
-                sell_price_min_date: row.get(5)?,
-                buy_price_max: row.get(6)?,
-                buy_price_max_date: row.get(7)?,
-                fetched_at: row.get(8)?,
-            })
-        })?;
-        rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
+        Ok(result)
     }
 
     pub fn upsert_cached_prices(&self, entries: &[PriceCacheEntry]) -> Result<(), StorageError> {
-        let mut conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let mut conn = self.connection()?;
         let tx = conn.transaction()?;
         for entry in entries {
             tx.execute(
@@ -1112,7 +1165,7 @@ impl Database {
     }
 
     pub fn get_cache_stats(&self) -> Result<CacheStats, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let price_cache_rows: i64 =
             conn.query_row("SELECT COUNT(*) FROM price_cache", [], |r| r.get(0))?;
         let audit_sessions_count: i64 =
@@ -1133,7 +1186,7 @@ impl Database {
     }
 
     pub fn clear_price_cache(&self) -> Result<usize, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let deleted = conn.execute("DELETE FROM price_cache", [])?;
         Ok(deleted)
     }
@@ -1154,7 +1207,7 @@ impl Database {
         &self,
         listing: &MarketplaceListingRecord,
     ) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO marketplace_listings (
                 id, server, kind, item_id, item_name_es, item_name_en,
@@ -1194,7 +1247,7 @@ impl Database {
         &self,
         server: Option<AlbionServer>,
     ) -> Result<Vec<MarketplaceListingRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let sql = if server.is_some() {
             "SELECT id, server, kind, item_id, item_name_es, item_name_en,
                     enchantment, quality, supports_quality, quantity, price_silver,
@@ -1271,7 +1324,7 @@ impl Database {
     }
 
     pub fn delete_marketplace_listing(&self, id: &str) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute(
             "DELETE FROM marketplace_listings WHERE id = ?1",
             params![id],
@@ -1283,7 +1336,7 @@ impl Database {
         &self,
         comment: &MarketplaceCommentRecord,
     ) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO marketplace_comments (
                 id, listing_id, author_name, offer_silver, message, created_at_utc
@@ -1301,7 +1354,7 @@ impl Database {
     }
 
     pub fn delete_marketplace_comment(&self, id: &str) -> Result<bool, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let affected = conn.execute(
             "DELETE FROM marketplace_comments WHERE id = ?1",
             params![id],
@@ -1394,7 +1447,7 @@ impl Database {
                 .to_string()
         });
 
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         conn.execute(
             "INSERT INTO daily_farming_stats (
                 server, player_name_key, player_name, date_utc,
@@ -1407,14 +1460,14 @@ impl Database {
              )
              ON CONFLICT(server, player_name_key, date_utc) DO UPDATE SET
                 player_name = excluded.player_name,
-                estimated_silver = daily_farming_stats.estimated_silver + excluded.estimated_silver,
-                active_minutes = daily_farming_stats.active_minutes + excluded.active_minutes,
-                dungeons_completed = daily_farming_stats.dungeons_completed + excluded.dungeons_completed,
-                chests_green = daily_farming_stats.chests_green + excluded.chests_green,
-                chests_blue = daily_farming_stats.chests_blue + excluded.chests_blue,
-                chests_purple = daily_farming_stats.chests_purple + excluded.chests_purple,
-                chests_gold = daily_farming_stats.chests_gold + excluded.chests_gold,
-                items_looted = daily_farming_stats.items_looted + excluded.items_looted,
+                estimated_silver = CAST(daily_farming_stats.estimated_silver + excluded.estimated_silver AS INTEGER),
+                active_minutes = CAST(daily_farming_stats.active_minutes + excluded.active_minutes AS INTEGER),
+                dungeons_completed = CAST(daily_farming_stats.dungeons_completed + excluded.dungeons_completed AS INTEGER),
+                chests_green = CAST(daily_farming_stats.chests_green + excluded.chests_green AS INTEGER),
+                chests_blue = CAST(daily_farming_stats.chests_blue + excluded.chests_blue AS INTEGER),
+                chests_purple = CAST(daily_farming_stats.chests_purple + excluded.chests_purple AS INTEGER),
+                chests_gold = CAST(daily_farming_stats.chests_gold + excluded.chests_gold AS INTEGER),
+                items_looted = CAST(daily_farming_stats.items_looted + excluded.items_looted AS INTEGER),
                 best_drop_item_id = CASE
                     WHEN excluded.best_drop_item_id IS NOT NULL
                          AND excluded.best_drop_silver > daily_farming_stats.best_drop_silver
@@ -1477,10 +1530,10 @@ impl Database {
         {
             return Err(StorageError::InvalidMonth);
         }
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let mut query = conn.prepare(
             "SELECT date_utc, estimated_silver, fame,
-                    chests_green+chests_blue+chests_purple+chests_gold, loot_bags
+                    CAST(chests_green+chests_blue+chests_purple+chests_gold AS INTEGER), loot_bags
              FROM daily_farming_stats
              WHERE server=?1 AND player_name_key=?2 AND date_utc BETWEEN ?3 AND ?4
              ORDER BY date_utc",
@@ -1518,13 +1571,15 @@ impl Database {
         };
         for row in rows {
             let day = row?;
-            result.estimated_silver += day.estimated_silver;
-            result.chests += day.chests;
+            result.estimated_silver = result.estimated_silver.saturating_add(day.estimated_silver);
+            result.chests = result.chests.saturating_add(day.chests);
             if let Some(value) = day.fame {
-                *result.fame.get_or_insert(0) += value;
+                let total = result.fame.get_or_insert(0);
+                *total = total.saturating_add(value);
             }
             if let Some(value) = day.loot_bags {
-                *result.loot_bags.get_or_insert(0) += value;
+                let total = result.loot_bags.get_or_insert(0);
+                *total = total.saturating_add(value);
             }
             result.days.push(day);
         }
@@ -1553,8 +1608,8 @@ impl Database {
 
         let start_date: Option<NaiveDate> = match range {
             FarmingRange::Today => Some(reference_date_utc),
-            FarmingRange::Days7 => Some(reference_date_utc - ChronoDuration::days(6)),
-            FarmingRange::Days30 => Some(reference_date_utc - ChronoDuration::days(29)),
+            FarmingRange::Days7 => Some(reference_date_utc.checked_sub_signed(ChronoDuration::days(6)).unwrap_or(NaiveDate::MIN)),
+            FarmingRange::Days30 => Some(reference_date_utc.checked_sub_signed(ChronoDuration::days(29)).unwrap_or(NaiveDate::MIN)),
             FarmingRange::Total => None,
         };
 
@@ -1577,7 +1632,7 @@ impl Database {
         let rows: Vec<RawRow> = if player_key.is_empty() {
             Vec::new()
         } else {
-            let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+            let conn = self.connection()?;
             let map_row = |row: &rusqlite::Row<'_>| -> rusqlite::Result<RawRow> {
                 Ok(RawRow {
                     date_utc: row.get(0)?,
@@ -1641,7 +1696,7 @@ impl Database {
         let mut by_date: HashMap<String, DailyFarmingPoint> = HashMap::with_capacity(rows.len());
 
         for r in rows {
-            let chests_total = r.chests_green + r.chests_blue + r.chests_purple + r.chests_gold;
+            let chests_total = r.chests_green.saturating_add(r.chests_blue).saturating_add(r.chests_purple).saturating_add(r.chests_gold);
             estimated_silver = estimated_silver.saturating_add(r.estimated_silver);
             active_minutes = active_minutes.saturating_add(r.active_minutes);
             dungeons_completed = dungeons_completed.saturating_add(r.dungeons_completed);
@@ -1657,7 +1712,7 @@ impl Database {
                 || chests_total > 0
                 || r.items_looted > 0
             {
-                active_days += 1;
+                active_days = active_days.saturating_add(1);
             }
 
             if let Some(ref item_id) = r.best_drop_item_id {
@@ -1727,7 +1782,8 @@ impl Database {
                             items_looted: 0,
                         });
                     }
-                    cursor += ChronoDuration::days(1);
+                    let Some(next) = cursor.succ_opt() else { break };
+                    cursor = next;
                 }
                 series
             }
@@ -1749,7 +1805,7 @@ impl Database {
             chests_blue,
             chests_purple,
             chests_gold,
-            chests_total: chests_green + chests_blue + chests_purple + chests_gold,
+            chests_total: chests_green.saturating_add(chests_blue).saturating_add(chests_purple).saturating_add(chests_gold),
             items_looted,
             active_days,
             best_drop,
@@ -1761,7 +1817,7 @@ impl Database {
         &self,
         cache_key: &str,
     ) -> Result<Option<NewsTranslationRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let row: Option<(String, String, String, String)> = conn
             .query_row(
                 "SELECT target_lang, provider, texts_json, created_at
@@ -1773,7 +1829,9 @@ impl Database {
             .optional()?;
         match row {
             Some((target_lang, provider, texts_json, created_at)) => {
-                let texts: Vec<String> = serde_json::from_str(&texts_json)?;
+                let Ok(texts) = serde_json::from_str::<Vec<String>>(&texts_json) else {
+                    return Ok(None);
+                };
                 Ok(Some(NewsTranslationRecord {
                     cache_key: cache_key.to_string(),
                     target_lang,
@@ -1793,7 +1851,7 @@ impl Database {
         provider: &str,
         texts: &[String],
     ) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let texts_json = serde_json::to_string(texts)?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
@@ -1813,7 +1871,7 @@ impl Database {
         &self,
         url: &str,
     ) -> Result<Option<NewsArticleBodyCacheRecord>, StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let row: Option<(Option<String>, String, i64, String, String)> = conn
             .query_row(
                 "SELECT image_url, source, is_spanish, body_blocks_json, updated_at
@@ -1845,7 +1903,7 @@ impl Database {
         is_spanish: bool,
         body_blocks_json: &str,
     ) -> Result<(), StorageError> {
-        let conn = self.conn.lock().map_err(|_| StorageError::LockPoisoned)?;
+        let conn = self.connection()?;
         let now = Utc::now().to_rfc3339();
         conn.execute(
             "INSERT INTO news_article_bodies (url, image_url, source, is_spanish, body_blocks_json, updated_at)
@@ -1918,11 +1976,12 @@ pub fn estimate_deterministic_unit_price(entries: &[PriceCacheEntry], quality: u
         let mut prices: Vec<i64> = by_city.into_values().collect();
         prices.sort_unstable();
         let mid = prices.len() / 2;
-        if prices.len() % 2 == 1 {
-            prices[mid]
+        let Some(&upper) = prices.get(mid) else { return 0 };
+        if prices.len().is_multiple_of(2) {
+            let lower = prices.get(mid.saturating_sub(1)).copied().unwrap_or(upper);
+            lower.midpoint(upper)
         } else {
-            (i128::from(prices[mid - 1]) + i128::from(prices[mid]))
-                .div_euclid(2) as i64
+            upper
         }
     };
 
@@ -1948,6 +2007,37 @@ pub fn estimate_deterministic_unit_price(entries: &[PriceCacheEntry], quality: u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corrupted_database_falls_back_without_replacing_user_data() {
+        let file = std::env::temp_dir().join(format!("pandora-{}.sqlite", Uuid::new_v4()));
+        let bytes = b"invalid SQLite header for Pandora test";
+        std::fs::write(&file, bytes).unwrap();
+        let (db, temporary) = Database::open_or_temporary(&file).unwrap();
+        assert!(temporary);
+        assert!(db.get_active_guild_profile().is_ok());
+        assert_eq!(std::fs::read(&file).unwrap(), bytes);
+        std::fs::remove_file(file).unwrap();
+    }
+
+    #[test]
+    fn broken_json_and_extreme_dates_do_not_block_startup_or_history() {
+        let db = Database::open_in_memory().unwrap();
+        db.set_setting_raw("app_config", "{invalid").unwrap();
+        assert!(db.get_app_config().unwrap().region_sessions.is_empty());
+        db.connection().unwrap().execute("UPDATE guild_profiles SET profile_json='{'", []).unwrap();
+        assert!(db.get_active_guild_profile().unwrap().validate().is_ok());
+        let mut other = GuildProfile::default_profile();
+        other.id = "valid-profile".into();
+        db.upsert_guild_profile(&other, false).unwrap();
+        assert_eq!(db.get_active_guild_profile().unwrap().id, other.id);
+        for date in [NaiveDate::MIN, NaiveDate::MAX] {
+            let stats = db.get_farming_summary_at(AlbionServer::Europe, "Eva", FarmingRange::Days30, date).unwrap();
+            assert!((1..=30).contains(&stats.daily_series.len()));
+        }
+        let items: Vec<_> = (0..33_000).map(|i| format!("item-{i}")).collect();
+        assert!(db.get_cached_prices(AlbionServer::Asia, &items).unwrap().is_empty());
+    }
 
     #[test]
     fn migrations_and_crud_work_in_memory() {
@@ -2096,6 +2186,29 @@ mod tests {
     }
 
     #[test]
+    fn unicode_database_exit_does_not_wait_on_queries_or_other_wal_readers() {
+        let root = std::env::temp_dir().join(format!("José-潘-{}", Uuid::new_v4()));
+        let path = root.join("pandora.sqlite");
+        let db = Database::open(&path).unwrap();
+        let held = db.connection().unwrap();
+        db.close_on_exit(); // Would deadlock on a blocking connection lock.
+        drop(held);
+        let reader = Connection::open(&path).unwrap();
+        reader.execute_batch("BEGIN; SELECT * FROM app_settings;").unwrap();
+        db.set_setting_raw("perfil", "José").unwrap();
+        db.close_on_exit();
+        db.close_on_exit();
+        assert!(matches!(db.get_app_config(), Err(StorageError::Closed)));
+        reader.execute_batch("ROLLBACK;").unwrap();
+        drop(reader);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.get_setting_raw("perfil").unwrap().as_deref(), Some("José"));
+        db.close_on_exit();
+        assert!(!root.join("pandora.sqlite-wal").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn sqlite_enables_wal_and_busy_timeout_on_disk() {
         let tmp = std::env::temp_dir().join(format!(
             "pandora_wal_test_{}.sqlite",
@@ -2103,7 +2216,7 @@ mod tests {
         ));
         let db = Database::open(&tmp).expect("open disk sqlite");
         let (journal_mode, busy_timeout): (String, i64) = {
-            let conn = db.conn.lock().expect("lock db");
+            let conn = db.connection().expect("lock db");
             let jm: String = conn
                 .query_row("PRAGMA journal_mode", [], |r| r.get(0))
                 .expect("journal_mode");
@@ -2171,7 +2284,7 @@ mod tests {
             quantity: 1,
             price_silver: 2_800_000,
             city: "Caerleon".to_string(),
-            seller_name: "giomarhuacho".to_string(),
+            seller_name: "eldrinsilver".to_string(),
             description: "Precio negociable.\nEntrego en Caerleon.".to_string(),
             created_at_utc: "2026-12-26 15:40".to_string(),
             comments: Vec::new(),
@@ -2325,7 +2438,7 @@ mod tests {
         // Today (2026-12-27): two incremental flushes on same day with different casing
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Americas,
-            player_name: "Giomar".to_string(),
+            player_name: "Eldrin".to_string(),
             date_utc: "2026-12-27".to_string(),
             estimated_silver: 1_200_000,
             active_minutes: 35,
@@ -2344,7 +2457,7 @@ mod tests {
 
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Americas,
-            player_name: "giomar".to_string(),
+            player_name: "eldrin".to_string(),
             date_utc: "2026-12-27".to_string(),
             estimated_silver: 800_000,
             active_minutes: 25,
@@ -2364,7 +2477,7 @@ mod tests {
         // 4 days ago (2026-12-23): inside 7D & 30D & Total, with higher drop
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Americas,
-            player_name: "Giomar".to_string(),
+            player_name: "Eldrin".to_string(),
             date_utc: "2026-12-23".to_string(),
             estimated_silver: 3_500_000,
             active_minutes: 90,
@@ -2384,7 +2497,7 @@ mod tests {
         // 15 days ago (2026-12-12): outside 7D, inside 30D & Total
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Americas,
-            player_name: "Giomar".to_string(),
+            player_name: "Eldrin".to_string(),
             date_utc: "2026-12-12".to_string(),
             estimated_silver: 2_000_000,
             active_minutes: 60,
@@ -2404,7 +2517,7 @@ mod tests {
         // 45 days ago (2026-11-12): outside 30D, inside Total only, with biggest ever drop
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Americas,
-            player_name: "Giomar".to_string(),
+            player_name: "Eldrin".to_string(),
             date_utc: "2026-11-12".to_string(),
             estimated_silver: 10_000_000,
             active_minutes: 120,
@@ -2424,7 +2537,7 @@ mod tests {
         // Another server or player must remain isolated
         db.record_farming_delta(&FarmingStatsDelta {
             server: AlbionServer::Europe,
-            player_name: "Giomar".to_string(),
+            player_name: "Eldrin".to_string(),
             date_utc: "2026-12-27".to_string(),
             estimated_silver: 9_999_999,
             active_minutes: 50,
@@ -2443,7 +2556,7 @@ mod tests {
 
         // 1. Today
         let today = db
-            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Today, ref_date)
+            .get_farming_summary_at(AlbionServer::Americas, "Eldrin", FarmingRange::Today, ref_date)
             .expect("today summary");
         assert_eq!(today.estimated_silver, 2_000_000);
         assert_eq!(today.active_minutes, 60);
@@ -2463,7 +2576,7 @@ mod tests {
 
         // 2. 7D (2026-12-21 ..= 2026-12-27 -> 7 padded points)
         let d7 = db
-            .get_farming_summary_at(AlbionServer::Americas, "GIOMAR", FarmingRange::Days7, ref_date)
+            .get_farming_summary_at(AlbionServer::Americas, "ELDRIN", FarmingRange::Days7, ref_date)
             .expect("7d summary");
         assert_eq!(d7.estimated_silver, 5_500_000);
         assert_eq!(d7.active_minutes, 150);
@@ -2482,7 +2595,7 @@ mod tests {
 
         // 3. 30D (2026-11-28 ..= 2026-12-27 -> 30 padded points)
         let d30 = db
-            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Days30, ref_date)
+            .get_farming_summary_at(AlbionServer::Americas, "Eldrin", FarmingRange::Days30, ref_date)
             .expect("30d summary");
         assert_eq!(d30.estimated_silver, 7_500_000);
         assert_eq!(d30.active_minutes, 210);
@@ -2498,7 +2611,7 @@ mod tests {
 
         // 4. Total (all 4 recorded days)
         let total = db
-            .get_farming_summary_at(AlbionServer::Americas, "Giomar", FarmingRange::Total, ref_date)
+            .get_farming_summary_at(AlbionServer::Americas, "Eldrin", FarmingRange::Total, ref_date)
             .expect("total summary");
         assert_eq!(total.estimated_silver, 17_500_000);
         assert_eq!(total.active_minutes, 330);
@@ -2515,15 +2628,15 @@ mod tests {
 
         // 5. Verified local players round-trip
         let verified = db
-            .record_verified_local_player(AlbionServer::Americas, "Giomar")
+            .record_verified_local_player(AlbionServer::Americas, "Eldrin")
             .expect("record verified");
         assert_eq!(verified.len(), 1);
-        assert_eq!(verified[0].player_name, "Giomar");
+        assert_eq!(verified[0].player_name, "Eldrin");
         let verified_again = db
-            .record_verified_local_player(AlbionServer::Americas, "giomar")
+            .record_verified_local_player(AlbionServer::Americas, "eldrin")
             .expect("dedupe case-insensitively");
         assert_eq!(verified_again.len(), 1);
-        assert_eq!(verified_again[0].player_name, "giomar");
+        assert_eq!(verified_again[0].player_name, "eldrin");
     }
 
     #[test]

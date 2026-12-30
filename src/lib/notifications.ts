@@ -29,8 +29,11 @@ export function loadNotifications(): AppNotification[] {
           Boolean(n) &&
           typeof n.id === "string" &&
           typeof n.title === "string" &&
-          typeof n.timestampMs === "number" &&
-          VALID_CATEGORIES.has(String(n.category)),
+          typeof n.body === "string" && typeof n.read === "boolean" &&
+          Number.isSafeInteger(n.timestampMs) && n.timestampMs >= 0 && n.timestampMs <= 8.64e15 &&
+          (n.targetTab === undefined ||
+            ["home", "combatloot", "battles", "market", "news", "mobileqr", "settings"].includes(n.targetTab)) &&
+          VALID_CATEGORIES.has(n.category),
       )
       .slice(0, MAX_NOTIFICATIONS);
   } catch {

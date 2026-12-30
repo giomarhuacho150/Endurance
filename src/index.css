@@ -3,6 +3,8 @@
 @import "@fontsource-variable/space-grotesk";
 
 @theme {
+  --color-ice: #BAE6FD;
+  --color-ice-sky: #7DD3FC;
   --color-canvas: #161B26;
   --color-surface: #1E2534;
   --color-elevated: #273044;
@@ -14,23 +16,40 @@
 @layer base {
   :root {
     color-scheme: dark;
+    /* Hielo y Luz · restrained neutral alabaster & pearl-silver glass */
+    --pandora-base: #0d1017;
+    --pandora-ice-tint: rgba(241, 245, 249, 0.10);
+    --pandora-ice-glow: rgba(248, 250, 252, 0.16);
+    --pandora-ice-rim: inset 0 0 0 1px rgba(241, 245, 249, 0.24);
+    --pandora-ice-halo: 0 2px 10px rgba(226, 232, 240, 0.08);
+    --pandora-glass: rgba(16, 20, 30, 0.32);
+    --pandora-elevated: rgba(16, 20, 30, 0.40);
+    --pandora-frost: blur(22px) saturate(140%);
+    --pandora-edge: rgba(255, 255, 255, 0.12);
+    --pandora-depth: inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 12px 36px rgba(6, 8, 14, 0.16);
+    --pandora-nav: 54px;
+    --pandora-dissolve: 100px;
+    --pandora-hero: clamp(284px, 34vh, 400px);
     --wl-frame: var(--color-canvas);
     --wl-canvas: var(--color-canvas);
-    --wl-surface: var(--color-surface);
-    --wl-surface-elevated: var(--color-elevated);
+    --wl-surface: rgba(16, 20, 30, 0.34);
+    --wl-surface-2: rgba(18, 22, 32, 0.42);
+    --wl-frost: blur(22px) saturate(140%);
+    --wl-surface-elevated: rgba(26, 31, 44, 0.46);
     --wl-control: rgba(255, 255, 255, 0.06);
     --wl-control-hover: rgba(255, 255, 255, 0.11);
-    --wl-border: rgba(255, 255, 255, 0.08);
-    --wl-border-hover: rgba(255, 255, 255, 0.14);
-    --wl-text-primary: #f4f4f5;
-    --wl-text-secondary: #a1a1aa;
-    --wl-text-muted: #71717a;
-    --wl-silver: #F4F4F5;
+    --wl-border: rgba(255, 255, 255, 0.12);
+    --wl-border-hover: rgba(255, 255, 255, 0.18);
+    --wl-text-primary: #FFFFFF;
+    --wl-text-secondary: #d4d4d8;
+    --wl-text-muted: #b7c3d6;
+    --wl-silver: #FFFFFF;
     --wl-green: #52b788;
     --wl-red: #d9535f;
     --font-ui: "Plus Jakarta Sans Variable", sans-serif;
     --font-display: "Space Grotesk Variable", sans-serif;
-    --wl-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --wl-ease: cubic-bezier(0.16, 1, 0.3, 1);
   }
 
   html,
@@ -52,7 +71,16 @@
     user-drag: none;
   }
 
+  html,
+  body,
+  .wl-shell > main,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
   html {
+    overflow-x: clip;
     font-size: 16px;
   }
 
@@ -131,27 +159,6 @@
   }
 }
 
-@keyframes wl-bar-grow {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes wl-pop {
-  0% {
-    transform: scale(1);
-  }
-  35% {
-    transform: scale(1.03);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
 @keyframes wl-toast-in {
   from {
     opacity: 0;
@@ -174,111 +181,161 @@
   }
 }
 
-@keyframes wl-ledger-row-in {
-  from {
-    opacity: 0;
-    transform: translateY(7px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes wl-ledger-bar-in {
-  from {
-    transform: scaleX(0);
-    opacity: 0.45;
-  }
-  to {
-    transform: scaleX(1);
-    opacity: 1;
-  }
-}
-
 .wl-animate-card {
-  animation: wl-card-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wl-card-in 360ms var(--wl-ease) backwards;
 }
 
 .wl-animate-fade {
-  animation: wl-fade-in 180ms var(--wl-ease) both;
+  animation: wl-fade-in 320ms var(--wl-ease) backwards;
 }
 
 .wl-animate-gate {
-  animation: wl-gate-enter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-animate-bar {
-  transform-origin: left center;
-  animation: wl-bar-grow 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-ledger-row {
-  animation: wl-ledger-row-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-ledger-bar {
-  transform-origin: left center;
-  animation: wl-ledger-bar-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-bar-smooth {
-  transition: width 200ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.wl-animate-pop {
-  animation: wl-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: wl-gate-enter 300ms var(--wl-ease) backwards;
 }
 
 .wl-animate-toast {
-  animation: wl-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wl-toast-in 180ms var(--wl-ease) backwards;
 }
 
-.wl-stagger-1 {
-  animation-delay: 40ms;
-}
-.wl-stagger-2 {
-  animation-delay: 85ms;
-}
-.wl-stagger-3 {
-  animation-delay: 130ms;
-}
-.wl-stagger-4 {
-  animation-delay: 175ms;
-}
-.wl-stagger-5 {
-  animation-delay: 220ms;
-}
-.wl-stagger-6 {
-  animation-delay: 265ms;
+.wl-gate[inert] {
+  pointer-events: none;
+  animation: wl-exit 420ms var(--wl-ease) forwards;
 }
 
-/* Single GPU-composited global ambient profile wallpaper */
-.wl-ambient-backdrop {
+@media (prefers-reduced-motion: reduce) {
+  .wl-gate[inert] {
+    animation: wl-exit 1ms forwards !important;
+  }
+}
+
+@keyframes wl-exit {
+  to {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+}
+
+.wl-shell,
+.wl-modal,
+dialog.bg-surface,
+.wl-modal-surface {
+  --color-surface: var(--wl-surface);
+  --color-elevated: var(--wl-surface-elevated);
+  --color-inset: rgba(16, 20, 30, 0.26);
+}
+
+.pandora-stage {
   contain: strict;
-  transform: translateZ(0);
+  background-color: var(--pandora-base);
 }
 
-.wl-ambient-backdrop-img {
-  transform: translateZ(0);
-  opacity: 0.6;
+/* Keep the opaque cover underneath. Only composite the ambient painting,
+   even when navigation reverses mid-transition. Never fade the glass cards. */
+.pandora-stage[data-home="true"] .pandora-ambient-scene {
+  opacity: 0;
 }
 
-/* Slate graphite desktop surfaces */
-.wl-panel {
+.pandora-stage[data-home="false"] .pandora-breathe {
+  animation-play-state: paused;
+}
+
+.pandora-ambient-scene {
+  opacity: 1;
+  will-change: opacity;
+}
+
+.wl-ambient-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 1;
+  filter: blur(12px) saturate(1.22) brightness(0.95);
+  transform: scale(1.04);
+}
+
+/* On large displays sample the diffuse background at half resolution.
+   The same crop and 12px apparent blur cover the full viewport. Stop
+   painting the occluded layer once the ambient crossfade has finished. */
+@media (min-width: 2200px) {
+  .wl-ambient-layer {
+    inset: 25%;
+    filter: blur(6px) saturate(1.22) brightness(0.95);
+    transform: scale(2.08);
+  }
+  .pandora-stage[data-home="false"] .pandora-cover {
+    opacity: 0;
+  }
+}
+
+@media (min-width: 2200px) and (prefers-reduced-motion: no-preference) {
+  .pandora-stage[data-home="false"] .pandora-cover {
+    transition: opacity 0s linear 550ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pandora-ambient-scene {
+    transition: opacity 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .wl-ambient-layer > span {
+    transition: opacity 600ms var(--wl-ease);
+  }
+}
+
+.pandora-ambient-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse farthest-corner,
+    rgba(14, 17, 24, 0.14),
+    rgba(14, 17, 24, 0.24)
+  );
+}
+
+.wl-shell main :is(section, aside, .wl-animate-card, div.rounded-xl).bg-surface.border:not(.wl-defer),
+.wl-card,
+.wl-panel,
+.wl-panel-interactive,
+.wl-glass,
+.wl-modal,
+dialog.bg-surface,
+.wl-modal-surface {
   background-color: var(--wl-surface);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: var(--wl-frost);
+  backdrop-filter: var(--wl-frost);
+  border: 1px solid var(--wl-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 10px 28px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 12px 32px rgba(6, 8, 14, 0.18);
+}
+
+.wl-shell :focus-visible,
+.wl-modal-surface :focus-visible,
+dialog :focus-visible {
+  outline: 2px solid rgba(226, 232, 240, 0.78);
+  outline-offset: 2px;
+}
+
+dialog:focus,
+[data-modal-shell]:focus,
+dialog :focus:not(:focus-visible) {
+  outline: none;
+}
+
+button.wl-card:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: var(--wl-surface-2);
+}
+
+.wl-shell main :is(.bg-surface.border, .wl-card, .wl-panel, .wl-glass, .wl-defer, tr)
+  :is(.bg-surface.border, .wl-card, .wl-panel, .wl-glass, .wl-panel-interactive) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .wl-panel-interactive {
-  background-color: var(--wl-surface);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 8px 22px rgba(0, 0, 0, 0.36);
   transition: transform 180ms var(--wl-ease);
 }
 
@@ -291,18 +348,20 @@
     0 12px 28px rgba(0, 0, 0, 0.52);
 }
 
-.wl-modal-backdrop {
-  background-color: rgba(4, 4, 6, 0.82);
+.wl-modal-backdrop,
+dialog.bg-surface::backdrop {
+  background-color: rgba(6, 11, 22, 0.48);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
+.wl-modal,
+dialog.bg-surface,
 .wl-modal-surface {
-  background-color: var(--color-surface);
-  border: 1px solid var(--wl-border);
+  background-color: rgba(18, 22, 32, 0.72);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 68px rgba(0, 0, 0, 0.78);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 24px 68px rgba(0, 0, 0, 0.38);
 }
 
 .wl-input {
@@ -322,10 +381,9 @@
 }
 
 .wl-input:focus {
-  outline: none;
-  border-color: rgba(255, 255, 255, 0.32);
+  border-color: rgba(226, 232, 240, 0.38);
   background-color: var(--color-elevated);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 0 1px rgba(226, 232, 240, 0.14);
 }
 
 .wl-input:disabled {
@@ -340,8 +398,8 @@
   border: 1px solid rgba(255, 255, 255, 0.15);
   font-weight: 600;
   transition:
-    transform 160ms var(--wl-ease),
-    opacity 160ms var(--wl-ease);
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
 }
 
 .wl-btn-primary:hover:not(:disabled) {
@@ -364,8 +422,8 @@
   color: #e4e4e7;
   font-weight: 500;
   transition:
-    transform 160ms var(--wl-ease),
-    opacity 160ms var(--wl-ease);
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
 }
 
 .wl-btn-secondary:hover:not(:disabled) {
@@ -383,65 +441,120 @@
   cursor: not-allowed;
 }
 
-/* Keep adjacent cuts aligned as the strips change width. */
+/* Pure GPU-composited dramatic wide accordion diagonal server strips (53% / 23.5% / 23.5%). */
+.server-strips {
+  position: relative;
+  contain: layout paint;
+}
+
 .server-strip {
-  --slant: 3.2vw;
-  flex: 1 1 0;
-  min-width: 0;
+  --slant: 3.6vw;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(56vw + var(--slant));
+  backface-visibility: hidden;
+  contain: layout paint;
 }
 
-.server-strip + .server-strip {
-  margin-left: calc(-1 * var(--slant) - 1px);
+.server-strip-left {
+  z-index: 1;
+  transform: translate3d(0, 0, 0);
 }
 
-.server-strip img {
-  opacity: 0.88;
-}
-
-.server-strips:has(:hover, :focus-visible) .server-strip img {
-  opacity: 0.62;
-}
-
-.server-strips .server-strip:hover,
-.server-strips:not(:hover) .server-strip:focus-visible {
-  flex-grow: 2;
-}
-
-.server-strips .server-strip:hover img,
-.server-strips:not(:hover) .server-strip:focus-visible img {
-  opacity: 1;
-}
-
-.riot-panel-left {
-  clip-path: polygon(0 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
-}
-
-.riot-panel-center {
-  clip-path: polygon(var(--slant) 0, 100% 0, calc(100% - var(--slant)) 100%, 0 100%);
-}
-
-.riot-panel-right {
+.server-strip-center {
+  z-index: 2;
   clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
+  transform: translate3d(calc(33.333vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strip-right {
+  z-index: 3;
+  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
+  transform: translate3d(calc(66.667vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="americas"] .server-strip-center {
+  transform: translate3d(calc(53vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="americas"] .server-strip-right {
+  transform: translate3d(calc(76.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="europe"] .server-strip-center {
+  transform: translate3d(calc(23.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="europe"] .server-strip-right {
+  transform: translate3d(calc(76.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="asia"] .server-strip-center {
+  transform: translate3d(calc(23.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="asia"] .server-strip-right {
+  transform: translate3d(calc(47vw - var(--slant) / 2), 0, 0);
+}
+
+/* The buttons overlap. Track the centre of the exposed 33⅓ / 23.5 / 53vw
+   strip with a counter-translation on the painting, never a width tween. */
+.server-landscape,
+.server-strip-media {
+  container-type: size;
+}
+
+.server-art {
+  --art-width: max(100%, var(--safe-width));
+  width: var(--art-width);
+  left: clamp(calc(100% - var(--art-width)), calc(50% - var(--focus) * var(--art-width)), 0px);
+}
+
+/* Reveal the cliffs beside the knight as America opens. The available
+   overhang limits the pan on ultrawide windows. */
+.server-strip-left[data-active-hover="true"] .server-art {
+  transform: translateX(max(-17%, calc(100cqw - 100%)));
+}
+
+.server-strip-media {
+  opacity: 0.9;
+  transform: translate3d(calc(-11.33vw + var(--strip-offset, 0vw)), 0, 0);
+}
+
+.server-strips:not([data-hovered=""]) .server-strip-media {
+  opacity: 0.54;
+  transform: translate3d(calc(-16.25vw + var(--strip-offset, 0vw)), 0, 0);
+}
+
+.server-strips .server-strip[data-active-hover="true"] .server-strip-media {
+  opacity: 1;
+  transform: translate3d(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))), 0, 0) scale(1.025);
+}
+
+.server-strips .server-strip[data-active-hover="true"] .server-strip-label {
+  transform: translate3d(0, -4px, 0);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .server-strip {
-    transition: flex-grow 500ms var(--wl-ease);
+  .server-strip,
+  .server-strip-left .server-art {
+    transition: transform 480ms var(--wl-ease);
   }
 
-  .server-strip img {
+  .server-strip-media {
     transition:
-      transform 500ms var(--wl-ease),
-      opacity 500ms var(--wl-ease);
+      transform 480ms var(--wl-ease),
+      opacity 360ms var(--wl-ease);
   }
 
-  .server-strip:hover img,
-  .server-strips:not(:hover) .server-strip:focus-visible img {
-    transform: scale(1.05);
+  .server-strip-label {
+    transition: transform 360ms var(--wl-ease);
   }
 
   .profile-choice {
-    transition: transform 200ms var(--wl-ease);
+    transition: transform 360ms var(--wl-ease);
   }
 
   .profile-choice:is(:hover, :focus-visible) {
@@ -450,44 +563,14 @@
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: var(--color-canvas);
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 3px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.26);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wl-animate-card,
-  .wl-animate-fade,
-  .wl-animate-gate,
-  .wl-animate-bar,
-  .wl-ledger-row,
-  .wl-ledger-bar,
-  .wl-animate-pop,
-  .wl-animate-toast {
-    animation: none !important;
-  }
-  .wl-bar-smooth,
-  .wl-panel-interactive,
-  .wl-btn-primary,
-  .wl-btn-secondary {
-    transition: none !important;
-  }
+  width: 0;
+  height: 0;
+  display: none;
 }
 
 .wl-slide {
-  transition: transform 200ms var(--wl-ease);
+  transition: transform 360ms var(--wl-ease), scale 360ms var(--wl-ease),
+    rotate 360ms var(--wl-ease), translate 360ms var(--wl-ease);
 }
 
 .wl-gold-action {
@@ -495,8 +578,8 @@
   color: var(--color-canvas);
   font-weight: 700;
   transition:
-    transform 160ms var(--wl-ease),
-    opacity 160ms var(--wl-ease);
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
 }
 .wl-gold-action:hover:not(:disabled) {
   opacity: 0.92;
@@ -506,21 +589,6 @@
 }
 .wl-gold-action:disabled {
   opacity: 0.45;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .wl-slide,
-  .wl-gold-action {
-    transition: none;
-  }
-}
-
-.combat-loot {
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-}
-
-.combat-loot :where(ol, ul, .overflow-y-auto) {
-  scrollbar-width: thin;
 }
 
 /* Compact the ledger without narrowing large numbers or the action bar. */
@@ -542,17 +610,13 @@
   aspect-ratio: 0.495;
   padding: 3px;
   border-radius: 44px;
-  background: linear-gradient(
-    115deg,
-    #85858b,
-    #252529 24%,
-    #494950 52%,
-    #17171b 74%,
-    #66666d
-  );
+  background: var(--pandora-glass);
+  -webkit-backdrop-filter: var(--pandora-frost);
+  backdrop-filter: var(--pandora-frost);
   box-shadow:
-    inset 0 0 0 1px #ffffff38,
-    0 22px 40px #0008;
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 20px 44px rgba(6, 8, 14, 0.34);
 }
 .companion-phone::before,
 .companion-phone::after {
@@ -563,18 +627,145 @@
   height: 12%;
   width: 3px;
   border-radius: 2px;
-  background: #505056;
+  background: rgba(255, 255, 255, 0.26);
 }
 .companion-phone::before {
   top: 19%;
   left: -2px;
   height: 8%;
-  box-shadow: 0 64px #505056;
+  box-shadow: 0 64px rgba(255, 255, 255, 0.26);
+}
+
+.companion-tablet {
+  position: relative;
+  width: min(100%, 640px);
+  aspect-ratio: 16 / 10.4;
+  padding: 3px;
+  border-radius: 28px;
+  background: var(--pandora-glass);
+  -webkit-backdrop-filter: var(--pandora-frost);
+  backdrop-filter: var(--pandora-frost);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 20px 44px rgba(6, 8, 14, 0.34);
+}
+
+/* Astra Sparkle luminous activation toggle (GPU-only transform + opacity) */
+.astra-toggle {
+  overflow: visible;
+  background: rgba(15, 20, 30, 0.52);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 2px rgba(4, 8, 16, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.astra-toggle-fill {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(105deg, #0EA5E9 0%, #38BDF8 52%, #7DD3FC 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 0 16px rgba(56, 189, 248, 0.38);
+  opacity: 0;
+}
+
+.astra-toggle[aria-checked="true"] .astra-toggle-fill {
+  opacity: 1;
+}
+
+.astra-sparkles {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.astra-toggle[aria-checked="true"] .astra-sparkles {
+  opacity: 1;
+}
+
+.astra-sparkle,
+.astra-sparkle-dot {
+  position: absolute;
+  overflow: visible;
+  color: #ffffff;
+  will-change: transform, opacity;
+}
+
+.astra-sparkle-dot {
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.9);
+}
+
+.astra-toggle-thumb {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(4, 10, 22, 0.45);
+  transform: translate3d(2px, 0, 0);
+  will-change: transform;
+}
+
+.astra-toggle[aria-checked="true"] .astra-toggle-thumb {
+  transform: translate3d(26px, 0, 0);
+}
+
+@keyframes astra-twinkle {
+  0%, 100% {
+    opacity: 0.32;
+    transform: translate3d(0, 0, 0) scale(0.72);
+  }
+  45% {
+    opacity: 1;
+    transform: translate3d(1px, -1.5px, 0) scale(1.12);
+  }
+  75% {
+    opacity: 0.55;
+    transform: translate3d(-0.5px, 0.5px, 0) scale(0.88);
+  }
+}
+
+@keyframes astra-drift {
+  0%, 100% {
+    opacity: 0.4;
+    transform: translate3d(-1px, 1px, 0) scale(0.8);
+  }
+  50% {
+    opacity: 0.96;
+    transform: translate3d(1.5px, -1px, 0) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .astra-toggle-fill,
+  .astra-sparkles {
+    transition: opacity 340ms var(--wl-ease);
+  }
+  .astra-toggle-thumb {
+    transition: transform 380ms cubic-bezier(0.22, 1.28, 0.36, 1);
+  }
+  .astra-toggle[aria-checked="true"] .astra-sparkle {
+    animation: astra-twinkle 2.6s ease-in-out infinite;
+  }
+  .astra-toggle[aria-checked="true"] .astra-sparkle-dot {
+    animation: astra-drift 2.8s ease-in-out infinite;
+  }
 }
 
 /* Contain offscreen rows only where no overlay or sticky child can escape. */
 .wl-defer {
   content-visibility: auto;
+}
+.wl-defer:is(:hover, :focus-within) {
+  content-visibility: visible;
 }
 
 .duel-grid {
@@ -605,34 +796,21 @@
 }
 .gear-tip {
   pointer-events: none;
-  position: absolute;
-  bottom: calc(100% + 6px);
-  opacity: 0;
-  transform: translateY(3px);
-  transition:
-    opacity 150ms var(--wl-ease),
-    transform 150ms var(--wl-ease);
-  background: var(--wl-surface-elevated);
+  position: fixed;
+  inset: auto;
+  z-index: 110;
+  margin: 0;
+  color: #fff;
+  background: #192133f5;
   border: 1px solid var(--wl-border-hover);
   box-shadow: 0 6px 16px #000b;
   border-radius: 6px;
   width: max-content;
-  max-width: 202px;
+  max-width: min(230px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
   padding: 6px 10px;
   font-size: 12px;
-}
-.gear-slot:nth-of-type(3n + 1) .gear-tip {
-  left: 0;
-}
-.gear-slot:nth-of-type(3n) .gear-tip {
-  right: 0;
-}
-.gear-slot:last-child .gear-tip {
-  left: auto;
-}
-.gear-slot:is(:hover, :focus-visible) .gear-tip {
-  opacity: 1;
-  transform: translateY(0);
+  animation: pandora-readout 320ms var(--wl-ease) backwards;
 }
 .gear-quantity {
   position: absolute;
@@ -645,33 +823,12 @@
   background: #12141Bf0;
 }
 
-.show-card {
-  position: relative;
-  overflow: hidden;
-  isolation: isolate;
-  border: 1px solid var(--wl-border);
-  border-radius: 12px;
-  background: linear-gradient(160deg, var(--wl-surface-elevated), var(--wl-surface) 75%);
-  transition:
-    transform 200ms var(--wl-ease),
-    opacity 200ms var(--wl-ease);
-}
-.show-art {
-  transition: transform 220ms var(--wl-ease);
-}
-.show-card:is(:hover, :focus-visible) {
-  border-color: var(--wl-border-hover);
-}
-.show-card[aria-pressed="true"],
-.show-card[aria-expanded="true"] {
-  border-color: var(--wl-silver);
-}
 .weapon-card {
   min-height: clamp(264px, 20vw, 350px);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .show-card:is(:hover, :focus-visible) {
-    transform: translateY(-2px);
+  .show-card:is(:hover, :focus-visible):not(:active) {
+    transform: translateY(-3px);
   }
   .show-card:is(:hover, :focus-visible) .show-art {
     transform: scale(1.05);
@@ -686,8 +843,921 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .gear-tip,
-  .show-card,
   .show-art {
     transition: none;
   }
 }
+
+/* Hielo y Luz · stage and surfaces */
+.wl-shell {
+  background-color: var(--pandora-base);
+}
+
+/* Bound the working surface only. The art and modal scrim cover the monitor. */
+.pandora-studio[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+
+.pandora-studio > .studio-workspace {
+  width: min(100%, 1640px);
+  height: min(100%, 1120px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.pandora-studio .overflow-y-auto {
+  overscroll-behavior: contain;
+}
+
+@media (max-height: 700px), (max-width: 1100px) {
+  .pandora-studio[open] {
+    padding: 12px 16px;
+  }
+  .studio-workspace > header {
+    padding: 8px 14px;
+    gap: 12px;
+  }
+  .studio-workspace > [role="tabpanel"] {
+    padding-top: 12px;
+    gap: 12px;
+  }
+  .studio-workspace #studio-panel-1 > section {
+    padding: 14px;
+    gap: 10px;
+  }
+  .studio-workspace #studio-panel-1 > section > footer {
+    padding-top: 10px;
+  }
+}
+
+.pandora-cover {
+  background: linear-gradient(160deg, #8099ae, #384c66 65%, #536781);
+}
+
+.pandora-afterlight {
+  filter: blur(16px) saturate(1.25);
+}
+
+/* The tint sits above the diffused painting, below the sharp hero crop. */
+.pandora-afterlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(12, 17, 28, 0.32) 0%,
+    rgba(14, 18, 28, 0.27) 58%,
+    rgba(14, 18, 28, 0.25) 100%
+  );
+}
+
+/* Let the editor measure the entire crop, including the area behind the
+   header and the dissolve below the identity row. */
+.pandora-hero {
+  margin-top: calc(-1.25rem - var(--pandora-nav));
+  padding-top: var(--pandora-nav);
+  padding-bottom: var(--pandora-dissolve);
+  margin-bottom: calc(-1 * var(--pandora-dissolve));
+}
+
+.pandora-hero-content {
+  opacity: var(--pandora-hero-opacity, 1);
+  will-change: opacity;
+}
+
+.pandora-horizon {
+  height: calc(var(--pandora-hero) + var(--pandora-nav) + var(--pandora-dissolve));
+  overflow: hidden;
+  opacity: var(--pandora-horizon-opacity, 1);
+  will-change: opacity;
+  mask-image: linear-gradient(to bottom, black 38%, #000e 50%, #0008 68%, #0002 86%, transparent);
+}
+
+.pandora-horizon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 22%, rgba(10, 17, 30, 0.32) 75%);
+}
+
+.pandora-home {
+  text-shadow: 0 1px 3px rgba(6, 10, 18, 0.72), 0 2px 10px rgba(6, 10, 18, 0.32);
+}
+
+.pandora-glass,
+.pandora-glass-elevated,
+.pandora-studio #studio-panel-1 > section {
+  background: var(--pandora-glass);
+  border: 1px solid var(--pandora-edge);
+  box-shadow: var(--pandora-depth);
+  -webkit-backdrop-filter: var(--pandora-frost);
+  backdrop-filter: var(--pandora-frost);
+}
+
+.pandora-glass-elevated {
+  background: var(--pandora-elevated);
+}
+
+.pandora-modal-scrim,
+.pandora-scrim:not(dialog),
+dialog.pandora-scrim::backdrop,
+dialog.pandora-duel::backdrop,
+.wl-modal-backdrop {
+  background: rgba(10, 14, 22, 0.28);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+dialog.pandora-modal-dialog::backdrop {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Native dialogs occupy a separate top layer. WebKitGTK cannot reliably
+   sample the workspace from there. Keep its painting, scroll and state,
+   and omit underlying text without filtering the navigation layer. */
+body:has(dialog:is(.pandora-modal-dialog, .pandora-scrim):modal) .wl-shell > :is(main, header),
+.pandora-studio:has(dialog:modal) > .studio-workspace {
+  opacity: 0;
+}
+
+dialog.pandora-modal-dialog > .pandora-modal-scrim,
+dialog.pandora-scrim::backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.pandora-obsidian-shell {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 21, 33, 0.50) 0%,
+    rgba(13, 17, 27, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 64px rgba(4, 7, 14, 0.42);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+.chest-player-dialog[open] {
+  display: grid;
+  place-items: center;
+}
+
+.chest-player-dialog::backdrop {
+  background: rgba(6, 10, 18, 0.54);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.chest-player-card {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 20, 32, 0.88) 0%,
+    rgba(11, 15, 25, 0.92) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 28px 72px rgba(3, 6, 14, 0.62);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.pandora-duel {
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+.pandora-duel .gear-slot {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.pandora-duel [role="group"] {
+  background: rgba(8, 12, 20, 0.18);
+}
+
+.pandora-duel button:is(:hover, :focus-visible),
+.pandora-studio button:enabled:hover,
+.combat-loot .wl-btn-secondary:enabled:hover {
+  color: #ffffff;
+}
+
+.pandora-duel button[aria-expanded="true"] {
+  color: #f8fafc;
+}
+
+:is(.pandora-duel, .combat-loot) :focus-visible {
+  outline-color: rgba(226, 232, 240, 0.82);
+}
+
+.pandora-topwash {
+  background: linear-gradient(
+    180deg,
+    rgba(8, 12, 22, 0.78) 0%,
+    rgba(10, 15, 26, 0.54) 56%,
+    rgba(10, 15, 26, 0.14) 84%,
+    rgba(10, 15, 26, 0) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.pandora-topnav {
+  isolation: isolate;
+  text-shadow: 0 1px 3px rgba(4, 9, 18, 0.78), 0 2px 10px rgba(4, 9, 18, 0.42);
+}
+
+.pandora-topnav :focus-visible,
+.pandora-home :focus-visible {
+  outline-color: rgba(241, 245, 249, 0.85);
+}
+
+.pandora-indicator {
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 100px;
+  transform-origin: left center;
+  border-radius: 999px;
+  background: linear-gradient(var(--pandora-ice-glow), var(--pandora-ice-tint));
+  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+}
+
+.pandora-home .pandora-indicator {
+  background: linear-gradient(var(--pandora-ice-glow), var(--pandora-ice-tint));
+  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+}
+
+.pandora-underline {
+  top: auto;
+  bottom: 6px;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.65),
+    #f8fafc,
+    rgba(226, 232, 240, 0.65)
+  );
+  box-shadow: 0 0 10px rgba(248, 250, 252, 0.24);
+}
+
+/* Living crystalline pearl-mist shimmer exclusively for BattlesView Reparto de fama.
+   Strictly GPU transform + opacity inside overflow:hidden (WebKitGTK-safe). */
+.pandora-fame-track {
+  position: relative;
+  overflow: hidden;
+  background: rgba(148, 163, 184, 0.24);
+  box-shadow: inset 0 1px 2px rgba(4, 8, 16, 0.36);
+}
+
+.pandora-fame-fill {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  background: linear-gradient(
+    95deg,
+    #cbd5e1 0%,
+    #e2e8f0 46%,
+    #f8fafc 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+.pandora-fame-sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.68) 48%,
+    rgba(226, 232, 240, 0.38) 58%,
+    transparent 80%
+  );
+  transform: translate3d(-110%, 0, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pandora-fame-sparkles {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.pandora-fame-spark,
+.pandora-fame-dot {
+  position: absolute;
+  color: #ffffff;
+  opacity: 0.72;
+  will-change: transform, opacity;
+}
+
+.pandora-fame-dot {
+  border-radius: 999px;
+  background: #ffffff;
+}
+
+@keyframes pandora-fame-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0);
+  }
+  18% {
+    opacity: 0.9;
+  }
+  72% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+@keyframes pandora-fame-twinkle {
+  0%, 100% {
+    opacity: 0.28;
+    transform: translate3d(0, 0, 0) scale(0.72);
+  }
+  50% {
+    opacity: 0.98;
+    transform: translate3d(1px, -1px, 0) scale(1.12);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pandora-fame-sheen {
+    animation: pandora-fame-sweep 4.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .pandora-fame-spark {
+    animation: pandora-fame-twinkle 2.8s ease-in-out infinite;
+  }
+  .pandora-fame-dot {
+    animation: pandora-fame-twinkle 3.2s ease-in-out infinite;
+  }
+}
+
+/* Update flow micro-animations: strictly GPU transform + opacity inside
+   overflow:hidden (zero animated backdrop-filter or box-shadow). */
+.pandora-update-orbit {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 1.75px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #f8fafc;
+  border-right-color: rgba(226, 232, 240, 0.72);
+  will-change: transform;
+}
+
+.pandora-update-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 18%,
+    rgba(255, 255, 255, 0.24) 48%,
+    rgba(226, 232, 240, 0.14) 58%,
+    transparent 82%
+  );
+  transform: translate3d(-115%, 0, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.pandora-update-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  will-change: transform, opacity;
+}
+
+.pandora-update-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  border-radius: inherit;
+  background: linear-gradient(95deg, #cbd5e1 0%, #e2e8f0 48%, #ffffff 100%);
+  will-change: transform;
+}
+
+.pandora-update-progress-indeterminate {
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(226, 232, 240, 0.86) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-110%, 0, 0);
+  will-change: transform;
+}
+
+@keyframes pandora-orbit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pandora-update-check-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes pandora-update-dot-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes pandora-version-glide {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate3d(-1.5px, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+@keyframes pandora-progress-slide {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pandora-update-orbit {
+    animation: pandora-orbit-spin 0.9s linear infinite;
+  }
+  .pandora-update-sweep {
+    animation: pandora-fame-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .pandora-update-cta .pandora-update-sweep {
+    animation: pandora-fame-sweep 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .pandora-update-check-pop {
+    animation: pandora-update-check-reveal 360ms var(--wl-ease) backwards;
+  }
+  .pandora-update-dot {
+    animation: pandora-update-dot-pulse 2.4s ease-in-out infinite;
+  }
+  .pandora-version-arrow {
+    animation: pandora-version-glide 2.2s ease-in-out infinite;
+  }
+  .pandora-update-progress-fill {
+    transition: transform 240ms var(--wl-ease);
+  }
+  .pandora-update-progress-indeterminate {
+    animation: pandora-progress-slide 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+.pandora-portrait {
+  filter: drop-shadow(0 -1px 1px #dff6ffcc) drop-shadow(0 10px 20px #0009);
+}
+
+.pandora-weapon::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -12px -24px 20px;
+  pointer-events: none;
+  background: radial-gradient(ellipse, rgba(125, 211, 252, 0.28), transparent 70%);
+  opacity: 0;
+}
+
+.pandora-weapon-name {
+  opacity: 0;
+  text-shadow: 0 2px 6px black;
+}
+
+.pandora-weapon:is(:hover, :focus-visible)::after,
+.pandora-weapon:is(:hover, :focus-visible) .pandora-weapon-name {
+  opacity: 1;
+}
+
+/* Fade a painted rim without changing the box dimensions or glass filter. */
+:is(.pandora-sunlight-hover, .pandora-sunlight-active)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(125deg, var(--pandora-ice-tint), transparent 72%);
+  box-shadow: var(--pandora-ice-rim), inset 0 0 24px var(--pandora-ice-tint),
+    var(--pandora-ice-halo);
+  opacity: 0;
+}
+
+.pandora-sunlight-hover:where(:not(:disabled):is(:hover, :focus-visible))::after {
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.07), transparent 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  opacity: 0.9;
+}
+
+.pandora-sunlight-active::after,
+.pandora-sunlight-hover:enabled:active::after {
+  background: linear-gradient(125deg, var(--pandora-ice-tint), transparent 74%);
+  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+  opacity: 1;
+}
+
+.pandora-topnav [aria-current="page"],
+.pandora-home .pandora-indicator ~ button[aria-pressed="true"] {
+  text-shadow: 0 1px 3px #101929, 0 0 12px var(--pandora-ice-glow);
+}
+
+.pandora-monthly dl dd {
+  color: white;
+}
+
+.pandora-duel .duel-grid {
+  --wl-surface: transparent;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 18vw, 310px) minmax(0, 1fr);
+}
+
+.pandora-duel .duel-grid > div {
+  padding: clamp(20px, 2vw, 36px) clamp(10px, 1.15vw, 24px);
+}
+
+.pandora-duel .duel-grid > .border-x,
+.pandora-duel .duel-grid .bg-elevated {
+  background: transparent;
+}
+
+.pandora-duel .duel-grid > div > strong {
+  color: white;
+  font-size: clamp(26px, 2.25vw, 40px);
+}
+
+.pandora-duel .duel-grid .font-display.flex {
+  font-size: clamp(16px, 1.22vw, 22px);
+}
+
+/* Keep the icon and participant count on one normal text line in both inspectors. */
+.pandora-duel .duel-grid > .border-x > div.flex.text-xs {
+  display: block;
+  flex: none;
+  align-self: center;
+  min-height: max-content;
+  padding: 0.375rem 0.75rem;
+  line-height: 1.5;
+  overflow: visible;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.pandora-duel .duel-grid > .border-x > div.flex.text-xs > svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: 0.5rem;
+}
+
+.pandora-duel [role="group"] {
+  padding-block: 16px;
+  gap: 12px;
+  background: rgba(8, 12, 20, 0.18);
+}
+
+.show-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 16px;
+}
+
+/* A scrim or a parent panel already samples the scene. Children retain
+   their translucent fills and rims without another WebKit backdrop pass. */
+.pandora-options {
+  -webkit-backdrop-filter: var(--pandora-frost);
+  backdrop-filter: var(--pandora-frost);
+}
+
+:is(.pandora-glass, .pandora-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+    .wl-modal-backdrop, .pandora-scrim, .pandora-modal-scrim, .pandora-obsidian-shell, .pandora-studio, .bg-surface.border)
+  :is(.pandora-glass, .pandora-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+      .bg-surface.border, .pandora-options, #studio-panel-1 > section),
+dialog.pandora-scrim,
+dialog.pandora-modal-dialog,
+.chest-player-dialog,
+.chest-player-card,
+.pandora-obsidian-shell,
+.show-card,
+.session-loot {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.combat-loot :is(.wl-gold-action, .wl-btn-primary) {
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 600;
+}
+.combat-loot :is(.wl-gold-action, .wl-btn-primary):hover:enabled {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(186, 230, 253, 0.35);
+  color: var(--color-ice);
+  opacity: 1;
+}
+
+/* Semitransparent frosted obsidian glass over the static outer scrim:
+   lets active wallpaper color and light breathe through smoothly while
+   keeping inputs, silver figures, and copy crisp over bright snow and sky. */
+.pandora-scrim .pandora-glass-elevated,
+dialog.pandora-scrim.pandora-glass-elevated {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 21, 33, 0.50) 0%,
+    rgba(13, 17, 27, 0.56) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 22px 56px rgba(4, 7, 14, 0.40);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+.pandora-studio .pandora-glass,
+.pandora-studio #studio-panel-1 > section {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 21, 33, 0.36) 0%,
+    rgba(13, 18, 28, 0.44) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.20),
+    0 18px 46px rgba(4, 7, 14, 0.30);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.38);
+}
+
+/* The session's static frost is a sibling of the interactive header.
+   No sticky table cell or sort highlight resamples the backdrop. */
+.session-loot {
+  background: transparent;
+  overflow: visible;
+}
+
+.session-loot::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--pandora-glass);
+  -webkit-backdrop-filter: var(--pandora-frost);
+  backdrop-filter: var(--pandora-frost);
+}
+
+.session-loot > header {
+  border-radius: 1rem 1rem 0 0;
+  background: rgba(26, 31, 44, 0.28);
+}
+
+.session-loot .pandora-indicator {
+  box-shadow: var(--pandora-ice-rim);
+}
+
+.market-tabs .pandora-underline { bottom: 0; }
+.craft-segment .pandora-indicator {
+  inset-block: 2px;
+  border-radius: 6px;
+}
+
+/* Paint each row highlight on the cells so table layout stays untouched. */
+.pandora-rows td {
+  position: relative;
+}
+.pandora-rows td::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(255,255,255,0.055);
+  opacity: 0;
+}
+.pandora-rows tr:is(:hover, :focus-within) td::before { opacity: 1; }
+
+/* Keep WebKitGTK from creating temporary backdrop roots over glass surfaces. */
+:is(.pandora-enter, .pandora-swap, .wl-animate-card, .wl-animate-fade, .wl-animate-gate):is(
+  .pandora-glass,
+  .pandora-glass-elevated,
+  .pandora-obsidian-shell,
+  .wl-modal-surface,
+  .wl-panel,
+  .wl-card,
+  .bg-surface,
+  :has(.pandora-glass, .pandora-glass-elevated, .pandora-obsidian-shell, .wl-panel, .wl-card, .wl-modal-surface, .bg-surface.border)
+) {
+  animation: none !important;
+}
+
+/* Transient entrances use backwards fill so glass regains its backdrop root. */
+@keyframes pandora-readout {
+  from { opacity: 0.68; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pandora-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pandora-swap {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.pandora-breathe,
+.server-art-stage {
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+.server-strip-center .server-art-stage {
+  animation-delay: -6s;
+}
+
+.server-strip-right .server-art-stage {
+  animation-delay: -12s;
+}
+
+/* Watermark-safe GPU Ken Burns drift: children are already hard-clipped to
+   their logo-free safeHeight box, and |pan%| < (scale - 1) / 2 * 100% at every
+   keyframe so edges and watermarks can never enter view on any viewport. */
+@keyframes pandora-breathe {
+  0% {
+    transform: translate3d(-1.35%, -0.65%, 0) scale(1.036);
+  }
+  50% {
+    transform: translate3d(0.45%, 1.15%, 0) scale(1.074);
+  }
+  100% {
+    transform: translate3d(1.65%, -0.85%, 0) scale(1.052);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pandora-rows td::before {
+    transition: opacity 320ms var(--wl-ease);
+  }
+
+  .pandora-topnav button:is(:hover, :focus-visible) .lucide-settings {
+    transform: rotate(22deg);
+  }
+
+  /* Only the changing readout moves, with the same timing as both pills. */
+  .mobile-preview,
+  :is(.pandora-scrim, .wl-modal-backdrop) :is(h1, h2),
+  .pandora-topnav :is(.wl-modal-surface, .pandora-glass-elevated) > :first-child {
+    animation: pandora-readout 360ms var(--wl-ease) backwards;
+  }
+
+  .pandora-enter {
+    animation: pandora-enter 450ms var(--wl-ease) backwards;
+  }
+
+  .stagger-2 { animation-delay: 60ms; }
+
+  .pandora-swap {
+    animation: pandora-swap 400ms var(--wl-ease) backwards;
+  }
+
+  .pandora-breathe,
+  .server-art-stage {
+    animation: pandora-breathe 18s ease-in-out infinite alternate;
+  }
+
+  .pandora-indicator {
+    transition: transform 420ms var(--wl-ease);
+  }
+
+  .pandora-topnav button,
+  .pandora-press,
+  .show-card {
+    transition: transform 360ms var(--wl-ease);
+  }
+
+  :is(.wl-btn-primary, .wl-btn-secondary):enabled:hover:not(:active) {
+    transform: translateY(-1px);
+  }
+  .pandora-topnav button:enabled:active { transform: scale(0.98); }
+  .pandora-press:enabled:active, button.show-card:active { transform: scale(0.98); }
+  .pandora-portrait:hover:not(:active) { transform: scale(1.03); }
+
+  .show-art,
+  .pandora-weapon-art,
+  .pandora-weapon-name,
+  .pandora-weapon::after,
+  :is(.pandora-sunlight-hover, .pandora-sunlight-active)::after {
+    transition: transform 420ms var(--wl-ease), scale 420ms var(--wl-ease), opacity 360ms var(--wl-ease);
+  }
+
+  .pandora-weapon:is(:hover, :focus-visible) .pandora-weapon-art {
+    transform: translateY(-8px) scale(1.06);
+  }
+
+  .pandora-weapon:not(:hover, :focus-visible) .pandora-weapon-name {
+    transform: translateY(4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wl-panel-interactive:hover,
+  .wl-btn-primary:active,
+  .wl-btn-secondary:active,
+  .wl-gold-action:active,
+  .server-strips .server-strip[data-active-hover="true"] .server-strip-label {
+    transform: none !important;
+  }
+  .server-strips .server-strip[data-active-hover="true"] .server-strip-media {
+    transform: translateX(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))));
+  }
+  *, *::before, *::after {
+    transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.launch-curtain {
+  background: radial-gradient(ellipse at 50% 42%, #253d5b, #101b30 72%);
+  animation-fill-mode: both;
+}
+.launch-wall, .launch-beam {
+  animation-duration: inherit;
+  animation-fill-mode: both;
+}
+.launch-wall:not(:first-child) { opacity: 0; }
+.launch-veil {
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(9, 18, 34, 0.24), rgba(9, 18, 34, 0.08) 58%, rgba(5, 12, 25, 0.42)),
+    linear-gradient(rgba(7, 16, 34, 0.26), rgba(9, 20, 38, 0.18) 48%, rgba(6, 13, 26, 0.58));
+}
+.launch-beam {
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(125, 211, 252, 0.78), #bae6fd 70%, #f8fafc);
+  box-shadow: 0 0 6px rgba(186, 230, 253, 0.32);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .launch-curtain[data-ready="true"] { animation-name: launch-out; }
+  .launch-curtain[data-ready="true"] .launch-wall { animation-name: launch-drift; }
+  .launch-curtain[data-ready="true"] .launch-wall:nth-child(2) { animation-name: launch-second; }
+  .launch-curtain[data-ready="true"] .launch-wall:nth-child(3) { animation-name: launch-third; }
+  .launch-curtain[data-ready="true"] .launch-beam {
+    animation-name: launch-progress;
+    animation-timing-function: linear;
+  }
+}
+@keyframes launch-drift { to { transform: scale(1.05); } }
+@keyframes launch-second {
+  0%, 19% { opacity: 0; transform: scale(1.04); }
+  41% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes launch-third {
+  0%, 51% { opacity: 0; transform: scale(1); }
+  72% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1.035); }
+}
+@keyframes launch-progress { 90%, 100% { transform: scaleX(1); } }
+@keyframes launch-out { 0%, 89% { opacity: 1; } 100% { opacity: 0; } }

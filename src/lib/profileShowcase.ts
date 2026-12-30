@@ -1,37 +1,15 @@
 import { DEFAULT_PROFILE_BANNER, normalizeAvatarKey } from "./avatar";
+import {
+  ALL_ALBION_BANNERS,
+  CENTER_FRAME,
+  clampFrame,
+  normalizeBannerUrl,
+  type BannerFrame,
+} from "./bannerCatalog";
 
-export const BUILTIN_PROFILE_BANNERS: readonly string[] = [
-  "/assets/banners/banner-04.jpg",
-  "/assets/banners/banner-07.jpg",
-  "/assets/banners/banner-09.jpg",
-  "/assets/banners/banner-12.jpg",
-  "/assets/banners/banner-17.jpg",
-  "/assets/banners/banner-19.jpg",
-  "/assets/banners/banner-21.jpg",
-  "/assets/banners/banner-23.jpg",
-  "/assets/banners/banner-25.jpg",
-  "/assets/banners/banner-26.jpg",
-];
+export { CENTER_FRAME, clampFrame, type BannerFrame };
 
-export const CENTER_FRAME = { x: 50, y: 50, zoom: 1 };
-export type BannerFrame = typeof CENTER_FRAME;
-
-export function clampFrame(frame?: BannerFrame): BannerFrame {
-  const clamp = (
-    n: number | undefined,
-    min: number,
-    max: number,
-    fallback: number,
-  ) =>
-    n !== undefined && Number.isFinite(n)
-      ? Math.min(max, Math.max(min, n))
-      : fallback;
-  return {
-    x: clamp(frame?.x, 0, 100, 50),
-    y: clamp(frame?.y, 0, 100, 50),
-    zoom: clamp(frame?.zoom, 1, 2.5, 1),
-  };
-}
+export const BUILTIN_PROFILE_BANNERS: readonly string[] = ALL_ALBION_BANNERS;
 
 export interface PlayerShowcasePrefs {
   frame: BannerFrame;
@@ -65,6 +43,7 @@ function readEnvelope(): PersistedShowcaseV1 {
       !parsed ||
       parsed.version !== 1 ||
       typeof parsed.players !== "object" ||
+      Array.isArray(parsed.players) ||
       parsed.players === null
     ) {
       return { version: 1, players: {} };
@@ -92,11 +71,7 @@ function sanitizeHandle(val: unknown): string {
 function sanitizePrefs(
   raw: Partial<PlayerShowcasePrefs> | null | undefined,
 ): PlayerShowcasePrefs {
-  const bannerUrl =
-    typeof raw?.bannerUrl === "string" &&
-    BUILTIN_PROFILE_BANNERS.includes(raw.bannerUrl)
-      ? raw.bannerUrl
-      : null;
+  const bannerUrl = normalizeBannerUrl(raw?.bannerUrl);
 
   return {
     bannerUrl,

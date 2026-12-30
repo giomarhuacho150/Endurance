@@ -1,148 +1,150 @@
-import { useState } from "react";
-import { Check, Copy, Download, Image as ImageIcon } from "lucide-react";
-import { PandoraShieldMark } from "./TopNav";
+import { exportFolderNotice } from "../lib/tauri";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Check, Copy, Download, Image as ImageIcon, X } from "lucide-react";
+import { BannerArt, CardArt } from "./BannerArt";
+import { resolveReceiptBanner, type BannerFrame } from "../lib/bannerCatalog";
 import {
   activityBanners,
-  copyReceiptImage,
-  downloadReceiptPng,
+  computeReceiptLayoutFromData,
   formatParticipantAdjustment,
   formatReceiptDiscordText,
-  participantRoleLabel,
-  pendingReturns,
-  receiptBreakdown,
+  type SplitParticipantPayout,
   type SplitReceiptData,
 } from "../lib/splitReceipt";
-import { activityLabel, formatSilver, serverLabel } from "../lib/i18n";
+import { copyReceiptImage, downloadReceiptPng, previewReceipt, type ReceiptPreview } from "../lib/receiptPng";
 import { copyToClipboard } from "../lib/tauri";
 import type { ActivityProfile, Language } from "../types/pandora";
 
 export function ActivityBackdrop({ activity }: { activity: ActivityProfile }) {
   return (
-    <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden">
-      <div
-        className="absolute inset-x-0 top-1/2 h-[180%] -translate-y-1/2 bg-cover bg-center"
-        style={{ backgroundImage: `url("${activityBanners[activity]}")` }}
-      />
-      <div className="absolute inset-0 bg-[linear-gradient(90deg,#161B26F5,#161B2699_58%,#161B26ED)]" />
+    <div aria-hidden className="pointer-events-none absolute inset-0 -z-10 overflow-hidden rounded-[inherit]">
+      <CardArt src={activityBanners[activity]} className="opacity-40" />
+      <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,14,22,0.82),rgba(10,14,22,0.44)_58%,rgba(10,14,22,0.76))]" />
     </div>
   );
 }
 
+type PayoutAction = (player: SplitParticipantPayout, index: number) => ReactNode;
+
 export function SplitSummaryCard({
   data,
   language,
+  editor,
+  renderPayout,
 }: {
-  data: SplitReceiptData;
+  data: SplitReceiptData | null;
   language: Language;
+  editor?: { src: string; frame: BannerFrame; onFrame: (frame: BannerFrame) => void };
+  renderPayout?: PayoutAction;
 }) {
   const es = language === "es";
-  const fmt = (n: number) => formatSilver(n, language);
-  const { ledger, bonuses, redistributed, total, remainder, deficit } =
-    receiptBreakdown(data, language);
-  const title = data.title || activityLabel(data.activity, language);
-  const identity = [
-    "Pandora",
-    data.guildName,
-    data.server && serverLabel(data.server, language),
-  ].filter(Boolean).join(" · ");
-  const column = (lines: typeof ledger) => (
-    <dl className="space-y-2">
-      {lines.map((line) => (
-        <div key={line.label} className="flex items-baseline justify-between gap-2">
-          <dt className="text-zinc-400">{line.label}</dt>
-          <dd className="font-display shrink-0 text-[13px] font-semibold">
-            {line === redistributed && line.amount > 0 && "+"}
-            {fmt(line.amount)}
-          </dd>
+  const enlarged = useRef<HTMLDialogElement>(null);
+  const [preview, setPreview] = useState<(ReceiptPreview & { data: SplitReceiptData; language: Language }) | null>(null);
+  const [error, setError] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (!data) {
+      setPreview(null);
+      setError(false);
+      return;
+    }
+    let active = true;
+    setError(false);
+    // Coalesce edits. The previous image stays visible but cannot transfer stale amounts.
+    const timer = setTimeout(() => {
+      void previewReceipt(data, language).then(result => {
+        if (active) setPreview({ ...result, data, language });
+      }).catch(() => {
+        if (active) setError(true);
+      });
+    }, 70);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [data, language, attempt]);
+  const art = editor ?? (data && resolveReceiptBanner(data.activity, activityBanners, data.background));
+  const sharedLayout = useMemo(
+    () => (data ? computeReceiptLayoutFromData(data, language) : null),
+    [data, language],
+  );
+  const current = preview?.data === data && preview?.language === language;
+  const layout = (current && preview?.layout) ? preview.layout : sharedLayout;
+  const label = es ? "Ampliar comprobante" : "Enlarge receipt";
+  const tallPoster = !!layout && layout.height > layout.width * 1.8;
+  const card = (large: boolean) => (
+    <article
+      className={`relative isolate shrink-0 overflow-hidden rounded-xl bg-[#0a111e] ${
+        editor && !tallPoster ? "mx-auto w-full" : "w-full"
+      }`}
+      style={{ aspectRatio: layout ? layout.width + " / " + layout.height : "1000 / 820" }}
+      aria-busy={!!data && !current && !error}
+    >
+      {art && <BannerArt {...art} />}
+      {preview && !error ? (
+        <img
+          className="pointer-events-none absolute inset-0 size-full"
+          alt={formatReceiptDiscordText(preview.data, preview.language)}
+          src={"data:image/png;base64," + preview.png}
+          draggable={false}
+        />
+      ) : (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center bg-slate-950/60">
+          {error && (
+            <button type="button" className="wl-btn-secondary pointer-events-auto rounded-lg px-4 py-2 text-sm"
+              onClick={() => setAttempt(n => n + 1)}>
+              {es ? "Reintentar vista" : "Retry preview"}
+            </button>
+          )}
         </div>
-      ))}
-    </dl>
+      )}
+      {!large && !editor && preview && !error && (
+        <button type="button" aria-label={label} title={label}
+          className="absolute inset-0 cursor-zoom-in rounded-xl focus-visible:ring-2 focus-visible:ring-inset"
+          onClick={() => {
+            setZoomed(true);
+            enlarged.current?.showModal();
+          }} />
+      )}
+      {!editor && !error && current && layout && layout.rows > 0 && renderPayout &&
+        data?.participants?.map((player, index) => {
+          const right = layout.edge + layout.columnWidth +
+            Math.floor(index / layout.rows) * (layout.columnWidth + layout.gap);
+          const y = layout.bodyY + (index % layout.rows) * layout.rowHeight;
+          const hitWidth = Math.min(290, layout.columnWidth * 0.46);
+          return (
+            <div key={index} className="group absolute rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-sky-200"
+              title={formatParticipantAdjustment(player, language)}
+              style={{
+                left: (right - hitWidth) * 100 / layout.width + "%",
+                top: y * 100 / layout.height + "%",
+                width: hitWidth * 100 / layout.width + "%",
+                height: layout.rowHeight * 100 / layout.height + "%",
+              }}>
+              {renderPayout(player, index)}
+            </div>
+          );
+        })}
+    </article>
   );
   return (
-    <article
-      className="@container flex flex-auto flex-col overflow-clip rounded-xl bg-[#161B26] bg-cover bg-center text-zinc-100 tabular-nums"
-      style={{ backgroundImage: `url("${activityBanners[data.activity]}")` }}
-    >
-      <header className="bg-[linear-gradient(180deg,#161B2699,#161B267A_45%,#161B2699_82%,#161B26DB)] p-4 [text-shadow:0_1px_3px_#161B26] 2xl:p-5">
-        <div className="flex items-center gap-3">
-          <PandoraShieldMark size={36} />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-xs font-medium text-zinc-200" title={identity}>
-              {identity}
-            </div>
-            <h2 className="truncate text-[17px] font-semibold" title={title}>{title}</h2>
-          </div>
-          <div className="shrink-0 text-right">
-            <div className="font-display text-sm font-medium">{data.folioId}</div>
-            <time className="text-[11px] text-zinc-200">{data.utcStamp}</time>
-          </div>
-        </div>
-        <dl className="mt-5 flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <dt className="text-xs text-zinc-200">
-              {es ? "Pago por persona · plata" : "Pay per player · silver"}
-            </dt>
-            <dd className="font-display mt-1.5 text-[clamp(30px,8cqw,44px)] leading-none font-bold text-white tabular-nums">
-              {fmt(data.perPerson)}
-            </dd>
-          </div>
-          <div className="text-right">
-            <dt className="text-xs text-zinc-200">{es ? "Participantes" : "Participants"}</dt>
-            <dd className="font-display mt-1 text-2xl font-semibold">{data.players}</dd>
-          </div>
-        </dl>
-      </header>
-      <div className="flex-auto bg-[linear-gradient(180deg,#161B26DB,#161B26E6)] px-3 pb-3">
-        <div className="grid gap-2 px-1 py-4 text-xs @[490px]:grid-cols-2 @[490px]:gap-6">
-          {column(ledger)}
-          {column(data.remainder === undefined ? bonuses : [...bonuses, remainder])}
-        </div>
-        <dl className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.06] px-3 py-2 text-[13px] font-semibold">
-          <dt>{total.label}</dt>
-          <dd className="font-display text-lg font-bold">{fmt(total.amount)}</dd>
-        </dl>
-        {deficit.amount > 0 && (
-          <p className="mt-2 text-xs text-[#D9535F]">
-            {deficit.label} · {fmt(deficit.amount)}
-          </p>
-        )}
-        {data.missingPlayers.length > 0 && (
-          <p className="mt-2 text-xs text-[#D9535F]">{pendingReturns(data, language)}</p>
-        )}
-        {!!data.participants?.length && (
-          <table className="mt-3 w-full table-fixed text-left text-[13px]">
-            <thead className="sticky top-0 bg-[#161B26]/90 text-xs text-zinc-300">
-              <tr className="[&>th]:py-2 [&>th]:font-medium">
-                <th className="w-[34%] pl-2">{es ? "Jugador" : "Player"}</th>
-                <th>{es ? "Ajustes" : "Adjustments"}</th>
-                <th className="w-[31%] pr-2 text-right">{es ? "Pago final" : "Final payout"}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.participants.map((p, index) => (
-                <tr key={index} className="even:bg-white/[0.025] [&>td]:py-2.5">
-                  <td className="px-2">
-                    <div className="truncate font-semibold" title={p.name}>{p.name}</div>
-                    <div className="text-xs text-zinc-300">{participantRoleLabel(p.role, language)}</div>
-                  </td>
-                  <td className="text-xs wrap-anywhere text-zinc-300">
-                    {formatParticipantAdjustment(p, language)}
-                    {!!p.unpaidDebt && (
-                      <div className="text-[#D9535F]">
-                        {es ? "Deuda" : "Debt"} · {fmt(p.unpaidDebt)}
-                      </div>
-                    )}
-                  </td>
-                  <td className="font-display pr-2 text-right text-[15px] font-semibold wrap-anywhere">
-                    {fmt(p.finalPayout)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </article>
+    <>
+      {card(false)}
+      {!editor && (
+        <dialog ref={enlarged} aria-label={es ? "Comprobante de reparto" : "Loot split receipt"}
+          className="pandora-scrim m-auto max-h-[94vh] w-[min(92vw,880px)] overflow-y-auto rounded-xl bg-transparent p-0 text-white"
+          onCancel={e => e.stopPropagation()}
+          onClose={() => setZoomed(false)}
+          onMouseDown={e => e.stopPropagation()}
+          onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) e.currentTarget.close(); }}>
+          <button type="button" aria-label={es ? "Cerrar" : "Close"}
+            className="absolute top-2 right-2 z-10 rounded-full border border-white/15 bg-slate-900/75 p-1.5 text-zinc-100 hover:text-white"
+            onClick={() => enlarged.current?.close()}><X size={15} /></button>
+          {zoomed && card(true)}
+        </dialog>
+      )}
+    </>
   );
 }
 
@@ -166,8 +168,16 @@ export function ReceiptExportActions({
   const es = language === "es";
   const [done, setDone] = useState<ExportType | null>(null);
   const [busy, setBusy] = useState(false);
+  const exporting = useRef(false);
+  useEffect(() => {
+    if (!done) return;
+    const timeout = setTimeout(() => setDone(null), 1800);
+    return () => clearTimeout(timeout);
+  }, [done]);
   async function run(kind: ExportType) {
-    if (!data || busy) return;
+    if (!data || disabled || exporting.current) return;
+    exporting.current = true;
+    setDone(null);
     setBusy(true);
     onBusy?.(true);
     try {
@@ -179,8 +189,9 @@ export function ReceiptExportActions({
             : await copyReceiptImage(data, language);
       if (!ok) throw new Error();
       if (onExport && !(await onExport(data))) return;
+      const folder = exportFolderNotice(ok, es);
+      if (folder) onNotify(folder);
       setDone(kind);
-      setTimeout(() => setDone(null), 1800);
     } catch {
       onNotify(
         es
@@ -188,6 +199,7 @@ export function ReceiptExportActions({
           : "Could not export receipt.",
       );
     } finally {
+      exporting.current = false;
       setBusy(false);
       onBusy?.(false);
     }
@@ -199,7 +211,7 @@ export function ReceiptExportActions({
       <button
         type="button"
         className={button + " wl-btn-secondary"}
-        disabled={disabled || busy}
+        disabled={!data || disabled || busy}
         onClick={() => void run("discord")}
       >
         {done === "discord" ? <Check size={15} /> : <Copy size={15} />}
@@ -208,7 +220,7 @@ export function ReceiptExportActions({
       <button
         type="button"
         className={button + " wl-gold-action"}
-        disabled={disabled || busy}
+        disabled={!data || disabled || busy}
         onClick={() => void run("png")}
       >
         {done === "png" ? <Check size={15} /> : <Download size={15} />}
@@ -219,7 +231,7 @@ export function ReceiptExportActions({
           type="button"
           className="wl-btn-secondary rounded-lg px-3"
           title={es ? "Copiar imagen" : "Copy image"}
-          disabled={busy}
+          disabled={!data || disabled || busy}
           onClick={() => void run("image")}
         >
           {done === "image" ? <Check size={16} /> : <ImageIcon size={16} />}

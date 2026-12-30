@@ -1,36 +1,109 @@
-import { useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
+  Check,
   Coins,
+  Copy,
   Crown,
   HeartPulse,
   MapPin,
   PackageOpen,
+  Shield,
+  Sparkles,
   Swords,
   User,
   Users,
 } from "lucide-react";
+import { equalShare, fraction, perSecond } from "../lib/combatMath";
 import { formatSilver } from "../lib/i18n";
+import { isUnlockNotification, liveLootDisplay } from "../lib/albionItems";
+import { formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
+import { copyToClipboard } from "../lib/tauri";
+import { fallbackShortWeaponName, weaponFamilyKey } from "../lib/weapons";
 import type {
   Language,
   LiveCombatPlayer,
   PartyLootFeedItem,
+  PartyRole,
 } from "../types/pandora";
+import { SlidingIndicator } from "./TopNav";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
 type Metric = "damage" | "healing" | "silver";
+type RoleFilter = "all" | "dps" | "healer" | "tank_support";
+
 interface PartyRow {
   member: LiveCombatPlayer;
   silver: number;
   quantity: number;
 }
 
+const ROLE_STYLES: Record<
+  PartyRole,
+  {
+    color: string;
+    barBg: string;
+    accentBg: string;
+    badgeCls: string;
+    es: string;
+    en: string;
+    icon: typeof Swords;
+  }
+> = {
+  healer: {
+    color: "#34D399",
+    barBg: "rgba(52, 211, 153, 0.16)",
+    accentBg: "#34D399",
+    badgeCls: "border-emerald-400/35 bg-emerald-400/15 text-emerald-300",
+    es: "Healer",
+    en: "Healer",
+    icon: HeartPulse,
+  },
+  dps: {
+    color: "#F87171",
+    barBg: "rgba(239, 68, 68, 0.16)",
+    accentBg: "#EF4444",
+    badgeCls: "border-red-400/35 bg-red-400/15 text-red-300",
+    es: "DPS",
+    en: "DPS",
+    icon: Swords,
+  },
+  tank: {
+    color: "#38BDF8",
+    barBg: "rgba(56, 189, 248, 0.16)",
+    accentBg: "#38BDF8",
+    badgeCls: "border-sky-400/35 bg-sky-400/15 text-sky-200",
+    es: "Tanque",
+    en: "Tank",
+    icon: Shield,
+  },
+  support: {
+    color: "#FBBF24",
+    barBg: "rgba(251, 191, 36, 0.16)",
+    accentBg: "#FBBF24",
+    badgeCls: "border-amber-400/35 bg-amber-400/15 text-amber-200",
+    es: "Soporte",
+    en: "Support",
+    icon: Sparkles,
+  },
+  unknown: {
+    color: "#CBD5E1",
+    barBg: "rgba(255, 255, 255, 0.08)",
+    accentBg: "rgba(255, 255, 255, 0.35)",
+    badgeCls: "border-white/15 bg-white/[0.06] text-zinc-300",
+    es: "Grupo",
+    en: "Party",
+    icon: User,
+  },
+};
+
 export function PartyWorkspace({
   language,
   rows,
   silver,
   zone,
-  feed,
+  feed: rawFeed,
+  elapsedMs,
   onSplit,
 }: {
   language: Language;
@@ -38,37 +111,117 @@ export function PartyWorkspace({
   silver: number;
   zone: string | null;
   feed: PartyLootFeedItem[];
-  onSplit: () => void;
+  elapsedMs: number;
+  onSplit?: () => void;
 }) {
   const es = language === "es";
+  const share = equalShare(silver, rows.length);
   const fmt = (n: number) => formatSilver(n, language);
   const [mode, setMode] = useState<Metric>("damage");
+  const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
+
   const modes = [
-    { key: "damage", label: es ? "Daño" : "Damage", icon: Swords },
-    { key: "healing", label: es ? "Curación" : "Healing", icon: HeartPulse },
-    { key: "silver", label: es ? "Botín" : "Loot", icon: Coins },
+    { key: "damage", label: es ? "Daño" : "Damage" },
+    { key: "healing", label: es ? "Curación" : "Healing" },
+    { key: "silver", label: es ? "Botín" : "Loot" },
   ] as const;
-  const ranking = rows
-    .map((row) => ({
-      ...row,
-      value: mode === "silver" ? row.silver : row.member[mode],
-    }))
-    .sort((a, b) => b.value - a.value);
+
+  const roleFilters: { key: RoleFilter; label: string }[] = [
+    { key: "all", label: es ? "Todos" : "All" },
+    { key: "dps", label: "DPS" },
+    { key: "healer", label: es ? "Healers" : "Healers" },
+    { key: "tank_support", label: es ? "Tanque / Soporte" : "Tank / Support" },
+  ];
+
+  const enrichedRows = useMemo(() => {
+    return rows.map((row) => {
+      const resolvedWeapon = row.member.weapon_id;
+      const role = row.member.role ?? "unknown";
+      const weaponLabel = resolvedWeapon
+        ? fallbackShortWeaponName(weaponFamilyKey(resolvedWeapon), language)
+        : null;
+      return {
+        ...row,
+        resolvedWeapon,
+        weaponLabel,
+        role,
+      };
+    });
+  }, [rows, language]);
+
+  const filteredRows = useMemo(() => {
+    if (roleFilter === "all") return enrichedRows;
+    if (roleFilter === "dps") return enrichedRows.filter((r) => r.role === "dps");
+    if (roleFilter === "healer")
+      return enrichedRows.filter((r) => r.role === "healer");
+    return enrichedRows.filter(
+      (r) => r.role === "tank" || r.role === "support",
+    );
+  }, [enrichedRows, roleFilter]);
+
+  const ranking = useMemo(() => {
+    return filteredRows
+      .map((row) => {
+        const value = mode === "silver" ? row.silver : row.member[mode];
+        return { ...row, value };
+      })
+      .sort((a, b) => b.value - a.value || b.silver - a.silver);
+  }, [filteredRows, mode]);
+
   const total = ranking.reduce((sum, row) => sum + row.value, 0);
   const first = ranking[0]?.value ?? 0;
   const selected = modes.findIndex((m) => m.key === mode);
+  const partyMembers = useMemo(() => rows.map((r) => r.member), [rows]);
+  const partyDamageTotal = useMemo(
+    () => rows.reduce((sum, r) => sum + Math.max(0, Math.trunc(r.member.damage || 0)), 0),
+    [rows],
+  );
+  const partyHealingTotal = useMemo(
+    () => rows.reduce((sum, r) => sum + Math.max(0, Math.trunc(r.member.healing || 0)), 0),
+    [rows],
+  );
+  const [copiedDamage, setCopiedDamage] = useState(false);
+  const [copiedHealing, setCopiedHealing] = useState(false);
+  const damageCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const healingCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (damageCopyTimer.current) clearTimeout(damageCopyTimer.current);
+      if (healingCopyTimer.current) clearTimeout(healingCopyTimer.current);
+    };
+  }, []);
+
+  async function handleCopyPartyMetric(kind: "damage" | "healing") {
+    const text =
+      kind === "healing"
+        ? formatPartyHealingCopy(partyMembers, elapsedMs, language)
+        : formatPartyRankingCopyText(partyMembers, "damage", elapsedMs, language);
+    if (!text) return;
+    if (!(await copyToClipboard(text))) return;
+    if (kind === "damage") {
+      setCopiedDamage(true);
+      if (damageCopyTimer.current) clearTimeout(damageCopyTimer.current);
+      damageCopyTimer.current = setTimeout(() => setCopiedDamage(false), 1800);
+    } else {
+      setCopiedHealing(true);
+      if (healingCopyTimer.current) clearTimeout(healingCopyTimer.current);
+      healingCopyTimer.current = setTimeout(() => setCopiedHealing(false), 1800);
+    }
+  }
   const header =
-    "flex h-[clamp(54px,7vh,72px)] shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-4 2xl:px-6";
+    "flex min-h-[clamp(52px,6.5vh,66px)] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 2xl:px-5";
   const panel =
-    "flex min-h-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-surface";
-  const title = "font-display text-[17px] font-semibold 2xl:text-[19px]";
+    "flex min-h-0 flex-col pandora-glass rounded-2xl tabular-nums";
+  const title = "font-display text-[17px] font-semibold 2xl:text-[18px]";
   const label = "flex items-center gap-1.5 text-xs font-medium text-zinc-400";
   const figure =
-    "font-display mt-2 text-[clamp(32px,2.4vw,40px)] font-semibold leading-none";
+    "font-display mt-1.5 wrap-anywhere text-[clamp(22px,2.2vw,36px)] font-semibold leading-tight";
+
   return (
     <>
-      <section className="flex shrink-0 items-center gap-5 py-[clamp(16px,2.7vh,32px)]">
-        <dl className="flex flex-1 items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(18px,2.6vw,52px)] [&>div:first-child]:pl-1">
+      <section className="pandora-glass my-4 flex shrink-0 flex-wrap items-center gap-4 rounded-2xl px-5 py-3.5 tabular-nums">
+        <dl className="grid min-w-0 flex-1 grid-cols-3 items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(10px,1.4vw,28px)] [&>div:first-child]:pl-1">
           <div>
             <dt className={label}>
               <Coins size={15} />
@@ -81,7 +234,12 @@ export function PartyWorkspace({
               {es ? "Estimado por persona" : "Estimate per player"}
             </dt>
             <dd className={figure}>
-              {rows.length ? fmt(silver / rows.length) : "—"}
+              {share ? fmt(share.each) : "—"}
+              {share && share.remainder > 0 && (
+                <span className="ml-2 text-[11px] font-medium text-zinc-400">
+                  {es ? "Resto" : "Remainder"} {fmt(share.remainder)}
+                </span>
+              )}
             </dd>
           </div>
           <div>
@@ -92,122 +250,278 @@ export function PartyWorkspace({
             <dd className={figure}>{rows.length}</dd>
           </div>
         </dl>
-        <span className="flex min-w-0 items-center gap-1.5 text-[13px] text-zinc-300">
+        <span className="flex min-w-0 max-w-[18%] items-center gap-1.5 text-[13px] text-zinc-300">
           <MapPin size={15} className="shrink-0 text-zinc-400" />
-          <span className="truncate">
+          <span className="truncate" title={zone ?? undefined}>
             {zone || (es ? "Sin zona" : "No zone")}
           </span>
         </span>
-        <button
+        {onSplit && <button
           type="button"
           onClick={onSplit}
-          className="wl-gold-action inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-7"
+          className="relative pandora-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
         >
           <Coins size={17} />
           {es ? "Repartir Loot" : "Split loot"}
-        </button>
+        </button>}
       </section>
 
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,62fr)_minmax(0,38fr)] gap-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(0,55fr)_minmax(0,45fr)]">
         <section className={panel}>
           <div className={header}>
-            <h2 className={title}>{es ? "Rendimiento" : "Performance"}</h2>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className={title}>{es ? "Rendimiento" : "Performance"}</h2>
+              <div
+                className="flex items-center gap-1"
+                role="group"
+                aria-label={es ? "Filtrar por rol" : "Filter by role"}
+              >
+                {roleFilters.map((rf) => {
+                  const active = roleFilter === rf.key;
+                  return (
+                    <button
+                      key={rf.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setRoleFilter(rf.key)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold motion-safe:transition-colors ${
+                        active
+                          ? "border-ice/35 bg-ice-sky/[0.16] text-ice"
+                          : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/[0.18] hover:text-white"
+                      }`}
+                    >
+                      {rf.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div
-              className="relative grid grid-cols-3 rounded-lg bg-canvas p-1"
+              className="relative flex gap-1 rounded-full bg-white/[0.05] p-1"
               role="group"
               aria-label={es ? "Métrica" : "Metric"}
             >
-              <span
-                aria-hidden
-                className="wl-slide absolute inset-y-1 left-1 w-[calc((100%-8px)/3)] rounded-md border border-white/10 bg-white/10"
-                style={{ transform: `translateX(${selected * 100}%)` }}
-              />
-              {modes.map(({ key, label, icon: Icon }) => (
+              <SlidingIndicator active={mode} />
+              {modes.map(({ key, label }) => (
                 <button
                   key={key}
                   type="button"
                   aria-pressed={mode === key}
                   onClick={() => setMode(key)}
-                  className="relative flex h-7 items-center justify-center gap-1.5 rounded px-2.5 text-xs font-semibold text-zinc-400 hover:text-white aria-pressed:text-white 2xl:h-8 2xl:px-4"
+                  className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-ice aria-pressed:text-ice 2xl:px-3.5"
                 >
-                  <Icon size={14} />
                   {label}
                 </button>
               ))}
             </div>
           </div>
-          <ol className="flex min-h-0 flex-1 flex-col gap-[3px] overflow-y-auto p-3 2xl:p-4">
-            {ranking.map(({ member, value, quantity }, i) => {
-              const leader = i === 0 && first > 0;
-              const pct = (total ? (100 * value) / total : 0).toFixed(1);
-              return (
-                <li
-                  key={member.player_id ?? member.player_name}
-                  className="relative flex max-h-[64px] min-h-[clamp(39px,4.4vh,52px)] flex-1 items-center gap-3 overflow-hidden rounded-md bg-white/[0.025] pr-4 pl-2 2xl:gap-4"
-                >
-                  <span
-                    aria-hidden
-                    className={`wl-bar-smooth absolute inset-y-0 left-0 border-r transition-[width] duration-200 ${leader ? "border-white/40 bg-white/[0.14]" : "border-white/20 bg-white/[0.085]"}`}
-                    style={{
-                      width: first ? (100 * value) / first + "%" : 0,
-                      borderRightWidth: value ? 1 : 0,
-                    }}
-                  />
-                  <span
-                    className={`font-display relative w-8 text-center text-sm font-bold ${leader ? "text-white" : "text-zinc-400"}`}
-                  >
-                    #{i + 1}
-                  </span>
-                  <AlbionItemIcon
-                    itemId={member.weapon_id ?? ""}
-                    alt=""
-                    size={30}
-                    fallbackIcon={User}
-                    className="relative"
-                  />
-                  <span className="relative flex min-w-0 flex-1 items-center gap-2 text-[14px] font-semibold 2xl:text-[15px]">
-                    <span className="truncate" title={member.player_name}>
-                      {member.player_name}
-                    </span>
-                    {member.is_leader && (
-                      <Crown
-                        size={14}
-                        aria-label={es ? "Líder" : "Leader"}
-                        className="shrink-0 text-zinc-400"
+
+          <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3 2xl:p-3.5">
+            {ranking.length === 0 ? (
+              <li className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-[13px] text-zinc-400">
+                <Users size={22} strokeWidth={1.5} />
+                {es
+                  ? "No hay integrantes para este filtro de rol."
+                  : "No party members match this role filter."}
+              </li>
+            ) : (
+              ranking.map(
+                (
+                  {
+                    member,
+                    value,
+                    quantity,
+                    resolvedWeapon,
+                    weaponLabel,
+                    role,
+                  },
+                  i,
+                ) => {
+                  const roleMeta = ROLE_STYLES[role];
+                  const leader = i === 0 && first > 0 && value > 0;
+                  const pct = (fraction(value, total) * 100).toFixed(1);
+                  const ratio = fraction(value, first);
+                  const itemLabel = es
+                    ? quantity === 1 ? "objeto" : "objetos"
+                    : quantity === 1 ? "item" : "items";
+                  const silverWord = es ? "plata" : "silver";
+                  const directSilver = Math.max(0, Math.round(member.direct_silver || 0));
+                  const itemsSilver = Math.max(0, value - directSilver);
+                  let lootBreakdown: string;
+                  if (quantity > 0 && directSilver > 0) {
+                    const itemsPart = itemsSilver > 0
+                      ? `${fmt(quantity)} ${itemLabel} (${fmt(itemsSilver)})`
+                      : `${fmt(quantity)} ${itemLabel}`;
+                    lootBreakdown = `${itemsPart} + ${fmt(directSilver)} ${silverWord}`;
+                  } else if (quantity > 0) {
+                    lootBreakdown = itemsSilver > 0
+                      ? `${fmt(quantity)} ${itemLabel} (${fmt(itemsSilver)})`
+                      : `${fmt(quantity)} ${itemLabel}`;
+                  } else if (directSilver > 0) {
+                    lootBreakdown = `${fmt(directSilver)} ${silverWord}`;
+                  } else {
+                    lootBreakdown = es ? "Sin botín" : "No loot";
+                  }
+                  const secondaryText = mode === "silver"
+                    ? lootBreakdown
+                    : fmt(perSecond(value, elapsedMs)) + (mode === "damage" ? " DPS" : " HPS");
+
+                  return (
+                    <li
+                      key={member.player_id ?? member.player_name}
+                      className="relative flex min-h-[58px] shrink-0 items-center gap-2.5 overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.035] py-2 pr-3.5 pl-2.5 hover:bg-white/[0.06]"
+                    >
+                      {/* Full-width translucent role-colored contribution bar */}
+                      <span
+                        aria-hidden
+                        className="absolute inset-0 origin-left motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                        style={{
+                          transform: `scaleX(${ratio})`,
+                          background: roleMeta.barBg,
+                        }}
                       />
-                    )}
-                  </span>
-                  <span className="relative text-xs text-zinc-400">
-                    {mode === "silver"
-                      ? fmt(quantity) +
-                        (es
-                          ? quantity === 1
-                            ? " objeto"
-                            : " objetos"
-                          : quantity === 1
-                            ? " item"
-                            : " items")
-                      : mode === "damage"
-                        ? fmt(member.healing) + (es ? " curación" : " healing")
-                        : fmt(member.damage) + (es ? " daño" : " damage")}
-                  </span>
-                  <span className="relative w-16 text-right text-[13px] text-zinc-300">
-                    {es ? pct.replace(".", ",") : pct}%
-                  </span>
-                  <strong className="font-display relative min-w-[105px] text-right text-[16px] 2xl:text-lg">
-                    {fmt(value)}
-                  </strong>
-                </li>
-              );
-            })}
+                      {/* Subtle role-colored bottom edge line */}
+                      <span
+                        aria-hidden
+                        className="absolute inset-x-0 bottom-0 h-[2px] origin-left opacity-80 motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                        style={{
+                          transform: `scaleX(${ratio})`,
+                          background: roleMeta.accentBg,
+                        }}
+                      />
+
+                      <span
+                        className={`font-display relative w-7 shrink-0 text-center text-[13px] font-bold ${leader ? "text-white" : "text-zinc-400"}`}
+                      >
+                        #{i + 1}
+                      </span>
+
+                      <AlbionItemIcon
+                        itemId={resolvedWeapon ?? ""}
+                        alt={weaponLabel ?? member.player_name}
+                        size={40}
+                        fallbackIcon={roleMeta.icon}
+                        className="relative shrink-0 border-white/[0.12] bg-black/25"
+                      />
+
+                      <div className="relative min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className="truncate text-[14px] font-semibold text-white"
+                            title={member.player_name}
+                          >
+                            {member.player_name}
+                          </span>
+                          {member.is_leader && (
+                            <Crown
+                              size={13}
+                              aria-label={es ? "Líder" : "Leader"}
+                              className="shrink-0 text-amber-300"
+                            />
+                          )}
+                          <span
+                            className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-semibold ${roleMeta.badgeCls}`}
+                          >
+                            {es ? roleMeta.es : roleMeta.en}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 truncate text-[11.5px] text-zinc-300">
+                          {weaponLabel && (
+                            <span className="truncate font-medium text-zinc-200">
+                              {weaponLabel}
+                            </span>
+                          )}
+                          {weaponLabel && (
+                            <span className="text-zinc-500">·</span>
+                          )}
+                          <span className="shrink-0 text-zinc-300" title={secondaryText}>
+                            {secondaryText}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="relative shrink-0 text-right">
+                        <strong
+                          className="font-display block text-[15.5px] leading-tight font-bold 2xl:text-[17px]"
+                          style={{
+                            color: value > 0 ? roleMeta.color : "#94A3B8",
+                          }}
+                        >
+                          {fmt(value)}
+                        </strong>
+                        <span className="text-[11px] font-medium text-zinc-300">
+                          {es ? pct.replace(".", ",") : pct}%
+                        </span>
+                      </div>
+                    </li>
+                  );
+                },
+              )
+            )}
           </ol>
-          <div className="flex items-center justify-between border-t border-white/[0.08] bg-inset px-5 py-3 text-xs font-medium text-zinc-400 2xl:px-7">
-            {es
-              ? ["Daño total", "Curación total", "Botín total"][selected]
-              : "Total"}
-            <strong className="font-display text-base text-zinc-100">
-              {fmt(total)}
-            </strong>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-300 2xl:px-5">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate">
+                {es
+                  ? ["Daño total", "Curación total", "Botín total"][selected]
+                  : ["Total damage", "Total healing", "Total loot"][selected]}
+              </span>
+              <strong className="font-display text-base text-white">
+                {fmt(total)}
+              </strong>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                aria-live="polite"
+                disabled={partyDamageTotal <= 0}
+                onClick={() => void handleCopyPartyMetric("damage")}
+                className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
+                  copiedDamage
+                    ? "border-ice/40 bg-ice-sky/[0.16] text-ice"
+                    : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
+                }`}
+              >
+                {copiedDamage ? (
+                  <>
+                    <Check size={12.5} className="shrink-0 text-ice" />
+                    <span>{es ? "Copiado" : "Copied"}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} className="shrink-0 text-zinc-300" />
+                    <span>{es ? "Copiar Daño" : "Copy Damage"}</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                aria-live="polite"
+                disabled={partyHealingTotal <= 0}
+                onClick={() => void handleCopyPartyMetric("healing")}
+                className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
+                  copiedHealing
+                    ? "border-ice/40 bg-ice-sky/[0.16] text-ice"
+                    : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
+                }`}
+              >
+                {copiedHealing ? (
+                  <>
+                    <Check size={12.5} className="shrink-0 text-ice" />
+                    <span>{es ? "Copiado" : "Copied"}</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={12} className="shrink-0 text-zinc-300" />
+                    <span>{es ? "Copiar Curación" : "Copy Healing"}</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </section>
 
@@ -219,67 +533,94 @@ export function PartyWorkspace({
               UTC
             </span>
           </div>
-          {!feed.length ? (
-            <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
-              <PackageOpen size={28} strokeWidth={1.5} />
-              {es
-                ? "Esperando el primer objeto del grupo"
-                : "Waiting for the first party drop"}
-            </div>
-          ) : (
-            <ol className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
-              {feed.map((item) => {
-                const name =
-                  (es ? item.name_es : item.name_en) || item.item_name;
-                const time =
-                  item.timestamp.match(/\d{2}:\d{2}:\d{2}/)?.[0] ??
-                  new Date(item.picked_at_ms).toISOString().slice(11, 19);
-                return (
-                  <li
-                    key={item.id}
-                    className="flex h-[clamp(60px,7.6vh,78px)] items-center gap-3 px-4 hover:bg-elevated 2xl:px-6"
-                  >
-                    <AlbionItemIcon
-                      itemId={item.item_id}
-                      quality={item.quality}
-                      size={40}
-                      alt={name}
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[13px] font-semibold 2xl:text-sm">
-                        <span className="truncate" title={name}>
-                          {name}
-                        </span>
-                        {item.tier > 0 && (
-                          <span className="shrink-0 rounded border border-white/10 bg-white/[0.05] px-1 text-[11px] font-medium text-zinc-300">
-                            T{item.tier}
-                            {item.enchantment > 0 && `.${item.enchantment}`}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-1 truncate text-xs text-zinc-400">
-                        {item.player_name}
-                        {item.quantity > 1 && ` · ×${fmt(item.quantity)}`}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <div className="font-display text-[15px] font-semibold text-white">
-                        {fmt(item.total_price)}
-                      </div>
-                      <time
-                        className="text-[11px] text-zinc-400"
-                        dateTime={item.timestamp}
-                      >
-                        {time}
-                      </time>
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
-          )}
+          <LootFeed language={language} items={rawFeed} />
         </section>
       </div>
     </>
   );
 }
+
+// Combat ticks change the ranking far more often than items. Compare the
+// bounded feed by the fields rendered, including late catalog and price updates.
+const LootFeed = memo(function LootFeed({
+  items,
+  language,
+}: { items: PartyLootFeedItem[]; language: Language }) {
+  const es = language === "es";
+  const fmt = (n: number) => formatSilver(n, language);
+  const feed = items.filter(item => !isUnlockNotification(item.item_id));
+  return !feed.length ? (
+    <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
+      <PackageOpen size={28} strokeWidth={1.5} />
+      {es
+        ? "Esperando el primer objeto del grupo"
+        : "Waiting for the first party drop"}
+    </div>
+  ) : (
+    <ol className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
+      {feed.map((item) => {
+        const { icon, name } = liveLootDisplay(
+          item.item_id,
+          (es ? item.name_es : item.name_en) || item.item_name,
+          es,
+        );
+        const time =
+          item.timestamp.match(/\d{2}:\d{2}:\d{2}/)?.[0] ?? "—";
+        return (
+          <li
+            key={item.id}
+            className="flex min-h-[clamp(60px,7.2vh,74px)] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] 2xl:px-5"
+          >
+            <AlbionItemIcon
+              itemId={icon}
+              quality={item.quality}
+              size={40}
+              alt={name}
+            />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 text-[13px] font-semibold 2xl:text-sm">
+                <span className="truncate" title={name}>
+                  {name}
+                </span>
+                {item.tier > 0 && (
+                  <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                    T{item.tier}
+                    {item.enchantment > 0 && `.${item.enchantment}`}
+                  </span>
+                )}
+              </div>
+              <div
+                className="mt-0.5 truncate text-xs text-slate-300"
+                title={item.player_name}
+              >
+                {item.player_name}
+                {item.quantity > 1 && ` · ×${fmt(item.quantity)}`}
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="font-display text-[15px] font-semibold text-white">
+                {fmt(item.total_price)}
+              </div>
+              <time
+                className="text-[11px] text-zinc-400"
+                dateTime={item.timestamp}
+              >
+                {time}
+              </time>
+            </div>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}, (a, b) =>
+  a.language === b.language && a.items.length === b.items.length &&
+  a.items.every((item, index) => {
+    const next = b.items[index];
+    return item.id === next.id && item.player_name === next.player_name &&
+      item.total_price === next.total_price && item.item_id === next.item_id &&
+      item.quality === next.quality && item.quantity === next.quantity &&
+      item.name_es === next.name_es && item.name_en === next.name_en &&
+      item.timestamp === next.timestamp;
+  })
+);

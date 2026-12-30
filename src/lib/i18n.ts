@@ -369,7 +369,7 @@ export function sanitizeUserMessage(raw: string, lang: Language): string {
   if (!msg) return "";
 
   const lower = msg.toLowerCase();
-  if (lower.includes("429") || lower.includes("rate") || lower.includes("límite")) {
+  if (/\b(429|rate[ _-]?limit(?:ed|ing)?|too many requests|límite de (consultas|peticiones))\b/.test(lower)) {
     return lang === "es"
       ? "Muchas consultas seguidas. Espera unos segundos."
       : "Too many requests. Please wait a few seconds.";
@@ -388,7 +388,8 @@ export function sanitizeUserMessage(raw: string, lang: Language): string {
     lower.includes("json") ||
     lower.includes("aodp") ||
     lower.includes("killboard") ||
-    lower.includes("api") ||
+    /\b(api|serde|io error|invalid type|missing field|unknown variant|invalid digit|expected value|u64|i64|usize)\b/.test(lower) ||
+    /at line \d+ column \d+|<(!doctype|html|body)|\.rs:\d+|\/(?:home|users|var|etc|tmp)\/|[a-z]:\\users\\/i.test(msg) ||
     lower.includes("parser") ||
     lower.includes("endpoint") ||
     lower.includes("caché") ||
@@ -396,7 +397,14 @@ export function sanitizeUserMessage(raw: string, lang: Language): string {
     lower.includes("http") ||
     lower.includes("reqwest") ||
     lower.includes("timed out") ||
-    lower.includes("timeout")
+    lower.includes("timeout") ||
+    lower.includes("decoding") ||
+    lower.includes("response body") ||
+    lower.includes("error sending") ||
+    lower.includes("connection") ||
+    lower.includes("eof") ||
+    lower.includes("dns") ||
+    lower.includes("tls")
   ) {
     return lang === "es"
       ? "No se pudo actualizar ahora. Inténtalo de nuevo."
@@ -407,6 +415,37 @@ export function sanitizeUserMessage(raw: string, lang: Language): string {
 
 export const TEXT = {
   es: {
+    viewError: "No se pudo abrir esta vista",
+    reloadView: "Recargar vista",
+    returnHome: "Volver a Inicio",
+    close: "Cerrar",
+    copyAmountError: "No se pudo copiar el importe.",
+    browserOpened: "Abierto en tu navegador",
+    browserFailed: "No se pudo abrir el navegador.",
+    newsPatch: "Parche",
+    newsTalk: "Charla con los desarrolladores",
+    newsSeason: "Temporada",
+    newsEvent: "Evento",
+    browserOpening: "Abriendo…",
+    newsOpen: "Abrir en la web",
+    newsOriginal: "Puedes leer el artículo completo en la publicación original.",
+    newsReadFull: "Leer el artículo completo",
+    newsSummaryOnly: "Este anuncio solo incluye un breve resumen.",
+    newsFullAvailable: "Nota completa disponible en la web oficial",
+    newsFullExtras: "Consulta tablas, imágenes y enlaces completos en Albion Online.",
+    newsContinue: "Seguir leyendo en albiononline.com",
+    newsRead: "Ver artículo",
+    newsError: "No se pudieron cargar las noticias en español",
+    newsTryAgain: "Vuelve a intentarlo más tarde o consulta el portal oficial.",
+    battleLoadMore: "Cargar más",
+    battleLoadingMore: "Cargando batallas…",
+    battlePageFailed: "No se pudo cargar la siguiente página. Vuelve a intentarlo.",
+    battleSaved: "Sin actualizar. Se muestran las batallas guardadas.",
+    battleEmpty: "Albion devolvió una lista vacía. Vuelve a intentarlo.",
+    battlePartial: "Albion solo devolvió parte de los datos.",
+    battleDelayed: "Última batalla publicada en la región",
+    battleUnavailable: "Sin conexión con Albion. Se muestran las últimas batallas.",
+    battleLoadFailed: "No se pudieron cargar las batallas.",
     navHome: "Inicio",
     navCombatLoot: "CombatLoot",
     navBattles: "Batallas",
@@ -486,6 +525,11 @@ export const TEXT = {
     statusDeposited: "Depositado",
     statusLostOnDeath: "Perdido",
     statusResolved: "Resuelto",
+    chestClearing: "Vaciado de cofre",
+    chestWindowPrefix: "Ventana",
+    chestAdjustTime: "Ajustar hora",
+    chestFullLog: "Todo el registro",
+    chestCustomRange: "Rango personalizado",
     markResolved: "Resolver",
     markLostDeath: "Murió",
     suspiciousWithdrawalsTitle: "Retiros sospechosos",
@@ -586,8 +630,61 @@ export const TEXT = {
     settingsLanguageTitle: "Idioma",
     clearPriceCacheBtn: "Limpiar precios",
     refreshCatalogBtn: "Actualizar objetos",
+    updateNewVersion: "Nueva versión",
+    updateNewVersionAvailable: "Nueva versión disponible",
+    updateCheckBtn: "Buscar actualizaciones",
+    updateChecking: "Buscando actualizaciones…",
+    updateUpToDate: "Estás al día",
+    updateUnavailable: "No se pudo consultar la última versión. Inténtalo más tarde.",
+    updateDismissPill: "Ocultar aviso",
+    updateLater: "Más tarde",
+    updateChooseOnGitHub: "Elige el instalador para tu sistema en GitHub.",
+    updateInstallerReady: "Instalador directo listo para tu sistema.",
+    updateDownloadInstaller: "Descargar instalador",
+    updateDownloadGitHub: "Descargar en GitHub",
+    updateViewGitHub: "Ver en GitHub",
+    updateDownloading: "Descargando instalador…",
+    updateDownloadedToDownloads: "Guardado en Descargas",
+    updateDownloadedToDesktop: "Guardado en el Escritorio",
+    updateDownloadedToHome: "Guardado en tu carpeta personal",
+    updateDownloadFallback: "No se pudo descargar directo. Abriendo el lanzamiento en GitHub.",
+    updateHighlightsHeading: "Novedades de esta versión",
+    updateHighlightsEmpty: "Mejoras de rendimiento, estabilidad y correcciones.",
+    updateOpenRelease: "Abrir lanzamiento",
+    updateDoneHint: "Ejecuta el instalador cuando termines tu sesión.",
   },
   en: {
+    viewError: "This view couldn’t open",
+    reloadView: "Reload view",
+    returnHome: "Back to Home",
+    close: "Close",
+    copyAmountError: "Could not copy amount.",
+    browserOpened: "Opened in your browser",
+    browserFailed: "Could not open browser.",
+    newsPatch: "Patch notes",
+    newsTalk: "Dev talk",
+    newsSeason: "Season",
+    newsEvent: "Event",
+    browserOpening: "Opening…",
+    newsOpen: "Open on the web",
+    newsOriginal: "Read the full article in the original post.",
+    newsReadFull: "Read the full article",
+    newsSummaryOnly: "This announcement only includes a short summary.",
+    newsFullAvailable: "Full article on the official website",
+    newsFullExtras: "See all tables, images and links on Albion Online.",
+    newsContinue: "Keep reading on albiononline.com",
+    newsRead: "Read article",
+    newsError: "Could not load the news in English",
+    newsTryAgain: "Try again later or visit the official website.",
+    battleLoadMore: "Load more",
+    battleLoadingMore: "Loading battles…",
+    battlePageFailed: "Could not load the next page. Try again.",
+    battleSaved: "Refresh failed. Showing saved battles.",
+    battleEmpty: "Albion returned an empty list. Try again.",
+    battlePartial: "Only part of the list was available.",
+    battleDelayed: "Latest battle published in this region",
+    battleUnavailable: "Albion unavailable. Showing saved battles.",
+    battleLoadFailed: "Could not load battles.",
     navHome: "Home",
     navCombatLoot: "CombatLoot",
     navBattles: "Battles",
@@ -667,6 +764,11 @@ export const TEXT = {
     statusDeposited: "Deposited",
     statusLostOnDeath: "Lost",
     statusResolved: "Resolved",
+    chestClearing: "Chest clearing",
+    chestWindowPrefix: "Window",
+    chestAdjustTime: "Adjust time",
+    chestFullLog: "Full log",
+    chestCustomRange: "Custom range",
     markResolved: "Resolve",
     markLostDeath: "Died",
     suspiciousWithdrawalsTitle: "Suspicious withdrawals",
@@ -767,5 +869,27 @@ export const TEXT = {
     settingsLanguageTitle: "Language",
     clearPriceCacheBtn: "Clear prices",
     refreshCatalogBtn: "Update items",
+    updateNewVersion: "New version",
+    updateNewVersionAvailable: "New version available",
+    updateCheckBtn: "Check for updates",
+    updateChecking: "Checking for updates…",
+    updateUpToDate: "You're up to date",
+    updateUnavailable: "Could not check the latest release. Try again later.",
+    updateDismissPill: "Dismiss update",
+    updateLater: "Later",
+    updateChooseOnGitHub: "Choose the installer for your system on GitHub.",
+    updateInstallerReady: "Direct installer ready for your system.",
+    updateDownloadInstaller: "Download installer",
+    updateDownloadGitHub: "Download on GitHub",
+    updateViewGitHub: "View on GitHub",
+    updateDownloading: "Downloading installer…",
+    updateDownloadedToDownloads: "Saved to Downloads",
+    updateDownloadedToDesktop: "Saved to Desktop",
+    updateDownloadedToHome: "Saved to your home folder",
+    updateDownloadFallback: "Direct download failed. Opening the release page on GitHub.",
+    updateHighlightsHeading: "What's new in this release",
+    updateHighlightsEmpty: "Performance, stability improvements, and bug fixes.",
+    updateOpenRelease: "Open release",
+    updateDoneHint: "Run the installer whenever you finish your session.",
   },
 } as const;

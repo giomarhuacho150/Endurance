@@ -40,7 +40,7 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                 lines.push(format!(
                     "Descuento tab (-{}%): {:>14} silver",
                     result.tab_discount_bps / 100,
-                    format_silver(-result.tab_discount_silver, lang)
+                    format_silver(result.tab_discount_silver.saturating_neg(), lang)
                 ));
             }
             lines.push(format!(
@@ -50,13 +50,13 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
             if result.expenses_total_silver > 0 {
                 lines.push(format!(
                     "Gastos previos     : {:>14} silver",
-                    format_silver(-result.expenses_total_silver, lang)
+                    format_silver(result.expenses_total_silver.saturating_neg(), lang)
                 ));
             }
             lines.push(format!(
                 "Impuesto ({:.1}%)    : {:>14} silver",
                 f64::from(result.guild_tax_bps) / 100.0,
-                format_silver(-result.guild_tax_silver, lang)
+                format_silver(result.guild_tax_silver.saturating_neg(), lang)
             ));
             if result.fixed_pay_total_silver > 0 {
                 lines.push(format!(
@@ -136,7 +136,7 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
                 lines.push(format!(
                     "Tab discount (-{}%): {:>14} silver",
                     result.tab_discount_bps / 100,
-                    format_silver(-result.tab_discount_silver, lang)
+                    format_silver(result.tab_discount_silver.saturating_neg(), lang)
                 ));
             }
             lines.push(format!(
@@ -146,13 +146,13 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
             if result.expenses_total_silver > 0 {
                 lines.push(format!(
                     "Prior expenses     : {:>14} silver",
-                    format_silver(-result.expenses_total_silver, lang)
+                    format_silver(result.expenses_total_silver.saturating_neg(), lang)
                 ));
             }
             lines.push(format!(
                 "Guild tax ({:.1}%)   : {:>14} silver",
                 f64::from(result.guild_tax_bps) / 100.0,
-                format_silver(-result.guild_tax_silver, lang)
+                format_silver(result.guild_tax_silver.saturating_neg(), lang)
             ));
             if result.fixed_pay_total_silver > 0 {
                 lines.push(format!(
@@ -221,6 +221,13 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
         }
     }
 
+    if result.rounding_distributed_silver > 0 {
+        let amount = format_silver(result.rounding_distributed_silver, lang);
+        lines.push(match lang {
+            Language::Es => format!("Resto ya asignado · {amount} de plata. Se priorizan las fracciones mayores y después el orden de la lista."),
+            Language::En => format!("Remainder allocated · {amount} silver. Larger fractions first, then roster order."),
+        });
+    }
     lines.join("\n")
 }
 

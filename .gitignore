@@ -28,3 +28,19 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 .idea
+
+# Capture files and local credentials
+*.pcap
+*.pcapng
+*.cap
+.env
+.env.*
+!.env.example
+
+# Local verification and packaging
+/output.txt
+/release-files/
+*.sqlite-shm
+*.sqlite-wal
+*.log
+*.tsbuildinfo

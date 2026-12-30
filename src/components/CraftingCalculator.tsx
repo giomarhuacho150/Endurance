@@ -1,5 +1,7 @@
+import { SlidingIndicator } from "./TopNav";
 import { useDismissLayer } from "../lib/shortcuts";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -9,9 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  Castle,
-  Tent,
-  TreePalm,
+  Copy,
   ChevronDown,
   Minus,
   Plus,
@@ -25,6 +25,7 @@ import { AlbionItemIcon } from "./AlbionItemIcon";
 import { SilverInput } from "./SilverInput";
 import {
   buildEnchantedItemId,
+  isBlackMarketEligible,
   isRawAlbionItemId,
   itemSupportsEnchantment,
   maxEnchantmentForItem,
@@ -33,8 +34,12 @@ import {
   replaceItemTier,
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
-import { formatCompactSilver, formatSilver } from "../lib/i18n";
-import { api } from "../lib/tauri";
+import { fuzzySearchMarketCatalog } from "../lib/catalogSearch";
+import { formatCompactSilver, formatExactUtcTooltip, formatSilver, qualityShortLabel } from "../lib/i18n";
+import { materialQuote, sellQuotes } from "../lib/marketQuotes";
+import { useQuoteClock } from "../lib/useQuoteClock";
+import { GlassSelect } from "./GlassSelect";
+import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AlbionServer,
   CatalogItem,
@@ -121,6 +126,12 @@ const SELL_CITIES = [
   "Thetford",
   "Brecilien",
 ] as const;
+
+function cityIcon(city: string) {
+  if (city === "Black Market") return "/assets/icons/npc-blackmarket.png";
+  if (city === "Brecilien") return "/assets/icons/portal-brecilien.png";
+  return `/assets/icons/portal-${city.toLowerCase().replace(" ", "-")}.png`;
+}
 
 const CRAFTING_RECENTS_STORAGE_KEY = "pandora.crafting.recents.v1";
 const CRAFTING_PREFS_STORAGE_KEY = "pandora.crafting.prefs.v1";
@@ -233,75 +244,6 @@ interface RecentCraftItem {
   nameEn: string;
 }
 
-function normalizeSearchText(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
-
-function searchMatchGroup(
-  item: CatalogItem,
-  normQuery: string,
-  language: Language,
-): number {
-  if (!normQuery) return 2;
-  const primary = normalizeSearchText(
-    language === "es" ? item.name_es : item.name_en,
-  );
-  const secondary = normalizeSearchText(
-    language === "es" ? item.name_en : item.name_es,
-  );
-  const idNorm = normalizeSearchText(item.item_id);
-
-  if (
-    primary === normQuery ||
-    secondary === normQuery ||
-    idNorm === normQuery
-  ) {
-    return 0;
-  }
-  if (
-    primary.startsWith(normQuery) ||
-    secondary.startsWith(normQuery) ||
-    idNorm.startsWith(normQuery)
-  ) {
-    return 1;
-  }
-  return 2;
-}
-
-function sortCatalogMatchesByTier(
-  matches: CatalogItem[],
-  query: string,
-  language: Language,
-): CatalogItem[] {
-  const normQuery = normalizeSearchText(query);
-  return [...matches].sort((a, b) => {
-    const groupDiff =
-      searchMatchGroup(a, normQuery, language) -
-      searchMatchGroup(b, normQuery, language);
-    if (groupDiff !== 0) return groupDiff;
-
-    const tierA = a.tier > 0 ? a.tier : parseItemTier(a.item_id);
-    const tierB = b.tier > 0 ? b.tier : parseItemTier(b.item_id);
-    const ordTierA = tierA > 0 ? tierA : 99;
-    const ordTierB = tierB > 0 ? tierB : 99;
-    if (ordTierA !== ordTierB) return ordTierA - ordTierB;
-
-    const nameA = (language === "es" ? a.name_es : a.name_en).trim();
-    const nameB = (language === "es" ? b.name_es : b.name_en).trim();
-    const alphaDiff = nameA.localeCompare(nameB, language);
-    if (alphaDiff !== 0) return alphaDiff;
-
-    return (
-      parseEnchantmentFromItemId(a.item_id) -
-      parseEnchantmentFromItemId(b.item_id)
-    );
-  });
-}
-
 function loadRecentCrafts(): RecentCraftItem[] {
   try {
     const raw = window.localStorage.getItem(CRAFTING_RECENTS_STORAGE_KEY);
@@ -314,6 +256,7 @@ function loadRecentCrafts(): RecentCraftItem[] {
           Boolean(entry) &&
           typeof entry.baseId === "string" &&
           entry.baseId.trim().length > 0 &&
+          Number.isInteger(entry.enchantment) && entry.enchantment >= 0 && entry.enchantment <= 4 &&
           typeof entry.nameEs === "string" &&
           typeof entry.nameEn === "string",
       )
@@ -334,82 +277,31 @@ function saveRecentCrafts(items: RecentCraftItem[]): void {
   }
 }
 
-function pickBestMaterialBuyPrice(
-  comp: ItemMarketComparison | undefined,
-  preferredCity: string,
-): { price: number; city: string | null } {
-  if (!comp) return { price: 0, city: null };
-  // Prefer the crafting city's sell_price_min (instant buy at crafting hub),
-  // otherwise fall back to the cheapest Royal city sell_price_min, then highest buy order.
-  const cityQuote = comp.quotes.find(
-    (q) => q.city.toLowerCase() === preferredCity.toLowerCase(),
-  );
-  if (cityQuote && cityQuote.sell_price_min > 0) {
-    return { price: cityQuote.sell_price_min, city: cityQuote.city };
-  }
-  if (comp.cheapest_sell_price > 0) {
-    return { price: comp.cheapest_sell_price, city: comp.cheapest_sell_city };
-  }
-  if (comp.highest_buy_price > 0) {
-    return { price: comp.highest_buy_price, city: comp.highest_buy_city };
-  }
-  return { price: 0, city: null };
-}
-
-function pickSellPriceForCity(
-  comp: ItemMarketComparison | undefined,
-  sellCity: string,
-  sellOrder: boolean,
-): {
-  price: number;
-  city: string | null;
-  alternativeCity: string | null;
-  alternativePrice: number;
-} {
-  if (!comp) {
-    return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
-  }
-  const target = comp.quotes.find(
-    (q) => q.city.toLowerCase() === sellCity.toLowerCase(),
-  );
-  const price = sellOrder ? target?.sell_price_min : target?.buy_price_max;
-  if (price && price > 0) {
-    return {
-      price,
-      city: sellCity,
-      alternativeCity: null,
-      alternativePrice: 0,
-    };
-  }
-  const alternativeCity = sellOrder
-    ? comp.cheapest_sell_city
-    : comp.highest_buy_city;
-  const alternativePrice = sellOrder
-    ? comp.cheapest_sell_price
-    : comp.highest_buy_price;
-  if (alternativeCity && alternativeCity !== sellCity && alternativePrice > 0) {
-    return { price: 0, city: null, alternativeCity, alternativePrice };
-  }
-  return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
-}
-
+const craftAction =
+  "pandora-press pandora-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-ice focus-visible:text-ice disabled:opacity-50";
 const field =
   "flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-400 2xl:gap-1.5";
 const control =
   "wl-input no-spinners h-9 w-full min-w-0 rounded-lg px-2.5 tabular-nums";
 const segment =
-  "flex min-w-0 items-center gap-0.5 rounded-lg bg-inset p-0.5";
-const choice =
-  "flex-1 rounded-md px-2 py-1 text-[12px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white aria-pressed:text-slate-950 disabled:opacity-30";
+  "craft-segment relative flex min-w-0 items-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] p-0.5";
+const choice = (selected: boolean) =>
+  `pandora-press relative flex-1 self-stretch rounded-md px-2 py-1 text-[13px] font-semibold enabled:hover:text-ice focus-visible:text-ice disabled:opacity-30 ${
+    selected
+      ? "text-ice"
+      : "text-zinc-300 hover:bg-white/[0.05]"
+  }`;
+const workspace =
+  "space-y-5 tabular-nums [--color-inset:var(--pandora-glass)] [--color-elevated:var(--pandora-elevated)] [&_[role=combobox]]:bg-(--pandora-glass) [&_button:hover]:text-ice [&_:focus-visible]:outline-ice";
 const panel =
-  "min-w-0 overflow-hidden rounded-xl border border-white/[0.08] bg-surface";
+  "pandora-glass min-w-0 overflow-hidden rounded-xl";
 const heading = "font-display text-[16px] font-semibold 2xl:text-[19px]";
 
 function integer(value: string, max: number, min = 0) {
   return Math.min(max, Math.max(min, Math.trunc(Number(value) || 0)));
 }
 
-export function CraftingCalculator({
+export const CraftingCalculator = memo(function CraftingCalculator({
   language,
   server,
   initialItem,
@@ -452,6 +344,8 @@ export function CraftingCalculator({
   const [hoBiome, setHoBiome] = useState<string>(initialPrefs.hoBiome);
   const [island, setIsland] = useState(initialPrefs.island);
   const [totalFce, setTotalFce] = useState(0);
+  const [dailyBonus, setDailyBonus] = useState(0);
+  const now = useQuoteClock();
   const [journalTier, setJournalTier] = useState(0);
   const [journalFame, setJournalFame] = useState(0);
   const [emptyPrice, setEmptyPrice] = useState(0);
@@ -595,13 +489,10 @@ export function CraftingCalculator({
     }
     let active = true;
     const timer = setTimeout(() => {
-      api
-        .searchMarketCatalog(searchQuery, null, 12)
+      fuzzySearchMarketCatalog(searchQuery, null, 12, language)
         .then((matches) => {
           if (!active) return;
-          setCatalogMatches(
-            sortCatalogMatchesByTier(matches, searchQuery, language),
-          );
+          setCatalogMatches(matches);
           setHighlightIdx(0);
         })
         .catch(() => {
@@ -695,7 +586,6 @@ export function CraftingCalculator({
     }
     let active = true;
     setRecipeLoading(true);
-    setRecipe(null);
     api
       .getCraftingRecipe(selectedBaseId, effectiveEnchantment)
       .then((found) => {
@@ -761,7 +651,7 @@ export function CraftingCalculator({
           server: targetServer,
           item_ids: ids,
           locations: [],
-          quality: 1,
+          quality: 0,
           force_refresh: forceRefresh,
           cache_only: false,
         });
@@ -784,16 +674,13 @@ export function CraftingCalculator({
           },
         );
         setLastUpdatedLabel(
-          res.rate_limited
-            ? isEs
-              ? "Pausa breve · precios recientes"
-              : "Brief pause · recent prices"
-            : isEs
-              ? `Actualizado · ${nowTime}`
-              : `Updated · ${nowTime}`,
+          res.rate_limited ? (isEs ? "Pausa · precios guardados" : "Paused · saved prices")
+            : res.warning ? (isEs ? "Precios incompletos" : "Incomplete prices")
+            : res.from_cache_only ? (isEs ? "Precios guardados" : "Saved prices")
+            : (isEs ? "Consultados" : "Checked") + " · " + nowTime,
         );
 
-        if (forceRefresh && !res.rate_limited) {
+        if (forceRefresh && !res.rate_limited && !res.warning && !res.from_cache_only) {
           onNotifyRef.current(
             isEs
               ? `Precios actualizados (${ids.length} objetos).`
@@ -821,6 +708,7 @@ export function CraftingCalculator({
     setMaterialPriceOverrides({});
     setSellPriceOverride(null);
     setQuotesByItemId({});
+    setDailyBonus(0);
     setLastUpdatedLabel("");
     setFetchingPrices(false);
   }, [targetItemId, server]);
@@ -869,8 +757,6 @@ export function CraftingCalculator({
   function handleTierSwitch(nextTier: number) {
     const candidate = replaceItemTier(selectedBaseId, nextTier);
     if (!candidate || candidate === selectedBaseId) return;
-    setSelectedNameEs("");
-    setSelectedNameEn("");
     setSelectedBaseId(candidate);
   }
 
@@ -957,48 +843,42 @@ export function CraftingCalculator({
   const resolvedMaterialsPricing = useMemo(() => {
     const prices: Record<string, number> = {};
     const hints: Record<string, string | null> = {};
-    if (!recipe) return { prices, hints };
-    for (const mat of recipe.materials) {
-      const auto = pickBestMaterialBuyPrice(
-        quotesByItemId[mat.item_id],
-        materialBuyReferenceCity,
-      );
+    const stale = new Set<string>();
+    for (const mat of recipe?.materials ?? []) {
+      const auto = materialQuote(quotesByItemId[mat.item_id], materialBuyReferenceCity, now);
       const override = materialPriceOverrides[mat.item_id];
-      prices[mat.item_id] = override !== undefined ? override : auto.price;
-      hints[mat.item_id] = override !== undefined ? null : auto.city;
+      prices[mat.item_id] = override ?? auto?.unitPrice ?? 0;
+      hints[mat.item_id] = override !== undefined ? null : auto?.city ?? null;
+      if (auto?.stale && override === undefined) stale.add(mat.item_id);
     }
-    return { prices, hints };
-  }, [
-    recipe,
-    quotesByItemId,
-    materialBuyReferenceCity,
-    materialPriceOverrides,
-  ]);
+    return { prices, hints, stale };
+  }, [recipe, quotesByItemId, materialBuyReferenceCity, materialPriceOverrides, now]);
 
-  const autoSellInfo = useMemo(() => {
-    if (!recipe) {
-      return {
-        price: 0,
-        city: null,
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-    return pickSellPriceForCity(
-      quotesByItemId[recipe.item_id],
-      sellCity,
-      includeSetupFee,
-    );
-  }, [recipe, quotesByItemId, sellCity, includeSetupFee]);
-
-  const effectiveSellUnitPrice =
-    sellPriceOverride !== null ? sellPriceOverride : autoSellInfo.price;
-  const missingSellPrice = effectiveSellUnitPrice <= 0;
-  const alternativeSellCityValid = Boolean(
-    autoSellInfo.alternativeCity &&
-    autoSellInfo.alternativePrice > 0 &&
-    (SELL_CITIES as readonly string[]).includes(autoSellInfo.alternativeCity),
+  const blackMarketEligible = useMemo(
+    () => isBlackMarketEligible(selectedBaseId),
+    [selectedBaseId],
   );
+  const availableSellCities = useMemo(
+    () =>
+      blackMarketEligible
+        ? SELL_CITIES
+        : SELL_CITIES.filter((c) => c !== "Black Market"),
+    [blackMarketEligible],
+  );
+
+  const finishedItem = recipe ? quotesByItemId[recipe.item_id] : undefined;
+  const cityQuotes = useMemo(
+    () => sellQuotes(finishedItem, availableSellCities, includeSetupFee, now),
+    [finishedItem, availableSellCities, includeSetupFee, now],
+  );
+  const effectiveSellCity = (availableSellCities as readonly string[]).includes(sellCity)
+    ? sellCity
+    : cityQuotes[0]?.city ?? (craftingCity !== HIDEOUT_LOCATION_ID ? craftingCity : "Caerleon");
+  const autoSellInfo = cityQuotes.find(q => q.city === effectiveSellCity);
+  const alternative = cityQuotes.find(q => !q.stale && q.city !== effectiveSellCity);
+  const effectiveSellUnitPrice = sellPriceOverride ?? autoSellInfo?.unitPrice ?? 0;
+  const missingSellPrice = effectiveSellUnitPrice <= 0;
+  const staleSale = sellPriceOverride === null && !!autoSellInfo?.stale;
 
   const parsedRrrOverride = useMemo(() => {
     if (rrrOverrideStr === null) return null;
@@ -1016,22 +896,11 @@ export function CraftingCalculator({
     return Number.isFinite(n) ? n : null;
   }, [focusOverrideStr]);
 
-  const cityQuotes = useMemo(() => {
-    if (!recipe) return [];
-    return SELL_CITIES.map((city) => ({
-      city,
-      unitPrice: pickSellPriceForCity(
-        quotesByItemId[recipe.item_id],
-        city,
-        includeSetupFee,
-      ).price,
-    })).filter((quote) => quote.unitPrice > 0);
-  }, [recipe, quotesByItemId, includeSetupFee]);
-
   const [calculation, setCalculation] = useState<{
     recipe: CraftingRecipe;
     report: CraftingProfitReport;
     quotes: typeof cityQuotes;
+    sellUnitPrice: number;
   } | null>(null);
   const [calculationFailed, setCalculationFailed] = useState(false);
   useEffect(() => {
@@ -1048,7 +917,7 @@ export function CraftingCalculator({
         focus_per_craft_override:
           parsedFocusOverride === null
             ? null
-            : Math.max(0, Math.min(50000, Math.round(parsedFocusOverride))),
+            : Math.max(0, Math.min(1000000, Math.round(parsedFocusOverride))),
         recipe_silver_cost: recipe.silver_cost,
         crafting_city: craftingCity,
         island: island && craftingCity !== HIDEOUT_LOCATION_ID,
@@ -1057,7 +926,7 @@ export function CraftingCalculator({
         ho_power_level: hoPowerLevel,
         ho_zone_quality: hoZoneQuality,
         ho_biome: hoBiome,
-        daily_bonus_pct: 0,
+        daily_bonus_pct: dailyBonus,
         use_focus: useFocus,
         rrr_override_pct: parsedRrrOverride,
         station_fee_per_100: stationFeePer100,
@@ -1083,7 +952,14 @@ export function CraftingCalculator({
         comparison_prices: cityQuotes.map((quote) => quote.unitPrice),
       })
       .then((report) => {
-        if (active) setCalculation({ recipe, report, quotes: cityQuotes });
+        if (active) {
+          setCalculation({
+            recipe,
+            report,
+            quotes: cityQuotes,
+            sellUnitPrice: effectiveSellUnitPrice,
+          });
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -1097,6 +973,7 @@ export function CraftingCalculator({
     recipe,
     craftsQty,
     totalFce,
+    dailyBonus,
     parsedFocusOverride,
     craftingCity,
     island,
@@ -1126,7 +1003,7 @@ export function CraftingCalculator({
         ...quote,
         netProfit: profitReport.comparison_profits[i],
       }))
-      .sort((a, b) => b.netProfit - a.netProfit);
+      .sort((a, b) => Number(a.stale) - Number(b.stale) || b.netProfit - a.netProfit);
   }, [profitReport, calculation]);
 
   const isHideoutMode = craftingCity === HIDEOUT_LOCATION_ID;
@@ -1155,7 +1032,7 @@ export function CraftingCalculator({
               left: dropdownRect.left,
               width: dropdownRect.width,
             }}
-            className="wl-modal-surface tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
+            className="pandora-glass-elevated tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
           >
             {!searchQuery.trim() ? (
               <>
@@ -1167,8 +1044,8 @@ export function CraftingCalculator({
                     type="button"
                     key={item.baseId}
                     className={
-                      "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-elevated " +
-                      (highlightIdx === i ? "bg-elevated" : "")
+                      "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-white/[0.06] " +
+                      (highlightIdx === i ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(186,230,253,0.24)]" : "")
                     }
                     onMouseEnter={() => setHighlightIdx(i)}
                     onClick={() => handleSelectRecent(item)}
@@ -1203,8 +1080,8 @@ export function CraftingCalculator({
                     onClick={() => selectCatalogItem(item)}
                     className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
                       active
-                        ? "bg-elevated text-zinc-50"
-                        : "text-zinc-200 hover:bg-white/[0.05]"
+                        ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(186,230,253,0.24)]"
+                        : "text-zinc-200 hover:bg-white/[0.06]"
                     }`}
                   >
                     <AlbionItemIcon
@@ -1225,7 +1102,7 @@ export function CraftingCalculator({
                         )}
                     </div>
                     {item.tier > 0 && (
-                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-canvas px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-white/5 px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
                         T{item.tier}
                       </span>
                     )}
@@ -1239,6 +1116,9 @@ export function CraftingCalculator({
       : null;
 
   const location = isHideoutMode ? "ho" : island ? "island" : "city";
+  const bonusCity = !recipeLoading && recipe && recipe.bonus_pct > 0
+    ? CRAFTING_CITIES.find((city) => city === recipe.bonus_city)
+    : undefined;
   function changeLocation(next: string) {
     setIsland(next === "island");
     if (next === "ho") setCraftingCity(HIDEOUT_LOCATION_ID);
@@ -1249,7 +1129,7 @@ export function CraftingCalculator({
       type="button"
       disabled={syncingRecipes}
       onClick={handleSyncFullRecipes}
-      className="wl-btn-secondary flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
+      className={craftAction + " flex items-center gap-2 rounded-lg px-3 py-2 text-xs"}
     >
       <RefreshCw size={13} />
       {syncingRecipes
@@ -1258,40 +1138,55 @@ export function CraftingCalculator({
     </button>
   );
 
-  const toggle = (label: string, value: boolean, update: (next: boolean) => void, note: string) => (
+  const toggle = (label: string, value: boolean, update: (next: boolean) => void, note: string, iconSrc: string) => (
     <button type="button" role="switch" aria-checked={value} onClick={() => update(!value)}
-      className="group flex items-center gap-2 text-left">
-      <span className="flex h-5 w-9 shrink-0 items-center rounded-full bg-white/15 p-1 group-aria-checked:bg-white">
-        <span className="size-3 rounded-full bg-white motion-safe:transition-transform group-aria-checked:translate-x-4 group-aria-checked:bg-slate-950" />
+      className="group flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-left motion-safe:transition-colors hover:bg-white/[0.05]">
+      <span className="flex h-5 w-9 shrink-0 items-center rounded-full border border-white/[0.10] bg-white/15 p-0.5 motion-safe:transition-colors group-aria-checked:border-ice/30 group-aria-checked:bg-ice-sky/25">
+        <span className="size-3.5 rounded-full bg-zinc-300 motion-safe:transition-transform duration-400 ease-(--wl-ease) group-aria-checked:translate-x-4 group-aria-checked:bg-ice" />
       </span>
       <span className="font-semibold text-zinc-100">
-        {label}
+        <span className="flex items-center gap-1.5">
+          <img src={iconSrc} alt="" className="w-8 h-8 shrink-0 object-contain" />
+          {label}
+        </span>
         <span className="block text-xs font-medium text-zinc-400">{note}</span>
       </span>
     </button>
   );
 
-  const r = recipeLoading ? null : profitReport;
+  const [copiedList, setCopiedList] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!copiedList) return;
+    const timer = setTimeout(() => setCopiedList(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedList]);
+
+  const displayRecipe = calculation?.recipe ?? recipe;
+  const r = calculation?.report ?? null;
+  const isSwitching =
+    recipeLoading ||
+    fetchingPrices ||
+    (recipe !== null && calculation?.recipe !== recipe);
+  const transitionDim = `motion-safe:transition-opacity duration-200 ${isSwitching ? "opacity-75" : "opacity-100"}`;
   const controls = (
     <section className="grid gap-5 border-b border-white/[0.08] pb-4 text-[13px] lg:grid-cols-2">
       <div className="min-w-0 space-y-3">
         <div className="flex min-w-0 items-center gap-3">
-          <AlbionItemIcon itemId={targetItemId} size={56} className="border-0! bg-transparent!" alt={displayTitle} />
-          <div className="grid min-w-0 flex-1 items-center gap-1">
-            <h2 className="font-display truncate text-lg leading-tight font-semibold text-white">
+          <AlbionItemIcon itemId={targetItemId} size={96} className="border-0! bg-transparent!" alt={displayTitle} />
+          <div className="grid min-w-0 flex-1 items-center gap-2">
+            <h2 className="font-display text-2xl leading-tight font-bold wrap-anywhere text-white">
               {displayTitle}
             </h2>
             <div ref={searchInputWrapRef} className="relative">
               <Search
-                className="pointer-events-none absolute top-2.5 left-3 text-zinc-400"
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-zinc-400"
                 size={15}
               />
               <input
-                className={control + " block pr-9 pl-9 text-[15px] font-medium"}
+                className="wl-input block h-11 w-full min-w-0 rounded-lg px-9 font-medium"
                 value={searchQuery}
                 placeholder={tr("Buscar un objeto para craftear…", "Search for an item to craft…")}
                 aria-label={tr("Buscar objeto", "Search items")}
-                title={displayTitle}
                 autoComplete="off"
                 onKeyDown={handleSearchKeyDown}
                 onFocus={() => {
@@ -1309,7 +1204,7 @@ export function CraftingCalculator({
                 <button
                   type="button"
                   aria-label={tr("Limpiar búsqueda", "Clear search")}
-                  className="absolute top-2.5 right-3 text-zinc-400"
+                  className="absolute top-1/2 right-3 -translate-y-1/2 text-zinc-400"
                   onClick={() => {
                     setSearchQuery("");
                     setDropdownOpen(false);
@@ -1325,12 +1220,13 @@ export function CraftingCalculator({
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-1">
             <span>Tier</span>
-            <div className={segment + " h-9"} role="group" aria-label="Tier">
+            <div className={segment + " h-11"} role="group" aria-label="Tier">
+              <SlidingIndicator active={String(activeTier)} />
               {TIERS.map((t) => (
                 <button
                   key={t}
                   type="button"
-                  className={choice + " px-1!"}
+                  className={choice(t === activeTier) + " px-1!"}
                   aria-pressed={t === activeTier}
                   onClick={() => handleTierSwitch(t)}
                 >
@@ -1342,15 +1238,16 @@ export function CraftingCalculator({
           <div className="space-y-1">
             <span>{tr("Encantamiento", "Enchantment")}</span>
             <div
-              className={segment + " h-9"}
+              className={segment + " h-11"}
               role="group"
               aria-label={tr("Encantamiento", "Enchantment")}
             >
+              <SlidingIndicator active={String(effectiveEnchantment)} />
               {ENCHANTS.map((n) => (
                 <button
                   key={n}
                   type="button"
-                  className={choice + " px-1!"}
+                  className={choice(n === effectiveEnchantment) + " tabular-nums"}
                   disabled={n > maxEnchant}
                   aria-pressed={n === effectiveEnchantment}
                   onClick={() => setEnchantment(n)}
@@ -1363,12 +1260,12 @@ export function CraftingCalculator({
         </div>
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
-          <div className="flex h-9 min-w-0 items-center justify-end gap-1">
-            <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-inset">
+          <div className="flex h-11 min-w-0 items-center justify-end gap-2">
+            <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.04]">
               <button
                 type="button"
                 aria-label={tr("Restar", "Decrease")}
-                className="p-2 text-zinc-400 hover:text-white"
+                className="pandora-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
                 disabled={craftsQty <= 1}
                 onClick={() => setCraftsQty(craftsQty - 1)}
               >
@@ -1391,7 +1288,7 @@ export function CraftingCalculator({
               <button
                 type="button"
                 aria-label={tr("Sumar", "Increase")}
-                className="p-2 text-zinc-400 hover:text-white"
+                className="pandora-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
                 disabled={craftsQty >= 9999}
                 onClick={() => setCraftsQty(craftsQty + 1)}
               >
@@ -1399,11 +1296,12 @@ export function CraftingCalculator({
               </button>
             </div>
             <div className={segment + " h-full shrink-0"}>
+              <SlidingIndicator active={String(craftsQty)} />
               {QUICK_QUANTITIES.map((q) => (
                 <button
                   key={q}
                   type="button"
-                  className={choice}
+                  className={choice(craftsQty === q)}
                   aria-pressed={craftsQty === q}
                   onClick={() => setCraftsQty(q)}
                 >
@@ -1419,13 +1317,14 @@ export function CraftingCalculator({
           {toggle(tr("Usar Foco", "Use Focus"), useFocus, setUseFocus,
             !r ? "—" : !r.has_returnable_materials ? tr("Sin retorno", "No returns")
               : (parsedRrrOverride === null ? tr("Retorno", "Return") : "Manual") +
-                " · " + pct(r.effective_rrr_pct) + (useFocus ? " · " + fmt(r.total_focus_used) + tr(" de Foco", " Focus") : ""))}
+                " · " + pct(r.effective_rrr_pct) + (useFocus ? " · " + fmt(r.total_focus_used) + tr(" de Foco", " Focus") : ""), "/assets/icons/focus.webp")}
           {toggle("Premium", premiumTax, setPremiumTax,
-            r ? tr("Impuesto", "Tax") + " · " + pct(r.market_tax_pct) : "—")}
+            tr("Impuesto ", "Tax ") + (premiumTax ? "4%" : "8%") +
+              (includeSetupFee ? tr(" · Orden 2,5%", " · Setup 2.5%") : tr(" · Instantánea 0%", " · Instant 0%")), "/assets/icons/premium.png")}
           <div className="flex flex-col items-end gap-1">
             <button
               type="button"
-              className="wl-btn-primary inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px] font-semibold"
+              className="pandora-press relative border border-white/[0.16] bg-white/[0.09] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.20)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px]"
               disabled={!recipe || recipeLoading || fetchingPrices || !!cooldownRemaining}
               onClick={() => recipe && void fetchBatchedPrices(recipe, server, true)}
             >
@@ -1443,15 +1342,16 @@ export function CraftingCalculator({
         <div className="flex items-center gap-3">
           <span>{tr("Lugar", "Location")}</span>
           <div className={segment + " flex-1"} role="group" aria-label={tr("Lugar", "Location")}>
+            <SlidingIndicator active={location} />
             {([
-              ["city", tr("Ciudad real", "Royal city"), Castle],
-              ["island", tr("Isla", "Island"), TreePalm],
-              ["ho", tr("Escondite (HO)", "Hideout (HO)"), Tent],
-            ] as const).map(([key, label, Icon]) => (
+              ["city", tr("Ciudad real", "Royal city"), cityIcon(materialBuyReferenceCity)],
+              ["island", tr("Isla", "Island"), "/assets/icons/island.png"],
+              ["ho", tr("Escondite (HO)", "Hideout (HO)"), "/assets/icons/hideout.png"],
+            ] as const).map(([key, label, iconSrc]) => (
               <button type="button" key={key} aria-pressed={location === key}
                 onClick={() => changeLocation(key)}
-                className={choice + " flex h-8 items-center justify-center gap-1 whitespace-nowrap"}>
-                <Icon size={14} />{label}
+                className={choice(location === key) + " flex h-10 items-center justify-center gap-2 whitespace-nowrap"}>
+                <img src={iconSrc} alt="" className="w-7 h-7 2xl:w-8 2xl:h-8 shrink-0 object-contain" />{label}
               </button>
             ))}
           </div>
@@ -1460,67 +1360,57 @@ export function CraftingCalculator({
           <div className="grid grid-cols-3 items-end gap-3">
             <label className={field}>
               {tr("Bioma", "Biome")}
-              <select
-                aria-label={tr("Bioma", "Biome")}
+              <GlassSelect
+                label={tr("Bioma", "Biome")}
                 value={hoBiome}
-                className={control}
-                onChange={(e) => setHoBiome(e.target.value)}
-              >
-                {HO_BIOMES.map((b) => (
-                  <option key={b.city} value={b.city}>
-                    {isEs ? b.labelEs : b.labelEn}
-                  </option>
-                ))}
-              </select>
+                onChange={setHoBiome}
+                options={HO_BIOMES.map((b) => ({ value: b.city, label: isEs ? b.labelEs : b.labelEn }))}
+              />
             </label>
             <label className={field}>
               {tr("Poder del escondite", "Hideout power")}
-              <select
-                className={control}
+              <GlassSelect
+                label={tr("Poder del escondite", "Hideout power")}
                 value={hoPowerLevel}
-                onChange={(e) => setHoPowerLevel(+e.target.value)}
-              >
-                {HO_POWER_LEVELS.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
+                onChange={setHoPowerLevel}
+                options={HO_POWER_LEVELS.map((value) => ({ value, label: String(value) }))}
+              />
             </label>
             <label className={field}>
               {tr("Calidad de zona", "Zone quality")}
-              <select
-                className={control}
+              <GlassSelect
+                label={tr("Calidad de zona", "Zone quality")}
                 value={hoZoneQuality}
-                onChange={(e) => setHoZoneQuality(+e.target.value)}
-              >
-                {HO_ZONE_QUALITIES.map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
+                onChange={setHoZoneQuality}
+                options={HO_ZONE_QUALITIES.map((value) => ({ value, label: String(value) }))}
+              />
             </label>
           </div>
         ) : (
-          <label className={field}>
-            <span className="flex justify-between gap-2">
+          <div className={field}>
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
               {tr("Ciudad", "City")}
-              {recipe?.bonus_city && recipe.bonus_pct > 0 && !recipeLoading && (
-                <span>{tr("Bono de crafteo", "Crafting bonus")} · {recipe.bonus_city} +{pct(recipe.bonus_pct)}</span>
+              {bonusCity && location === "city" && bonusCity !== craftingCity && (
+                <button
+                  type="button"
+                  className={craftAction + " rounded-full px-3 py-1 text-xs"}
+                  onClick={() => setCraftingCity(bonusCity)}
+                >
+                  {tr("Bono en", "Bonus in")} {bonusCity} · {tr("Aplicar", "Apply")}
+                </button>
               )}
-            </span>
-            <select
-              aria-label={tr("Ciudad de crafteo", "Crafting city")}
+            </div>
+            <GlassSelect
+              label={tr("Ciudad de crafteo", "Crafting city")}
               value={craftingCity}
-              className={control}
-              onChange={(e) => setCraftingCity(e.target.value)}
-            >
-              {CRAFTING_CITIES.map((city) => (
-                <option key={city} value={city}>
-                  {city}
-                  {recipe?.bonus_city === city && recipe.bonus_pct > 0 &&
-                    " · +" + recipe.bonus_pct + "%"}
-                </option>
-              ))}
-            </select>
-          </label>
+              onChange={setCraftingCity}
+              options={CRAFTING_CITIES.map((value) => ({
+                value,
+                iconSrc: cityIcon(value),
+                label: value + (recipe && bonusCity === value ? " · +" + pct(recipe.bonus_pct) : ""),
+              }))}
+            />
+          </div>
         )}
         {isHideoutMode && (
           <p className="text-xs text-zinc-400">{tr("Según el mapa de tu zona negra", "Check your Black Zone map")}</p>
@@ -1529,9 +1419,9 @@ export function CraftingCalculator({
     </section>
   );
 
-  if (!recipe || !r) {
+  if (!displayRecipe || !r || (calculationFailed && !recipeLoading)) {
     return (
-      <div className="space-y-5 tabular-nums">
+      <div className={workspace}>
         {controls}
         <div
           role="status"
@@ -1564,45 +1454,74 @@ export function CraftingCalculator({
   }
 
   const configRow = "grid grid-cols-2 gap-4 lg:grid-cols-4";
-  const priced = r.materials.every((m) => m.unit_price_silver > 0);
-  const ready = priced && !missingSellPrice;
+  const staleMaterials = resolvedMaterialsPricing.stale.size > 0;
+  const priced = !staleMaterials && r.materials.every((m) => m.unit_price_silver > 0);
+  const staleLabel = tr("Precio antiguo o sin fecha", "Old or undated price");
+  const hasSellPrice =
+    !missingSellPrice && !staleSale &&
+    r.gross_revenue_silver > 0 &&
+    calculation?.sellUnitPrice === effectiveSellUnitPrice;
+  const ready = priced && hasSellPrice;
   const profitTone = (value: number) =>
-    value > 0 ? "text-[#52B788]" : value < 0 ? "text-[#D9535F]" : "text-zinc-100";
+    value > 0
+      ? "text-[#4ADE80] [text-shadow:0_1px_8px_rgba(6,10,18,0.68)]"
+      : value < 0
+        ? "text-[#FB7185] [text-shadow:0_1px_8px_rgba(10,8,16,0.75),0_0_1px_rgba(10,8,16,0.85)]"
+        : "text-zinc-100 [text-shadow:0_1px_6px_rgba(6,10,18,0.55)]";
   const tone = profitTone(ready ? r.net_profit : 0);
   const profit = ready ? fmt(r.net_profit) : "—";
   const markets = [
     ...sellCityComparisons,
-    ...SELL_CITIES.filter((city) => !sellCityComparisons.some((q) => q.city === city))
-      .map((city) => ({ city, unitPrice: null, netProfit: null })),
+    ...availableSellCities
+      .filter((city) => !sellCityComparisons.some((q) => q.city === city))
+      .map((city) => ({ city, unitPrice: null, netProfit: null, stale: false, quality: 0, date: "" })),
   ];
   const breakdown = [
     [tr("Venta estimada", "Estimated sales") + " · " + fmt(r.total_output_units) + tr(" uds.", " units"),
-      missingSellPrice ? "—" : fmt(r.gross_revenue_silver)],
+      hasSellPrice ? fmt(r.gross_revenue_silver) : "—"],
     [tr("Coste real tras devolución", "Cost after returns"), priced ? fmt(-r.total_cost_silver) : "—"],
     [tr("Impuesto de mercado", "Market tax") + " · " + pct(r.market_tax_pct) +
       (r.setup_fee_pct ? tr(" + orden ", " + setup ") + pct(r.setup_fee_pct) : ""),
-      missingSellPrice ? "—" : fmt(-r.tax_and_setup_silver)],
+      hasSellPrice ? fmt(-r.tax_and_setup_silver) : "—"],
   ];
   const tableGrid = "grid grid-cols-[minmax(0,1fr)_70px_120px_100px] items-center gap-3 px-4 text-right 2xl:px-6";
   const buttonTitle = tr("Recuperar precio de mercado", "Restore market price");
+  function materialName(mat: CraftingRecipe["materials"][number]) {
+    const label = isEs ? mat.name_es : mat.name_en;
+    // The catalog falls back to a humanized ID for some artifacts.
+    return /^T[4-8] Artefact /i.test(label)
+      ? tr("Artefacto T", "Artifact T") + parseItemTier(mat.item_id)
+      : label;
+  }
+  const shoppingList = [
+    `${displayTitle} T${activeTier}.${effectiveEnchantment} × ${r.total_output_units}`,
+    ...r.materials.map((m, i) => {
+      const mat = displayRecipe.materials[i];
+      const city = resolvedMaterialsPricing.hints[m.item_id] || materialBuyReferenceCity;
+      return `${m.raw_total_qty} × ${materialName(mat)} · ${city}`;
+    }),
+  ].join("\n");
+  const copied = copiedList?.text === shoppingList;
+
   return (
-    <div className="space-y-5 pb-5 tabular-nums">
+    <div className={workspace + " pb-5"}>
       {controls}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="min-w-0 space-y-5 xl:col-span-7">
-          <section className={panel + " grid gap-4 p-4 sm:grid-cols-[1fr_auto]"}>
+          <section className={panel + " grid min-h-[168px] items-center gap-x-4 gap-y-3 p-4 sm:grid-cols-[1fr_auto]"}>
             <div>
-              <h3 className={heading}>{tr("Ganancia neta", "Net profit")} · {sellCity}</h3>
-              <div title={profit} className={"font-display my-3 text-3xl font-bold xl:text-4xl " + tone}>
+              <h3 className={heading}>{tr("Ganancia neta", "Net profit")} · {effectiveSellCity}</h3>
+              <div className={"font-display my-1.5 text-3xl leading-tight font-bold xl:text-4xl " + tone + " " + transitionDim}>
                 {ready && Math.abs(r.net_profit) >= 1000000000 ? formatCompactSilver(r.net_profit, language) : profit}
               </div>
-              <span className="text-sm text-zinc-400">
+              <span className={"text-sm text-zinc-400 " + transitionDim}>
                 {ready ? fmt(r.net_profit_per_item) + tr(" plata por unidad", " silver per unit")
+                  : staleMaterials || staleSale ? tr("Revisa los precios antiguos o sin fecha.", "Check old or undated prices.")
                   : !priced ? tr("Faltan precios de materiales", "Missing material prices")
-                  : tr("Falta el precio de venta", "Missing sell price")}
+                  : tr("Sin precio de venta", "No sell price")}
               </span>
             </div>
-            <dl className="min-w-56 space-y-2">
+            <dl className={"min-w-56 space-y-1 " + transitionDim}>
               {[
                 [tr("Rentabilidad", "Return"), ready && r.total_cost_silver ? pct(r.roi_percent) : "—"],
                 [tr("Precio de equilibrio", "Break-even price"), priced ? fmt(r.break_even_sell_price) : "—"],
@@ -1618,7 +1537,7 @@ export function CraftingCalculator({
             <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-white/[0.08] pt-3 text-xs">
               <label className="flex shrink-0 items-center gap-3 font-semibold">
                 {tr("Venta en ", "Sell in ")}
-                {sellCity}
+                {effectiveSellCity}
                 <SilverInput
                   language={language}
                   value={effectiveSellUnitPrice}
@@ -1647,23 +1566,36 @@ export function CraftingCalculator({
                     )
                   : tr("plata por unidad", "silver per unit")}
               </span>
-              {missingSellPrice && alternativeSellCityValid && (
+              {staleSale && <span className="text-amber-200">{staleLabel}</span>}
+              {(missingSellPrice || staleSale) && alternative && (
                 <button
                   type="button"
                   className="shrink-0 text-zinc-200 underline underline-offset-4"
-                  onClick={() => setMarket(autoSellInfo.alternativeCity!)}
+                  onClick={() => setMarket(alternative.city)}
                 >
-                  {autoSellInfo.alternativeCity} ·{" "}
-                  {fmt(autoSellInfo.alternativePrice)}
+                  {alternative.city} ·{" "}
+                  {fmt(alternative.unitPrice)}
                 </button>
               )}
             </div>
           </section>
           <section className={panel + " flex flex-col"}>
-            <header className="flex items-center justify-between gap-3 px-4 py-3 2xl:px-6 2xl:py-5">
-              <h3 className={heading}>
+            <header className="flex flex-wrap items-center gap-2 px-4 py-3 2xl:px-6 2xl:py-5">
+              <h3 className={heading + " mr-auto"}>
                 {tr("Materiales a comprar", "Materials to buy")}
               </h3>
+              <button
+                type="button"
+                aria-live="polite"
+                className={craftAction + " flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"}
+                onClick={async () => {
+                  if (await copyToClipboard(shoppingList)) setCopiedList({ text: shoppingList });
+                  else onNotify(tr("No se pudo copiar la lista.", "Could not copy the list."));
+                }}
+              >
+                {!copied && <Copy size={13} />}
+                {copied ? tr("Copiado ✓", "Copied ✓") : tr("Copiar lista", "Copy list")}
+              </button>
               <span
                 className="rounded-full bg-white/[0.06] px-3 py-1 text-[11px] font-semibold text-zinc-200"
                 title={String(r.effective_rrr_pct) + "%"}
@@ -1677,7 +1609,7 @@ export function CraftingCalculator({
             <div
               className={
                 tableGrid +
-                " bg-inset py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
+                " bg-white/[0.04] py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
               }
             >
               <span aria-hidden="true" />
@@ -1685,14 +1617,10 @@ export function CraftingCalculator({
               <span>{tr("Precio unitario", "Unit price")}</span>
               <span>Subtotal</span>
             </div>
-            <ul className="flex flex-col divide-y divide-white/[0.08]">
+            <ul className={"flex flex-col divide-y divide-white/[0.08] " + transitionDim}>
               {r.materials.map((m, i) => {
-                const mat = recipe.materials[i];
-                const label = isEs ? mat.name_es : mat.name_en;
-                // The bundled catalog falls back to a humanized ID for some artifacts.
-                const name = /^T[4-8] Artefact /i.test(label)
-                  ? tr("Artefacto T", "Artifact T") + parseItemTier(m.item_id)
-                  : label;
+                const mat = displayRecipe.materials[i];
+                const name = materialName(mat);
                 const manual = materialPriceOverrides[m.item_id] !== undefined;
                 const city = resolvedMaterialsPricing.hints[m.item_id];
                 return (
@@ -1712,6 +1640,8 @@ export function CraftingCalculator({
                           {manual
                             ? "Manual"
                             : city || tr("Sin precio", "No price")}
+                          {resolvedMaterialsPricing.stale.has(m.item_id) &&
+                            <span className="ml-1 text-amber-200">· {staleLabel}</span>}
                           {!m.returnable && tr(" · Sin retorno", " · No returns")}
                         </span>
                       </div>
@@ -1779,22 +1709,41 @@ export function CraftingCalculator({
               <span className="ml-auto">{tr("Precio unitario", "Unit price")}</span>
               <span className="min-w-24 text-right">{tr("Ganancia", "Profit")}</span>
             </div>
-            <div className="divide-y divide-white/[0.06]">
-              {markets.map((c, i) => (
-                <button type="button" key={c.city} onClick={() => setMarket(c.city)}
-                  aria-pressed={sellPriceOverride === null && c.city === sellCity}
-                  className={"flex w-full items-center gap-2 px-2 hover:bg-elevated aria-pressed:bg-white/10 aria-pressed:text-white " +
-                    (i === 0 && priced && c.netProfit !== null
-                      ? "rounded-lg bg-white/[0.06] py-3 text-base font-semibold text-white"
-                      : "py-1.5 text-[13px] text-zinc-300")}>
-                  <span className="w-5 font-display">{priced && c.netProfit !== null ? "#" + (i + 1) : "—"}</span>
-                  {c.city}
-                  <span className="ml-auto text-zinc-400">{c.unitPrice ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}</span>
-                  <strong className={"min-w-24 text-right " + profitTone(priced && c.netProfit !== null ? c.netProfit : 0)}>
-                    {priced && c.netProfit !== null ? fmt(c.netProfit) : "—"}
-                  </strong>
-                </button>
-              ))}
+            <div className={"divide-y divide-white/[0.06] " + transitionDim}>
+              {markets.map((c, i) => {
+                const hasQuote =
+                  priced && !c.stale &&
+                  c.unitPrice !== null &&
+                  c.unitPrice > 0 &&
+                  c.netProfit !== null;
+                return (
+                  <button type="button" key={c.city} onClick={() => setMarket(c.city)}
+                    aria-pressed={sellPriceOverride === null && c.city === effectiveSellCity}
+                    className={"pandora-sunlight-hover pandora-press relative flex w-full items-center gap-2.5 rounded-lg px-2.5 aria-pressed:text-ice " +
+                      (sellPriceOverride === null && c.city === effectiveSellCity ? "bg-white/[0.09] shadow-[inset_0_0_0_1px_rgba(186,230,253,0.28)] " : "") +
+                      (i === 0 && hasQuote
+                        ? "bg-white/[0.06] py-3 text-base font-semibold text-white"
+                        : "py-2 text-[13px] text-zinc-300")}>
+                    <span className="w-5 font-display">{hasQuote ? "#" + (i + 1) : "—"}</span>
+                    <img src={cityIcon(c.city)} alt="" className="w-8 h-8 shrink-0 object-contain" />
+                    <span className="min-w-0 text-left">
+                      {c.city === "Black Market" ? tr("Mercado negro", "Black Market") : c.city}
+                      {finishedItem?.supports_quality && c.quality > 0 && (
+                        <span className="block text-[11px] font-medium text-slate-300">{qualityShortLabel(c.quality, language)}</span>
+                      )}
+                    </span>
+                    <span className="ml-auto text-right text-slate-300" title={formatExactUtcTooltip(c.date)}>
+                      {c.unitPrice && c.unitPrice > 0 ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}
+                      {c.stale && <span className="block text-[11px] font-medium text-amber-200">
+                        {formatExactUtcTooltip(c.date) ? tr("Antiguo · >24 h", "Old · >24 h") : tr("Sin fecha", "Undated")}
+                      </span>}
+                    </span>
+                    <strong className={"min-w-24 text-right " + profitTone(hasQuote ? c.netProfit! : 0)}>
+                      {hasQuote ? fmt(c.netProfit!) : "—"}
+                    </strong>
+                  </button>
+                );
+              })}
             </div>
           </section>
           <section className={panel + " flex flex-col px-4 2xl:px-6"}>
@@ -1802,9 +1751,9 @@ export function CraftingCalculator({
               <h3 className={heading}>
                 {tr("Resumen económico", "Economic summary")}
               </h3>
-              <span className="text-xs text-zinc-400">{sellCity}</span>
+              <span className="text-xs text-zinc-400">{effectiveSellCity}</span>
             </header>
-            <dl className="flex flex-1 flex-col justify-between gap-2 py-3 text-[13px] 2xl:gap-2 2xl:text-sm">
+            <dl className={"flex flex-col gap-2 py-3 text-[13px] 2xl:gap-2 2xl:text-sm " + transitionDim}>
               {breakdown.map(([label, value]) => (
                 <div
                   key={label}
@@ -1816,8 +1765,15 @@ export function CraftingCalculator({
               ))}
             </dl>
             <div className="flex items-center justify-between border-t border-white/[0.08] py-4 font-semibold">
-              {tr("Ganancia neta", "Net profit")}
-              <span className={"font-display text-xl " + tone}>{profit}</span>
+              <div>
+                <span>{tr("Balance final", "Final balance")}</span>
+                {priced && !hasSellPrice && (
+                  <span className="block text-[11px] font-normal text-zinc-400">
+                    {staleSale ? staleLabel : tr("Sin precio de venta", "No sell price")}
+                  </span>
+                )}
+              </div>
+              <span className={"font-display text-xl " + tone + " " + transitionDim}>{profit}</span>
             </div>
             {journalTier > 0 && (
               <p className="pb-3 text-xs text-zinc-400">
@@ -1831,7 +1787,7 @@ export function CraftingCalculator({
         <div className="flex items-center border-t border-white/[0.08] py-1 text-xs">
           <button
             type="button"
-            className="text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
+            className="pandora-press text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
             aria-controls="craft-settings"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
@@ -1849,19 +1805,24 @@ export function CraftingCalculator({
         <div
           id="craft-settings"
           hidden={!expanded}
-          className="wl-animate-card mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
+          className="pandora-swap mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
         >
           <div className="grid grid-cols-3 gap-4 2xl:gap-6">
-            <label className={field}>
-              {tr(
-                "Eficiencia total del foco",
-                "Total focus cost efficiency",
-              )}
+            <label className={field + " group"}>
+              <span className="relative w-fit cursor-help underline decoration-dotted underline-offset-4">
+                {tr("Eficiencia del foco (FCE)", "Focus cost efficiency (FCE)")}
+                <span id="craft-fce-help" role="tooltip"
+                  className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden w-64 rounded-lg border border-white/15 bg-slate-900/95 p-3 leading-relaxed text-white shadow-lg group-hover:block group-focus-within:block">
+                  {tr("Albion no publica tus especializaciones ni tu foco. Cada 10.000 de FCE reduce el coste a la mitad.",
+                    "Albion does not expose your specializations or focus. Every 10,000 FCE halves the cost.")}
+                </span>
+              </span>
               <input
                 type="number"
                 min={0}
                 max={1000000}
                 className={control}
+                aria-describedby="craft-fce-help"
                 value={totalFce || ""}
                 placeholder="0"
                 onChange={(e) => {
@@ -1875,14 +1836,14 @@ export function CraftingCalculator({
               <input
                 type="number"
                 min={0}
-                max={50000}
+                max={1000000}
                 className={control}
                 value={focusOverrideStr ?? ""}
                 placeholder={fmt(r.focus_per_craft)}
                 onChange={(e) =>
                   setFocusOverrideStr(
                     e.target.value
-                      ? String(integer(e.target.value, 50000))
+                      ? String(integer(e.target.value, 1000000))
                       : null,
                   )
                 }
@@ -1906,7 +1867,13 @@ export function CraftingCalculator({
               />
             </label>
           </div>
-          <div className="grid grid-cols-3 gap-4">
+          <div className={configRow}>
+            <label className={field}>
+              {tr("Bono diario (%)", "Daily bonus (%)")}
+              <input type="number" min={0} max={50} placeholder="0" className={control}
+                value={dailyBonus || ""} disabled={!r.has_returnable_materials}
+                onChange={e => setDailyBonus(integer(e.target.value, 50))} />
+            </label>
             <label className={field}>
               {tr("Retorno manual (%)", "Manual return rate (%)")}
               <input
@@ -1931,33 +1898,27 @@ export function CraftingCalculator({
             </label>
             <label className={field}>
               {tr("Ciudad de venta", "Sell city")}
-              <select
-                className={control}
-                value={sellCity}
-                onChange={(e) => setMarket(e.target.value)}
-              >
-                {SELL_CITIES.map((c) => (
-                  <option key={c}>{c}</option>
-                ))}
-              </select>
+              <GlassSelect
+                label={tr("Ciudad de venta", "Sell city")}
+                value={effectiveSellCity}
+                onChange={setMarket}
+                options={availableSellCities.map((value) => ({ value, label: value, iconSrc: cityIcon(value) }))}
+              />
             </label>
           <label className={field}>
             {tr("Tipo de venta", "Sale type")}
-            <select
+            <GlassSelect
+              label={tr("Tipo de venta", "Sale type")}
               value={includeSetupFee ? "order" : "instant"}
-              className={control}
-              onChange={(e) => {
-                setIncludeSetupFee(e.target.value === "order");
+              onChange={(value) => {
+                setIncludeSetupFee(value === "order");
                 setSellPriceOverride(null);
               }}
-            >
-              <option value="order">
-                {tr("Orden de venta · 2,5%", "Sell order · 2.5%")}
-              </option>
-              <option value="instant">
-                {tr("Venta instantánea", "Instant sale")}
-              </option>
-            </select>
+              options={[
+                { value: "order", label: tr("Orden de venta · 2,5%", "Sell order · 2.5%") },
+                { value: "instant", label: tr("Venta instantánea · 0%", "Instant sale · 0%") },
+              ]}
+            />
           </label>
         </div>
         {isHideoutMode && (
@@ -1974,22 +1935,19 @@ export function CraftingCalculator({
           <div className={configRow}>
             <label className={field}>
               {tr("Diario de trabajador", "Laborer journal")}
-              <select
-                className={control}
+              <GlassSelect
+                label={tr("Diario de trabajador", "Laborer journal")}
                 value={journalTier}
-                onChange={(e) => {
-                  setJournalTier(+e.target.value);
+                onChange={(value) => {
+                  setJournalTier(value);
                   setEmptyPrice(0);
                   setFilledPrice(0);
                 }}
-              >
-                <option value={0}>{tr("Sin diario", "No journal")}</option>
-                {TIERS.map((t) => (
-                  <option key={t} value={t}>
-                    T{t}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 0, label: tr("Sin diario", "No journal") },
+                  ...TIERS.map((value) => ({ value, label: "T" + value })),
+                ]}
+              />
             </label>
             {journalTier > 0 ? (
               <>
@@ -2038,10 +1996,10 @@ export function CraftingCalculator({
             <span>
               {tr("Bono de producción", "Production bonus")} ·{" "}
               {pct(r.total_production_bonus_pct)}
-              {!isHideoutMode && recipe.bonus_pct > 0 && recipe.bonus_city &&
+              {!isHideoutMode && displayRecipe.bonus_pct > 0 && displayRecipe.bonus_city &&
                 " · " +
                   tr("Especialidad de ", "Specialty in ") +
-                  recipe.bonus_city}
+                  displayRecipe.bonus_city}
             </span>
             {syncRecipes}
           </div>
@@ -2049,4 +2007,4 @@ export function CraftingCalculator({
       </section>
     </div>
   );
-}
+});

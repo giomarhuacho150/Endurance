@@ -17,6 +17,7 @@ import {
   getCardTintPreset,
   type CardTint,
 } from "../lib/layoutPrefs";
+import { SlidingIndicator } from "./TopNav";
 import type { Language } from "../types/pandora";
 
 export function PageHeader({
@@ -68,7 +69,8 @@ export function SubTabBar<T extends string>({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
-      <div className="flex flex-wrap items-center gap-1" role="tablist">
+      <div className="market-tabs relative flex max-w-full items-center gap-1 overflow-x-auto" role="tablist">
+        <SlidingIndicator active={activeTab} underline />
         {tabs.map((tab) => {
           const active = tab.id === activeTab;
           const Icon = tab.icon;
@@ -85,7 +87,7 @@ export function SubTabBar<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onChange(tab.id)}
-              className={`group relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13.5px] transition-colors ${
+              className={`pandora-press group relative inline-flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-[13.5px] ${
                 active
                   ? "font-semibold text-white"
                   : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
@@ -107,9 +109,6 @@ export function SubTabBar<T extends string>({
                 >
                   {tab.badge}
                 </span>
-              )}
-              {active && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-zinc-100" />
               )}
             </button>
           );
@@ -444,8 +443,8 @@ export function CustomizableCard({
         allowDragRef.current = false;
         onDragEnd();
       }}
-      className={`transition-all duration-150 ${wrapperClassName} ${
-        isDragging ? "scale-[0.99] opacity-55" : ""
+      className={`${wrapperClassName} ${
+        isDragging ? "ring-1 ring-ice/50" : ""
       } ${
         isDragOver
           ? "rounded-lg ring-1 ring-white/35 ring-offset-2 ring-offset-canvas"

@@ -152,7 +152,7 @@ export function ProfileBannerEditorModal({
 
   return createPortal(
     <div
-      className="wl-modal-backdrop wl-animate-fade fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="wl-modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -161,7 +161,7 @@ export function ProfileBannerEditorModal({
         role="dialog"
         aria-modal="true"
         aria-label={isEs ? "Editar portada" : "Edit profile banner"}
-        className="wl-modal-surface wl-animate-card flex max-h-[calc(100vh-40px)] w-full max-w-[1180px] tabular-nums flex-col overflow-hidden rounded-xl"
+        className="wl-modal-surface flex max-h-[calc(100vh-40px)] w-full max-w-[1180px] tabular-nums flex-col overflow-hidden rounded-xl"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-white/[0.08] bg-inset px-5 py-4">

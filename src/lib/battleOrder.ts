@@ -1,0 +1,68 @@
+import { parseUtcDate } from "./i18n.ts";
+import type { BattlePage, BattleScope, BattleSummaryItem } from "../types/pandora";
+
+type DatedBattle = Pick<BattleSummaryItem, "id" | "start_time" | "end_time" | "total_fame">;
+export type ZvzOrder = "fame" | "recent";
+
+export function battleTime(battle: DatedBattle) {
+  return parseUtcDate(battle.end_time) ? battle.end_time : battle.start_time;
+}
+
+export interface BattleFeed {
+  rows: BattleSummaryItem[];
+  next: BattlePage | null;
+}
+
+function timestamp(battle: DatedBattle) {
+  return parseUtcDate(battleTime(battle))?.getTime() ?? -Infinity;
+}
+
+// GameInfo offsets move while a user is reading. Keep a single set of IDs
+// across both orders, and stop if a follow-up page only repeats prior rows.
+export function mergeBattlePage(
+  previous: BattleFeed | undefined,
+  incoming: BattleSummaryItem[],
+  scope: BattleScope,
+  next: BattlePage | null,
+  now = Date.now(),
+): BattleFeed {
+  const rows = new Map((previous?.rows ?? []).map(row => [row.id, row]));
+  const known = new Set(rows.keys());
+  for (const row of incoming) {
+    if (!Number.isSafeInteger(row?.id) || row.id <= 0) continue;
+    const old = rows.get(row.id);
+    if (!old || timestamp(row) > timestamp(old) ||
+        (timestamp(row) === timestamp(old) && (row.total_players > old.total_players ||
+          (row.total_players === old.total_players && row.total_fame >= old.total_fame)))) {
+      rows.set(row.id, old?.contains_player_guild ? { ...row, contains_player_guild: true } : row);
+    }
+  }
+  let visible = [...rows.values()];
+  if (scope === "zvz") {
+    const fresh = visible.filter(row => now - timestamp(row) <= 42 * 60 * 60 * 1000);
+    if (fresh.length || next?.fresh || previous?.next?.fresh) visible = fresh;
+    // Five large battles can be distributed across several sparse pages.
+    const strict = next?.strict || previous?.next?.strict || visible.filter(b => b.total_players >= 50).length >= 5;
+    visible = visible.filter(b => b.total_players >= (strict ? 50 : 30));
+    if (next && strict) next = { ...next, strict: true };
+  }
+  const exhausted = previous && !visible.some(row => !known.has(row.id));
+  return { rows: visible, next: exhausted ? null : next };
+}
+
+export function matchesBattle(row: BattleSummaryItem, query: string) {
+  const term = query.trim().toLowerCase();
+  return !term || [String(row.id), row.matchup_label, ...row.guild_names, ...row.alliance_names]
+    .some(field => field.toLowerCase().includes(term));
+}
+
+export function orderBattles<T extends DatedBattle>(list: readonly T[], scope: BattleScope, order: ZvzOrder): T[] {
+  const fameFirst = scope === "zvz" && order === "fame";
+  return list.map(battle => ({
+    battle,
+    time: timestamp(battle),
+  })).sort((a, b) =>
+    (fameFirst ? b.battle.total_fame - a.battle.total_fame : 0) ||
+    b.time - a.time || b.battle.id - a.battle.id
+  ).map(({ battle }) => battle);
+}

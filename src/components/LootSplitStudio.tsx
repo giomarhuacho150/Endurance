@@ -1,8 +1,12 @@
+import { exportFolderNotice } from "../lib/tauri";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Coins,
+  Check,
+  Copy,
+  Download,
   Crown,
   Eye,
+  Image as ImageIcon,
   User,
   UserMinus,
   LockKeyhole,
@@ -13,11 +17,19 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { SlidingIndicator } from "./TopNav";
+import { GlassSelect } from "./GlassSelect";
+import { ReceiptBannerEditorModal } from "./ReceiptBannerEditorModal";
 import { SplitChest, type SplitChestSnapshot } from "./SplitChest";
-import { SilverIcon } from "./icons/SilverIcon";
 import { SilverInput } from "./SilverInput";
-import { ActivityBackdrop, ReceiptExportActions, SplitSummaryCard } from "./SplitReceiptPreview";
-import { ACTIVITY_PARTY_CAP, formatSilver } from "../lib/i18n";
+import { ActivityBackdrop, SplitSummaryCard } from "./SplitReceiptPreview";
+import {
+  loadReceiptBackground,
+  saveReceiptBackground,
+  type ReceiptBackgroundPref,
+} from "../lib/bannerCatalog";
+import { ACTIVITY_PARTY_CAP, formatSilver, TEXT } from "../lib/i18n";
+import { preloadBannerGallery } from "../lib/profileShowcase";
 import {
   buildSavePayload,
   formatReceiptDiscordText,
@@ -28,7 +40,8 @@ import {
   type SplitParticipantInputRow,
   type SplitReceiptData,
 } from "../lib/splitReceipt";
-import { api } from "../lib/tauri";
+import { downloadReceiptPng } from "../lib/receiptPng";
+import { api, copyToClipboard } from "../lib/tauri";
 import type {
   ActivityProfile,
   AlbionServer,
@@ -53,6 +66,7 @@ interface LootSplitStudioProps {
   initialParticipantNames?: string[];
   missingPlayers: ReceiptMissingPlayer[];
   onClose: () => void;
+  onClearSample?: () => void;
   onSplitSaved?: (record: PingSplitRecord) => void;
 }
 
@@ -149,7 +163,7 @@ function Amount({
 }) {
   const es = language === "es";
   return (
-    <div className="flex h-11 min-w-0 items-center rounded-lg border border-white/[0.1] bg-elevated pr-1 focus-within:border-zinc-400 focus-within:ring-1 focus-within:ring-zinc-400/30">
+    <div className="flex h-11 min-w-0 items-center rounded-lg border border-white/[0.12] bg-black/26 pr-1 focus-within:border-white/40 focus-within:ring-2 focus-within:ring-white/15">
       {value.kind === "percent" ? (
         <Percentage
           label={label}
@@ -170,7 +184,7 @@ function Amount({
       <div
         role="group"
         aria-label={(es ? "Unidad · " : "Unit · ") + label}
-        className="flex shrink-0 rounded-md bg-canvas p-0.5"
+        className="flex shrink-0 rounded-md bg-white/[0.04] p-0.5"
       >
         {(["percent", "fixed"] as const).map((kind) => (
           <button
@@ -185,7 +199,7 @@ function Amount({
                     : { kind, bps: 0 },
                 );
             }}
-            className="h-7 min-w-7 rounded px-1.5 text-[11px] font-semibold text-zinc-400 hover:text-white aria-pressed:bg-white/[0.14] aria-pressed:text-white"
+            className="h-7 min-w-7 rounded px-1.5 text-[11px] font-semibold text-zinc-400 hover:text-white"
           >
             {kind === "percent" ? "%" : es ? "Fijo" : "Fixed"}
           </button>
@@ -212,9 +226,16 @@ function Money({
 }) {
   return (
     <div
-      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-inset px-3 focus-within:border-white focus-within:ring-2 focus-within:ring-white/20 ${hero ? "h-11 border-white/35" : "h-11 border-white/[0.1]"}`}
+      className={`flex min-w-0 items-center gap-1 rounded-lg border bg-black/26 px-3 focus-within:border-white/40 focus-within:ring-2 focus-within:ring-white/15 ${hero ? "h-11 border-white/[0.24]" : "h-11 border-white/[0.12]"}`}
     >
-      <SilverIcon className="shrink-0" />
+      <img
+        src="/assets/icons/albion/icon_module_silver.png"
+        alt=""
+        width={20}
+        height={20}
+        draggable={false}
+        className="size-5 shrink-0 object-contain"
+      />
       {locked ? (
         <>
           <output
@@ -261,7 +282,7 @@ function Fine({
       <button
         type="button"
         onClick={() => setExpanded(true)}
-        className="inline-flex items-center gap-1 justify-self-start rounded-full border border-white/[0.1] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+        className="inline-flex items-center gap-1 justify-self-start rounded-full border border-white/[0.1] px-3 py-1.5 text-xs font-medium text-zinc-300 hover:bg-white/[0.09] hover:text-white"
       >
         <Plus size={13} />
         {es ? "Multa" : "Fine"}
@@ -313,10 +334,12 @@ export function LootSplitStudio({
   chest,
   locked,
   onClose,
+  onClearSample,
   onSplitSaved,
 }: LootSplitStudioProps) {
   const es = language === "es";
-  const [review, setReview] = useState(false);
+  const sample = chest.sample === true;
+  const [review, setReview] = useState(sample);
   const [missingPlayers, setMissingPlayers] = useState(initialMissing);
   const dialog = useRef<HTMLDialogElement>(null);
   const returnToSplit = useCallback((pending?: ReceiptMissingPlayer[]) => {
@@ -331,6 +354,10 @@ export function LootSplitStudio({
   }, []);
   const [recordId] = useState(createSplitId);
   const [utcStamp] = useState(() => formatUtcStamp(new Date()));
+  const [studioActivity, setStudioActivity] = useState<ActivityProfile>(activity);
+  useEffect(() => {
+    setStudioActivity(activity);
+  }, [activity]);
   const [chestSilver, setChestSilver] = useState(initialChestSilver);
   const [fromSession, setFromSession] = useState(
     initialChestSilver > 0 && chest.members.length > 0,
@@ -360,9 +387,17 @@ export function LootSplitStudio({
   const [exporting, setExporting] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
+  const [receiptBg, setReceiptBg] = useState<ReceiptBackgroundPref>(() =>
+    loadReceiptBackground(),
+  );
+  const [receiptBgModalOpen, setReceiptBgModalOpen] = useState(false);
   const saved = useRef("");
+  const operation = useRef(false);
+  const copyingPayout = useRef(false);
+  const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle]);
   const included = roster.filter((p) => p.role !== "excluded").length;
   const [response, setResponse] = useState<{
+    calculation: object;
     input: SplitInput;
     missingPlayers: ReceiptMissingPlayer[];
     receipt?: SplitReceiptData;
@@ -372,7 +407,7 @@ export function LootSplitStudio({
   const input = useMemo<SplitInput>(
     () => ({
       session_title: contentTitle,
-      activity,
+      activity: studioActivity,
       valuation: {
         mode: "manual_closed_price",
         closed_silver: chestSilver,
@@ -424,7 +459,7 @@ export function LootSplitStudio({
     }),
     [
       contentTitle,
-      activity,
+      studioActivity,
       chestSilver,
       bankRepair,
       repairsOrder,
@@ -439,11 +474,23 @@ export function LootSplitStudio({
 
   useEffect(() => {
     if (!included) return;
+    if (roster.length > 200) {
+      setResponse({ calculation, input, missingPlayers, error: es
+        ? "El máximo es de 200 jugadores." : "Maximum of 200 players." });
+      return;
+    }
+    if (![chestSilver, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
+      setResponse({ calculation, input, missingPlayers, error: es
+        ? "Revisa los importes de plata. El reparto necesita números enteros dentro del límite."
+        : "Check the silver amounts. The split requires whole numbers within range." });
+      return;
+    }
     if (
       fixedTax &&
       fixedTax > chestSilver - (repairsOrder === "before_tax" ? bankRepair : 0)
     ) {
       setResponse({
+        calculation,
         input,
         missingPlayers,
         error: es
@@ -454,17 +501,23 @@ export function LootSplitStudio({
     }
     let active = true;
     function toReceipt(result: SplitResult): SplitReceiptData {
+      if (result.payouts.length !== roster.length ||
+          result.payouts.some((p, i) => p.player_name !== roster[i]?.name ||
+            !Number.isSafeInteger(p.net_payout_silver) || p.net_payout_silver < 0)) {
+        throw new Error(es ? "Revisa los jugadores y los pagos." : "Check players and payouts.");
+      }
       return {
         folioId: generateFolioId(recordId),
         guildName,
         remainder: result.rounding_remainder_silver,
+        roundingDistributed: result.rounding_distributed_silver,
         server,
         title: contentTitle,
-        activity,
+        activity: studioActivity,
         utcStamp,
         partyCap:
-          (ACTIVITY_PARTY_CAP[activity] ?? 0) >= roster.length
-            ? ACTIVITY_PARTY_CAP[activity]
+          (ACTIVITY_PARTY_CAP[studioActivity] ?? 0) >= roster.length
+            ? ACTIVITY_PARTY_CAP[studioActivity]
             : null,
         missingPlayers,
         repairsOrder,
@@ -505,26 +558,21 @@ export function LootSplitStudio({
         })),
       };
     }
-    api.calculateSplit(input, language, false).then(
-      ({ result }) => {
-        if (active)
-          setResponse({ input, missingPlayers, receipt: toReceipt(result) });
-      },
-      (error) => {
-        if (active)
-          setResponse({
-            input,
-            missingPlayers,
-            error: es
-              ? String(error)
-              : "Check the available silver and role bonuses.",
-          });
-      },
-    );
+    void api.calculateSplit(input, language, false).then(({ result }) => {
+      if (active) setResponse({ calculation, input, missingPlayers, receipt: toReceipt(result) });
+    }).catch((error) => {
+      if (active) setResponse({
+        calculation,
+        input,
+        missingPlayers,
+        error: es ? String(error) : "Check the available silver and role bonuses.",
+      });
+    });
     return () => {
       active = false;
     };
   }, [
+    calculation,
     input,
     fixedTax,
     bankRepair,
@@ -535,7 +583,7 @@ export function LootSplitStudio({
     guildName,
     server,
     contentTitle,
-    activity,
+    studioActivity,
     utcStamp,
     missingPlayers,
     repairsOrder,
@@ -548,21 +596,28 @@ export function LootSplitStudio({
   // Keep the preview stable while IPC is pending. Only the exact request
   // currently on screen can be saved or exported.
   const current =
-    response?.input === input && response.missingPlayers === missingPlayers;
+    response?.calculation === calculation && response.input === input && response.missingPlayers === missingPlayers;
   const preview = included ? response?.receipt : null;
-  const data = current && preview ? preview : null;
+  const previewWithBg = useMemo(
+    () => (preview ? { ...preview, background: receiptBg } : null),
+    [preview, receiptBg],
+  );
+  const data = current && previewWithBg ? previewWithBg : null;
+  const currentReceipt = useRef(data);
+  currentReceipt.current = data;
   const valid = !!data && data.gross > 0;
   async function save(receipt: SplitReceiptData) {
-    const payload = buildSavePayload(
-      recordId,
-      receipt,
-      formatReceiptDiscordText(receipt, language),
-    );
-    const key = JSON.stringify(payload);
-    if (saved.current === key) return true;
-    setSaving(true);
-    setNotice("");
+    if (sample) return false;
     try {
+      const payload = buildSavePayload(
+        recordId,
+        receipt,
+        formatReceiptDiscordText(receipt, language),
+      );
+      const key = JSON.stringify(payload);
+      if (saved.current === key) return true;
+      setSaving(true);
+      setNotice("");
       const record = await api.savePingSplit(payload);
       saved.current = key;
       onSplitSaved?.(record);
@@ -577,8 +632,75 @@ export function LootSplitStudio({
     }
   }
 
+  const [exported, setExported] = useState<"discord" | "png" | null>(null);
+  const [copiedRow, setCopiedRow] = useState<number | null>(null);
+  useEffect(() => {
+    setExported(null);
+    setCopiedRow(null);
+  }, [data]);
+  useEffect(() => {
+    if (!exported) return;
+    const timer = setTimeout(() => setExported(null), 2500);
+    return () => clearTimeout(timer);
+  }, [exported]);
+  useEffect(() => {
+    if (copiedRow === null) return;
+    const timer = setTimeout(() => setCopiedRow(null), 1500);
+    return () => clearTimeout(timer);
+  }, [copiedRow]);
+
+  async function saveAndClose() {
+    if (sample || !data || !valid || operation.current) return;
+    operation.current = true;
+    try {
+      if (await save(data)) onClose();
+    } finally {
+      operation.current = false;
+    }
+  }
+
+  async function exportReceipt(kind: "discord" | "png") {
+    if (sample || !data || !valid || operation.current || exported === kind || copyingPayout.current) return;
+    operation.current = true;
+    setExporting(true);
+    setExported(null);
+    try {
+      const ok = kind === "png"
+        ? await downloadReceiptPng(data, language)
+        : await copyToClipboard(formatReceiptDiscordText(data, language));
+      if (!ok) throw new Error();
+      if (await save(data)) {
+        setExported(kind);
+        setNotice(exportFolderNotice(ok, es));
+      }
+    } catch {
+      setNotice(es ? "No se pudo exportar el comprobante." : "Could not export receipt.");
+    } finally {
+      operation.current = false;
+      setExporting(false);
+    }
+  }
+
+  async function copyPayout(index: number, amount: number) {
+    if (!data || operation.current || copyingPayout.current) return;
+    copyingPayout.current = true;
+    setCopiedRow(null);
+    try {
+      const ok = await copyToClipboard(String(amount));
+      if (currentReceipt.current !== data) return;
+      if (ok) setCopiedRow(index);
+      else setNotice(TEXT[language].copyAmountError);
+    } finally {
+      copyingPayout.current = false;
+    }
+  }
+
   function addPlayers(text: string) {
     const candidates = buildInitialRoster(text.split(/[\r\n,;\t]+/));
+    if (candidates.some(p => p.name.length > 128)) {
+      setNotice(es ? "Revisa los nombres demasiado largos." : "Check overly long names.");
+      return;
+    }
     const added = candidates.filter((p) => !roster.some((r) => r.id === p.id));
     if (roster.length + added.length > 200) {
       setNotice(
@@ -619,16 +741,51 @@ export function LootSplitStudio({
     <dialog
       ref={dialog}
       aria-labelledby="split-title"
-      onCancel={(event) => {
-        event.preventDefault();
-        if (!busy) onClose();
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && event.repeat) event.preventDefault();
       }}
-      className="wl-animate-card tabular-nums m-auto h-[calc(100vh-40px)] max-h-none w-[calc(100vw-48px)] max-w-none overflow-hidden rounded-xl border border-white/[0.08] bg-canvas text-zinc-100 backdrop:bg-black/80"
+      onCancel={(event) => {
+        if (event.target !== event.currentTarget || dialog.current?.querySelector("dialog[open]")) return;
+        event.preventDefault();
+        if (!busy && !receiptBgModalOpen) onClose();
+      }}
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget && !busy && !receiptBgModalOpen && !dialog.current?.querySelector("dialog[open]")) {
+          onClose();
+        }
+      }}
+      className="pandora-studio pandora-modal-dialog fixed inset-0 m-0 h-screen max-h-none w-screen max-w-none overflow-hidden border-0 bg-transparent px-6 py-5 text-zinc-100 tabular-nums"
     >
-      <div className="flex h-full flex-col [&_#studio-panel-1_span.font-display]:text-white">
+      <div
+        aria-hidden="true"
+        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+      />
+      <div className="studio-workspace relative z-10 flex flex-col [&_#studio-panel-1_span.font-display]:text-white">
         <style>{`
+          .pandora-studio {
+            --color-inset: rgba(8, 12, 20, 0.34);
+            --color-elevated: rgba(18, 24, 38, 0.48);
+            --color-surface: rgba(14, 19, 30, 0.38);
+          }
+          .pandora-studio > div > header > [aria-hidden] {
+            opacity: 0.34;
+          }
+          .pandora-studio .wl-input:focus {
+            border-color: rgba(241, 245, 249, 0.42);
+            box-shadow: var(--pandora-ice-halo);
+          }
+          .pandora-studio :is([role="group"], #studio-panel-1) button[aria-pressed="true"] {
+            color: #ffffff;
+            background: var(--pandora-ice-tint);
+            box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+          }
+          #studio-panel-1 > section {
+            border-radius: 1rem;
+          }
+          #studio-panel-1 li:hover {
+            background: rgb(255 255 255 / 6%);
+          }
           #studio-panel-1 > section:last-child > p.flex-1:not([role]) {
-            background: radial-gradient(ellipse at center, #1e2534, #161b26 72%);
             color: #d4d4d8;
             font-size: 15px;
             line-height: 1.65;
@@ -636,20 +793,28 @@ export function LootSplitStudio({
             text-wrap: balance;
           }
         `}</style>
-        <header className="relative isolate flex shrink-0 items-center gap-4 border-b border-white/[0.08] px-5 py-3 2xl:px-7 2xl:py-4">
-          {!review && <ActivityBackdrop activity={activity} />}
+        <header className="pandora-glass relative isolate flex shrink-0 items-center gap-4 rounded-2xl px-5 py-3 2xl:px-7 2xl:py-4">
+          {!review && <ActivityBackdrop activity={studioActivity} />}
           <h1
             id="split-title"
-            className="flex shrink-0 items-center gap-2 text-[21px] font-semibold"
+            className="font-display flex shrink-0 items-center gap-2 text-[21px] font-semibold"
           >
-            <Coins size={20} className="text-zinc-400" />
+            <img
+              src="/assets/icons/albion/icon_module_silver.png"
+              alt=""
+              width={24}
+              height={24}
+              draggable={false}
+              className="size-6 shrink-0 object-contain"
+            />
             {es ? "Repartir Loot" : "Split Loot"}
           </h1>
           <div
-            className="flex shrink-0 rounded-lg border border-white/[0.08] bg-surface p-0.5"
+            className="relative flex shrink-0 items-center gap-1 rounded-full border border-white/[0.12] bg-white/[0.05] p-1"
             role="tablist"
             aria-labelledby="split-title"
           >
+            <SlidingIndicator active={String(review)} />
             {[
               es ? "Reparto" : "Split",
               es ? "Ítems y cofre" : "Items and chest",
@@ -675,7 +840,7 @@ export function LootSplitStudio({
                 aria-controls={"studio-panel-" + index}
                 disabled={busy}
                 onClick={() => setReview(!!index)}
-                className="rounded-md px-4 py-1.5 text-[12px] font-semibold text-zinc-400 hover:text-white aria-selected:bg-white/10 aria-selected:text-white"
+                className="pandora-press relative rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:text-white aria-selected:text-white"
               >
                 {label}
               </button>
@@ -684,17 +849,19 @@ export function LootSplitStudio({
           <span className="min-w-0 truncate text-[13px] text-zinc-200">
             {contentTitle}
           </span>
-          <span className="ml-auto text-xs text-zinc-300" role="status">
+          <span className="ml-auto min-w-0 truncate text-xs text-zinc-300" role="status" title={notice}>
             {notice}
           </span>
-          {!review && (
+          {sample ? (
+            <button type="button" className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs" onClick={onClearSample ?? onClose}>
+              {es ? "Salir del ejemplo" : "Exit sample"}
+            </button>
+          ) : !review && (
             <button
               type="button"
               className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs"
               disabled={!valid || busy}
-              onClick={async () => {
-                if (data && (await save(data))) onClose();
-              }}
+              onClick={() => void saveAndClose()}
             >
               <Save size={14} />
               {es ? "Guardar y cerrar" : "Save and close"}
@@ -702,7 +869,7 @@ export function LootSplitStudio({
           )}
           <button
             type="button"
-            className="rounded-md p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+            className="relative pandora-sunlight-hover rounded-md p-1.5 text-slate-300"
             aria-label={es ? "Cerrar" : "Close"}
             disabled={busy}
             onClick={onClose}
@@ -714,6 +881,7 @@ export function LootSplitStudio({
           language={language}
           active={review}
           chest={chest}
+          onActivityChange={setStudioActivity}
           onReturn={returnToSplit}
         />
         <div
@@ -721,15 +889,15 @@ export function LootSplitStudio({
           role="tabpanel"
           aria-labelledby="studio-tab-0"
           hidden={review}
-          className="grid min-h-0 flex-1 grid-cols-[minmax(0,60fr)_minmax(0,40fr)]"
+          className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] grid-cols-[minmax(0,60fr)_minmax(0,40fr)] gap-4 pt-4 2xl:gap-5 2xl:pt-5"
         >
           <fieldset
             disabled={busy}
-            className="flex min-h-0 min-w-0 flex-col gap-5 overflow-y-auto p-4 2xl:p-6"
+            className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto -m-2 p-2 2xl:gap-5"
           >
-            <section className="shrink-0 rounded-xl border border-white/[0.08] bg-surface px-5 py-4 2xl:p-6">
+            <section className="pandora-glass shrink-0 rounded-2xl px-5 py-4 2xl:p-6">
               <div className="mb-3 flex items-center justify-between gap-3 2xl:mb-5">
-                <h2 className="text-[17px] font-semibold 2xl:text-[19px]">
+                <h2 className="font-display text-lg font-semibold tracking-tight 2xl:text-xl">
                   {es ? "Caja y reglas" : "Chest and rules"}
                 </h2>
                 <button
@@ -737,9 +905,21 @@ export function LootSplitStudio({
                   aria-expanded={showTax}
                   aria-controls="guild-tax-options"
                   onClick={() => setShowTax((open) => !open)}
-                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-400 hover:text-white aria-expanded:text-white"
+                  className="flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-300 hover:text-white aria-expanded:text-white"
                 >
-                  {showTax ? <X size={14} /> : <Plus size={14} />}
+                  {showTax ? (
+                    <X size={14} />
+                  ) : (
+                    <img
+                      src="/assets/icons/albion/icon_module_tax.png"
+                      alt=""
+                      width={18}
+                      height={18}
+                      draggable={false}
+                      className="size-[18px] shrink-0 object-contain"
+                    />
+                  )}
+                  {!showTax && <span>+</span>}
                   {taxLabel}
                   {taxSummary && <strong className="text-zinc-100">{taxSummary}</strong>}
                 </button>
@@ -790,7 +970,17 @@ export function LootSplitStudio({
                     !roster.some((p) => p.role === role.toLowerCase());
                   return (
                     <div key={role} className={field}>
-                      {label}
+                      <span className="inline-flex items-center gap-1.5">
+                        <img
+                          src="/assets/icons/albion/icon_module_tax.png"
+                          alt=""
+                          width={16}
+                          height={16}
+                          draggable={false}
+                          className="size-4 shrink-0 object-contain"
+                        />
+                        {label}
+                      </span>
                       <Amount
                         language={language}
                         label={label}
@@ -819,7 +1009,17 @@ export function LootSplitStudio({
                 className="mt-4 grid grid-cols-2 items-start gap-5 [&[hidden]]:hidden"
               >
                 <div className={field}>
-                  {taxLabel}
+                  <span className="inline-flex items-center gap-1.5">
+                    <img
+                      src="/assets/icons/albion/icon_module_tax.png"
+                      alt=""
+                      width={16}
+                      height={16}
+                      draggable={false}
+                      className="size-4 shrink-0 object-contain"
+                    />
+                    {taxLabel}
+                  </span>
                   <Amount
                     language={language}
                     label={taxLabel}
@@ -829,10 +1029,10 @@ export function LootSplitStudio({
                 </div>
                 <div className={field}>
                   {es ? "Aplicar reparaciones" : "Apply repairs"}
-                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-inset p-0.5">
+                  <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-white/[0.06] p-0.5">
                     <span
                       aria-hidden
-                      className="wl-slide absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md bg-white/10"
+                      className="pandora-sunlight-active absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
                       style={{
                         transform:
                           repairsOrder === "before_tax"
@@ -846,7 +1046,7 @@ export function LootSplitStudio({
                         type="button"
                         aria-pressed={repairsOrder === order}
                         onClick={() => setRepairsOrder(order)}
-                        className="relative px-0.5 text-[11px] leading-tight hover:text-white aria-pressed:text-white 2xl:text-[12px]"
+                        className="relative px-0.5 text-[11px] leading-normal hover:text-white aria-pressed:text-white 2xl:text-[12px]"
                       >
                         {order === "before_tax"
                           ? es
@@ -861,9 +1061,9 @@ export function LootSplitStudio({
                 </div>
               </div>
             </section>
-            <section className="flex min-h-[280px] flex-1 flex-col rounded-xl border border-white/[0.08] bg-surface px-5 pb-2 2xl:px-6">
+            <section className="pandora-glass flex min-h-[280px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 items-center gap-2 py-3 2xl:py-5">
-                <h2 className="mr-auto flex items-center gap-2 text-[17px] font-semibold 2xl:text-[19px]">
+                <h2 className="mr-auto flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
                   {es ? "Participantes" : "Participants"}
                   <span className="text-sm text-zinc-400">{included}</span>
                 </h2>
@@ -897,33 +1097,33 @@ export function LootSplitStudio({
                 </button>
               </div>
               {hasFines && (
-                <label className="mb-3 flex items-center gap-2 text-xs text-zinc-400">
-                  {es ? "Destino de las multas" : "Fine destination"}
-                  <select
-                    className="rounded bg-elevated px-2 py-1 text-zinc-100"
+                <div className="mb-3 flex items-center gap-2.5 text-xs text-zinc-300">
+                  <span>{es ? "Destino de las multas" : "Fine destination"}</span>
+                  <GlassSelect<FineDestinationMode>
+                    label={es ? "Destino de las multas" : "Fine destination"}
                     value={fineDestination}
-                    onChange={(event) =>
-                      setFineDestination(
-                        event.target.value as FineDestinationMode,
-                      )
-                    }
-                  >
-                    <option value="redistribute">
-                      {es
-                        ? "Redistribuir entre jugadores"
-                        : "Redistribute to players"}
-                    </option>
-                    <option value="guild_bank">
-                      {es ? "Banco del gremio" : "Guild bank"}
-                    </option>
-                  </select>
-                </label>
+                    onChange={setFineDestination}
+                    className="min-h-8 w-auto min-w-[208px] py-1 text-xs"
+                    options={[
+                      {
+                        value: "redistribute",
+                        label: es
+                          ? "Redistribuir entre jugadores"
+                          : "Redistribute to players",
+                      },
+                      {
+                        value: "guild_bank",
+                        label: es ? "Banco del gremio" : "Guild bank",
+                      },
+                    ]}
+                  />
+                </div>
               )}
               <div className="@container min-h-0 flex-1 overflow-auto scroll-pt-11 motion-safe:scroll-smooth [scrollbar-gutter:stable]">
                 <div
                   className={
                     grid +
-                    " sticky top-0 z-10 rounded-md bg-inset py-2.5 text-xs font-medium text-zinc-400"
+                    " sticky top-0 z-10 rounded-md border-b border-white/[0.10] bg-[rgba(15,20,32,0.84)] py-2.5 text-xs font-medium text-zinc-200"
                   }
                 >
                   <span className="pl-2">{es ? "Jugador" : "Player"}</span>
@@ -933,11 +1133,15 @@ export function LootSplitStudio({
                   <span>{es ? "Multa" : "Fine"}</span>
                 </div>
                 {roster.length === 0 && (
-                  <div className="flex h-[80%] flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
-                    <Users size={30} strokeWidth={1.5} />
-                    {es
-                      ? "Pega nombres separados por comas o saltos de línea."
-                      : "Paste names separated by commas or line breaks."}
+                  <div className="flex h-[80%] flex-col items-center justify-center gap-3.5 text-[13.5px] text-zinc-300">
+                    <span className="grid size-12 place-items-center rounded-2xl border border-white/[0.12] bg-white/[0.05] text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                      <Users size={24} strokeWidth={1.5} />
+                    </span>
+                    <p className="max-w-sm text-center leading-relaxed">
+                      {es
+                        ? "Pega nombres separados por comas o saltos de línea."
+                        : "Paste names separated by commas or line breaks."}
+                    </p>
                     <div className="mt-2 flex items-center gap-2">
                       <input
                         type="number"
@@ -979,34 +1183,34 @@ export function LootSplitStudio({
                     return (
                       <li
                         key={p.id}
-                        className="wl-defer [contain-intrinsic-block-size:auto_64px] hover:bg-white/[0.025]"
+                        className="wl-defer [contain-intrinsic-block-size:auto_64px] hover:bg-white/[0.045]"
                       >
                         <div className={grid + " min-h-16"}>
                           <span
                             className="flex min-w-0 items-center gap-2.5 pl-2 text-[15px] font-semibold"
                             title={p.name}
                           >
-                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-elevated text-zinc-200">
+                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/[0.06] text-zinc-200">
                               <RoleIcon size={17} aria-hidden />
                             </span>
                             <span className="truncate">{p.name}</span>
                           </span>
-                          <select
-                            className="wl-input h-9 rounded-lg px-2 text-[13px] @[650px]:hidden"
-                            aria-label={(es ? "Rol de " : "Role of ") + p.name}
-                            value={p.role}
-                            onChange={(e) => update(p.id, { role: e.target.value as SplitParticipantRole })}
-                          >
-                            {roles.map((role) => (
-                              <option key={role} value={role}>
-                                {participantRoleLabel(role, language)}
-                              </option>
-                            ))}
-                          </select>
+                          <div className="@[650px]:hidden">
+                            <GlassSelect<SplitParticipantRole>
+                              label={(es ? "Rol de " : "Role of ") + p.name}
+                              value={p.role}
+                              onChange={(role) => update(p.id, { role })}
+                              className="min-h-9 py-1 text-[13px]"
+                              options={roles.map((role) => ({
+                                value: role,
+                                label: participantRoleLabel(role, language),
+                              }))}
+                            />
+                          </div>
                           <div
                             role="group"
                             aria-label={p.name}
-                            className="hidden items-center gap-0.5 rounded-lg bg-inset p-1 @[650px]:flex"
+                            className="hidden items-center gap-0.5 rounded-lg bg-white/[0.06] p-1 @[650px]:flex"
                           >
                             {roles.map((role) => (
                               <button
@@ -1014,7 +1218,7 @@ export function LootSplitStudio({
                                 type="button"
                                 aria-pressed={p.role === role}
                                 onClick={() => update(p.id, { role })}
-                                className="grow rounded-md border border-transparent px-1 py-2 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.06] hover:text-white aria-pressed:border-white/[0.08] aria-pressed:bg-white/10 aria-pressed:text-white 2xl:text-[12px]"
+                                className="grow rounded-md border border-transparent px-1 py-2 text-[11.5px] font-medium text-zinc-400 hover:bg-white/[0.07] hover:text-white 2xl:text-[12px]"
                               >
                                 {participantRoleLabel(role, language)}
                               </button>
@@ -1060,44 +1264,128 @@ export function LootSplitStudio({
               </div>
             </section>
           </fieldset>
-          <aside className="flex min-h-0 min-w-0 flex-col border-l border-white/[0.08] bg-surface">
+          <aside className="pandora-glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3 2xl:px-7">
+              <div className="flex items-center gap-2 text-[13.5px] font-semibold text-zinc-100">
+                <ReceiptText size={16} className="text-zinc-300" />
+                <span>
+                  {es ? "Comprobante de reparto" : "Loot split receipt"}
+                </span>
+              </div>
+              {!sample && <button
+                type="button"
+                onMouseEnter={() => preloadBannerGallery()}
+                onFocus={() => preloadBannerGallery()}
+                onClick={() => {
+                  preloadBannerGallery();
+                  setReceiptBgModalOpen(true);
+                }}
+                className="bg-white/[0.06] pandora-sunlight-hover pandora-press relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-zinc-200 hover:text-white"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-zinc-300" />
+                <span>{es ? "Editar fondo" : "Edit background"}</span>
+              </button>}
+            </div>
             <div
-              className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pt-4 2xl:px-7 2xl:pt-7"
+              className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto p-4 2xl:p-5"
               aria-busy={!current && !!included}
             >
-              {preview ? (
-                <SplitSummaryCard data={preview} language={language} />
+              {previewWithBg ? (
+                <SplitSummaryCard
+                  data={previewWithBg}
+                  language={language}
+                  renderPayout={(player, index) => {
+                    const hint = es ? "Copiar importe para transferir" : "Copy amount to transfer";
+                    return (
+                      <button
+                        type="button"
+                        title={hint}
+                        disabled={!data || busy}
+                        aria-label={`${hint} · ${player.name} · ${player.finalPayout}`}
+                        className="pandora-press relative block size-full rounded-md text-zinc-100"
+                        onClick={() => void copyPayout(index, player.finalPayout)}
+                      >
+                        <span className="sr-only">{formatSilver(player.finalPayout, language)}</span>
+                        {copiedRow === index
+                          ? <Check size={13} className="absolute top-1/2 right-0 -translate-y-1/2 translate-x-full text-emerald-300" />
+                          : <Copy size={12} className="absolute top-1/2 left-full -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />}
+                      </button>
+                    );
+                  }}
+                />
               ) : (
                 <div
                   role="status"
-                  className="flex h-full flex-col items-center justify-center gap-3 px-5 text-center text-[13px] text-zinc-400"
+                  className="my-auto flex shrink-0 flex-col items-center justify-center gap-3.5 px-6 py-3 text-center text-[13.5px] text-zinc-300"
                 >
-                  <ReceiptText size={32} strokeWidth={1.5} />
-                  <h2 className="text-[20px] font-semibold text-zinc-100">
+                  <span className="grid size-14 place-items-center rounded-2xl border border-white/[0.12] bg-white/[0.05] text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]">
+                    <ReceiptText size={26} strokeWidth={1.5} />
+                  </span>
+                  <h2 className="font-display text-[21px] font-semibold text-white">
                     {es ? "Comprobante de reparto" : "Loot split receipt"}
                   </h2>
-                  {!included
-                    ? es
-                      ? "Añade al menos un jugador con derecho a pago."
-                      : "Include at least one player."
-                    : (current && response?.error) ||
-                      (es ? "Calculando…" : "Calculating…")}
+                  <p className="max-w-xs leading-relaxed text-zinc-300">
+                    {!included
+                      ? es
+                        ? "Añade al menos un jugador con derecho a pago."
+                        : "Include at least one player."
+                      : (current && response?.error) ||
+                        (es ? "Calculando…" : "Calculating…")}
+                  </p>
                 </div>
               )}
             </div>
-            <div className="shrink-0 border-t border-white/[0.08] p-4 2xl:p-6">
-              <ReceiptExportActions
-                data={data}
-                language={language}
-                disabled={!valid || busy}
-                onNotify={setNotice}
-                onExport={save}
-                onBusy={setExporting}
-              />
-            </div>
+            {sample ? (
+              <p className="px-4 pb-4 text-center text-xs text-zinc-200">
+                {es ? "Ejemplo ZvZ · No se guarda en el historial" : "ZvZ sample · Not saved to history"}
+              </p>
+            ) : <div className="shrink-0 border-t border-white/[0.08] p-4 2xl:p-6">
+              <div className="flex gap-2">
+                {(["discord", "png"] as const).map((kind) => {
+                  const png = kind === "png";
+                  const done = exported === kind;
+                  const Icon = png ? Download : Copy;
+                  const label = png
+                    ? (es ? "Descargar comprobante PNG" : "Download PNG receipt")
+                    : (es ? "Copiar resumen (Discord)" : "Copy Discord summary");
+                  const confirmation = png
+                    ? (es ? "Comprobante descargado" : "Receipt downloaded")
+                    : (es ? "Resumen copiado" : "Summary copied");
+                  return (
+                    <button
+                      key={kind}
+                      type="button"
+                      aria-live="polite"
+                      disabled={!valid || busy || done}
+                      onClick={() => void exportReceipt(kind)}
+                      className={"flex min-h-10 flex-1 items-center justify-center rounded-lg px-2 py-1 text-xs font-semibold 2xl:text-[13px] " +
+                        (done ? "border border-emerald-400/35 bg-emerald-500/16 text-emerald-100" : png ? "relative pandora-press pandora-sunlight-active border border-white/[0.22] bg-white/[0.12] text-white disabled:opacity-45" : "wl-btn-secondary")}
+                    >
+                      <span key={String(done)} className="wl-animate-fade flex items-center justify-center gap-1.5">
+                        {done ? <>{confirmation}<Check size={16} className="pandora-swap shrink-0 text-sky-300" /></>
+                          : <><Icon size={15} className="shrink-0" />{label}</>}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>}
           </aside>
         </div>
       </div>
+      <ReceiptBannerEditorModal
+        open={receiptBgModalOpen}
+        language={language}
+        activity={studioActivity}
+        data={previewWithBg}
+        value={receiptBg}
+        onSave={(next) => {
+          if (!saveReceiptBackground(next)) throw new Error("storage");
+          setReceiptBg(next);
+          setNotice(es ? "Fondo del comprobante guardado." : "Receipt background saved.");
+        }}
+        onClose={() => setReceiptBgModalOpen(false)}
+      />
     </dialog>
   );
 }

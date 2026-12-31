@@ -1,66 +1,108 @@
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
+import { TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
-export const GITHUB_REPO_URL = "https://github.com/giomarhuacho150/Pandora";
+export const GITHUB_REPO_URL = "https://github.com/giomarhuacho150/Endurance";
 
-export type PandoraInfoDialogKind = "windows" | "privacy";
+export type EnduranceInfoDialogKind = "windows" | "privacy";
 
-interface PandoraInfoDialogProps {
-  kind: PandoraInfoDialogKind | null;
+interface EnduranceInfoDialogProps {
+  kind: EnduranceInfoDialogKind | null;
   language: Language;
   onClose: () => void;
   onOpenSettings?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
-export function PandoraInfoDialog({
+export function EnduranceInfoDialog({
   kind,
   language,
   onClose,
   onOpenSettings,
-}: PandoraInfoDialogProps) {
+  onNotify,
+}: EnduranceInfoDialogProps) {
   const isEs = language === "es";
+  const t = TEXT[language];
+  const [openingGithub, setOpeningGithub] = useState(false);
+  const githubLockRef = useRef(false);
+  const githubTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!kind) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+    return () => {
+      if (githubTimerRef.current !== null) {
+        window.clearTimeout(githubTimerRef.current);
+        githubTimerRef.current = null;
+      }
+      githubLockRef.current = false;
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [kind, onClose]);
+  }, []);
+
+  async function handleOpenGithub() {
+    if (githubLockRef.current) return;
+    githubLockRef.current = true;
+    setOpeningGithub(true);
+    if (githubTimerRef.current !== null) {
+      window.clearTimeout(githubTimerRef.current);
+      githubTimerRef.current = null;
+    }
+    try {
+      await api.openExternalUrl(GITHUB_REPO_URL);
+      onNotify?.(isEs ? "Abierto en tu navegador" : "Opened in your browser");
+      githubTimerRef.current = window.setTimeout(() => {
+        githubTimerRef.current = null;
+        githubLockRef.current = false;
+        setOpeningGithub(false);
+      }, 900);
+    } catch {
+      githubLockRef.current = false;
+      setOpeningGithub(false);
+      onNotify?.(isEs ? "No se pudo abrir el navegador." : "Could not open browser.");
+    }
+  }
+
+  const dialog = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node || !kind) return;
+    node.showModal();
+    return () => node.close();
+  }, [kind]);
 
   if (!kind) return null;
 
   return createPortal(
-    <div
-      className="wl-animate-fade fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+    <dialog
+      ref={dialog}
+      aria-labelledby="endurance-info-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
+      <div aria-hidden className="endurance-modal-scrim pointer-events-none fixed inset-0" />
       <div
-        role="dialog"
-        aria-modal="true"
-        className="wl-animate-gate w-full max-w-[540px] overflow-hidden rounded-xl border border-white/[0.12] bg-[#111113] text-zinc-200 shadow-[0_24px_70px_rgba(0,0,0,0.85)]"
+        className="endurance-obsidian-shell relative wl-animate-gate flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl text-zinc-200"
       >
-        <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-5 py-4">
+        <div className="flex items-center justify-between border-b border-white/[0.08] shrink-0 px-6 py-4">
           <div className="flex items-center gap-2.5">
             {kind === "windows" ? (
               <Monitor className="h-4 w-4 text-zinc-200" />
             ) : (
               <ShieldCheck className="h-4 w-4 text-zinc-200" />
             )}
-            <h3 className="text-[16px] font-semibold tracking-tight text-zinc-100">
+            <h3 id="endurance-info-title" className="font-display text-lg font-semibold tracking-tight text-zinc-100">
               {kind === "windows"
                 ? isEs
                   ? "Guía de Windows"
                   : "Windows Guide"
-                : isEs
-                  ? "Privacidad y Cumplimiento ToS"
-                  : "Privacy & ToS Compliance"}
+                : t.privacyTitle}
             </h3>
           </div>
           <button
@@ -73,7 +115,7 @@ export function PandoraInfoDialog({
           </button>
         </div>
 
-        <div className="space-y-3.5 bg-[#111113] px-5 py-5 text-[13.5px] leading-relaxed text-zinc-200">
+        <div className="min-h-0 space-y-3.5 overflow-y-auto overscroll-contain px-6 py-5 text-[13.5px] leading-relaxed text-zinc-200">
           {kind === "windows" ? (
             <>
               <p className="text-zinc-200">
@@ -83,14 +125,15 @@ export function PandoraInfoDialog({
               </p>
               <ol className="list-decimal space-y-2 pl-5 text-zinc-200">
                 <li>
-                  {isEs
-                    ? "Instala Npcap con la opción «Install Npcap in WinPcap API-compatible Mode» marcada."
-                    : "Install Npcap with «Install Npcap in WinPcap API-compatible Mode» enabled."}
+                  {t.npcapMode}
+                </li>
+                <li>
+                  {t.smartScreenGuide}<br />{t.smartControl}<br />{t.smartControlPath}
                 </li>
                 <li>
                   {isEs
-                    ? "Si usas Móvil QR en tu red local, permite el puerto TCP local de Pandora en el Firewall de Windows (perfil Privado)."
-                    : "If you use Mobile QR on your LAN, allow Pandora's local TCP port in Windows Defender Firewall (Private network)."}
+                    ? "Si usas Móvil QR en tu red local, permite el puerto TCP local de Endurance en el Firewall de Windows (perfil Privado)."
+                    : "If you use Mobile QR on your LAN, allow Endurance's local TCP port in Windows Defender Firewall (Private network)."}
                 </li>
                 <li>
                   {isEs
@@ -100,34 +143,25 @@ export function PandoraInfoDialog({
               </ol>
             </>
           ) : (
-            <>
-              <p className="text-zinc-200">
-                {isEs
-                  ? "Pandora funciona de forma local en tu equipo y respeta tus datos."
-                  : "Pandora runs locally on your machine and respects your data."}
-              </p>
-              <ul className="list-disc space-y-2 pl-5 text-zinc-200">
-                <li>
-                  {isEs
-                    ? "Sin telemetría, sin cuentas externas y sin venta de datos: tus cofres, repartos y avatares permanecen en tu PC."
-                    : "Zero telemetry, zero external accounts, and zero tracking: your chest logs, loot splits, and avatars stay on your PC."}
-                </li>
-                <li>
-                  {isEs
-                    ? "Cumplimiento Albion Online: sin overlays sobre el juego, sin lectura de memoria, sin automatización ni inyección."
-                    : "Albion Online ToS safe: no in-game overlays, no memory reading, no automation or packet injection."}
-                </li>
-                <li>
-                  {isEs
-                    ? "Solo consulta datos públicos de Albion Online (Killboard oficial, precios de mercado y noticias oficiales) y lectura pasiva."
-                    : "Only queries public Albion Online data (official Killboard, market prices, and official news) plus read-only passive detection."}
-                </li>
-              </ul>
-            </>
+            <dl className="space-y-4">
+              {[
+                [t.privacyTrafficTitle, t.privacyTraffic],
+                [t.privacyClientTitle, t.privacyClient],
+                [t.privacyPlayTitle, t.privacyPlay],
+                [t.privacyLocalTitle, t.privacyLocal],
+                [t.privacyNetworkTitle, t.privacyNetwork],
+                [t.privacySourceTitle, t.privacySource],
+              ].map(([title, description]) => (
+                <div key={title}>
+                  <dt className="font-display text-base font-semibold text-ice">{title}</dt>
+                  <dd className="mt-0.5 text-zinc-300">{description}</dd>
+                </div>
+              ))}
+            </dl>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-white/[0.08] bg-[#0D0D10] px-5 py-3">
+        <div className="flex items-center justify-between border-t border-white/[0.08] shrink-0 px-6 py-3">
           <div className="flex items-center gap-2">
             {kind === "windows" && onOpenSettings && (
               <button
@@ -143,10 +177,11 @@ export function PandoraInfoDialog({
             )}
             <button
               type="button"
-              onClick={() => void api.openExternalUrl(GITHUB_REPO_URL)}
-              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px]"
+              disabled={openingGithub}
+              onClick={() => void handleOpenGithub()}
+              className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12.5px] disabled:opacity-55"
             >
-              <span>GitHub</span>
+              <span>{openingGithub ? (isEs ? "Abriendo…" : "Opening…") : "GitHub"}</span>
               <ExternalLink className="h-3 w-3" />
             </button>
           </div>
@@ -159,7 +194,7 @@ export function PandoraInfoDialog({
           </button>
         </div>
       </div>
-    </div>,
+    </dialog>,
     document.body,
   );
 }

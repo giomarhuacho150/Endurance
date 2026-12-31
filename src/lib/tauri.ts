@@ -11,8 +11,10 @@ import type {
   AuditReport,
   AuditSessionRecord,
   BattleDetail,
+  BattleKillDetail,
   BattleListResponse,
   BattleNotableKillsResponse,
+  BattlePage,
   BattleScope,
   BootstrapPayload,
   CacheStats,
@@ -23,6 +25,8 @@ import type {
   ChestParseResult,
   ChestTimeFilter,
   CombatLootLiveUpdate,
+  ZvzControls,
+  ZvzSnapshot,
   CraftingProfitInput,
   CraftingProfitReport,
   CraftingRecipe,
@@ -30,6 +34,7 @@ import type {
   ExternalLootParseResult,
   FarmingRange,
   FarmingSummary,
+  FarmingMonth,
   GuildMemberEntry,
   GuildProfile,
   GuildSearchHit,
@@ -55,10 +60,43 @@ import type {
   SplitInput,
   TranslateNewsResult,
   VerifiedLocalPlayer,
-} from "../types/pandora";
+} from "../types/endurance";
+import type { HistoricalWeapon } from "./weapons";
 import type { LiveSessionState } from "./session";
 
+export interface AppUpdateAsset {
+  name: string;
+  url: string;
+  size?: number | null;
+  platform: "windows" | "linux" | "macos" | string;
+}
+
+export interface AppUpdate {
+  version: string;
+  tag?: string;
+  url: string;
+  highlights: string[];
+  published_at?: string | null;
+  asset?: AppUpdateAsset | null;
+}
+
+export interface AppUpdateDownloadProgress {
+  downloaded: number;
+  total: number | null;
+  percent: number | null;
+  stage: "downloading" | "done" | string;
+}
+
+export interface AppUpdateDownloadResult {
+  filename: string;
+  folder: "downloads" | "desktop" | "home" | string;
+  bytes: number;
+}
+
 export const api = {
+  checkAppUpdate: () => invoke<{ available: AppUpdate | null } | null>("cmd_check_app_update"),
+  downloadAppUpdate: (tag: string, assetName: string) =>
+    invoke<AppUpdateDownloadResult>("cmd_download_app_update", { tag, assetName }),
   bootstrapApp: () => invoke<BootstrapPayload>("bootstrap_app"),
 
   saveAppConfig: (config: AppConfig) =>
@@ -185,6 +223,7 @@ export const api = {
   fetchCatalogSlicePrices: (payload: {
     server: AlbionServer;
     item_ids: string[];
+    quality?: number;
     cache_only?: boolean;
   }) =>
     invoke<CatalogSlicePricesResponse>("cmd_fetch_catalog_slice_prices", {
@@ -224,6 +263,9 @@ export const api = {
       server,
       query,
     }),
+
+  weaponHistory: (server: AlbionServer, nick: string, eventIds: number[]) =>
+    invoke<HistoricalWeapon[] | null>("cmd_weapon_history", { server, nick, eventIds }),
 
   syncPlayerProfile: (
     server: AlbionServer,
@@ -266,6 +308,12 @@ export const api = {
   getCombatLootLiveState: () =>
     invoke<CombatLootLiveUpdate>("cmd_get_combat_loot_live_state"),
 
+  getZvzState: (sessionId: string | null, revision: number | null) =>
+    invoke<ZvzSnapshot | null>("cmd_get_zvz_state", { sessionId, revision }),
+  updateZvz: (controls: ZvzControls) =>
+    invoke<ZvzSnapshot>("cmd_update_zvz", { controls }),
+  syncZvzRoster: () => invoke<void>("cmd_sync_zvz_roster"),
+
   getListenerStatus: () =>
     invoke<ListenerStatusPayload>("cmd_get_listener_status"),
 
@@ -290,6 +338,21 @@ export const api = {
       combat_loot: CombatLootLiveUpdate;
       listener_status: ListenerStatusPayload;
     }>("cmd_reset_live_session"),
+
+  adoptDetectedCapture: () =>
+    invoke<{
+      session: Partial<LiveSessionState>;
+      combat_loot: CombatLootLiveUpdate;
+      listener_status: ListenerStatusPayload;
+    }>("cmd_adopt_detected_capture"),
+
+  getAuditSprite: (itemId: string, quality: number) =>
+    invoke<ArrayBuffer>("cmd_get_audit_sprite", { itemId, quality }),
+
+  saveAuditCard: (png: ArrayBuffer) => invoke<string>("cmd_save_audit_card", png),
+
+  getFarmingMonth: (server: AlbionServer, playerName: string, month: string) =>
+    invoke<FarmingMonth>("cmd_get_farming_month", { server, playerName, month }),
 
   getFarmingSummary: (
     server: AlbionServer,
@@ -323,7 +386,7 @@ export const api = {
   fetchAlbionNews: (
     language?: Language,
     forceRefresh = false,
-    limit = 6,
+    limit = 25,
   ) =>
     invoke<AlbionNewsResponse>("cmd_fetch_albion_news", {
       language: language ?? null,
@@ -360,8 +423,12 @@ export const api = {
     scope: BattleScope,
     guildId?: string | null,
     query?: string | null,
+    forceRefresh = false,
+    page: BattlePage | null = null,
   ) =>
     invoke<BattleListResponse>("cmd_fetch_battles", {
+      page,
+      forceRefresh,
       server,
       scope,
       guildId: guildId ?? null,
@@ -374,6 +441,9 @@ export const api = {
       battleId,
     }),
 
+  fetchKillDetail: (server: AlbionServer, eventId: number) =>
+    invoke<BattleKillDetail>("cmd_fetch_kill_detail", { server, eventId }),
+
   fetchBattleNotableKills: (server: AlbionServer, battleId: number) =>
     invoke<BattleNotableKillsResponse>("cmd_fetch_battle_notable_kills", {
       server,
@@ -383,13 +453,23 @@ export const api = {
   fetchSupporters: () => invoke<unknown>("cmd_fetch_supporters"),
 
   openExternalUrl: async (url: string): Promise<void> => {
-    const clean = url.trim();
-    if (!clean.startsWith("https://")) return;
-    try {
-      await invoke<void>("cmd_open_external_url", { url: clean });
-    } catch {
-      window.open(clean, "_blank", "noopener,noreferrer");
+    const parsed = new URL(url);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port) {
+      throw new Error("Enlace HTTPS no válido");
     }
+    const clean = parsed.href;
+    const isTauri =
+      typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+    if (!isTauri) {
+      const link = document.createElement("a");
+      link.href = clean;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.click();
+      return;
+    }
+    // Never bypass a native validation failure by opening a second window.
+    await invoke<void>("cmd_open_external_url", { url: clean });
   },
 };
 
@@ -409,11 +489,22 @@ export function downloadTextFile(
   URL.revokeObjectURL(url);
 }
 
+let writingClipboard = false;
 export async function copyToClipboard(text: string): Promise<boolean> {
+  if (writingClipboard) return false;
+  writingClipboard = true;
   try {
     await navigator.clipboard.writeText(text);
     return true;
   } catch {
     return false;
+  } finally {
+    writingClipboard = false;
   }
+}
+
+export function exportFolderNotice(folder: string | boolean, es: boolean) {
+  if (folder === "desktop") return es ? "PNG guardado en el Escritorio" : "PNG saved to Desktop";
+  if (folder === "home") return es ? "PNG guardado en tu carpeta personal" : "PNG saved to your home folder";
+  return "";
 }

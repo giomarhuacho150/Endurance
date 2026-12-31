@@ -11,9 +11,10 @@ export default defineConfig(async () => ({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("/node_modules/")) {
-            return id.includes("/lightweight-charts/") ? "charts" : "vendor";
-          }
+          if (!id.includes("/node_modules/")) return;
+          if (id.includes("/lightweight-charts/")) return "charts";
+          if (/\/(react|react-dom|scheduler)\//.test(id)) return "react";
+          return "vendor";
         },
       },
     },

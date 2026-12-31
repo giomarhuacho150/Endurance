@@ -124,6 +124,31 @@ struct RawAoWorldCluster {
     unique_name: Option<String>,
     #[serde(rename = "DisplayString", default)]
     display_string: Option<String>,
+    #[serde(rename = "Tier", alias = "tier", alias = "@tier", default, deserialize_with = "deserialize_optional_string")]
+    tier: Option<String>,
+}
+
+// String entries keep pre-tier world caches readable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorldZone {
+    Name(String),
+    Tiered { name: String, tier: u8 },
+}
+
+impl WorldZone {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) | Self::Tiered { name, .. } => name,
+        }
+    }
+}
+
+fn cluster_tier(token: &str) -> Option<u8> {
+    token.split(['_', '@', '-']).find_map(|part| match part.as_bytes() {
+        [b'T' | b't', n @ b'1'..=b'8'] => Some(n - b'0'),
+        _ => None,
+    })
 }
 
 fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -167,8 +192,9 @@ struct IndexedCatalogItem {
 struct CatalogInner {
     entries: Vec<IndexedCatalogItem>,
     by_id: HashMap<String, usize>,
+    by_name: HashMap<String, Option<usize>>,
     by_index: HashMap<i32, String>,
-    world_zones: HashMap<String, String>,
+    world_zones: HashMap<String, WorldZone>,
     source: CatalogSource,
     updated_at: Option<i64>,
 }
@@ -177,7 +203,7 @@ impl CatalogInner {
     fn from_items(
         items: Vec<CatalogItem>,
         by_index: HashMap<i32, String>,
-        world_zones: HashMap<String, String>,
+        world_zones: HashMap<String, WorldZone>,
         source: CatalogSource,
         updated_at: Option<i64>,
     ) -> Self {
@@ -196,6 +222,7 @@ impl CatalogInner {
         }
 
         let mut by_id = HashMap::with_capacity(items.len());
+        let mut by_name = HashMap::new();
         let mut entries = Vec::with_capacity(items.len());
         for mut item in items {
             let key = item.item_id.trim().to_ascii_uppercase();
@@ -232,6 +259,13 @@ impl CatalogInner {
             let norm_es = normalize_key(&item.name_es);
             let norm_cat = normalize_key(&item.category);
             by_id.insert(key, idx);
+            for name in [&norm_es, &norm_en] {
+                if !name.is_empty() {
+                    by_name.entry(name.clone()).and_modify(|previous| {
+                        if *previous != Some(idx) { *previous = None; }
+                    }).or_insert(Some(idx));
+                }
+            }
             entries.push(IndexedCatalogItem {
                 item,
                 norm_id,
@@ -243,6 +277,7 @@ impl CatalogInner {
         Self {
             entries,
             by_id,
+            by_name,
             by_index,
             world_zones,
             source,
@@ -271,7 +306,12 @@ impl ItemCatalog {
         let index_cache_path = app_data_dir.join(ITEM_INDEX_CACHE_FILENAME);
         let world_zones_cache_path = app_data_dir.join(WORLD_ZONES_CACHE_FILENAME);
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0 (+https://github.com/giomarhuacho150/Pandora)")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!(
+                "Endurance/",
+                env!("CARGO_PKG_VERSION"),
+                " (+https://github.com/giomarhuacho150/Endurance)"
+            ))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -313,7 +353,8 @@ impl ItemCatalog {
 
     pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -339,7 +380,8 @@ impl ItemCatalog {
         source: CatalogSource,
     ) -> Self {
         let http = Client::builder()
-            .user_agent("Pandora/1.0.0")
+            .default_headers(super::http::json_headers())
+            .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -373,7 +415,15 @@ impl ItemCatalog {
             .world_zones
             .get(key)
             .or_else(|| guard.world_zones.get(&key.to_ascii_uppercase()))
-            .cloned()
+            .map(|zone| zone.name().to_owned())
+    }
+
+    pub fn resolve_cluster_tier(&self, id: &str) -> Option<u8> {
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        match guard.world_zones.get(&id.trim().to_ascii_uppercase()) {
+            Some(WorldZone::Tiered { tier, .. }) if (1..=8).contains(tier) => Some(*tier),
+            _ => cluster_tier(id),
+        }
     }
 
     /// Resolves a numeric Albion item index (as sent over live game network packets) to its UniqueName.
@@ -511,21 +561,14 @@ impl ItemCatalog {
                     Ok(_) => self.status(Some(
                         "El catálogo remoto llegó vacío. Usando catálogo local.".to_string(),
                     )),
-                    Err(e) => self.status(Some(format!(
-                        "No se pudo procesar el catálogo remoto ({e}). Usando catálogo local."
-                    ))),
+                    Err(_) => self.status(Some("Datos incompletos. Se mantienen los datos guardados.".into())),
                 },
-                Err(e) => self.status(Some(format!(
-                    "Error leyendo el catálogo remoto ({e}). Usando catálogo local."
-                ))),
+                Err(_) => self.status(Some("Descarga interrumpida. Se mantienen los datos guardados.".into())),
             },
-            Ok(resp) => self.status(Some(format!(
-                "Catálogo remoto devolvió HTTP {}. Usando catálogo local.",
-                resp.status()
-            ))),
-            Err(e) => self.status(Some(format!(
-                "Sin conexión para actualizar el catálogo ({e}). Usando catálogo local."
-            ))),
+            Ok(response) if response.status().as_u16() == 429 => self.status(Some(
+                "Muchas consultas seguidas. Se mantienen los datos guardados.".into(),
+            )),
+            _ => self.status(Some("No se pudo actualizar. Se mantienen los datos guardados.".into())),
         }
     }
 
@@ -545,6 +588,14 @@ impl ItemCatalog {
             .map(|&idx| guard.entries[idx].item.clone())
     }
 
+    /// Only unambiguous exact matches are safe to put on a player's card.
+    pub fn id_by_name(&self, name: &str, enchantment: u8) -> Option<String> {
+        let guard = self.inner.read().unwrap_or_else(|p| p.into_inner());
+        let idx = guard.by_name.get(&normalize_key(name)).copied().flatten()?;
+        let item = &guard.entries.get(idx)?.item;
+        Some(build_enchanted_item_id(&item.item_id, enchantment))
+    }
+
     /// Resolves localized (EN, ES) display names for an Albion Item ID (including `@1..@4` and `_LEVEL1@1`).
     pub fn resolve_display_names(&self, item_id: &str) -> (String, String) {
         let upper = sanitize_market_item_id(item_id);
@@ -553,6 +604,16 @@ impl ItemCatalog {
         }
         if let Some(trash_names) = trash_display_names(&upper) {
             return trash_names;
+        }
+        if upper == "OVERGIVENTOMEMETA" {
+            return ("Tome".into(), "Tomo".into());
+        }
+        if upper.starts_with("TREASURE_") || upper.ends_with("_SILVERBAG_NONTRADABLE")
+            || upper.contains("_MOUNT_") || upper.contains("_JOURNAL_") || upper.contains("_SKILLBOOK_")
+        {
+            if let Some(names) = crate::economy::chest_items::localized_loot_names(&upper) {
+                return names;
+            }
         }
         let guard = self
             .inner
@@ -589,7 +650,23 @@ impl ItemCatalog {
             }
         }
 
-        let fallback = humanize_item_id(&upper);
+        if upper.ends_with("_SKILLBOOK_NONTRADABLE") {
+            return ("Tome of Insight".into(), "Tomo de conocimiento".into());
+        }
+        let fallback = if !item_id.contains('_') && item_id.chars().any(|c| c.is_ascii_lowercase()) {
+            let mut spaced = String::new();
+            let mut lower = false;
+            for c in item_id.trim().chars() {
+                if lower && c.is_ascii_uppercase() {
+                    spaced.push(' ');
+                }
+                lower = c.is_ascii_lowercase();
+                spaced.push(c);
+            }
+            spaced
+        } else {
+            humanize_item_id(&upper)
+        };
         (fallback.clone(), fallback)
     }
 
@@ -948,6 +1025,7 @@ pub fn trash_display_names(item_id: &str) -> Option<(String, String)> {
 }
 
 pub fn parse_tier_from_item_id(item_id: &str) -> u8 {
+    let item_id = item_id.trim();
     let bytes = item_id.as_bytes();
     if bytes.len() >= 3
         && (bytes[0] == b'T' || bytes[0] == b't')
@@ -1117,6 +1195,7 @@ pub fn is_tradable_catalog_item(item_id: &str, name_en: &str, name_es: &str) -> 
 
 pub const ENCHANTABLE_RESOURCE_STEMS: &[&str] = &[
     "ORE",
+    "ROCK",
     "WOOD",
     "FIBER",
     "HIDE",
@@ -1136,7 +1215,7 @@ pub fn parse_enchantment_from_item_id(item_id: &str) -> u8 {
     let upper = item_id.trim().to_ascii_uppercase();
     if let Some((_, ench)) = upper.split_once('@') {
         if let Ok(n) = ench.trim().parse::<u8>() {
-            return n.min(4);
+            return if n <= 4 { n } else { 0 };
         }
     }
     let base = upper.split_once('@').map_or(upper.as_str(), |(b, _)| b);
@@ -1385,7 +1464,6 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         "VANITY_",
         "SKIN_",
         "UNIQUE_GVGTOKEN_",
-        "ROCK",
         "STONEBLOCK",
         "CARROT",
         "BEAN",
@@ -1443,12 +1521,12 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
 
 /// Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
 /// - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
-///   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+///   runes/souls/relics, stone blocks, tomes, journals, and T1–T3 gear/resources/potions.
 /// - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
 /// - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
 pub fn item_max_enchantment(item_id: &str) -> u8 {
     let (tier, rest) = split_tier_and_rest(item_id);
-    if rest.is_empty() || is_non_enchantable_misc(&rest) {
+    if tier == 0 || rest.is_empty() || is_non_enchantable_misc(&rest) {
         return 0;
     }
     if rest.starts_with("MEAL_") {
@@ -1464,7 +1542,7 @@ pub fn item_max_enchantment(item_id: &str) -> u8 {
 }
 
 /// Returns `false` for mounts, repair/tracking kits (`TOOL_`), gatherer gear, journals, books, tomes,
-/// artifacts, stone (`ROCK`/`STONEBLOCK`), runes/souls/relics, and other non-enchantable Albion items.
+/// artifacts, stone blocks, runes/souls/relics, and other non-enchantable Albion items.
 pub fn item_supports_enchantment(item_id: &str) -> bool {
     item_max_enchantment(item_id) > 0
 }
@@ -1476,8 +1554,17 @@ pub fn item_supports_enchantment(item_id: &str) -> bool {
 /// - Preserves regular gear enchantment IDs like `T8_2H_CLEAVER_HELL@2`.
 pub fn sanitize_market_item_id(item_id: &str) -> String {
     let upper = item_id.trim().to_ascii_uppercase();
-    if upper.is_empty() {
-        return upper;
+    if upper.is_empty() || upper.len() > 128
+        || !upper.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'@')
+        || upper.split_once('@').is_some_and(|(base, ench)| base.is_empty()
+            || !matches!(ench, "0" | "1" | "2" | "3" | "4"))
+        || upper.split_once('_').is_some_and(|(prefix, rest)| {
+            prefix.strip_prefix('T').is_some_and(|n| !n.is_empty()
+                && n.bytes().all(|c| c.is_ascii_digit())
+                && (parse_tier_from_item_id(&upper) == 0 || rest.is_empty()))
+        })
+    {
+        return String::new();
     }
     let ench = parse_enchantment_from_item_id(&upper);
     build_enchanted_item_id(&upper, ench)
@@ -1951,14 +2038,14 @@ fn save_index_cache_file(path: &Path, map: &HashMap<i32, String>) -> std::io::Re
     Ok(())
 }
 
-fn load_world_zones_cache_file(path: &Path) -> Option<HashMap<String, String>> {
+fn load_world_zones_cache_file(path: &Path) -> Option<HashMap<String, WorldZone>> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
 fn save_world_zones_cache_file(
     path: &Path,
-    map: &HashMap<String, String>,
+    map: &HashMap<String, WorldZone>,
 ) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -1972,7 +2059,7 @@ fn save_world_zones_cache_file(
 }
 
 /// Parses Albion Online `formatted/world.json` from ao-bin-dumps into a cluster ID -> display name map.
-pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, serde_json::Error> {
+pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, WorldZone>, serde_json::Error> {
     let raw_clusters: Vec<RawAoWorldCluster> = serde_json::from_str(raw_json)?;
     let mut map = HashMap::with_capacity(raw_clusters.len());
     for cluster in raw_clusters {
@@ -1996,7 +2083,15 @@ pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, se
                     .filter(|s| !s.is_empty())
             });
         if let Some(name) = label {
-            map.insert(index, name.to_string());
+            let tier = cluster.tier.as_deref()
+                .and_then(|s| s.trim().trim_start_matches(['t', 'T']).parse::<u8>().ok())
+                .filter(|t| (1..=8).contains(t))
+                .or_else(|| cluster.unique_name.as_deref().and_then(cluster_tier));
+            let zone = match tier {
+                Some(tier) => WorldZone::Tiered { name: name.into(), tier },
+                None => WorldZone::Name(name.into()),
+            };
+            map.insert(index, zone);
         }
     }
     Ok(map)
@@ -2004,7 +2099,7 @@ pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, se
 
 /// Offline world cluster fallback for cities, portals, and common zones before the full
 /// remote `world.json` finishes syncing.
-pub fn bundled_fallback_world_zones() -> HashMap<String, String> {
+pub fn bundled_fallback_world_zones() -> HashMap<String, WorldZone> {
     HashMap::from([
         ("0000".to_string(), "Swamp Cross".to_string()),
         ("0007".to_string(), "Thetford".to_string()),
@@ -2030,7 +2125,7 @@ pub fn bundled_fallback_world_zones() -> HashMap<String, String> {
         ("4317".to_string(), "Unhallowed Cloister".to_string()),
         ("5000".to_string(), "Brecilien".to_string()),
         ("5003".to_string(), "Brecilien".to_string()),
-    ])
+    ]).into_iter().map(|(id, name)| (id, WorldZone::Name(name))).collect()
 }
 
 /// Small offline index fallback for starter resources & artifact drops before the full remote
@@ -2156,7 +2251,7 @@ pub fn bundled_fallback_catalog() -> Vec<CatalogItem> {
         ("T8_OFF_CENSER_AVALON", "Elder's Celestial Censer", "Incensario celestial del anciano", "Off-Hand", 8),
         ("T8_OFF_DEMONSKULL_HELL", "Elder's Muisak", "Muisak del anciano", "Off-Hand", 8),
         ("T6_MOUNT_DIREWOLF", "Saddled Direwolf", "Huargo ensillado", "Mount", 6),
-        ("T5_MOUNT_COUGAR_KEEPER", "Saddled Swiftclaw", "Garra veloz ensillada", "Mount", 5),
+        ("T5_MOUNT_COUGAR_KEEPER", "Swiftclaw", "Garrapresta", "Mount", 5),
         ("T4_MOUNT_HORSE", "Adept's Riding Horse", "Caballo de montar del adepto", "Mount", 4),
         ("T6_MOUNT_OX", "Master's Transport Ox", "Buey de transporte del maestro", "Mount", 6),
         ("T7_MOUNT_DIREBOAR", "Grandmaster's Saddled Direboar", "Jabalí temible ensillado", "Mount", 7),
@@ -2518,7 +2613,7 @@ mod tests {
         assert!(!item_supports_enchantment("T8_JOURNAL_WARRIOR_EMPTY"));
         assert!(!item_supports_enchantment("T4_SKILLBOOK_STANDARD"));
         assert!(!item_supports_enchantment("T8_ARTEFACT_2H_CLEAVER_HELL"));
-        assert!(!item_supports_enchantment("T8_ROCK"));
+        assert!(item_supports_enchantment("T8_ROCK"));
         assert!(!item_supports_enchantment("T8_STONEBLOCK"));
         assert!(!item_supports_enchantment("T8_RUNE"));
         assert!(!item_supports_enchantment("T8_SOUL"));
@@ -2590,7 +2685,7 @@ mod tests {
         // Non-enchantable items strip enchantment completely
         assert_eq!(build_enchanted_item_id("T6_MOUNT_DIREWOLF", 2), "T6_MOUNT_DIREWOLF");
         assert_eq!(build_enchanted_item_id("T8_2H_TOOL_TRACKING", 3), "T8_2H_TOOL_TRACKING");
-        assert_eq!(build_enchanted_item_id("T6_ROCK", 1), "T6_ROCK");
+        assert_eq!(build_enchanted_item_id("T6_ROCK", 1), "T6_ROCK_LEVEL1@1");
         assert_eq!(build_enchanted_item_id("T6_STONEBLOCK", 2), "T6_STONEBLOCK");
         assert_eq!(build_enchanted_item_id("T3_ORE", 1), "T3_ORE");
 
@@ -2740,6 +2835,14 @@ mod tests {
             .items
             .iter()
             .any(|i| i.item_id == "T1_FACTION_FOREST_TOKEN_1"));
+    }
+
+    #[test]
+    fn live_treasure_localization_survives_a_cold_market_catalog() {
+        assert_eq!(
+            ItemCatalog::default().resolve_display_names("TREASURE_TRIBAL_RARITY1"),
+            ("Feather Talisman".to_owned(), "Talismán de pluma".to_owned())
+        );
     }
 
     #[test]

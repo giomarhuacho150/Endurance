@@ -18,7 +18,7 @@ use crate::api::aodp::{
     MarketHistoryResponse, MarketPriceRequest, MarketQueryResponse,
 };
 use crate::api::battles::{
-    BattleDetail, BattleListResponse, BattleNotableKillsResponse, BattlesClient,
+    BattleDetail, BattleKillDetail, BattleListResponse, BattleNotableKillsResponse, BattlePage, BattlesClient,
 };
 use crate::api::catalog::{
     CatalogBrowseRequest, CatalogBrowseResponse, CatalogItem, CatalogStatus, ItemCatalog,
@@ -29,7 +29,7 @@ use crate::api::killboard::{
 };
 use crate::api::news::{
     validate_external_https_url, AlbionNewsClient, AlbionNewsResponse, AllServersStatusResponse,
-    NewsArticleBodyResult, TranslateNewsPayload, TranslateNewsResult,
+    NewsArticleBodyResult, TranslateNewsPayload, TranslateNewsResult, NEWS_LIMIT,
 };
 use crate::api::recipes::{
     calculate_crafting_profit, CraftingProfitInput, CraftingProfitReport, CraftingRecipe,
@@ -40,6 +40,7 @@ use crate::capture::tracker::{
     CombatLootLiveUpdate, ListenerStatusPayload, LiveSessionPayload, LiveTelemetrySnapshot,
 };
 use crate::capture::{CaptureManager, CaptureManagerInit};
+use crate::capture::zvz::{ZvzControls, ZvzSnapshot};
 use crate::core::config::{AlbionServer, AppConfig, RegionPlayerSession};
 use crate::core::guild_profile::{ActivityPreset, GuildProfile};
 use crate::core::i18n::Language;
@@ -55,7 +56,8 @@ use crate::economy::discord_fmt::{
 use crate::economy::split_engine::{calculate_split, SplitInput, SplitResult, ValuationMode};
 use crate::lan_qr::{LanQrManager, LanQrStatus};
 use crate::storage::db::{
-    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, FarmingRange, FarmingSummary,
+    AuditItemDbRow, AuditSessionRecord, CacheStats, Database, FarmingMonth,
+    FarmingRange, FarmingSummary,
     MarketplaceCommentRecord, MarketplaceListingRecord, PingSplitRecord, RegearReviewRecord,
     SplitDbRecord, VerifiedLocalPlayer,
 };
@@ -69,13 +71,17 @@ pub struct AppState {
     pub killboard: KillboardClient,
     pub news: AlbionNewsClient,
     pub capture: Arc<CaptureManager>,
+    // One writer for config, login and worker replacement. The revision invalidates
+    // pending profile lookups without holding the mutex across a network request.
+    config_revision: tokio::sync::Mutex<u64>,
+    temporary_storage: bool,
     pub lan_qr: LanQrManager,
-    pub supporters_http: reqwest::Client,
+    pub public_http: reqwest::Client,
 }
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
 const SUPPORTERS_REMOTE_URL: &str =
-    "https://raw.githubusercontent.com/giomarhuacho150/Pandora/main/supporters.json";
+    "https://raw.githubusercontent.com/giomarhuacho150/Endurance/main/supporters.json";
 
 fn region_snapshot_cache_key(server: AlbionServer) -> String {
     format!("player_profile_snapshot_{}", server.as_str())
@@ -83,6 +89,7 @@ fn region_snapshot_cache_key(server: AlbionServer) -> String {
 
 #[derive(Debug, Serialize)]
 pub struct BootstrapPayload {
+    pub temporary_storage: bool,
     pub config: AppConfig,
     pub active_profile: GuildProfile,
     pub profiles: Vec<GuildProfile>,
@@ -134,6 +141,8 @@ pub struct MarketFetchPayload {
 pub struct CatalogSlicePricesPayload {
     pub server: AlbionServer,
     pub item_ids: Vec<String>,
+    #[serde(default)]
+    pub quality: u8,
     #[serde(default)]
     pub cache_only: bool,
 }
@@ -267,13 +276,9 @@ pub struct AddMarketplaceCommentPayload {
 
 #[tauri::command]
 fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
-    let raw_config = state.db.get_app_config().map_err(|e| e.to_string())?;
-    let config = raw_config.sanitized()?;
-    let active_profile = state
-        .db
-        .get_active_guild_profile()
-        .map_err(|e| e.to_string())?;
+    let config = state.db.get_app_config().map_err(|e| e.to_string())?;
     let profiles = state.db.list_guild_profiles().map_err(|e| e.to_string())?;
+    let active_profile = profiles.first().cloned().unwrap_or_else(GuildProfile::default_profile);
 
     let mut region_snapshots: BTreeMap<String, PlayerProfileSnapshot> = BTreeMap::new();
     for srv in [AlbionServer::Americas, AlbionServer::Europe, AlbionServer::Asia] {
@@ -285,7 +290,7 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
             .flatten()
             .and_then(|raw| serde_json::from_str::<PlayerProfileSnapshot>(&raw).ok())
         {
-            if config
+            if snap.server == srv && config
                 .region_sessions
                 .get(srv.as_str())
                 .is_some_and(|sess| sess.player_id == snap.player_id)
@@ -323,6 +328,7 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
         .unwrap_or_default();
 
     Ok(BootstrapPayload {
+        temporary_storage: state.temporary_storage,
         config,
         active_profile,
         profiles,
@@ -334,24 +340,36 @@ fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String>
 }
 
 #[tauri::command]
-fn save_app_config(state: State<'_, AppState>, config: AppConfig) -> Result<AppConfig, String> {
-    let clean = config.sanitized()?;
-    state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
-    state.capture.set_server(clean.active_server);
-    state.capture.set_local_player_hint(clean.player_name.clone());
-    state.capture.configure(
-        clean.live_capture_enabled,
-        clean.capture_adapter.clone(),
-        clean.capture_debug_log,
-    );
-    Ok(clean)
+async fn save_app_config(
+    state: State<'_, AppState>,
+    config: AppConfig,
+) -> Result<AppConfig, String> {
+    let mut revision = state.config_revision.lock().await;
+    *revision = revision.wrapping_add(1);
+    let capture = Arc::clone(&state.capture);
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        let clean = config.sanitized()?;
+        db.save_app_config(&clean).map_err(|e| e.to_string())?;
+        capture.select_profile(clean.active_server, clean.player_name.clone(), clean.player_main_weapon.clone());
+        capture.configure(
+            clean.live_capture_enabled,
+            clean.capture_adapter.clone(),
+            clean.capture_debug_log,
+        );
+        Ok(clean)
+    })
+    .await
+    .map_err(|e| format!("Error al configurar la detección ({e})"))?
 }
 
 #[tauri::command]
-fn cmd_logout_region(
+async fn cmd_logout_region(
     state: State<'_, AppState>,
     server: AlbionServer,
 ) -> Result<AppConfig, String> {
+    let mut revision = state.config_revision.lock().await;
+    *revision = revision.wrapping_add(1);
     let mut cfg = state
         .db
         .get_app_config()
@@ -360,7 +378,7 @@ fn cmd_logout_region(
     cfg.clear_region_session(server);
     let clean = cfg.sanitized()?;
     state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
-    state.capture.set_local_player_hint(clean.player_name.clone());
+    state.capture.select_profile(clean.active_server, clean.player_name.clone(), clean.player_main_weapon.clone());
     let _ = state.db.delete_setting_raw(&region_snapshot_cache_key(server));
     if let Some(legacy) = state
         .db
@@ -377,11 +395,13 @@ fn cmd_logout_region(
 }
 
 #[tauri::command]
-fn save_guild_profile(
+async fn save_guild_profile(
     state: State<'_, AppState>,
     mut profile: GuildProfile,
     set_active: bool,
 ) -> Result<GuildProfile, String> {
+    let mut revision = state.config_revision.lock().await;
+    *revision = revision.wrapping_add(1);
     profile.normalize();
     profile.validate().map_err(|e| e.to_string())?;
     state
@@ -396,17 +416,18 @@ fn save_guild_profile(
         cfg.cta_min_assists = profile.regear.cta_min_assists;
         let cfg = cfg.sanitized()?;
         state.db.save_app_config(&cfg).map_err(|e| e.to_string())?;
-        state.capture.set_server(cfg.active_server);
-        state.capture.set_local_player_hint(cfg.player_name);
+        state.capture.select_profile(cfg.active_server, cfg.player_name, cfg.player_main_weapon);
     }
     Ok(profile)
 }
 
 #[tauri::command]
-fn set_active_guild_profile(
+async fn set_active_guild_profile(
     state: State<'_, AppState>,
     profile_id: String,
 ) -> Result<GuildProfile, String> {
+    let mut revision = state.config_revision.lock().await;
+    *revision = revision.wrapping_add(1);
     state
         .db
         .set_active_guild_profile(&profile_id)
@@ -421,8 +442,7 @@ fn set_active_guild_profile(
     cfg.language = active.language;
     let cfg = cfg.sanitized()?;
     state.db.save_app_config(&cfg).map_err(|e| e.to_string())?;
-    state.capture.set_server(cfg.active_server);
-    state.capture.set_local_player_hint(cfg.player_name);
+    state.capture.select_profile(cfg.active_server, cfg.player_name, cfg.player_main_weapon);
     Ok(active)
 }
 
@@ -432,25 +452,21 @@ fn export_guild_profile_json(profile: GuildProfile) -> Result<String, String> {
 }
 
 #[tauri::command]
-fn import_guild_profile_json(
+async fn import_guild_profile_json(
     state: State<'_, AppState>,
     raw_json: String,
     set_active: bool,
 ) -> Result<GuildProfile, String> {
     let profile = GuildProfile::import_json(&raw_json).map_err(|e| e.to_string())?;
-    state
-        .db
-        .upsert_guild_profile(&profile, set_active)
-        .map_err(|e| e.to_string())?;
-    Ok(profile)
+    save_guild_profile(state, profile, set_active).await
 }
 
 #[tauri::command]
-fn cmd_parse_chest_log(raw: String, time_filter: Option<ChestTimeFilter>) -> ChestParseResult {
-    match time_filter {
+async fn cmd_parse_chest_log(raw: String, time_filter: Option<ChestTimeFilter>) -> Result<ChestParseResult, String> {
+    tokio::task::spawn_blocking(move || match time_filter {
         Some(filter) => parse_chest_log_filtered(&raw, &filter),
         None => parse_chest_log(&raw),
-    }
+    }).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -464,8 +480,22 @@ fn cmd_parse_guild_members(raw: String) -> Vec<GuildMemberEntry> {
 }
 
 #[tauri::command]
-fn cmd_run_audit(input: AuditInput) -> AuditReport {
-    run_audit(&input)
+async fn cmd_run_audit(state: State<'_, AppState>, input: AuditInput) -> Result<AuditReport, String> {
+    let catalog = Arc::clone(&state.catalog);
+    tokio::task::spawn_blocking(move || {
+        let mut report = run_audit(&input);
+        for item in &mut report.items {
+            if item.item_id.is_none() {
+                item.item_id = catalog.id_by_name(&item.item_name, item.enchantment);
+            }
+        }
+        for withdrawal in &mut report.suspicious_withdrawals {
+            if withdrawal.item_id.is_none() {
+                withdrawal.item_id = catalog.id_by_name(&withdrawal.item_name, withdrawal.enchantment);
+            }
+        }
+        report
+    }).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -670,7 +700,7 @@ fn cmd_save_ping_split(
         gross_silver: payload.gross_silver.max(0),
         bank_repair_silver: payload.bank_repair_silver.max(0),
         net_chest_silver: payload.net_chest_silver.max(0),
-        participants_count: payload.participants_count.max(1),
+        participants_count: payload.participants_count.max(0),
         party_cap: payload.party_cap.filter(|cap| *cap > 0),
         caller_pct: if payload.caller_pct.is_finite() {
             payload.caller_pct.clamp(0.0, 100.0)
@@ -811,6 +841,7 @@ async fn cmd_fetch_catalog_slice_prices(
             &state.db,
             payload.server,
             &payload.item_ids,
+            payload.quality,
             config.price_cache_ttl_secs,
             payload.cache_only,
         )
@@ -902,12 +933,35 @@ async fn cmd_search_killboard_players(
 }
 
 #[tauri::command]
+async fn cmd_weapon_history(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    nick: String,
+    event_ids: Vec<i64>,
+) -> Result<Option<Vec<api::murder_ledger::WeaponStat>>, String> {
+    Ok(api::murder_ledger::history(
+        Arc::clone(&state.db),
+        &state.public_http,
+        &state.catalog,
+        server,
+        &nick,
+        &event_ids,
+    )
+    .await)
+}
+
+#[tauri::command]
 async fn cmd_sync_player_profile(
     state: State<'_, AppState>,
     server: AlbionServer,
     nick: String,
     player_id: Option<String>,
 ) -> Result<PlayerProfileSnapshot, String> {
+    let request = {
+        let mut revision = state.config_revision.lock().await;
+        *revision = revision.wrapping_add(1);
+        *revision
+    };
     let mut snapshot = state
         .killboard
         .sync_player_profile(server, &nick, player_id.as_deref())
@@ -917,45 +971,31 @@ async fn cmd_sync_player_profile(
     enrich_snapshot_gear_values(&mut snapshot, &state.db);
     enrich_snapshot_inventory_names(&mut snapshot, &state.catalog);
 
+    let revision = state.config_revision.lock().await;
+    if request != *revision {
+        return Err("La selección de personaje ha cambiado".into());
+    }
+    let mut cfg = state.db.get_app_config().map_err(|e| e.to_string())?;
+    let prev_weapon = cfg.region_sessions.get(server.as_str())
+        .filter(|s| s.player_id == snapshot.player_id)
+        .and_then(|s| s.player_main_weapon.clone());
+    let weapon = snapshot.latest_equipment.main_hand.as_ref()
+        .map(|s| s.item_type.clone()).or(prev_weapon);
+    cfg.set_region_session(server, RegionPlayerSession {
+        player_name: snapshot.name.clone(),
+        player_id: snapshot.player_id.clone(),
+        player_main_weapon: weapon,
+    });
+    let cfg = cfg.sanitized()?;
+    if cfg.active_region_session().is_none() {
+        return Err("El perfil recibido no es válido".into());
+    }
+    state.db.save_app_config(&cfg).map_err(|e| e.to_string())?;
     if let Ok(json) = serde_json::to_string(&snapshot) {
-        let _ = state
-            .db
-            .set_setting_raw(&region_snapshot_cache_key(server), &json);
+        let _ = state.db.set_setting_raw(&region_snapshot_cache_key(server), &json);
         let _ = state.db.set_setting_raw(PLAYER_PROFILE_CACHE_KEY, &json);
     }
-
-    if let Ok(raw_cfg) = state.db.get_app_config() {
-        if let Ok(mut cfg) = raw_cfg.sanitized() {
-            let prev_same = cfg
-                .region_sessions
-                .get(server.as_str())
-                .is_some_and(|s| s.player_id == snapshot.player_id);
-            let prev_weapon = if prev_same {
-                cfg.region_sessions
-                    .get(server.as_str())
-                    .and_then(|s| s.player_main_weapon.clone())
-            } else {
-                None
-            };
-            let weapon = snapshot
-                .latest_equipment
-                .main_hand
-                .as_ref()
-                .map(|s| s.item_type.clone())
-                .or(prev_weapon);
-            cfg.set_region_session(
-                server,
-                RegionPlayerSession {
-                    player_name: snapshot.name.clone(),
-                    player_id: snapshot.player_id.clone(),
-                    player_main_weapon: weapon,
-                },
-            );
-            let _ = state.db.save_app_config(&cfg);
-            state.capture.set_server(cfg.active_server);
-            state.capture.set_local_player_hint(cfg.player_name.clone());
-        }
-    }
+    state.capture.select_profile(cfg.active_server, cfg.player_name, cfg.player_main_weapon);
 
     Ok(snapshot)
 }
@@ -1186,6 +1226,22 @@ fn cmd_get_combat_loot_live_state(state: State<'_, AppState>) -> CombatLootLiveU
 }
 
 #[tauri::command]
+fn cmd_get_zvz_state(state: State<'_, AppState>, session_id: Option<String>, revision: Option<u64>) -> Option<ZvzSnapshot> {
+    state.capture.zvz_snapshot(session_id.as_deref(), revision)
+}
+
+#[tauri::command]
+fn cmd_update_zvz(state: State<'_, AppState>, controls: ZvzControls) -> ZvzSnapshot {
+    state.capture.update_zvz(controls)
+}
+
+#[tauri::command]
+async fn cmd_sync_zvz_roster(state: State<'_, AppState>) -> Result<(), String> {
+    state.capture.sync_zvz_roster(&state.killboard).await;
+    Ok(())
+}
+
+#[tauri::command]
 fn cmd_get_listener_status(state: State<'_, AppState>) -> ListenerStatusPayload {
     state.capture.current_status()
 }
@@ -1201,54 +1257,88 @@ fn cmd_get_capture_diagnostic(state: State<'_, AppState>) -> PermissionDiagnosti
 }
 
 #[tauri::command]
-fn cmd_configure_live_capture(
+async fn cmd_configure_live_capture(
     state: State<'_, AppState>,
     payload: ConfigureLiveCapturePayload,
 ) -> Result<ListenerStatusPayload, String> {
-    let mut cfg = state
-        .db
-        .get_app_config()
-        .map_err(|e| e.to_string())?
-        .sanitized()?;
-    cfg.live_capture_enabled = payload.enabled;
-    cfg.capture_adapter = payload
-        .adapter_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
-        .map(ToOwned::to_owned);
-    cfg.capture_debug_log = payload.debug_log_enabled;
-    let clean = cfg.sanitized()?;
-    state.db.save_app_config(&clean).map_err(|e| e.to_string())?;
+    let _update = state.config_revision.lock().await;
+    let capture = Arc::clone(&state.capture);
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        let mut cfg = db
+            .get_app_config()
+            .map_err(|e| e.to_string())?
+            .sanitized()?;
+        cfg.live_capture_enabled = payload.enabled;
+        cfg.capture_adapter = payload
+            .adapter_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("auto"))
+            .map(ToOwned::to_owned);
+        cfg.capture_debug_log = payload.debug_log_enabled;
+        let clean = cfg.sanitized()?;
+        db.save_app_config(&clean).map_err(|e| e.to_string())?;
 
-    Ok(state.capture.configure(
-        clean.live_capture_enabled,
-        clean.capture_adapter,
-        clean.capture_debug_log,
-    ))
+        Ok(capture.configure(
+            clean.live_capture_enabled,
+            clean.capture_adapter,
+            clean.capture_debug_log,
+        ))
+    })
+    .await
+    .map_err(|e| format!("Error al configurar la detección ({e})"))?
 }
 
 #[tauri::command]
 async fn cmd_authorize_live_capture(
     state: State<'_, AppState>,
 ) -> Result<ListenerStatusPayload, String> {
-    if let Ok(raw_cfg) = state.db.get_app_config() {
-        if let Ok(mut cfg) = raw_cfg.sanitized() {
-            if !cfg.live_capture_enabled {
-                cfg.live_capture_enabled = true;
-                let _ = state.db.save_app_config(&cfg);
+    let _update = state.config_revision.lock().await;
+    let capture = Arc::clone(&state.capture);
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        let status = capture.authorize_live_capture()?;
+        if let Ok(raw_cfg) = db.get_app_config() {
+            if let Ok(mut cfg) = raw_cfg.sanitized() {
+                if cfg.live_capture_enabled != status.enabled {
+                    cfg.live_capture_enabled = status.enabled;
+                    let _ = db.save_app_config(&cfg);
+                }
             }
         }
-    }
-    let capture = Arc::clone(&state.capture);
-    tokio::task::spawn_blocking(move || capture.authorize_live_capture())
-        .await
-        .map_err(|e| format!("Error iniciando autorización ({e})"))?
+        Ok(status)
+    })
+    .await
+    .map_err(|e| format!("Error iniciando autorización ({e})"))?
 }
 
 #[tauri::command]
 fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
     state.capture.reset_session()
+}
+
+#[tauri::command]
+fn cmd_adopt_detected_capture(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
+    state.capture.adopt_detected_session()
+}
+
+#[tauri::command]
+async fn cmd_get_farming_month(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    player_name: String,
+    month: String,
+) -> Result<FarmingMonth, String> {
+    let db = Arc::clone(&state.db);
+    let capture = Arc::clone(&state.capture);
+    tokio::task::spawn_blocking(move || {
+        capture.flush_pending_farming();
+        db.farming_month(server, &player_name, &month)
+    })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1303,8 +1393,8 @@ async fn cmd_start_lan_qr(
 }
 
 #[tauri::command]
-fn cmd_stop_lan_qr(state: State<'_, AppState>) -> LanQrStatus {
-    state.lan_qr.stop()
+async fn cmd_stop_lan_qr(state: State<'_, AppState>) -> Result<LanQrStatus, String> {
+    Ok(state.lan_qr.stop().await)
 }
 
 #[tauri::command]
@@ -1333,7 +1423,7 @@ async fn cmd_fetch_albion_news(
     };
     Ok(state
         .news
-        .fetch_news(lang, force_refresh.unwrap_or(false), limit.unwrap_or(6))
+        .fetch_news(lang, force_refresh.unwrap_or(false), limit.unwrap_or(NEWS_LIMIT))
         .await)
 }
 
@@ -1378,7 +1468,18 @@ async fn cmd_fetch_battles(
     scope: Option<String>,
     guild_id: Option<String>,
     query: Option<String>,
+    force_refresh: Option<bool>,
+    page: Option<BattlePage>,
 ) -> Result<BattleListResponse, String> {
+    if let Some(page) = page {
+        return state.battles.fetch_more_battles(
+            server,
+            scope.as_deref().unwrap_or("recent"),
+            guild_id.as_deref(),
+            query.as_deref(),
+            page,
+        ).await;
+    }
     state
         .battles
         .fetch_battles(
@@ -1386,6 +1487,7 @@ async fn cmd_fetch_battles(
             scope.as_deref().unwrap_or("recent"),
             guild_id.as_deref(),
             query.as_deref(),
+            force_refresh.unwrap_or(false),
         )
         .await
 }
@@ -1397,6 +1499,19 @@ async fn cmd_fetch_battle_detail(
     battle_id: i64,
 ) -> Result<BattleDetail, String> {
     state.battles.fetch_battle_detail(server, battle_id).await
+}
+
+#[tauri::command]
+async fn cmd_fetch_kill_detail(
+    state: State<'_, AppState>,
+    server: AlbionServer,
+    event_id: i64,
+) -> Result<BattleKillDetail, String> {
+    let mut detail = state.battles.fetch_kill_detail(server, event_id).await?;
+    for item in &mut detail.victim_inventory {
+        (item.name_en, item.name_es) = state.catalog.resolve_display_names(&item.type_id);
+    }
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -1414,41 +1529,565 @@ async fn cmd_fetch_battle_notable_kills(
 #[tauri::command]
 async fn cmd_fetch_supporters(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
     let resp = state
-        .supporters_http
+        .public_http
         .get(SUPPORTERS_REMOTE_URL)
+        .header(reqwest::header::ACCEPT, "application/json")
         .send()
         .await
-        .map_err(|e| format!("request error: {e}"))?;
+        .map_err(|_| "No se pudo actualizar la lista de colaboradores.")?;
+    let data = api::http::json_bytes(resp, 512 * 1024).await?;
+    serde_json::from_slice(&data).map_err(|_| "Lista de colaboradores incompleta.".into())
+}
 
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
+// WebKit cannot export a canvas containing cross-origin Albion sprites.
+// Only canonical item IDs and quality leave the app, never audit data or arbitrary URLs.
+#[tauri::command]
+async fn cmd_get_audit_sprite(
+    state: State<'_, AppState>,
+    item_id: String,
+    quality: u8,
+) -> Result<tauri::ipc::Response, String> {
+    let canonical = api::catalog::sanitize_market_item_id(&item_id);
+    if canonical.is_empty() || canonical.starts_with("ITEM_") {
+        return Err("Objeto no válido".into());
     }
-
-    resp.json::<serde_json::Value>()
+    let id = canonical.replace('@', "%40");
+    let quality = if api::catalog::item_supports_quality(&canonical) {
+        quality.clamp(1, 5)
+    } else {
+        1
+    };
+    let mut response = state
+        .public_http
+        .get(format!(
+            "https://render.albiononline.com/v1/item/{id}.png?quality={quality}&size=128"
+        ))
+        .send()
         .await
-        .map_err(|e| format!("parse error: {e}"))
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| "Imagen no disponible.")?;
+    let mut png = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Imagen no disponible.")? {
+        if png.len().saturating_add(chunk.len()) > 512 * 1024 {
+            return Err("Icono demasiado grande".into());
+        }
+        png.extend_from_slice(&chunk);
+    }
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Icono no válido".into());
+    }
+    Ok(tauri::ipc::Response::new(png))
 }
 
 #[tauri::command]
-fn cmd_open_external_url(url: String) -> Result<(), String> {
-    let safe_url = validate_external_https_url(&url)?;
-    #[cfg(target_os = "linux")]
-    let spawn_res = std::process::Command::new("xdg-open").arg(&safe_url).spawn();
-    #[cfg(target_os = "macos")]
-    let spawn_res = std::process::Command::new("open").arg(&safe_url).spawn();
-    #[cfg(target_os = "windows")]
-    let spawn_res = std::process::Command::new("rundll32")
-        .args(["url.dll,FileProtocolHandler", &safe_url])
-        .spawn();
+async fn cmd_save_audit_card(
+    app: tauri::AppHandle,
+    request: tauri::ipc::Request<'_>,
+) -> Result<&'static str, String> {
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err("Se esperaba una tarjeta PNG".into());
+    };
+    if bytes.len() > 16 * 1024 * 1024 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err("Tarjeta no válida".into());
+    }
+    let data = bytes.clone();
+    tokio::task::spawn_blocking(move || storage::exports::save_export(&app, None, &data))
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())
+}
 
-    spawn_res
-        .map(|_| ())
-        .map_err(|e| format!("No se pudo abrir el navegador ({})", e))
+#[cfg(target_os = "linux")]
+const APPIMAGE_STRIP_ENV_VARS: &[&str] = &[
+    "LD_PRELOAD",
+    "APPIMAGE",
+    "APPDIR",
+    "OWD",
+    "ARGV0",
+    "GIO_MODULE_DIR",
+    "GIO_EXTRA_MODULES",
+    "GSETTINGS_SCHEMA_DIR",
+    "GTK_PATH",
+    "GTK_EXE_PREFIX",
+    "GTK_DATA_PREFIX",
+    "GDK_PIXBUF_MODULE_FILE",
+    "GDK_PIXBUF_MODULEDIR",
+    "PERLLIB",
+    "PYTHONHOME",
+    "PYTHONPATH",
+];
+
+#[cfg(target_os = "linux")]
+fn linux_appimage_dir() -> (bool, Option<String>) {
+    let appdir = std::env::var("APPDIR").ok().filter(|v| !v.is_empty());
+    let has_appimage = appdir.is_some()
+        || std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty());
+    (has_appimage, appdir)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_forced_x11_under_wayland() -> bool {
+    std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty())
+        && std::env::var("GDK_BACKEND").as_deref() == Ok("x11")
+}
+
+#[cfg(target_os = "linux")]
+fn filtered_appdir_path_var(var_name: &str, appdir: &str) -> Option<Option<std::ffi::OsString>> {
+    let raw = std::env::var_os(var_name)?;
+    let appdir_path = std::path::Path::new(appdir);
+    let kept: Vec<std::path::PathBuf> = std::env::split_paths(&raw)
+        .filter(|entry| !entry.as_os_str().is_empty() && !entry.starts_with(appdir_path))
+        .collect();
+    if kept.is_empty() {
+        Some(None)
+    } else {
+        std::env::join_paths(kept).ok().map(Some)
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn filter_appdir_paths(var_name: &str, appdir: &str, remove_if_empty: bool, cmd: &mut std::process::Command) {
+    match filtered_appdir_path_var(var_name, appdir) {
+        Some(Some(joined)) => {
+            cmd.env(var_name, joined);
+        }
+        Some(None) if remove_if_empty => {
+            cmd.env_remove(var_name);
+        }
+        _ => {}
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn configure_linux_launch_context(ctx: &gtk::gdk::AppLaunchContext) {
+    use gtk::gio::prelude::AppLaunchContextExt;
+
+    ctx.unsetenv("WEBKIT_DISABLE_DMABUF_RENDERER");
+    ctx.unsetenv("WEBKIT_DISABLE_COMPOSITING_MODE");
+
+    if linux_forced_x11_under_wayland() {
+        ctx.unsetenv("GDK_BACKEND");
+    }
+
+    let (has_appimage, appdir) = linux_appimage_dir();
+    if has_appimage {
+        match std::env::var_os("APPIMAGE_ORIGINAL_LD_LIBRARY_PATH").filter(|v| !v.is_empty()) {
+            Some(orig) => ctx.setenv("LD_LIBRARY_PATH", orig),
+            None => ctx.unsetenv("LD_LIBRARY_PATH"),
+        }
+        for key in APPIMAGE_STRIP_ENV_VARS {
+            ctx.unsetenv(key);
+        }
+        if let Some(dir) = appdir.as_deref() {
+            for (var, remove_if_empty) in [
+                ("PATH", false),
+                ("XDG_DATA_DIRS", false),
+                ("QT_PLUGIN_PATH", true),
+                ("QML2_IMPORT_PATH", true),
+            ] {
+                match filtered_appdir_path_var(var, dir) {
+                    Some(Some(joined)) => ctx.setenv(var, joined),
+                    Some(None) if remove_if_empty => ctx.unsetenv(var),
+                    _ => {}
+                }
+            }
+        }
+    }
+}
+
+// The IPC invocation runs after the originating GTK event. Preserve just
+// the timestamp of a recent interaction, never the key or mouse coordinates.
+#[cfg(target_os = "linux")]
+thread_local! {
+    static LAST_INPUT: std::cell::Cell<Option<(std::time::Instant, u32)>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_os = "linux")]
+fn activation_time() -> u32 {
+    LAST_INPUT.with(|last| last.get())
+        .filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(2))
+        .map_or_else(gtk::current_event_time, |(_, time)| time)
+}
+
+#[cfg(target_os = "linux")]
+fn build_linux_launch_context(
+    gtk_window: Option<&gtk::ApplicationWindow>,
+) -> Option<gtk::gdk::AppLaunchContext> {
+    use gtk::prelude::WidgetExt;
+
+    let screen = gtk_window
+        .and_then(|win| win.screen())
+        .or_else(gtk::gdk::Screen::default);
+    let display = screen
+        .as_ref()
+        .map(|s| s.display())
+        .or_else(gtk::gdk::Display::default)?;
+    let ctx = display.app_launch_context()?;
+    if let Some(screen) = screen.as_ref() {
+        ctx.set_screen(screen);
+    }
+    ctx.set_timestamp(activation_time());
+    configure_linux_launch_context(&ctx);
+    Some(ctx)
+}
+
+#[cfg(target_os = "linux")]
+fn request_linux_activation_token(
+    gtk_window: Option<&gtk::ApplicationWindow>,
+) -> Option<String> {
+    use gtk::gio::prelude::AppLaunchContextExt;
+
+    let ctx = build_linux_launch_context(gtk_window)?;
+    let app_info = gtk::gio::AppInfo::default_for_uri_scheme("https");
+    ctx.startup_notify_id(app_info.as_ref(), &[])
+        .map(|token| token.to_string())
+        .filter(|token| !token.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn open_url_via_gtk_on_main_thread(
+    app: &tauri::AppHandle,
+    invoking_window: &tauri::WebviewWindow,
+    safe_url: &str,
+) -> Result<(), (String, Option<String>)> {
+    let target_window = if invoking_window.is_focused().unwrap_or(false) {
+        invoking_window.clone()
+    } else {
+        app.webview_windows()
+            .into_values()
+            .find(|candidate| candidate.is_focused().unwrap_or(false))
+            .unwrap_or_else(|| invoking_window.clone())
+    };
+    let gtk_window = target_window.gtk_window().ok();
+    let err = match gtk::show_uri_on_window(gtk_window.as_ref(), safe_url, activation_time()) {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+
+    // AppImage runtimes can need a cleaned environment for the system handler.
+    if linux_appimage_dir().0 || linux_forced_x11_under_wayland() {
+        if let Some(ctx) = build_linux_launch_context(gtk_window.as_ref()) {
+            if gtk::gio::AppInfo::launch_default_for_uri(safe_url, Some(&ctx)).is_ok() {
+                return Ok(());
+            }
+        }
+    }
+    let token = request_linux_activation_token(gtk_window.as_ref());
+    Err((format!("gtk::show_uri_on_window: {err}"), token))
+}
+
+#[cfg(target_os = "linux")]
+fn is_safe_gvariant_token(token: &str) -> bool {
+    !token.is_empty()
+        && token.len() <= 256
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && b != b'\'' && b != b'"' && b != b'\\')
+}
+
+#[cfg(target_os = "linux")]
+fn configure_linux_opener_command(cmd: &mut std::process::Command, activation_token: Option<&str>) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0);
+
+    // Preserve XDG_ACTIVATION_TOKEN, DESKTOP_STARTUP_ID and KDE_* session variables;
+    // when GDK minted a fresh activation token, attach it explicitly for KWin focus handoff.
+    if let Some(token) = activation_token.filter(|t| !t.is_empty()) {
+        cmd.env("XDG_ACTIVATION_TOKEN", token);
+        cmd.env("DESKTOP_STARTUP_ID", token);
+    }
+
+    cmd.env_remove("WEBKIT_DISABLE_DMABUF_RENDERER");
+    cmd.env_remove("WEBKIT_DISABLE_COMPOSITING_MODE");
+
+    if linux_forced_x11_under_wayland() {
+        cmd.env_remove("GDK_BACKEND");
+    }
+
+    let (has_appimage, appdir) = linux_appimage_dir();
+
+    if has_appimage {
+        match std::env::var_os("APPIMAGE_ORIGINAL_LD_LIBRARY_PATH").filter(|v| !v.is_empty()) {
+            Some(orig) => {
+                cmd.env("LD_LIBRARY_PATH", orig);
+            }
+            None => {
+                cmd.env_remove("LD_LIBRARY_PATH");
+            }
+        }
+        for key in APPIMAGE_STRIP_ENV_VARS {
+            cmd.env_remove(key);
+        }
+        if let Some(dir) = appdir.as_deref() {
+            filter_appdir_paths("PATH", dir, false, cmd);
+            filter_appdir_paths("XDG_DATA_DIRS", dir, false, cmd);
+            filter_appdir_paths("QT_PLUGIN_PATH", dir, true, cmd);
+            filter_appdir_paths("QML2_IMPORT_PATH", dir, true, cmd);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn run_linux_opener_bounded(mut cmd: std::process::Command, label: &str) -> Result<(), String> {
+    let mut child = cmd.spawn().map_err(|e| format!("{label}: {e}"))?;
+    for _ in 0..18 {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(format!("{label} exited with {status}"));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => return Err(format!("{label}: {e}")),
+        }
+    }
+    // Still running after 900ms (launcher exec'd the browser directly).
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn run_simple_opener_bounded(mut cmd: std::process::Command, label: &str) -> Result<(), String> {
+    use std::process::Stdio;
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let mut child = cmd.spawn().map_err(|e| format!("{label}: {e}"))?;
+    for _ in 0..18 {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if status.success() {
+                    return Ok(());
+                }
+                return Err(format!("{label} exited with {status}"));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => return Err(format!("{label}: {e}")),
+        }
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn launch_external_browser(
+    safe_url: &str,
+    activation_token: Option<&str>,
+    prior_error: Option<String>,
+) -> Result<(), String> {
+    let mut errors: Vec<String> = Vec::new();
+    if let Some(err) = prior_error {
+        errors.push(err);
+    }
+
+    // 1. Standard xdg-open
+    let mut xdg = std::process::Command::new("xdg-open");
+    xdg.arg(safe_url);
+    configure_linux_opener_command(&mut xdg, activation_token);
+    match run_linux_opener_bounded(xdg, "xdg-open") {
+        Ok(()) => return Ok(()),
+        Err(e) => errors.push(e),
+    }
+
+    // 2. GLib gio open
+    let mut gio = std::process::Command::new("gio");
+    gio.args(["open", safe_url]);
+    configure_linux_opener_command(&mut gio, activation_token);
+    match run_linux_opener_bounded(gio, "gio") {
+        Ok(()) => return Ok(()),
+        Err(e) => errors.push(e),
+    }
+
+    // 3. FreeDesktop Portal OpenURI (Wayland/sandbox friendly)
+    let portal_options = activation_token
+        .filter(|t| is_safe_gvariant_token(t))
+        .map(|t| format!("{{'activation_token': <'{t}'>}}"))
+        .unwrap_or_else(|| "{}".to_string());
+    let mut gdbus = std::process::Command::new("gdbus");
+    gdbus.args([
+        "call",
+        "--session",
+        "--dest",
+        "org.freedesktop.portal.Desktop",
+        "--object-path",
+        "/org/freedesktop/portal/desktop",
+        "--method",
+        "org.freedesktop.portal.OpenURI.OpenURI",
+        "--timeout",
+        "4",
+        "",
+        safe_url,
+        &portal_options,
+    ]);
+    configure_linux_opener_command(&mut gdbus, activation_token);
+    match run_linux_opener_bounded(gdbus, "gdbus") {
+        Ok(()) => return Ok(()),
+        Err(e) => errors.push(e),
+    }
+
+    // 4. Default HTTPS .desktop handler via xdg-mime + gtk-launch
+    let mut mime = std::process::Command::new("xdg-mime");
+    mime.args(["query", "default", "x-scheme-handler/https"]);
+    configure_linux_opener_command(&mut mime, activation_token);
+    mime.stdout(std::process::Stdio::piped());
+    if let Ok(output) = mime.output() {
+        if output.status.success() {
+            let desktop_id = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if desktop_id.ends_with(".desktop") && !desktop_id.starts_with('-') && !desktop_id.contains('/') {
+                let mut launch = std::process::Command::new("gtk-launch");
+                launch.args([desktop_id.as_str(), safe_url]);
+                configure_linux_opener_command(&mut launch, activation_token);
+                match run_linux_opener_bounded(launch, "gtk-launch") {
+                    Ok(()) => return Ok(()),
+                    Err(e) => errors.push(e),
+                }
+            }
+        }
+    }
+
+    // 5. Direct browser binary fallback
+    let mut browser_candidates: Vec<String> = Vec::new();
+    if let Ok(env_browser) = std::env::var("BROWSER") {
+        for entry in env_browser.split(':') {
+            let candidate = entry.trim();
+            if !candidate.is_empty() && !candidate.contains("xdg-open") {
+                browser_candidates.push(candidate.to_string());
+            }
+        }
+    }
+    for fallback in [
+        "sensible-browser",
+        "x-www-browser",
+        "firefox",
+        "zen-browser",
+        "chromium",
+        "brave",
+        "google-chrome-stable",
+        "vivaldi-stable",
+    ] {
+        browser_candidates.push(fallback.to_string());
+    }
+    for browser in browser_candidates {
+        let mut cmd = std::process::Command::new(&browser);
+        cmd.arg(safe_url);
+        configure_linux_opener_command(&mut cmd, activation_token);
+        match run_linux_opener_bounded(cmd, &browser) {
+            Ok(()) => return Ok(()),
+            Err(e) => errors.push(e),
+        }
+    }
+
+    eprintln!("No se pudo abrir el navegador tras {} intentos.", errors.len());
+    Err("No se pudo abrir el navegador predeterminado.".to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn launch_external_browser(safe_url: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("open");
+    cmd.arg(safe_url);
+    run_simple_opener_bounded(cmd, "open")
+        .map_err(|e| format!("No se pudo abrir el navegador ({e})"))
+}
+
+#[cfg(target_os = "windows")]
+fn launch_external_browser(safe_url: &str) -> Result<(), String> {
+    let mut cmd = std::process::Command::new("rundll32");
+    cmd.args(["url.dll,FileProtocolHandler", safe_url]);
+    run_simple_opener_bounded(cmd, "rundll32")
+        .map_err(|e| format!("No se pudo abrir el navegador ({e})"))
+}
+
+#[tauri::command]
+async fn cmd_check_app_update() -> Option<api::updates::UpdateCheck> {
+    api::updates::check().await
+}
+
+#[tauri::command]
+async fn cmd_download_app_update(
+    app: tauri::AppHandle,
+    tag: String,
+    asset_name: String,
+) -> Result<api::updates::UpdateDownloadResult, String> {
+    api::updates::download_asset(&app, &tag, &asset_name).await
+}
+
+#[tauri::command]
+async fn cmd_open_external_url(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    url: String,
+) -> Result<(), String> {
+    let safe_url = validate_external_https_url(&url)?;
+
+    #[cfg(target_os = "linux")]
+    {
+        let url_for_gtk = safe_url.clone();
+        let app_for_main = app.clone();
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<(), (String, Option<String>)>>();
+
+        let dispatch_err = app
+            .run_on_main_thread(move || {
+                let outcome =
+                    open_url_via_gtk_on_main_thread(&app_for_main, &window, &url_for_gtk);
+                let _ = tx.send(outcome);
+            })
+            .err();
+
+        let (prior_error, activation_token) = if let Some(err) = dispatch_err {
+            (Some(format!("run_on_main_thread: {err}")), None)
+        } else {
+            match rx.await {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err((err, token))) => (Some(err), token),
+                Err(err) => (Some(format!("gtk main-thread channel: {err}")), None),
+            }
+        };
+
+        tokio::task::spawn_blocking(move || {
+            launch_external_browser(&safe_url, activation_token.as_deref(), prior_error)
+        })
+        .await
+        .map_err(|e| format!("No se pudo abrir el navegador ({e})"))?
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (&app, &window);
+        tokio::task::spawn_blocking(move || launch_external_browser(&safe_url))
+            .await
+            .map_err(|e| format!("No se pudo abrir el navegador ({e})"))?
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    {
+        gtk::glib::set_prgname(Some("endurance"));
+        if let Err(error) = gtk::init() {
+            eprintln!("No se pudo iniciar el entorno gráfico de Endurance ({error})");
+            return;
+        }
+        gtk::gdk::set_program_class("endurance");
+    }
     match tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.show();
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+        }))
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -1458,10 +2097,9 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| app_data_dir.clone());
-            let db_path = app_data_dir.join("pandora.sqlite");
-            let db = Arc::new(Database::open(&db_path).map_err(|e| -> Box<dyn std::error::Error> {
-                Box::new(e)
-            })?);
+            let db_path = app_data_dir.join("endurance.sqlite");
+            let (db, temporary_storage) = Database::open_or_temporary(&db_path)?;
+            let db = Arc::new(db);
             let catalog = Arc::new(ItemCatalog::open(&app_data_dir));
             if catalog.is_stale_or_fallback() {
                 let bg_catalog = Arc::clone(&catalog);
@@ -1476,11 +2114,7 @@ pub fn run() {
                     let _ = bg_recipes.ensure_loaded(false).await;
                 });
             }
-            let initial_cfg = db
-                .get_app_config()
-                .ok()
-                .and_then(|c| c.sanitized().ok())
-                .unwrap_or_default();
+            let initial_cfg = db.get_app_config().unwrap_or_default();
             let capture = Arc::new(CaptureManager::new(CaptureManagerInit {
                 app_handle: app.handle().clone(),
                 db: Arc::clone(&db),
@@ -1489,6 +2123,7 @@ pub fn run() {
                 app_config_dir,
                 initial_server: initial_cfg.active_server,
                 initial_player_hint: initial_cfg.player_name.clone(),
+                initial_weapon_hint: initial_cfg.player_main_weapon.clone(),
                 initial_enabled: initial_cfg.live_capture_enabled,
                 initial_adapter: initial_cfg.capture_adapter.clone(),
                 initial_debug_log: initial_cfg.capture_debug_log,
@@ -1496,13 +2131,23 @@ pub fn run() {
             let aodp = Arc::new(AodpClient::new());
             capture.start_loot_pricing(Arc::clone(&aodp));
             let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
-            let supporters_http = reqwest::Client::builder()
-                .user_agent("Pandora-Albion-Companion/1.0")
+            let public_http = reqwest::Client::builder()
+                .user_agent(concat!("Endurance-Albion-Companion/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(std::time::Duration::from_secs(4))
                 .timeout(std::time::Duration::from_secs(4))
                 .build()
                 .unwrap_or_else(|_| reqwest::Client::new());
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "linux")]
+                window.with_webview(|webview| {
+                    use gtk::gdk::EventType;
+                    use gtk::prelude::WidgetExt;
+                    webview.inner().connect_event_after(|_, event| {
+                        if matches!(event.event_type(), EventType::ButtonRelease | EventType::KeyPress | EventType::TouchEnd) {
+                            LAST_INPUT.with(|last| last.set(Some((std::time::Instant::now(), event.time()))));
+                        }
+                    });
+                })?;
                 let _ = window.set_icon(tauri::include_image!("icons/128x128@2x.png"));
             }
             app.manage(AppState {
@@ -1514,8 +2159,10 @@ pub fn run() {
                 killboard: KillboardClient::new(),
                 news: AlbionNewsClient::new(),
                 capture,
+                config_revision: tokio::sync::Mutex::new(0),
+                temporary_storage,
                 lan_qr,
-                supporters_http,
+                public_http,
             });
             Ok(())
         })
@@ -1556,6 +2203,7 @@ pub fn run() {
             cmd_clear_price_cache,
             cmd_search_killboard_guilds,
             cmd_search_killboard_players,
+            cmd_weapon_history,
             cmd_sync_player_profile,
             cmd_fetch_killboard_guild_members,
             cmd_fetch_cta_regears,
@@ -1569,12 +2217,21 @@ pub fn run() {
             cmd_delete_marketplace_comment,
             cmd_get_live_session_state,
             cmd_get_combat_loot_live_state,
+            cmd_get_zvz_state,
+            cmd_update_zvz,
+            cmd_sync_zvz_roster,
             cmd_get_listener_status,
             cmd_list_network_adapters,
             cmd_get_capture_diagnostic,
             cmd_configure_live_capture,
             cmd_authorize_live_capture,
             cmd_reset_live_session,
+            cmd_adopt_detected_capture,
+            cmd_get_audit_sprite,
+            cmd_save_audit_card,
+            economy::receipt::cmd_preview_receipt,
+            economy::receipt::cmd_export_receipt,
+            cmd_get_farming_month,
             cmd_get_farming_summary,
             cmd_list_verified_local_players,
             cmd_reload_capture_opcodes,
@@ -1589,14 +2246,24 @@ pub fn run() {
             cmd_fetch_battles,
             cmd_fetch_battle_detail,
             cmd_fetch_battle_notable_kills,
+            cmd_fetch_kill_detail,
             cmd_fetch_supporters,
             cmd_open_external_url,
+            cmd_check_app_update,
+            cmd_download_app_update,
         ])
-        .run(tauri::generate_context!())
+        .build(tauri::generate_context!())
     {
-        Ok(()) => {}
+        Ok(app) => app.run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                if let Some(state) = handle.try_state::<AppState>() {
+                    state.capture.stop_worker();
+                    state.db.close_on_exit();
+                }
+            }
+        }),
         Err(err) => {
-            eprintln!("Error al iniciar Pandora: {err}");
+            eprintln!("Error al iniciar Endurance: {err}");
         }
     }
 }

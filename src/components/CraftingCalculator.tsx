@@ -1,4 +1,7 @@
+import { SlidingIndicator } from "./TopNav";
+import { useDismissLayer } from "../lib/shortcuts";
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,35 +11,36 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
-  AlertCircle,
-  AlertTriangle,
-  Clock,
-  Flame,
-  Hammer,
-  Info,
-  Lock,
+  Copy,
+  ChevronDown,
+  Minus,
+  Plus,
   RefreshCw,
   RotateCcw,
   Search,
-  Sparkles,
-  Star,
+  SlidersHorizontal,
   X,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { SilverInput } from "./SilverInput";
-import { Panel } from "./ui";
 import {
   buildEnchantedItemId,
+  isBlackMarketEligible,
   isRawAlbionItemId,
   itemSupportsEnchantment,
+  itemSupportsQuality,
   maxEnchantmentForItem,
   parseEnchantmentFromItemId,
   parseItemTier,
   replaceItemTier,
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
-import { formatCompactSilver, formatSilver, serverLabel } from "../lib/i18n";
-import { api } from "../lib/tauri";
+import { fuzzySearchMarketCatalog } from "../lib/catalogSearch";
+import { formatCompactSilver, formatExactUtcTooltip, formatSilver, qualityLabel, qualityShortLabel, TEXT } from "../lib/i18n";
+import { materialQuote, sellQuotes } from "../lib/marketQuotes";
+import { useQuoteClock } from "../lib/useQuoteClock";
+import { GlassSelect } from "./GlassSelect";
+import { api, copyToClipboard } from "../lib/tauri";
 import type {
   AlbionServer,
   CatalogItem,
@@ -44,9 +48,10 @@ import type {
   CraftingRecipe,
   ItemMarketComparison,
   Language,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export interface CraftingInitialItem {
+  quality?: number;
   baseId: string;
   enchantment?: number;
   nameEn?: string;
@@ -68,7 +73,12 @@ interface DropdownRect {
 
 const TIERS = [4, 5, 6, 7, 8] as const;
 const ENCHANTS = [0, 1, 2, 3, 4] as const;
+const CRAFT_QUALITIES = [0, 1, 2, 3, 4] as const;
 const QUICK_QUANTITIES = [1, 10, 50] as const;
+
+function normalizeCraftQuality(raw?: number): number {
+  return raw !== undefined && raw >= 1 && raw <= 4 ? raw : 0;
+}
 
 const CRAFTING_CITIES = [
   "Lymhurst",
@@ -85,34 +95,33 @@ const HIDEOUT_LOCATION_ID = "Hideout";
 const HO_BIOMES = [
   {
     city: "Thetford",
-    labelEs: "Pantano / Thetford",
-    labelEn: "Swamp / Thetford",
+    labelEs: "Pantano",
+    labelEn: "Swamp",
   },
   {
     city: "Lymhurst",
-    labelEs: "Bosque / Lymhurst",
-    labelEn: "Forest / Lymhurst",
+    labelEs: "Bosque",
+    labelEn: "Forest",
   },
   {
     city: "Bridgewatch",
-    labelEs: "Estepa / Bridgewatch",
-    labelEn: "Steppe / Bridgewatch",
+    labelEs: "Estepa",
+    labelEn: "Steppe",
   },
   {
     city: "Martlock",
-    labelEs: "Tierras Altas / Martlock",
-    labelEn: "Highlands / Martlock",
+    labelEs: "Tierras Altas",
+    labelEn: "Highlands",
   },
   {
     city: "Fort Sterling",
-    labelEs: "Montaña / Fort Sterling",
-    labelEn: "Mountain / Fort Sterling",
+    labelEs: "Montaña",
+    labelEn: "Mountain",
   },
 ] as const;
 
 const HO_POWER_LEVELS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 const HO_ZONE_QUALITIES = [1, 2, 3, 4, 5, 6] as const;
-const DAILY_BONUS_OPTIONS = [0, 10, 20] as const;
 
 const SELL_CITIES = [
   "Black Market",
@@ -125,16 +134,22 @@ const SELL_CITIES = [
   "Brecilien",
 ] as const;
 
-const CRAFTING_RECENTS_STORAGE_KEY = "pandora.crafting.recents.v1";
-const CRAFTING_PREFS_STORAGE_KEY = "pandora.crafting.prefs.v1";
+function cityIcon(city: string) {
+  if (city === "Black Market") return "/assets/icons/npc-blackmarket.png";
+  if (city === "Brecilien") return "/assets/icons/portal-brecilien.png";
+  return `/assets/icons/portal-${city.toLowerCase().replace(" ", "-")}.png`;
+}
+
+const CRAFTING_RECENTS_STORAGE_KEY = "endurance.crafting.recents.v1";
+const CRAFTING_PREFS_STORAGE_KEY = "endurance.crafting.prefs.v1";
 const MAX_RECENT_CRAFT_ITEMS = 8;
 
 interface CraftingPrefs {
   craftingCity: string;
+  island: boolean;
   hoPowerLevel: number;
   hoZoneQuality: number;
   hoBiome: string;
-  dailyBonusPct: number;
   stationFeePer100: number;
   sellCity: string;
   premiumTax: boolean;
@@ -144,10 +159,10 @@ interface CraftingPrefs {
 
 const DEFAULT_CRAFTING_PREFS: CraftingPrefs = {
   craftingCity: "Lymhurst",
+  island: false,
   hoPowerLevel: 5,
   hoZoneQuality: 3,
   hoBiome: "Lymhurst",
-  dailyBonusPct: 0,
   stationFeePer100: 400,
   sellCity: "Black Market",
   premiumTax: true,
@@ -166,12 +181,9 @@ function loadCraftingPrefs(): CraftingPrefs {
     ];
     const validBiomes: readonly string[] = HO_BIOMES.map((b) => b.city);
     const validSell: readonly string[] = SELL_CITIES;
-    const daily =
-      typeof parsed.dailyBonusPct === "number" &&
-      Number.isFinite(parsed.dailyBonusPct)
-        ? Math.min(50, Math.max(0, Math.round(parsed.dailyBonusPct)))
-        : 0;
     return {
+      island:
+        parsed.island === true && parsed.craftingCity !== HIDEOUT_LOCATION_ID,
       craftingCity:
         typeof parsed.craftingCity === "string" &&
         validLocations.includes(parsed.craftingCity)
@@ -192,7 +204,6 @@ function loadCraftingPrefs(): CraftingPrefs {
         validBiomes.includes(parsed.hoBiome)
           ? parsed.hoBiome
           : DEFAULT_CRAFTING_PREFS.hoBiome,
-      dailyBonusPct: daily,
       stationFeePer100:
         typeof parsed.stationFeePer100 === "number" &&
         Number.isFinite(parsed.stationFeePer100)
@@ -233,87 +244,11 @@ function saveCraftingPrefs(prefs: CraftingPrefs): void {
   }
 }
 
-function formatBonusPct(val: number): string {
-  const rounded = Math.round(val * 100) / 100;
-  return Number.isInteger(rounded)
-    ? String(rounded)
-    : rounded.toFixed(2).replace(/0$/, "");
-}
-
 interface RecentCraftItem {
   baseId: string;
   enchantment: number;
   nameEs: string;
   nameEn: string;
-}
-
-function normalizeSearchText(raw: string): string {
-  return raw
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .trim();
-}
-
-function searchMatchGroup(
-  item: CatalogItem,
-  normQuery: string,
-  language: Language,
-): number {
-  if (!normQuery) return 2;
-  const primary = normalizeSearchText(
-    language === "es" ? item.name_es : item.name_en,
-  );
-  const secondary = normalizeSearchText(
-    language === "es" ? item.name_en : item.name_es,
-  );
-  const idNorm = normalizeSearchText(item.item_id);
-
-  if (
-    primary === normQuery ||
-    secondary === normQuery ||
-    idNorm === normQuery
-  ) {
-    return 0;
-  }
-  if (
-    primary.startsWith(normQuery) ||
-    secondary.startsWith(normQuery) ||
-    idNorm.startsWith(normQuery)
-  ) {
-    return 1;
-  }
-  return 2;
-}
-
-function sortCatalogMatchesByTier(
-  matches: CatalogItem[],
-  query: string,
-  language: Language,
-): CatalogItem[] {
-  const normQuery = normalizeSearchText(query);
-  return [...matches].sort((a, b) => {
-    const groupDiff =
-      searchMatchGroup(a, normQuery, language) -
-      searchMatchGroup(b, normQuery, language);
-    if (groupDiff !== 0) return groupDiff;
-
-    const tierA = a.tier > 0 ? a.tier : parseItemTier(a.item_id);
-    const tierB = b.tier > 0 ? b.tier : parseItemTier(b.item_id);
-    const ordTierA = tierA > 0 ? tierA : 99;
-    const ordTierB = tierB > 0 ? tierB : 99;
-    if (ordTierA !== ordTierB) return ordTierA - ordTierB;
-
-    const nameA = (language === "es" ? a.name_es : a.name_en).trim();
-    const nameB = (language === "es" ? b.name_es : b.name_en).trim();
-    const alphaDiff = nameA.localeCompare(nameB, language);
-    if (alphaDiff !== 0) return alphaDiff;
-
-    return (
-      parseEnchantmentFromItemId(a.item_id) -
-      parseEnchantmentFromItemId(b.item_id)
-    );
-  });
 }
 
 function loadRecentCrafts(): RecentCraftItem[] {
@@ -328,6 +263,7 @@ function loadRecentCrafts(): RecentCraftItem[] {
           Boolean(entry) &&
           typeof entry.baseId === "string" &&
           entry.baseId.trim().length > 0 &&
+          Number.isInteger(entry.enchantment) && entry.enchantment >= 0 && entry.enchantment <= 4 &&
           typeof entry.nameEs === "string" &&
           typeof entry.nameEn === "string",
       )
@@ -348,116 +284,31 @@ function saveRecentCrafts(items: RecentCraftItem[]): void {
   }
 }
 
-function pickBestMaterialBuyPrice(
-  comp: ItemMarketComparison | undefined,
-  preferredCity: string,
-): { price: number; city: string | null } {
-  if (!comp) return { price: 0, city: null };
-  // Prefer the crafting city's sell_price_min (instant buy at crafting hub),
-  // otherwise fall back to the cheapest Royal city sell_price_min, then highest buy order.
-  const cityQuote = comp.quotes.find(
-    (q) => q.city.toLowerCase() === preferredCity.toLowerCase(),
-  );
-  if (cityQuote && cityQuote.sell_price_min > 0) {
-    return { price: cityQuote.sell_price_min, city: cityQuote.city };
-  }
-  if (comp.cheapest_sell_price > 0) {
-    return { price: comp.cheapest_sell_price, city: comp.cheapest_sell_city };
-  }
-  if (comp.highest_buy_price > 0) {
-    return { price: comp.highest_buy_price, city: comp.highest_buy_city };
-  }
-  return { price: 0, city: null };
+const craftAction =
+  "endurance-press endurance-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-ice focus-visible:text-ice disabled:opacity-50";
+const field =
+  "flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-400 2xl:gap-1.5";
+const control =
+  "wl-input no-spinners h-9 w-full min-w-0 rounded-lg px-2.5 tabular-nums";
+const segment =
+  "craft-segment relative flex min-w-0 items-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] p-0.5";
+const choice = (selected: boolean) =>
+  `endurance-press relative flex-1 self-stretch rounded-md px-2 py-1 text-[13px] font-semibold enabled:hover:text-ice focus-visible:text-ice disabled:opacity-30 ${
+    selected
+      ? "text-ice"
+      : "text-zinc-300 hover:bg-white/[0.05]"
+  }`;
+const workspace =
+  "space-y-5 tabular-nums [--color-inset:var(--endurance-glass)] [--color-elevated:var(--endurance-elevated)] [&_[role=combobox]]:bg-(--endurance-glass) [&_button:hover]:text-ice [&_:focus-visible]:outline-ice";
+const panel =
+  "endurance-glass min-w-0 overflow-hidden rounded-xl";
+const heading = "font-display text-[16px] font-semibold 2xl:text-[19px]";
+
+function integer(value: string, max: number, min = 0) {
+  return Math.min(max, Math.max(min, Math.trunc(Number(value) || 0)));
 }
 
-function pickSellPriceForCity(
-  comp: ItemMarketComparison | undefined,
-  sellCity: string,
-  sellOrder: boolean,
-): {
-  price: number;
-  city: string | null;
-  alternativeCity: string | null;
-  alternativePrice: number;
-} {
-  if (!comp) {
-    return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
-  }
-  const target = comp.quotes.find(
-    (q) => q.city.toLowerCase() === sellCity.toLowerCase(),
-  );
-  const price = sellOrder ? target?.sell_price_min : target?.buy_price_max;
-  if (price && price > 0) {
-    return {
-      price,
-      city: sellCity,
-      alternativeCity: null,
-      alternativePrice: 0,
-    };
-  }
-  const alternativeCity = sellOrder
-    ? comp.cheapest_sell_city
-    : comp.highest_buy_city;
-  const alternativePrice = sellOrder
-    ? comp.cheapest_sell_price
-    : comp.highest_buy_price;
-  if (alternativeCity && alternativeCity !== sellCity && alternativePrice > 0) {
-    return { price: 0, city: null, alternativeCity, alternativePrice };
-  }
-  return { price: 0, city: null, alternativeCity: null, alternativePrice: 0 };
-}
-
-/**
- * Smooth requestAnimationFrame rolling number hook (ease-out cubic).
- * Respects prefers-reduced-motion automatically.
- */
-function useAnimatedNumber(target: number, durationMs = 320): number {
-  const safeTarget = Number.isFinite(target) ? target : 0;
-  const [display, setDisplay] = useState<number>(safeTarget);
-  const currentRef = useRef<number>(safeTarget);
-
-  useEffect(() => {
-    const startValue = currentRef.current;
-    if (Math.abs(safeTarget - startValue) < 0.001) {
-      currentRef.current = safeTarget;
-      setDisplay(safeTarget);
-      return;
-    }
-
-    const reducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    if (reducedMotion || durationMs <= 0) {
-      currentRef.current = safeTarget;
-      setDisplay(safeTarget);
-      return;
-    }
-
-    let frameId = 0;
-    const startTime = performance.now();
-
-    const tick = (now: number) => {
-      const progress = Math.min(1, (now - startTime) / durationMs);
-      const eased = 1 - Math.pow(1 - progress, 3);
-      const next = startValue + (safeTarget - startValue) * eased;
-      currentRef.current = next;
-      setDisplay(next);
-      if (progress < 1) {
-        frameId = requestAnimationFrame(tick);
-      } else {
-        currentRef.current = safeTarget;
-        setDisplay(safeTarget);
-      }
-    };
-
-    frameId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frameId);
-  }, [safeTarget, durationMs]);
-
-  return display;
-}
-
-export function CraftingCalculator({
+export const CraftingCalculator = memo(function CraftingCalculator({
   language,
   server,
   initialItem,
@@ -472,21 +323,24 @@ export function CraftingCalculator({
   const [dropdownRect, setDropdownRect] = useState<DropdownRect | null>(null);
   const [highlightIdx, setHighlightIdx] = useState(0);
 
-  const [selectedBaseId, setSelectedBaseId] = useState<string>(
-    initialItem?.baseId ? stripEnchantmentFromItemId(initialItem.baseId) : "",
+  const [recentCrafts, setRecentCrafts] = useState(loadRecentCrafts);
+  const firstItem = initialItem ??
+    recentCrafts[0] ?? { baseId: "T6_2H_CLEAVER_HELL" };
+  const [selectedBaseId, setSelectedBaseId] = useState(() =>
+    stripEnchantmentFromItemId(firstItem.baseId),
   );
-  const [selectedNameEs, setSelectedNameEs] = useState<string>(
-    initialItem?.nameEs ?? "",
+  const [selectedNameEs, setSelectedNameEs] = useState(firstItem.nameEs ?? "");
+  const [selectedNameEn, setSelectedNameEn] = useState(firstItem.nameEn ?? "");
+  const [enchantment, setEnchantment] = useState(firstItem.enchantment ?? 0);
+  const [quality, setQuality] = useState(() =>
+    normalizeCraftQuality(initialItem?.quality),
   );
-  const [selectedNameEn, setSelectedNameEn] = useState<string>(
-    initialItem?.nameEn ?? "",
-  );
-  const [enchantment, setEnchantment] = useState<number>(
-    initialItem?.enchantment ?? 0,
-  );
-  const [recentCrafts, setRecentCrafts] = useState<RecentCraftItem[]>(() =>
-    loadRecentCrafts(),
-  );
+  const supportsQuality = itemSupportsQuality(selectedBaseId);
+  const saleQuality = supportsQuality ? quality : 1;
+  const t = TEXT[language];
+  const [expanded, setExpanded] = useState(false);
+  useDismissLayer(expanded, () => setExpanded(false), false);
+  const [qtyDraft, setQtyDraft] = useState<string | null>(null);
 
   // Crafting parameters (persisted cleanly in localStorage)
   const initialPrefs = useMemo(() => loadCraftingPrefs(), []);
@@ -501,18 +355,10 @@ export function CraftingCalculator({
     initialPrefs.hoZoneQuality,
   );
   const [hoBiome, setHoBiome] = useState<string>(initialPrefs.hoBiome);
-  const [dailyBonusPct, setDailyBonusPct] = useState<number>(
-    initialPrefs.dailyBonusPct,
-  );
-  const [customDailyBonusStr, setCustomDailyBonusStr] = useState<string>(() =>
-    initialPrefs.dailyBonusPct === 0 ||
-    initialPrefs.dailyBonusPct === 10 ||
-    initialPrefs.dailyBonusPct === 20
-      ? ""
-      : String(initialPrefs.dailyBonusPct),
-  );
-  const [island, setIsland] = useState(false);
+  const [island, setIsland] = useState(initialPrefs.island);
   const [totalFce, setTotalFce] = useState(0);
+  const [dailyBonus, setDailyBonus] = useState(0);
+  const now = useQuoteClock();
   const [journalTier, setJournalTier] = useState(0);
   const [journalFame, setJournalFame] = useState(0);
   const [emptyPrice, setEmptyPrice] = useState(0);
@@ -533,11 +379,11 @@ export function CraftingCalculator({
 
   useEffect(() => {
     saveCraftingPrefs({
+      island,
       craftingCity,
       hoPowerLevel,
       hoZoneQuality,
       hoBiome,
-      dailyBonusPct,
       stationFeePer100,
       sellCity,
       premiumTax,
@@ -545,11 +391,11 @@ export function CraftingCalculator({
       craftsQty,
     });
   }, [
+    island,
     craftingCity,
     hoPowerLevel,
     hoZoneQuality,
     hoBiome,
-    dailyBonusPct,
     stationFeePer100,
     sellCity,
     premiumTax,
@@ -577,7 +423,6 @@ export function CraftingCalculator({
   const [cooldownRemaining, setCooldownRemaining] = useState<number>(0);
   const [lastUpdatedLabel, setLastUpdatedLabel] = useState<string>("");
 
-  const searchBoxRef = useRef<HTMLDivElement>(null);
   const searchInputWrapRef = useRef<HTMLDivElement>(null);
   const dropdownPortalRef = useRef<HTMLDivElement>(null);
   const priceFetchSeqRef = useRef(0);
@@ -627,6 +472,7 @@ export function CraftingCalculator({
     if (initialItem.nameEs) setSelectedNameEs(initialItem.nameEs);
     if (initialItem.nameEn) setSelectedNameEn(initialItem.nameEn);
     setEnchantment(nextEnch);
+    setQuality(normalizeCraftQuality(initialItem.quality));
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
   }, [initialItem]);
@@ -651,15 +497,16 @@ export function CraftingCalculator({
 
   // Search catalog autocomplete
   useEffect(() => {
+    if (!searchQuery.trim()) {
+      setCatalogMatches([]);
+      return;
+    }
     let active = true;
     const timer = setTimeout(() => {
-      api
-        .searchMarketCatalog(searchQuery, null, 12)
+      fuzzySearchMarketCatalog(searchQuery, null, 12, language)
         .then((matches) => {
           if (!active) return;
-          setCatalogMatches(
-            sortCatalogMatchesByTier(matches, searchQuery, language),
-          );
+          setCatalogMatches(matches);
           setHighlightIdx(0);
         })
         .catch(() => {
@@ -672,7 +519,8 @@ export function CraftingCalculator({
     };
   }, [searchQuery, language]);
 
-  const showAutocomplete = dropdownOpen && searchQuery.trim().length > 0;
+  const showAutocomplete =
+    dropdownOpen && (!!searchQuery.trim() || recentCrafts.length > 0);
 
   const updateDropdownPosition = useCallback(() => {
     const anchor = searchInputWrapRef.current;
@@ -700,10 +548,11 @@ export function CraftingCalculator({
     function handleOutsideClick(e: MouseEvent) {
       const target = e.target as Node;
       if (
-        !searchBoxRef.current?.contains(target) &&
+        !searchInputWrapRef.current?.contains(target) &&
         !dropdownPortalRef.current?.contains(target)
       ) {
         setDropdownOpen(false);
+        setSearchQuery("");
       }
     }
     document.addEventListener("mousedown", handleOutsideClick);
@@ -765,11 +614,6 @@ export function CraftingCalculator({
             : selectedNamesRef.current.en;
           if (nextEs) setSelectedNameEs(nextEs);
           if (nextEn) setSelectedNameEn(nextEn);
-          if (found.bonus_city) {
-            setCraftingCity((prev) =>
-              prev === HIDEOUT_LOCATION_ID ? prev : found.bonus_city!,
-            );
-          }
           if (nextEs || nextEn) {
             recordRecentCraft({
               baseId: selectedBaseId,
@@ -821,7 +665,7 @@ export function CraftingCalculator({
           server: targetServer,
           item_ids: ids,
           locations: [],
-          quality: 1,
+          quality: saleQuality,
           force_refresh: forceRefresh,
           cache_only: false,
         });
@@ -832,36 +676,36 @@ export function CraftingCalculator({
           map[item.item_id] = item;
         }
         setQuotesByItemId(map);
-        setMaterialPriceOverrides({});
-        setSellPriceOverride(null);
         setCooldownRemaining(
           res.rate_limited ? Math.max(0, res.cooldown_secs || 5) : 0,
         );
 
-        const nowTime = new Date().toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-        });
+        const nowTime = new Date().toLocaleTimeString(
+          isEs ? "es-ES" : "en-GB",
+          {
+            hour: "2-digit",
+            minute: "2-digit",
+          },
+        );
         setLastUpdatedLabel(
-          res.rate_limited
-            ? isEs
-              ? "Pausa breve · precios recientes"
-              : "Brief pause · recent prices"
-            : isEs
-              ? `Actualizado · ${nowTime}`
-              : `Updated · ${nowTime}`,
+          res.rate_limited ? (isEs ? "Pausa · precios guardados" : "Paused · saved prices")
+            : res.warning ? (isEs ? "Precios incompletos" : "Incomplete prices")
+            : res.from_cache_only ? (isEs ? "Precios guardados" : "Saved prices")
+            : (isEs ? "Consultados" : "Checked") + " · " + nowTime,
         );
 
-        if (forceRefresh && !res.rate_limited) {
+        if (forceRefresh && !res.rate_limited && !res.warning && !res.from_cache_only) {
           onNotifyRef.current(
             isEs
               ? `Precios actualizados (${ids.length} objetos).`
               : `Prices updated (${ids.length} items).`,
           );
         }
-      } catch (err) {
+      } catch {
         if (seq === priceFetchSeqRef.current) {
-          onNotifyRef.current(String(err));
+          onNotifyRef.current(
+            isEs ? "No se pudieron actualizar los precios." : "Could not refresh prices.",
+          );
         }
       } finally {
         if (seq === priceFetchSeqRef.current) {
@@ -869,8 +713,19 @@ export function CraftingCalculator({
         }
       }
     },
-    [isEs],
+    [isEs, saleQuality],
   );
+
+  // Clear the previous item before fetching. Never erase a manual price
+  // entered while a quote request is in flight.
+  useEffect(() => {
+    setMaterialPriceOverrides({});
+    setSellPriceOverride(null);
+    setQuotesByItemId({});
+    setDailyBonus(0);
+    setLastUpdatedLabel("");
+    setFetchingPrices(false);
+  }, [targetItemId, server]);
 
   // Auto-load batched prices cleanly whenever recipe or server changes
   useEffect(() => {
@@ -913,24 +768,15 @@ export function CraftingCalculator({
     setDropdownOpen(false);
   }, []);
 
-  async function handleTierSwitch(nextTier: number) {
+  function handleTierSwitch(nextTier: number) {
     const candidate = replaceItemTier(selectedBaseId, nextTier);
     if (!candidate || candidate === selectedBaseId) return;
     setSelectedBaseId(candidate);
-    setSellPriceOverride(null);
-    setMaterialPriceOverrides({});
-    try {
-      const hit = await api.lookupCatalogItem(candidate);
-      if (hit) {
-        setSelectedNameEs(hit.name_es.replace(/\s+\.[1-4]$/, ""));
-        setSelectedNameEn(hit.name_en.replace(/\s+\.[1-4]$/, ""));
-      }
-    } catch {
-      /* ignore */
-    }
   }
 
   function handleSelectRecent(item: RecentCraftItem) {
+    setDropdownOpen(false);
+    setSearchQuery("");
     setSelectedBaseId(item.baseId);
     setSelectedNameEs(item.nameEs);
     setSelectedNameEn(item.nameEn);
@@ -942,30 +788,42 @@ export function CraftingCalculator({
   }
 
   async function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (
+      !searchQuery.trim() &&
+      e.key === "Enter" &&
+      dropdownOpen &&
+      recentCrafts[highlightIdx]
+    ) {
+      e.preventDefault();
+      handleSelectRecent(recentCrafts[highlightIdx]);
+      return;
+    }
+    const matchCount = searchQuery.trim()
+      ? catalogMatches.length
+      : recentCrafts.length;
     if (e.key === "ArrowDown") {
       e.preventDefault();
       setDropdownOpen(true);
-      setHighlightIdx((p) =>
-        catalogMatches.length > 0 ? (p + 1) % catalogMatches.length : 0,
-      );
+      setHighlightIdx((p) => (matchCount > 0 ? (p + 1) % matchCount : 0));
       return;
     }
     if (e.key === "ArrowUp") {
       e.preventDefault();
       setDropdownOpen(true);
       setHighlightIdx((p) =>
-        catalogMatches.length > 0
-          ? (p - 1 + catalogMatches.length) % catalogMatches.length
-          : 0,
+        matchCount > 0 ? (p - 1 + matchCount) % matchCount : 0,
       );
       return;
     }
-    if (e.key === "Escape") {
+    if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape" && dropdownOpen) e.preventDefault();
+      setSearchQuery("");
       setDropdownOpen(false);
       return;
     }
     if (e.key === "Enter") {
       e.preventDefault();
+      if (!searchQuery.trim()) return;
       const chosen = catalogMatches[highlightIdx] ?? catalogMatches[0];
       if (chosen) {
         selectCatalogItem(chosen);
@@ -974,19 +832,20 @@ export function CraftingCalculator({
   }
 
   async function handleSyncFullRecipes() {
+    const failure = tr("No se pudieron actualizar las recetas.", "Could not update recipes.");
     setSyncingRecipes(true);
     try {
       const st = await api.ensureCraftingRecipes(true);
       setRecipesVersion((v) => v + 1);
       onNotify(
-        st.warning
-          ? st.warning
+        st.warning || !st.total_recipes
+          ? failure
           : isEs
-            ? `Catálogo oficial sincronizado (${st.total_recipes.toLocaleString()} recetas).`
-            : `Official recipe catalog synced (${st.total_recipes.toLocaleString()} recipes).`,
+            ? `Catálogo actualizado (${st.total_recipes.toLocaleString()} recetas).`
+            : `Recipe catalog updated (${st.total_recipes.toLocaleString()} recipes).`,
       );
-    } catch (err) {
-      onNotify(String(err));
+    } catch {
+      onNotify(failure);
     } finally {
       setSyncingRecipes(false);
     }
@@ -998,48 +857,66 @@ export function CraftingCalculator({
   const resolvedMaterialsPricing = useMemo(() => {
     const prices: Record<string, number> = {};
     const hints: Record<string, string | null> = {};
-    if (!recipe) return { prices, hints };
-    for (const mat of recipe.materials) {
-      const auto = pickBestMaterialBuyPrice(
-        quotesByItemId[mat.item_id],
-        materialBuyReferenceCity,
-      );
+    const stale = new Set<string>();
+    for (const mat of recipe?.materials ?? []) {
+      const auto = materialQuote(quotesByItemId[mat.item_id], materialBuyReferenceCity, now);
       const override = materialPriceOverrides[mat.item_id];
-      prices[mat.item_id] = override !== undefined ? override : auto.price;
-      hints[mat.item_id] = override !== undefined ? null : auto.city;
+      prices[mat.item_id] = override ?? auto?.unitPrice ?? 0;
+      hints[mat.item_id] = override !== undefined ? null : auto?.city ?? null;
+      if (auto?.stale && override === undefined) stale.add(mat.item_id);
     }
-    return { prices, hints };
-  }, [
-    recipe,
-    quotesByItemId,
-    materialBuyReferenceCity,
-    materialPriceOverrides,
-  ]);
+    return { prices, hints, stale };
+  }, [recipe, quotesByItemId, materialBuyReferenceCity, materialPriceOverrides, now]);
 
-  const autoSellInfo = useMemo(() => {
-    if (!recipe) {
-      return {
-        price: 0,
-        city: null,
-        alternativeCity: null,
-        alternativePrice: 0,
-      };
-    }
-    return pickSellPriceForCity(
-      quotesByItemId[recipe.item_id],
-      sellCity,
-      includeSetupFee,
-    );
-  }, [recipe, quotesByItemId, sellCity, includeSetupFee]);
-
-  const effectiveSellUnitPrice =
-    sellPriceOverride !== null ? sellPriceOverride : autoSellInfo.price;
-  const missingSellPrice = effectiveSellUnitPrice <= 0;
-  const alternativeSellCityValid = Boolean(
-    autoSellInfo.alternativeCity &&
-    autoSellInfo.alternativePrice > 0 &&
-    (SELL_CITIES as readonly string[]).includes(autoSellInfo.alternativeCity),
+  const blackMarketEligible = useMemo(
+    () => isBlackMarketEligible(selectedBaseId),
+    [selectedBaseId],
   );
+  const availableSellCities = useMemo(
+    () =>
+      blackMarketEligible
+        ? SELL_CITIES
+        : SELL_CITIES.filter((c) => c !== "Black Market"),
+    [blackMarketEligible],
+  );
+
+  const output = recipe ? quotesByItemId[recipe.item_id] : undefined;
+  const finishedItem = output?.quality === saleQuality ? output : undefined;
+  const qualityAvailabilityMap = useMemo(() => {
+    const map = new Map<number, { activeCities: number; bestPrice: number }>();
+    for (const entry of output?.available_qualities ?? []) {
+      map.set(entry.quality, {
+        activeCities: includeSetupFee
+          ? entry.active_sell_cities
+          : entry.active_buy_cities,
+        bestPrice: includeSetupFee
+          ? entry.best_sell_price
+          : entry.best_buy_price,
+      });
+    }
+    return map;
+  }, [output?.available_qualities, includeSetupFee]);
+  const hasQualityAvailability = qualityAvailabilityMap.size > 0;
+  const totalActiveQualityCities = useMemo(() => {
+    let total = 0;
+    for (const entry of qualityAvailabilityMap.values()) {
+      total += entry.activeCities;
+    }
+    return total;
+  }, [qualityAvailabilityMap]);
+  const cityQuotes = useMemo(
+    () => sellQuotes(finishedItem, availableSellCities, includeSetupFee, now),
+    [finishedItem, availableSellCities, includeSetupFee, now],
+  );
+  const recommended = cityQuotes.find(q => !q.stale && !q.outlier);
+  const effectiveSellCity = (availableSellCities as readonly string[]).includes(sellCity)
+    ? sellCity
+    : recommended?.city ?? (craftingCity !== HIDEOUT_LOCATION_ID ? craftingCity : "Caerleon");
+  const autoSellInfo = cityQuotes.find(q => q.city === effectiveSellCity);
+  const alternative = cityQuotes.find(q => !q.stale && !q.outlier && q.city !== effectiveSellCity);
+  const effectiveSellUnitPrice = sellPriceOverride ?? autoSellInfo?.unitPrice ?? 0;
+  const missingSellPrice = effectiveSellUnitPrice <= 0;
+  const staleSale = sellPriceOverride === null && !!autoSellInfo?.stale;
 
   const parsedRrrOverride = useMemo(() => {
     if (rrrOverrideStr === null) return null;
@@ -1057,22 +934,11 @@ export function CraftingCalculator({
     return Number.isFinite(n) ? n : null;
   }, [focusOverrideStr]);
 
-  const cityQuotes = useMemo(() => {
-    if (!recipe) return [];
-    return SELL_CITIES.map((city) => ({
-      city,
-      unitPrice: pickSellPriceForCity(
-        quotesByItemId[recipe.item_id],
-        city,
-        includeSetupFee,
-      ).price,
-    })).filter((quote) => quote.unitPrice > 0);
-  }, [recipe, quotesByItemId, includeSetupFee]);
-
   const [calculation, setCalculation] = useState<{
     recipe: CraftingRecipe;
     report: CraftingProfitReport;
     quotes: typeof cityQuotes;
+    sellUnitPrice: number;
   } | null>(null);
   const [calculationFailed, setCalculationFailed] = useState(false);
   useEffect(() => {
@@ -1089,7 +955,7 @@ export function CraftingCalculator({
         focus_per_craft_override:
           parsedFocusOverride === null
             ? null
-            : Math.max(0, Math.min(50000, Math.round(parsedFocusOverride))),
+            : Math.max(0, Math.min(1000000, Math.round(parsedFocusOverride))),
         recipe_silver_cost: recipe.silver_cost,
         crafting_city: craftingCity,
         island: island && craftingCity !== HIDEOUT_LOCATION_ID,
@@ -1098,7 +964,7 @@ export function CraftingCalculator({
         ho_power_level: hoPowerLevel,
         ho_zone_quality: hoZoneQuality,
         ho_biome: hoBiome,
-        daily_bonus_pct: dailyBonusPct,
+        daily_bonus_pct: dailyBonus,
         use_focus: useFocus,
         rrr_override_pct: parsedRrrOverride,
         station_fee_per_100: stationFeePer100,
@@ -1124,7 +990,14 @@ export function CraftingCalculator({
         comparison_prices: cityQuotes.map((quote) => quote.unitPrice),
       })
       .then((report) => {
-        if (active) setCalculation({ recipe, report, quotes: cityQuotes });
+        if (active) {
+          setCalculation({
+            recipe,
+            report,
+            quotes: cityQuotes,
+            sellUnitPrice: effectiveSellUnitPrice,
+          });
+        }
       })
       .catch(() => {
         if (!active) return;
@@ -1138,13 +1011,13 @@ export function CraftingCalculator({
     recipe,
     craftsQty,
     totalFce,
+    dailyBonus,
     parsedFocusOverride,
     craftingCity,
     island,
     hoPowerLevel,
     hoZoneQuality,
     hoBiome,
-    dailyBonusPct,
     useFocus,
     parsedRrrOverride,
     stationFeePer100,
@@ -1162,47 +1035,29 @@ export function CraftingCalculator({
   const profitReport =
     calculation?.recipe === recipe ? calculation.report : null;
   const sellCityComparisons = useMemo(() => {
-    if (!calculation || !profitReport) return [];
+    if (!calculation || !profitReport || calculation.quotes !== cityQuotes) return [];
     return calculation.quotes
       .map((quote, i) => ({
         ...quote,
         netProfit: profitReport.comparison_profits[i],
       }))
-      .sort((a, b) => b.netProfit - a.netProfit);
-  }, [profitReport, calculation]);
+      .sort((a, b) => Number(a.stale) - Number(b.stale) ||
+        Number(a.outlier) - Number(b.outlier) || b.netProfit - a.netProfit);
+  }, [profitReport, calculation, cityQuotes]);
 
-  const bestSellComparisonCity = sellCityComparisons[0]?.city ?? null;
   const isHideoutMode = craftingCity === HIDEOUT_LOCATION_ID;
-  const hasReturnableMaterials = profitReport?.has_returnable_materials ?? true;
-  const defaultFocusEstimate = profitReport?.focus_per_craft ?? 0;
-  const hoBiomeMatchesRecipe = isHideoutMode && profitReport?.city_bonus_active;
-  const recipeHasHoBiome = Boolean(
-    recipe?.bonus_city &&
-    HO_BIOMES.some(
-      (b) => b.city.toLowerCase() === recipe.bonus_city!.toLowerCase(),
-    ),
-  );
-  const hoGeneralistPct = profitReport?.ho_generalist_pct ?? 0;
-  const hoSpecialistPowerPct = profitReport?.ho_specialist_pct ?? 0;
-  const hoQualityPct = profitReport?.ho_quality_pct ?? 0;
-
-  const displayTitle = useMemo(() => {
-    const base = isEs ? selectedNameEs : selectedNameEn;
-    if (
-      supportsEnchant &&
-      effectiveEnchantment > 0 &&
-      !base.endsWith(`.${effectiveEnchantment}`)
-    ) {
-      return `${base} .${effectiveEnchantment}`;
-    }
-    return base;
-  }, [
-    isEs,
-    selectedNameEs,
-    selectedNameEn,
-    supportsEnchant,
-    effectiveEnchantment,
-  ]);
+  const displayTitle =
+    (isEs ? selectedNameEs : selectedNameEn) ||
+    (isEs ? "Buscar objeto…" : "Search items…");
+  const tr = (es: string, en: string) => (isEs ? es : en);
+  const fmt = (n: number) => formatSilver(n, language);
+  const decimal = (n: number) =>
+    n.toLocaleString(isEs ? "es-ES" : "en-US", { maximumFractionDigits: 2 });
+  const pct = (n: number) => decimal(n) + "%";
+  const setMarket = (city: string) => {
+    setSellCity(city);
+    setSellPriceOverride(null);
+  };
 
   const autocompletePortal =
     showAutocomplete && dropdownRect
@@ -1216,9 +1071,37 @@ export function CraftingCalculator({
               left: dropdownRect.left,
               width: dropdownRect.width,
             }}
-            className="wl-modal-surface z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
+            className="endurance-glass-elevated tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
           >
-            {catalogMatches.length === 0 ? (
+            {!searchQuery.trim() ? (
+              <>
+                <div className="px-3 py-2 text-[11px] text-zinc-400">
+                  {tr("Recientes", "Recent")}
+                </div>
+                {recentCrafts.map((item, i) => (
+                  <button
+                    type="button"
+                    key={item.baseId}
+                    className={
+                      "flex w-full items-center gap-2 rounded-md p-2 text-left text-[13px] hover:bg-white/[0.06] " +
+                      (highlightIdx === i ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(244,244,247,0.24)]" : "")
+                    }
+                    onMouseEnter={() => setHighlightIdx(i)}
+                    onClick={() => handleSelectRecent(item)}
+                  >
+                    <AlbionItemIcon
+                      itemId={buildEnchantedItemId(
+                        item.baseId,
+                        item.enchantment,
+                      )}
+                      size={32}
+                    />
+                    {isEs ? item.nameEs : item.nameEn}{" "}
+                    {item.enchantment > 0 && "." + item.enchantment}
+                  </button>
+                ))}
+              </>
+            ) : catalogMatches.length === 0 ? (
               <div className="px-3 py-3 text-[12.5px] text-zinc-400">
                 {isEs ? "Sin resultados." : "No matches."}
               </div>
@@ -1234,10 +1117,10 @@ export function CraftingCalculator({
                     onMouseEnter={() => setHighlightIdx(idx)}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => selectCatalogItem(item)}
-                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left ${
                       active
-                        ? "bg-[#161619] text-zinc-50"
-                        : "text-zinc-200 hover:bg-white/[0.05]"
+                        ? "bg-white/[0.10] text-ice shadow-[inset_0_0_0_1px_rgba(244,244,247,0.24)]"
+                        : "text-zinc-200 hover:bg-white/[0.06]"
                     }`}
                   >
                     <AlbionItemIcon
@@ -1246,19 +1129,19 @@ export function CraftingCalculator({
                       alt={primary}
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium">
+                      <div className="wrap-anywhere text-[13px] font-medium">
                         {primary}
                       </div>
                       {secondary &&
                         secondary !== primary &&
                         !isRawAlbionItemId(secondary) && (
-                          <div className="truncate text-[11px] text-zinc-400">
+                          <div className="wrap-anywhere text-[11px] text-zinc-400">
                             {secondary}
                           </div>
                         )}
                     </div>
                     {item.tier > 0 && (
-                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-[#09090B] px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
+                      <span className="tabular-nums shrink-0 rounded border border-white/[0.1] bg-white/5 px-1.5 py-0.5 text-[10.5px] font-semibold text-zinc-200">
                         T{item.tier}
                       </span>
                     )}
@@ -1271,1702 +1154,1014 @@ export function CraftingCalculator({
         )
       : null;
 
-  const isProfitable = (profitReport?.net_profit ?? 0) >= 0;
-
-  const missingPriceMaterials = useMemo(() => {
-    if (!recipe || !profitReport) return [];
-    return recipe.materials.filter(
-      (_, idx) => (profitReport.materials[idx]?.unit_price_silver ?? 0) <= 0,
-    );
-  }, [recipe, profitReport]);
-
-  const animatedNetProfit = useAnimatedNumber(profitReport?.net_profit ?? 0);
-  const animatedRoiPct = useAnimatedNumber(profitReport?.roi_percent ?? 0);
-  const animatedProfitPerUnit = useAnimatedNumber(
-    profitReport?.net_profit_per_item ?? 0,
+  const location = isHideoutMode ? "ho" : island ? "island" : "city";
+  const bonusCity = !recipeLoading && recipe && recipe.bonus_pct > 0
+    ? CRAFTING_CITIES.find((city) => city === recipe.bonus_city)
+    : undefined;
+  function changeLocation(next: string) {
+    setIsland(next === "island");
+    if (next === "ho") setCraftingCity(HIDEOUT_LOCATION_ID);
+    else if (isHideoutMode) setCraftingCity(hoBiome);
+  }
+  const syncRecipes = (
+    <button
+      type="button"
+      disabled={syncingRecipes}
+      onClick={handleSyncFullRecipes}
+      className={craftAction + " flex items-center gap-2 rounded-lg px-3 py-2 text-xs"}
+    >
+      <RefreshCw size={13} />
+      {syncingRecipes
+        ? tr("Sincronizando…", "Syncing…")
+        : tr("Actualizar recetas", "Update recipes")}
+    </button>
   );
-  const animatedTotalCost = useAnimatedNumber(
-    profitReport?.total_cost_silver ?? 0,
-  );
-  const animatedNetRevenue = useAnimatedNumber(
-    profitReport?.net_revenue_silver ?? 0,
-  );
-  const animatedSilverPerFocus = useAnimatedNumber(
-    profitReport?.silver_per_focus ?? 0,
+
+  const toggle = (label: string, value: boolean, update: (next: boolean) => void, note: string, iconSrc: string) => (
+    <button type="button" role="switch" aria-checked={value} onClick={() => update(!value)}
+      className="group flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-left motion-safe:transition-colors hover:bg-white/[0.05]">
+      <span className="flex h-5 w-9 shrink-0 items-center rounded-full border border-white/[0.10] bg-graphite p-0.5 motion-safe:transition-colors group-aria-checked:border-ice group-aria-checked:bg-ice">
+        <span className="size-3.5 rounded-full bg-zinc-300 motion-safe:transition-transform duration-400 ease-(--wl-ease) group-aria-checked:translate-x-4 group-aria-checked:bg-zinc-800" />
+      </span>
+      <span className="font-semibold text-zinc-100">
+        <span className="flex items-center gap-1.5">
+          <img src={iconSrc} alt="" className="w-8 h-8 shrink-0 object-contain" />
+          {label}
+        </span>
+        <span className="block text-xs font-medium text-zinc-400">{note}</span>
+      </span>
+    </button>
   );
 
-  if (!selectedBaseId) {
-    return (
-      <div className="space-y-6 py-4">
-        <div className="w-full max-w-2xl space-y-4">
-          <div className="space-y-1">
-            <h3 className="font-display text-lg font-semibold tracking-[-0.02em] text-zinc-100">
-              {isEs ? "Calculadora de crafteo" : "Crafting calculator"}
-            </h3>
-            <p className="text-[13px] text-zinc-400">
-              {isEs
-                ? "Busca cualquier objeto crafteable para consultar materiales, retorno por ciudad y ganancia neta."
-                : "Search any craftable item to calculate materials, city return rate, and net profit."}
-            </p>
-          </div>
+  const [copiedList, setCopiedList] = useState<{ text: string } | null>(null);
+  useEffect(() => {
+    if (!copiedList) return;
+    const timer = setTimeout(() => setCopiedList(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copiedList]);
 
-          <div ref={searchBoxRef} className="relative">
+  const displayRecipe = calculation?.recipe ?? recipe;
+  const r = calculation?.report ?? null;
+  const isSwitching =
+    recipeLoading ||
+    fetchingPrices ||
+    (recipe !== null && calculation?.recipe !== recipe);
+  const transitionDim = `motion-safe:transition-opacity duration-200 ${isSwitching ? "opacity-75" : "opacity-100"}`;
+  const controls = (
+    <section className="grid gap-5 border-b border-white/[0.08] pb-4 text-[13px] lg:grid-cols-2">
+      <div className="min-w-0 space-y-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <AlbionItemIcon
+            itemId={targetItemId}
+            quality={saleQuality || autoSellInfo?.quality || 1}
+            size={96}
+            className="border-0! bg-transparent!"
+            alt={displayTitle}
+          />
+          <div className="grid min-w-0 flex-1 items-center gap-2">
+            <h2 className="font-display text-2xl leading-tight font-bold wrap-anywhere text-white">
+              {displayTitle}
+            </h2>
             <div ref={searchInputWrapRef} className="relative">
-              <Search className="pointer-events-none absolute top-3 left-3.5 h-4 w-4 text-zinc-400" />
+              <Search
+                className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-zinc-400"
+                size={15}
+              />
               <input
+                className="wl-input block h-11 w-full min-w-0 rounded-lg px-9 font-medium"
                 value={searchQuery}
-                autoFocus
+                placeholder={tr("Buscar un objeto para craftear…", "Search for an item to craft…")}
+                aria-label={tr("Buscar objeto", "Search items")}
+                autoComplete="off"
+                onKeyDown={handleSearchKeyDown}
                 onFocus={() => {
                   setDropdownOpen(true);
-                  updateDropdownPosition();
+                  setHighlightIdx(0);
                 }}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
+                onClick={() => setDropdownOpen(true)}
+                onChange={(event) => {
+                  setSearchQuery(event.target.value);
                   setDropdownOpen(true);
+                  setHighlightIdx(0);
                 }}
-                onKeyDown={(e) => void handleSearchKeyDown(e)}
-                placeholder={
-                  isEs
-                    ? "Buscar arma, armadura, bolsa, capa, comida o poción..."
-                    : "Search weapon, armor, bag, cape, food, or potion..."
-                }
-                className="wl-input w-full rounded-lg py-2.5 pr-9 pl-10 text-[14px]"
               />
               {searchQuery && (
                 <button
                   type="button"
+                  aria-label={tr("Limpiar búsqueda", "Clear search")}
+                  className="absolute top-1/2 right-3 -translate-y-1/2 text-zinc-400"
                   onClick={() => {
                     setSearchQuery("");
                     setDropdownOpen(false);
                   }}
-                  aria-label={isEs ? "Limpiar búsqueda" : "Clear search"}
-                  className="absolute top-3 right-3 text-zinc-400 hover:text-zinc-100"
                 >
-                  <X className="h-4 w-4" />
+                  <X size={15} />
+                </button>
+              )}
+              {autocompletePortal}
+            </div>
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <span>Tier</span>
+            <div className={segment + " h-11"} role="group" aria-label="Tier">
+              <SlidingIndicator active={String(activeTier)} />
+              {TIERS.map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  className={choice(t === activeTier) + " px-1!"}
+                  aria-pressed={t === activeTier}
+                  onClick={() => handleTierSwitch(t)}
+                >
+                  T{t}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="space-y-1">
+            <span>{tr("Encantamiento", "Enchantment")}</span>
+            <div
+              className={segment + " h-11"}
+              role="group"
+              aria-label={tr("Encantamiento", "Enchantment")}
+            >
+              <SlidingIndicator active={String(effectiveEnchantment)} />
+              {ENCHANTS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={choice(n === effectiveEnchantment) + " tabular-nums"}
+                  disabled={n > maxEnchant}
+                  aria-pressed={n === effectiveEnchantment}
+                  onClick={() => setEnchantment(n)}
+                >
+                  .{n}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span>{t.qualityLabel}</span>
+            {!supportsQuality ? (
+              <span className="text-xs text-zinc-400">{t.qualityFixedNote}</span>
+            ) : saleQuality === 0 && autoSellInfo?.quality ? (
+              <span className="text-xs text-zinc-300">
+                {t.craftQualityAuto} · {qualityLabel(autoSellInfo.quality, language)}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-1"
+            role="group"
+            aria-label={t.qualityLabel}
+          >
+            {CRAFT_QUALITIES.map((q) => {
+              const selected = supportsQuality ? saleQuality === q : q === 1;
+              const avail = q > 0 ? qualityAvailabilityMap.get(q) : undefined;
+              const activeCities = avail?.activeCities ?? 0;
+              const knownEmpty =
+                supportsQuality && hasQualityAvailability && q > 0 && activeCities === 0;
+              const knownActive =
+                supportsQuality && hasQualityAvailability && q > 0 && activeCities > 0;
+              const pillLabel =
+                q === 0 ? t.craftQualityAuto : qualityLabel(q, language);
+              const pillTooltip = !supportsQuality
+                ? t.qualityFixedNote
+                : q === 0
+                  ? t.craftQualityAutoHint
+                  : !hasQualityAvailability
+                    ? pillLabel
+                    : activeCities === 0
+                      ? `${pillLabel} · ${t.craftQualityNoPrices}`
+                      : `${pillLabel} · ${
+                          activeCities === 1
+                            ? t.craftQualityOneCity
+                            : t.craftQualityCities.replace("{count}", String(activeCities))
+                        }${avail?.bestPrice ? ` · ${fmt(avail.bestPrice)}` : ""}`;
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={!supportsQuality}
+                  aria-pressed={selected}
+                  title={pillTooltip}
+                  onClick={() => {
+                    setSellPriceOverride(null);
+                    setQuality(q);
+                  }}
+                  className={`endurance-press relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-2 text-[12px] font-semibold transition-colors disabled:opacity-35 ${
+                    selected
+                      ? "bg-white/[0.12] text-ice shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                      : knownEmpty
+                        ? "text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300"
+                        : "text-zinc-300 hover:bg-white/[0.06] hover:text-ice"
+                  }`}
+                >
+                  <span className="truncate">{pillLabel}</span>
+                  {knownActive && (
+                    <span
+                      aria-hidden
+                      className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-semibold tabular-nums text-emerald-300"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      {activeCities}
+                    </span>
+                  )}
+                  {knownEmpty && (
+                    <span
+                      aria-hidden
+                      className="shrink-0 text-[10.5px] font-medium tabular-nums text-zinc-500"
+                    >
+                      0
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {supportsQuality &&
+            hasQualityAvailability &&
+            saleQuality > 0 &&
+            (qualityAvailabilityMap.get(saleQuality)?.activeCities ?? 0) === 0 &&
+            totalActiveQualityCities > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                <span>
+                  {qualityLabel(saleQuality, language)} · {t.craftQualityNoPrices}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSellPriceOverride(null);
+                    setQuality(0);
+                  }}
+                  className="font-semibold text-ice underline underline-offset-4 hover:text-white"
+                >
+                  {tr("Cambiar a Automático", "Switch to Auto")}
+                </button>
+              </div>
+            )}
+        </div>
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
+          <div className="flex h-11 min-w-0 items-center justify-end gap-2">
+            <div className="flex h-full min-w-0 items-center rounded-lg border border-white/[0.08] bg-white/[0.04]">
+              <button
+                type="button"
+                aria-label={tr("Restar", "Decrease")}
+                className="endurance-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
+                disabled={craftsQty <= 1}
+                onClick={() => setCraftsQty(craftsQty - 1)}
+              >
+                <Minus size={13} />
+              </button>
+              <input
+                id="crafts"
+                type="number"
+                min={1}
+                max={9999}
+                value={qtyDraft ?? craftsQty}
+                className="no-spinners min-w-0 w-12 text-center font-semibold"
+                onBlur={() => setQtyDraft(null)}
+                onChange={(e) => {
+                  const qty = integer(e.target.value, 9999, 1);
+                  setQtyDraft(e.target.value ? String(qty) : "");
+                  setCraftsQty(qty);
+                }}
+              />
+              <button
+                type="button"
+                aria-label={tr("Sumar", "Increase")}
+                className="endurance-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
+                disabled={craftsQty >= 9999}
+                onClick={() => setCraftsQty(craftsQty + 1)}
+              >
+                <Plus size={13} />
+              </button>
+            </div>
+            <div className={segment + " h-full shrink-0"}>
+              <SlidingIndicator active={String(craftsQty)} />
+              {QUICK_QUANTITIES.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className={choice(craftsQty === q)}
+                  aria-pressed={craftsQty === q}
+                  onClick={() => setCraftsQty(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className="min-w-0 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          {toggle(tr("Usar Foco", "Use Focus"), useFocus, setUseFocus,
+            !r ? "—" : !r.has_returnable_materials ? tr("Sin retorno", "No returns")
+              : (parsedRrrOverride === null ? tr("Retorno", "Return") : "Manual") +
+                " · " + pct(r.effective_rrr_pct) + (useFocus ? " · " + fmt(r.total_focus_used) + tr(" de Foco", " Focus") : ""), "/assets/icons/focus.webp")}
+          {toggle("Premium", premiumTax, setPremiumTax,
+            tr("Impuesto ", "Tax ") + (premiumTax ? "4%" : "8%") +
+              (includeSetupFee ? tr(" · Orden 2,5%", " · Setup 2.5%") : tr(" · Instantánea 0%", " · Instant 0%")), "/assets/icons/premium.png")}
+          <div className="flex flex-col items-end gap-1">
+            <button
+              type="button"
+              className="endurance-press relative border border-white/[0.16] bg-white/[0.09] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.20)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px]"
+              disabled={!recipe || recipeLoading || fetchingPrices || !!cooldownRemaining}
+              onClick={() => recipe && void fetchBatchedPrices(recipe, server, true)}
+            >
+              <RefreshCw size={15} />
+              {tr("Actualizar precios", "Refresh prices")}
+              {cooldownRemaining > 0 && ` · ${cooldownRemaining} s`}
+            </button>
+            <span className="text-xs text-zinc-400" role="status">
+              {fetchingPrices
+                ? tr("Consultando precios…", "Checking prices…")
+                : lastUpdatedLabel}
+            </span>
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <span>{tr("Lugar", "Location")}</span>
+          <div className={segment + " flex-1"} role="group" aria-label={tr("Lugar", "Location")}>
+            <SlidingIndicator active={location} />
+            {([
+              ["city", tr("Ciudad real", "Royal city"), cityIcon(materialBuyReferenceCity)],
+              ["island", tr("Isla", "Island"), "/assets/icons/island.png"],
+              ["ho", tr("Escondite (HO)", "Hideout (HO)"), "/assets/icons/hideout.png"],
+            ] as const).map(([key, label, iconSrc]) => (
+              <button type="button" key={key} aria-pressed={location === key}
+                onClick={() => changeLocation(key)}
+                className={choice(location === key) + " flex h-10 items-center justify-center gap-2 whitespace-nowrap"}>
+                <img src={iconSrc} alt="" className="w-7 h-7 2xl:w-8 2xl:h-8 shrink-0 object-contain" />{label}
+              </button>
+            ))}
+          </div>
+        </div>
+        {isHideoutMode ? (
+          <div className="grid grid-cols-3 items-end gap-3">
+            <label className={field}>
+              {tr("Bioma", "Biome")}
+              <GlassSelect
+                label={tr("Bioma", "Biome")}
+                value={hoBiome}
+                onChange={setHoBiome}
+                options={HO_BIOMES.map((b) => ({ value: b.city, label: isEs ? b.labelEs : b.labelEn }))}
+              />
+            </label>
+            <label className={field}>
+              {tr("Poder del escondite", "Hideout power")}
+              <GlassSelect
+                label={tr("Poder del escondite", "Hideout power")}
+                value={hoPowerLevel}
+                onChange={setHoPowerLevel}
+                options={HO_POWER_LEVELS.map((value) => ({ value, label: String(value) }))}
+              />
+            </label>
+            <label className={field}>
+              {tr("Calidad de zona", "Zone quality")}
+              <GlassSelect
+                label={tr("Calidad de zona", "Zone quality")}
+                value={hoZoneQuality}
+                onChange={setHoZoneQuality}
+                options={HO_ZONE_QUALITIES.map((value) => ({ value, label: String(value) }))}
+              />
+            </label>
+          </div>
+        ) : (
+          <div className={field}>
+            <div className="flex min-h-7 flex-wrap items-center justify-between gap-2">
+              {tr("Ciudad", "City")}
+              {bonusCity && location === "city" && bonusCity !== craftingCity && (
+                <button
+                  type="button"
+                  className={craftAction + " rounded-full px-3 py-1 text-xs text-ice!"}
+                  onClick={() => setCraftingCity(bonusCity)}
+                >
+                  {tr("Bono en", "Bonus in")} {bonusCity} · {tr("Aplicar", "Apply")}
                 </button>
               )}
             </div>
-            {autocompletePortal}
+            <GlassSelect
+              label={tr("Ciudad de crafteo", "Crafting city")}
+              value={craftingCity}
+              onChange={setCraftingCity}
+              options={CRAFTING_CITIES.map((value) => ({
+                value,
+                iconSrc: cityIcon(value),
+                label: value + (recipe && bonusCity === value ? " · +" + pct(recipe.bonus_pct) : ""),
+              }))}
+            />
           </div>
+        )}
+        {isHideoutMode && (
+          <p className="text-xs text-zinc-400">{tr("Según el mapa de tu zona negra", "Check your Black Zone map")}</p>
+        )}
+      </div>
+    </section>
+  );
 
-          {recentCrafts.length > 0 && (
-            <div className="space-y-2 pt-2">
-              <div className="text-[12px] font-medium text-zinc-500">
-                {isEs ? "Recientes" : "Recent"}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {recentCrafts.map((item) => {
-                  const label = isEs ? item.nameEs : item.nameEn;
-                  const iconId = buildEnchantedItemId(
-                    item.baseId,
-                    item.enchantment,
-                  );
-                  return (
-                    <div
-                      key={item.baseId}
-                      className="group inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#111113] py-1 pr-1.5 pl-1.5 text-[12.5px] font-medium text-zinc-200 transition-colors hover:border-white/[0.18] hover:bg-[#161619]"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleSelectRecent(item)}
-                        className="inline-flex items-center gap-2 pr-1 text-left"
-                      >
-                        <AlbionItemIcon itemId={iconId} size={22} alt={label} />
-                        <span>{label}</span>
-                        {item.enchantment > 0 && (
-                          <span className="tabular-nums text-[11px] text-zinc-400">
-                            .{item.enchantment}
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeRecentCraft(item.baseId)}
-                        aria-label={
-                          isEs ? `Quitar ${label}` : `Remove ${label}`
-                        }
-                        className="rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-100"
-                      >
-                        <X className="h-3 w-3" />
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+  if (!displayRecipe || !r || (calculationFailed && !recipeLoading)) {
+    return (
+      <div className={workspace}>
+        {controls}
+        <div
+          role="status"
+          className="flex flex-col items-center justify-center gap-3 py-10 text-zinc-400"
+        >
+          {recipeLoading || (recipe && !calculationFailed) ? (
+            tr("Cargando receta…", "Loading recipe…")
+          ) : (
+            <>
+              <h3 className="text-lg font-semibold text-zinc-100">
+                {calculationFailed
+                  ? tr(
+                      "No se pudo calcular la ganancia",
+                      "Could not calculate profit",
+                    )
+                  : tr("Sin receta disponible", "No recipe available")}
+              </h3>
+              <p>
+                {tr(
+                  "Prueba otro objeto o actualiza las recetas.",
+                  "Try another item or update recipes.",
+                )}
+              </p>
+              {syncRecipes}
+            </>
           )}
         </div>
       </div>
     );
   }
 
+  const configRow = "grid grid-cols-2 gap-4 lg:grid-cols-4";
+  const staleMaterials = resolvedMaterialsPricing.stale.size > 0;
+  const priced = !staleMaterials && r.materials.every((m) => m.unit_price_silver > 0);
+  const staleLabel = tr("Precio antiguo o sin fecha", "Old or undated price");
+  const hasSellPrice =
+    !missingSellPrice && !staleSale &&
+    r.gross_revenue_silver > 0 &&
+    calculation?.sellUnitPrice === effectiveSellUnitPrice;
+  const ready = priced && hasSellPrice;
+  const profitTone = (value: number) =>
+    value > 0
+      ? "text-[#4ADE80] [text-shadow:0_1px_8px_rgba(6,10,18,0.68)]"
+      : value < 0
+        ? "text-crimson [text-shadow:0_1px_8px_rgba(10,8,16,0.75),0_0_1px_rgba(10,8,16,0.85)]"
+        : "text-zinc-100 [text-shadow:0_1px_6px_rgba(6,10,18,0.55)]";
+  const tone = profitTone(ready ? r.net_profit : 0);
+  const profit = ready ? fmt(r.net_profit) : "—";
+  const markets = [
+    ...sellCityComparisons,
+    ...availableSellCities
+      .filter((city) => !sellCityComparisons.some((q) => q.city === city))
+      .map((city) => ({ city, unitPrice: null, netProfit: null, stale: false, outlier: false, quality: 0, date: "" })),
+  ];
+  const breakdown = [
+    [tr("Venta estimada", "Estimated sales") + " · " + fmt(r.total_output_units) + tr(" uds.", " units"),
+      hasSellPrice ? fmt(r.gross_revenue_silver) : "—"],
+    [tr("Coste real tras devolución", "Cost after returns"), priced ? fmt(-r.total_cost_silver) : "—"],
+    [tr("Impuesto de mercado", "Market tax") + " · " + pct(r.market_tax_pct) +
+      (r.setup_fee_pct ? tr(" + orden ", " + setup ") + pct(r.setup_fee_pct) : ""),
+      hasSellPrice ? fmt(-r.tax_and_setup_silver) : "—"],
+  ];
+  const tableGrid = "grid grid-cols-[minmax(0,1fr)_70px_120px_100px] items-center gap-3 px-4 text-right 2xl:px-6";
+  const buttonTitle = tr("Recuperar precio de mercado", "Restore market price");
+  function materialName(mat: CraftingRecipe["materials"][number]) {
+    const label = isEs ? mat.name_es : mat.name_en;
+    // The catalog falls back to a humanized ID for some artifacts.
+    return /^T[4-8] Artefact /i.test(label)
+      ? tr("Artefacto T", "Artifact T") + parseItemTier(mat.item_id)
+      : label;
+  }
+  const shoppingList = [
+    `${displayTitle} T${activeTier}.${effectiveEnchantment} × ${r.total_output_units}`,
+    ...r.materials.map((m, i) => {
+      const mat = displayRecipe.materials[i];
+      const city = resolvedMaterialsPricing.hints[m.item_id] || materialBuyReferenceCity;
+      return `${m.raw_total_qty} × ${materialName(mat)} · ${city}`;
+    }),
+  ].join("\n");
+  const copied = copiedList?.text === shoppingList;
+
   return (
-    <div className="space-y-4">
-      {/* User's Own Recent Craft Chips (only populated from items the user opened) */}
-      {recentCrafts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="mr-1 text-[11.5px] font-medium text-zinc-500">
-            {isEs ? "Recientes:" : "Recent:"}
-          </span>
-          {recentCrafts.map((item) => {
-            const isActive = item.baseId === selectedBaseId;
-            const label = isEs ? item.nameEs : item.nameEn;
-            const iconId = buildEnchantedItemId(item.baseId, item.enchantment);
-            return (
-              <div
-                key={item.baseId}
-                className={`group inline-flex items-center gap-1 rounded-lg border py-1 pr-1.5 pl-1.5 text-[12px] font-medium transition-colors ${
-                  isActive
-                    ? "border-white/25 bg-[#161619] text-white"
-                    : "border-white/[0.08] bg-[#111113] text-zinc-300 hover:border-white/[0.16] hover:bg-[#161619] hover:text-white"
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => handleSelectRecent(item)}
-                  className="inline-flex items-center gap-1.5 pr-1"
-                >
-                  <AlbionItemIcon itemId={iconId} size={20} alt={label} />
-                  <span>{label}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => removeRecentCraft(item.baseId)}
-                  aria-label={isEs ? `Quitar ${label}` : `Remove ${label}`}
-                  className="rounded p-0.5 text-zinc-500 opacity-0 transition-opacity group-hover:opacity-100 hover:text-zinc-100"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+    <div className={workspace + " pb-5"}>
+      {controls}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
+        <div className="min-w-0 space-y-5 xl:col-span-7">
+          <section className={panel + " grid min-h-[168px] items-center gap-x-4 gap-y-3 p-4 sm:grid-cols-[1fr_auto]"}>
+            <div>
+              <h3 className={heading}>{tr("Ganancia neta", "Net profit")} · {effectiveSellCity}</h3>
+              <div className={"font-display my-1.5 text-3xl leading-tight font-bold xl:text-4xl " + tone + " " + transitionDim}>
+                {ready && Math.abs(r.net_profit) >= 1000000000 ? formatCompactSilver(r.net_profit, language) : profit}
               </div>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Main Full-Width 2-Column Analytical Workspace */}
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[400px_minmax(0,1fr)] xl:grid-cols-[440px_minmax(0,1fr)]">
-        {/* LEFT COLUMN: Controls */}
-        <Panel className="space-y-4 p-5">
-          {/* 1. Item Search */}
-          <div className="space-y-1.5">
-            <label className="text-[12px] font-medium text-zinc-400">
-              {isEs ? "Objeto a craftear" : "Item to craft"}
-            </label>
-            <div ref={searchBoxRef} className="relative">
-              <div ref={searchInputWrapRef} className="relative">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-400" />
-                <input
-                  value={searchQuery}
-                  onFocus={() => {
-                    setDropdownOpen(true);
-                    updateDropdownPosition();
-                  }}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    setDropdownOpen(true);
-                  }}
-                  onKeyDown={(e) => void handleSearchKeyDown(e)}
-                  placeholder={
-                    isEs
-                      ? "Buscar arma, armadura, bolsa, capa, comida..."
-                      : "Search weapon, armor, bag, cape, food..."
-                  }
-                  className="wl-input w-full rounded-lg py-2 pr-8 pl-9 text-[13px]"
-                />
-                {searchQuery && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSearchQuery("");
-                      setDropdownOpen(false);
-                    }}
-                    className="absolute top-2.5 right-2.5 text-zinc-400 hover:text-zinc-100"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                )}
-              </div>
-              {autocompletePortal}
-            </div>
-          </div>
-
-          {/* 2. Tier & Enchantment */}
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-medium text-zinc-400">
-                Tier
-              </label>
-              <div className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
-                {TIERS.map((tier) => {
-                  const active = activeTier === tier;
-                  return (
-                    <button
-                      key={tier}
-                      type="button"
-                      onClick={() => void handleTierSwitch(tier)}
-                      className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors ${
-                        active
-                          ? "bg-zinc-100 text-zinc-950"
-                          : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                      }`}
-                    >
-                      T{tier}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="flex items-center justify-between text-[12px] font-medium text-zinc-400">
-                <span>{isEs ? "Encantamiento" : "Enchantment"}</span>
-                {!supportsEnchant && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-zinc-500">
-                    <Lock className="h-2.5 w-2.5" />
-                    .0
-                  </span>
-                )}
-              </label>
-              <div className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
-                {ENCHANTS.map((lvl) => {
-                  const active = effectiveEnchantment === lvl;
-                  const disabled = lvl > maxEnchant;
-                  return (
-                    <button
-                      key={lvl}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        setEnchantment(lvl);
-                        setSellPriceOverride(null);
-                        setMaterialPriceOverrides({});
-                      }}
-                      className={`tabular-nums rounded-md py-1.5 text-[12px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-30 ${
-                        active
-                          ? "bg-zinc-100 text-zinc-950"
-                          : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                      }`}
-                    >
-                      .{lvl}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-
-          {/* 3. Quantity */}
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <label className="text-[12px] font-medium text-zinc-400">
-                {isEs ? "Cantidad de crafteos" : "Craft quantity"}
-              </label>
-              {recipe && recipe.amount_crafted > 1 && (
-                <span className="tabular-nums text-[11.5px] text-zinc-400">
-                  ×{recipe.amount_crafted} ={" "}
-                  <strong className="text-zinc-200">
-                    {craftsQty * recipe.amount_crafted}{" "}
-                    {isEs ? "uds." : "units"}
-                  </strong>
-                </span>
-              )}
-            </div>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
-                {QUICK_QUANTITIES.map((q) => (
-                  <button
-                    key={q}
-                    type="button"
-                    onClick={() => setCraftsQty(q)}
-                    className={`tabular-nums rounded-md px-3 py-1 text-[12px] font-semibold transition-colors ${
-                      craftsQty === q
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                    }`}
-                  >
-                    {q}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="number"
-                min={1}
-                max={9999}
-                value={craftsQty}
-                onChange={(e) => {
-                  const val = Math.max(
-                    1,
-                    Math.min(9999, Math.trunc(Number(e.target.value) || 1)),
-                  );
-                  setCraftsQty(val);
-                }}
-                aria-label={isEs ? "Cantidad personalizada" : "Custom quantity"}
-                className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px] font-semibold"
-              />
-            </div>
-          </div>
-
-          {/* 4. Crafting Location (Cities + Black Zone Hideout) + Daily Bonus */}
-          <div className="space-y-3 border-t border-white/[0.07] pt-3.5">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="text-[12px] font-medium text-zinc-400">
-                  {isEs ? "Ubicación de crafteo" : "Crafting location"}
-                </label>
-                {recipe?.bonus_city && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isHideoutMode && recipeHasHoBiome) {
-                        setHoBiome(recipe.bonus_city!);
-                      } else {
-                        setCraftingCity(recipe.bonus_city!);
-                      }
-                    }}
-                    className={`inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors ${
-                      (
-                        isHideoutMode
-                          ? hoBiomeMatchesRecipe
-                          : craftingCity === recipe.bonus_city
-                      )
-                        ? "border-[#D4B475]/35 bg-[#D4B475]/10 text-[#D4B475]"
-                        : "border-white/[0.1] bg-white/[0.04] text-zinc-300 hover:border-[#D4B475]/30 hover:text-[#D4B475]"
-                    }`}
-                  >
-                    <Star className="h-3 w-3" />
-                    <span>
-                      {recipe.bonus_city} +{recipe.bonus_pct}%
-                    </span>
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-1.5">
-                {CRAFTING_CITIES.map((city) => {
-                  const isSelected = craftingCity === city;
-                  const isBonus = recipe?.bonus_city === city;
-                  return (
-                    <button
-                      key={city}
-                      type="button"
-                      onClick={() => setCraftingCity(city)}
-                      className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${
-                        isSelected
-                          ? isBonus
-                            ? "border-[#D4B475]/40 bg-[#161619] text-white"
-                            : "border-white/25 bg-[#161619] text-white"
-                          : isBonus
-                            ? "border-white/[0.11] bg-[#0D0D10] text-zinc-200 hover:border-[#D4B475]/35"
-                            : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
-                      }`}
-                    >
-                      <span className="truncate">{city}</span>
-                      {isBonus && (
-                        <Star className="h-3 w-3 shrink-0 text-[#D4B475]" />
-                      )}
-                    </button>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setCraftingCity(HIDEOUT_LOCATION_ID)}
-                  className={`flex items-center justify-between gap-1 rounded-lg border px-2.5 py-1.5 text-left text-[12px] font-medium transition-colors ${
-                    isHideoutMode
-                      ? hoBiomeMatchesRecipe
-                        ? "border-[#D4B475]/40 bg-[#161619] text-white"
-                        : "border-white/25 bg-[#161619] text-white"
-                      : "border-white/[0.07] bg-[#0D0D10] text-zinc-400 hover:border-white/[0.15] hover:text-zinc-200"
-                  }`}
-                >
-                  <span className="truncate">
-                    {isEs ? "Escondite (HO)" : "Hideout (HO)"}
-                  </span>
-                  {isHideoutMode && hoBiomeMatchesRecipe && (
-                    <Star className="h-3 w-3 shrink-0 text-[#D4B475]" />
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {!isHideoutMode && (
-              <label className="flex items-center gap-2 text-[12px] text-zinc-300">
-                <input
-                  type="checkbox"
-                  checked={island}
-                  onChange={(e) => setIsland(e.target.checked)}
-                />
-                {isEs ? "Isla de " : "Island of "}
-                {craftingCity}
-              </label>
-            )}
-
-            {/* Compact Outlands Hideout Controls (Power 1-9, Zone Quality Q1-Q6, Biome) */}
-            {isHideoutMode && (
-              <div className="space-y-2.5 rounded-lg border border-white/[0.08] bg-[#0D0D10] p-3">
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                    <label
-                      htmlFor="ho-biome-select"
-                      className="font-medium text-zinc-400"
-                    >
-                      {isEs ? "Bioma del HO" : "HO biome"}
-                    </label>
-                    <span
-                      className={`tabular-nums text-[11px] font-medium ${
-                        hoBiomeMatchesRecipe
-                          ? "text-[#D4B475]"
-                          : "text-zinc-500"
-                      }`}
-                    >
-                      {hoBiomeMatchesRecipe
-                        ? isEs
-                          ? "Especialidad activa"
-                          : "Specialty match"
-                        : isEs
-                          ? "Sin especialidad"
-                          : "No specialty"}
-                    </span>
-                  </div>
-                  <select
-                    id="ho-biome-select"
-                    value={hoBiome}
-                    onChange={(e) => setHoBiome(e.target.value)}
-                    className="wl-input w-full rounded-md px-2.5 py-1.5 text-[12px] font-medium"
-                  >
-                    {HO_BIOMES.map((biome) => (
-                      <option key={biome.city} value={biome.city}>
-                        {isEs ? biome.labelEs : biome.labelEn}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                    <span className="font-medium text-zinc-400">
-                      {isEs ? "Nivel de energía" : "Power level"}
-                    </span>
-                    <span className="tabular-nums text-[11px] text-zinc-300">
-                      +{formatBonusPct(hoGeneralistPct)}%
-                      {hoSpecialistPowerPct > 0 && (
-                        <span className="text-[#D4B475]">
-                          {" "}
-                          · +{formatBonusPct(hoSpecialistPowerPct)}%
-                        </span>
-                      )}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-9 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
-                    {HO_POWER_LEVELS.map((lv) => (
-                      <button
-                        key={lv}
-                        type="button"
-                        onClick={() => setHoPowerLevel(lv)}
-                        className={`tabular-nums rounded py-1 text-[11.5px] font-semibold transition-colors ${
-                          hoPowerLevel === lv
-                            ? "bg-zinc-100 text-zinc-950"
-                            : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                        }`}
-                      >
-                        {lv}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2 text-[11.5px]">
-                    <span className="font-medium text-zinc-400">
-                      {isEs ? "Calidad de zona" : "Zone quality"}
-                    </span>
-                    <span
-                      className={`tabular-nums text-[11px] ${
-                        hoQualityPct > 0 ? "text-[#D4B475]" : "text-zinc-500"
-                      }`}
-                    >
-                      +{hoQualityPct}%
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-6 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
-                    {HO_ZONE_QUALITIES.map((q) => (
-                      <button
-                        key={q}
-                        type="button"
-                        onClick={() => setHoZoneQuality(q)}
-                        className={`tabular-nums rounded py-1 text-[11.5px] font-semibold transition-colors ${
-                          hoZoneQuality === q
-                            ? "bg-zinc-100 text-zinc-950"
-                            : "text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                        }`}
-                      >
-                        Q{q}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Daily Production Bonus (0%, +10%, +20% presets + optional custom 0–50% input) */}
-            <div className="flex flex-wrap items-center justify-between gap-2.5">
-              <span className="text-[12px] font-medium text-zinc-400">
-                {isEs ? "Bono diario" : "Daily bonus"}
+              <span className={"text-sm text-zinc-400 " + transitionDim}>
+                {ready ? fmt(r.net_profit_per_item) + tr(" plata por unidad", " silver per unit")
+                  : staleMaterials || staleSale ? tr("Revisa los precios antiguos o sin fecha.", "Check old or undated prices.")
+                  : !priced ? tr("Faltan precios de materiales", "Missing material prices")
+                  : tr("Sin precio de venta", "No sell price")}
               </span>
-              <div className="flex items-center gap-1.5">
-                <div className="inline-flex items-center gap-1 overflow-hidden rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
-                  {DAILY_BONUS_OPTIONS.map((pct) => {
-                    const active =
-                      customDailyBonusStr === "" && dailyBonusPct === pct;
-                    return (
-                      <button
-                        key={pct}
-                        type="button"
-                        onClick={() => {
-                          setDailyBonusPct(pct);
-                          setCustomDailyBonusStr("");
-                        }}
-                        className={`tabular-nums rounded-md border-0 px-2.5 py-1 text-[11.5px] font-semibold outline-none transition-colors ${
-                          active
-                            ? "bg-zinc-100 text-zinc-950"
-                            : "bg-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
-                        }`}
-                      >
-                        {pct === 0 ? "0%" : `+${pct}%`}
-                      </button>
-                    );
-                  })}
+            </div>
+            <dl className={"min-w-56 space-y-1 " + transitionDim}>
+              {[
+                [tr("Rentabilidad", "Return"), ready && r.total_cost_silver ? pct(r.roi_percent) : "—"],
+                [tr("Precio de equilibrio", "Break-even price"), priced ? fmt(r.break_even_sell_price) : "—"],
+                ...(useFocus && ready && r.silver_per_focus !== null
+                  ? [[tr("Plata por Foco", "Silver per Focus"), decimal(r.silver_per_focus)]] : []),
+              ].map(([label, value]) => (
+                <div key={label} className="flex justify-between gap-3">
+                  <dt className="text-sm text-zinc-400">{label}</dt>
+                  <dd className="font-display text-lg font-semibold">{value}</dd>
                 </div>
-                <div className="relative w-[68px]">
-                  <input
-                    type="number"
-                    inputMode="numeric"
-                    min={0}
-                    max={50}
-                    step={1}
-                    value={customDailyBonusStr}
-                    placeholder="0–50"
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      if (raw.trim() === "") {
-                        setCustomDailyBonusStr("");
-                        setDailyBonusPct(0);
-                        return;
-                      }
-                      const parsed = Number(raw);
-                      if (!Number.isFinite(parsed)) return;
-                      const clamped = Math.min(
-                        50,
-                        Math.max(0, Math.round(parsed)),
-                      );
-                      setCustomDailyBonusStr(String(clamped));
-                      setDailyBonusPct(clamped);
-                    }}
-                    onBlur={() => {
-                      if (customDailyBonusStr.trim() === "") return;
-                      const parsed = Math.min(
-                        50,
-                        Math.max(
-                          0,
-                          Math.round(Number(customDailyBonusStr) || 0),
-                        ),
-                      );
-                      setDailyBonusPct(parsed);
-                      if (parsed === 0 || parsed === 10 || parsed === 20) {
-                        setCustomDailyBonusStr("");
-                      } else {
-                        setCustomDailyBonusStr(String(parsed));
-                      }
-                    }}
-                    aria-label={
-                      isEs
-                        ? "Bono diario personalizado (%)"
-                        : "Custom daily bonus (%)"
-                    }
-                    title={
-                      isEs
-                        ? "Bono personalizado de evento (0–50%)"
-                        : "Custom event bonus (0–50%)"
-                    }
-                    className={`wl-input no-spinners tabular-nums w-full rounded-lg py-1.5 pr-5 pl-2 text-right text-[11.5px] font-semibold ${
-                      customDailyBonusStr !== ""
-                        ? "!border-white/30 text-white"
+              ))}
+            </dl>
+            <div className="col-span-full flex flex-wrap items-center gap-3 border-t border-white/[0.08] pt-3 text-xs">
+              <label className="flex shrink-0 items-center gap-3 font-semibold">
+                {tr("Venta en ", "Sell in ")}
+                {effectiveSellCity}
+                <SilverInput
+                  language={language}
+                  value={effectiveSellUnitPrice}
+                  onChange={setSellPriceOverride}
+                  ariaLabel={tr("Precio de venta unitario", "Unit sell price")}
+                  className="wl-input h-9 w-40 rounded-lg px-3 text-right font-semibold"
+                  placeholder={tr("Precio por unidad", "Unit price")}
+                />
+              </label>
+              {sellPriceOverride !== null && (
+                <button
+                  type="button"
+                  className="text-zinc-400 hover:text-white"
+                  title={buttonTitle}
+                  aria-label={buttonTitle}
+                  onClick={() => setSellPriceOverride(null)}
+                >
+                  <RotateCcw size={14} />
+                </button>
+              )}
+              <span className="text-zinc-400">
+                {missingSellPrice
+                  ? tr(
+                      "Añade un precio para calcular la ganancia.",
+                      "Enter a price to calculate profit.",
+                    )
+                  : `${tr("plata por unidad", "silver per unit")}${
+                      saleQuality === 0 && autoSellInfo?.quality
+                        ? ` · ${qualityLabel(autoSellInfo.quality, language)}`
                         : ""
                     }`}
-                  />
-                  <span className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 text-[11px] text-zinc-500">
-                    %
-                  </span>
-                </div>
-              </div>
+              </span>
+              {staleSale && <span className="text-sapphire">{staleLabel}</span>}
+              {autoSellInfo?.outlier && sellPriceOverride === null && (
+                <span role="status" className="text-rose-300">{t.craftOutlier} · {t.craftReference}</span>
+              )}
+              {(missingSellPrice || staleSale || autoSellInfo?.outlier) && alternative && (
+                <button
+                  type="button"
+                  className="shrink-0 text-zinc-200 underline underline-offset-4"
+                  onClick={() => setMarket(alternative.city)}
+                >
+                  {alternative.city} ·{" "}
+                  {fmt(alternative.unitPrice)}
+                </button>
+              )}
             </div>
-          </div>
-
-          {/* 5. Focus, Spec Focus Cost & Editable Return Rate (RRR %) */}
-          <div className="space-y-3 border-t border-white/[0.07] pt-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+          </section>
+          <section className={panel + " flex flex-col"}>
+            <header className="flex flex-wrap items-center gap-2 px-4 py-3 2xl:px-6 2xl:py-5">
+              <h3 className={heading + " mr-auto"}>
+                {tr("Materiales a comprar", "Materials to buy")}
+              </h3>
               <button
                 type="button"
-                role="switch"
-                aria-checked={useFocus}
-                onClick={() => setUseFocus((v) => !v)}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[12.5px] font-semibold transition-colors ${
-                  useFocus
-                    ? "border-white/25 bg-zinc-100 text-zinc-950"
-                    : "border-white/[0.09] bg-[#0D0D10] text-zinc-300 hover:border-white/[0.18]"
-                }`}
+                aria-live="polite"
+                className={craftAction + " flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs"}
+                onClick={async () => {
+                  if (await copyToClipboard(shoppingList)) setCopiedList({ text: shoppingList });
+                  else onNotify(tr("No se pudo copiar la lista.", "Could not copy the list."));
+                }}
               >
-                <Flame
-                  className={`h-3.5 w-3.5 ${useFocus ? "text-zinc-900" : "text-zinc-500"}`}
-                />
-                <span>{isEs ? "Usar Foco" : "Use Focus"}</span>
-                <span className="tabular-nums text-[11px] opacity-80">
-                  +59%
-                </span>
+                {!copied && <Copy size={13} />}
+                {copied ? tr("Copiado ✓", "Copied ✓") : tr("Copiar lista", "Copy list")}
               </button>
-
-              {useFocus && hasReturnableMaterials && (
-                <div className="flex items-center gap-1.5">
-                  <label
-                    htmlFor="focus-per-item-input"
-                    className="text-[11.5px] font-medium text-zinc-400"
+              <span
+                className="rounded-full bg-sapphire/10 px-3 py-1 text-[11px] font-semibold text-ice"
+                title={String(r.effective_rrr_pct) + "%"}
+              >
+                {parsedRrrOverride !== null
+                  ? tr("Retorno manual", "Manual return")
+                  : tr("Retorno", "Return")}{" "}
+                · {pct(r.effective_rrr_pct)}
+              </span>
+            </header>
+            <div
+              className={
+                tableGrid +
+                " bg-white/[0.04] py-2 text-[11px] font-medium text-zinc-400 2xl:py-3 2xl:text-xs"
+              }
+            >
+              <span aria-hidden="true" />
+              <span>{tr("Cantidad", "Quantity")}</span>
+              <span>{tr("Precio unitario", "Unit price")}</span>
+              <span>Subtotal</span>
+            </div>
+            <ul className={"flex flex-col divide-y divide-white/[0.08] " + transitionDim}>
+              {r.materials.map((m, i) => {
+                const mat = displayRecipe.materials[i];
+                const name = materialName(mat);
+                const manual = materialPriceOverrides[m.item_id] !== undefined;
+                const city = resolvedMaterialsPricing.hints[m.item_id];
+                return (
+                  <li
+                    key={m.item_id + i}
+                    className={
+                      tableGrid + " py-2 text-[13px] 2xl:py-3 2xl:text-sm"
+                    }
                   >
-                    {isEs ? "Foco / crafteo" : "Focus / craft"}
-                  </label>
-                  <input
-                    id="focus-per-item-input"
-                    type="number"
-                    min={0}
-                    max={50000}
-                    value={
-                      focusOverrideStr !== null
-                        ? focusOverrideStr
-                        : String(defaultFocusEstimate)
-                    }
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setFocusOverrideStr(next === "" ? null : next);
-                    }}
-                    className="wl-input tabular-nums w-20 rounded-md px-2 py-1 text-right text-[12px] font-semibold"
-                  />
-                  {focusOverrideStr !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setFocusOverrideStr(null)}
-                      title={isEs ? "Restablecer estimación" : "Reset estimate"}
-                      className="text-[11px] text-zinc-400 hover:text-white"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              )}
+                    <div className="flex min-w-0 items-center gap-2.5 text-left">
+                      <AlbionItemIcon size={56} itemId={m.item_id} alt={name} />
+                      <div className="min-w-0">
+                        <div className="leading-snug font-semibold wrap-anywhere" title={name}>
+                          {name}
+                        </div>
+                        <span className="text-[11px] text-zinc-400">
+                          {manual
+                            ? "Manual"
+                            : city || tr("Sin precio", "No price")}
+                          {resolvedMaterialsPricing.stale.has(m.item_id) &&
+                            <span className="ml-1 text-sapphire">· {staleLabel}</span>}
+                          {!m.returnable && tr(" · Sin retorno", " · No returns")}
+                        </span>
+                      </div>
+                    </div>
+                    <span>
+                    {fmt(m.raw_total_qty)}
+                    <span className="block text-[11px] text-zinc-400">
+                      {tr("Uso", "Used")} · {decimal(m.effective_qty)}
+                    </span>
+                  </span>
+                  <div className="flex min-w-0 items-center gap-1">
+                      {manual && (
+                        <button
+                          type="button"
+                          title={buttonTitle}
+                          aria-label={buttonTitle + " · " + name}
+                          className="text-zinc-400 hover:text-white"
+                          onClick={() =>
+                            setMaterialPriceOverrides((prev) => {
+                              const next = { ...prev };
+                              delete next[m.item_id];
+                              return next;
+                            })
+                          }
+                        >
+                          <RotateCcw size={13} />
+                        </button>
+                      )}
+                      <SilverInput
+                        language={language}
+                        value={resolvedMaterialsPricing.prices[m.item_id] ?? 0}
+                        ariaLabel={tr("Precio de ", "Price of ") + name}
+                        placeholder={tr("Añadir", "Add")}
+                        className={control + " text-right"}
+                        onChange={(v) =>
+                          setMaterialPriceOverrides((prev) => ({
+                            ...prev,
+                            [m.item_id]: v,
+                          }))
+                        }
+                      />
+                    </div>
+                    <span className="font-display font-semibold">
+                      {m.unit_price_silver ? fmt(m.subtotal_silver) : "—"}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex items-center justify-between border-t border-white/[0.08] px-4 py-3 text-[13px] 2xl:px-6 2xl:py-5">
+              <span className="text-zinc-300">
+                {tr("Coste de materiales tras devolución", "Cost after returns")}
+              </span>
+              <strong className="font-display text-[17px]">
+                {priced ? fmt(r.materials_cost_silver) : "—"}
+              </strong>
             </div>
-
-            {useFocus && hasReturnableMaterials && (
-              <label className="flex items-center justify-between gap-2 text-[12px] text-zinc-400">
-                {isEs
-                  ? "Eficiencia de foco total (FCE)"
-                  : "Total focus cost efficiency (FCE)"}
-                <input
-                  type="number"
-                  min={0}
-                  value={totalFce}
-                  onChange={(e) => {
-                    setTotalFce(
-                      Math.max(
-                        0,
-                        Math.min(1_000_000, Math.trunc(Number(e.target.value))),
-                      ),
-                    );
-                    setFocusOverrideStr(null);
-                  }}
-                  className="wl-input w-24 rounded-md px-2 py-1 text-right tabular-nums"
-                />
-              </label>
+          </section>
+        </div>
+        <div className="min-w-0 space-y-5 xl:col-span-5">
+          <section className={panel + " p-4"}>
+            <h3 className={heading}>{tr("Mejores ciudades para vender", "Best cities to sell in")}</h3>
+            <div className="flex items-center gap-2 px-2 py-2 text-xs text-zinc-400">
+              <span>{includeSetupFee ? tr("Orden de venta", "Sell order") : tr("Venta instantánea", "Instant sale")}</span>
+              <span className="ml-auto">{tr("Precio unitario", "Unit price")}</span>
+              <span className="min-w-24 text-right">{tr("Ganancia", "Profit")}</span>
+            </div>
+            <div className={"divide-y divide-white/[0.06] " + transitionDim}>
+              {markets.map((c, i) => {
+                const hasQuote =
+                  priced && !c.stale && !c.outlier &&
+                  c.unitPrice !== null &&
+                  c.unitPrice > 0 &&
+                  c.netProfit !== null;
+                return (
+                  <button type="button" key={c.city} onClick={() => setMarket(c.city)}
+                    aria-pressed={sellPriceOverride === null && c.city === effectiveSellCity}
+                    className={"endurance-sunlight-hover endurance-press relative flex w-full items-center gap-2.5 rounded-lg px-2.5 aria-pressed:text-ice " +
+                      (sellPriceOverride === null && c.city === effectiveSellCity ? "bg-white/[0.09] shadow-[inset_0_0_0_1px_rgba(244,244,247,0.28)] " : "") +
+                      (i === 0 && hasQuote
+                        ? "bg-white/[0.06] py-3 text-base font-semibold text-white"
+                        : "py-2 text-[13px] text-zinc-300")}>
+                    <span className="w-5 font-display">{hasQuote ? "#" + (i + 1) : "—"}</span>
+                    <img src={cityIcon(c.city)} alt="" className="w-8 h-8 shrink-0 object-contain" />
+                    <span className="min-w-0 text-left">
+                      {c.city === "Black Market" ? tr("Mercado negro", "Black Market") : c.city}
+                      {finishedItem?.supports_quality && c.quality > 0 && (
+                        <span className="block text-[11px] font-medium text-slate-300">{qualityShortLabel(c.quality, language)}</span>
+                      )}
+                    </span>
+                    <span className="ml-auto text-right text-slate-300" title={formatExactUtcTooltip(c.date)}>
+                      {c.unitPrice && c.unitPrice > 0 ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}
+                      {c.outlier && <span className="block text-[11px] font-medium text-rose-300" title={t.craftReference}>
+                        {t.craftOutlier}
+                      </span>}
+                      {c.stale && <span className="block text-[11px] font-medium text-sapphire">
+                        {formatExactUtcTooltip(c.date) ? tr("Antiguo · >24 h", "Old · >24 h") : tr("Sin fecha", "Undated")}
+                      </span>}
+                    </span>
+                    <strong className={"min-w-24 text-right " + profitTone(hasQuote ? c.netProfit! : 0)}>
+                      {hasQuote ? fmt(c.netProfit!) : "—"}
+                    </strong>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+          <section className={panel + " flex flex-col px-4 2xl:px-6"}>
+            <header className="flex items-center justify-between gap-3 border-b border-white/[0.08] py-3 2xl:py-3">
+              <h3 className={heading}>
+                {tr("Resumen económico", "Economic summary")}
+              </h3>
+              <span className="text-xs text-zinc-400">{effectiveSellCity}</span>
+            </header>
+            <dl className={"flex flex-col gap-2 py-3 text-[13px] 2xl:gap-2 2xl:text-sm " + transitionDim}>
+              {breakdown.map(([label, value]) => (
+                <div
+                  key={label}
+                  className="flex items-baseline justify-between gap-3"
+                >
+                  <dt className="text-zinc-400">{label}</dt>
+                  <dd className="font-semibold">{value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="flex items-center justify-between border-t border-white/[0.08] py-4 font-semibold">
+              <div>
+                <span>{tr("Balance final", "Final balance")}</span>
+                {priced && !hasSellPrice && (
+                  <span className="block text-[11px] font-normal text-zinc-400">
+                    {staleSale ? staleLabel : tr("Sin precio de venta", "No sell price")}
+                  </span>
+                )}
+              </div>
+              <span className={"font-display text-xl " + tone + " " + transitionDim}>{profit}</span>
+            </div>
+            {journalTier > 0 && (
+              <p className="pb-3 text-xs text-zinc-400">
+                {tr("Diarios llenos", "Filled journals")} · {fmt(r.journal_yield)} · {fmt(r.journal_profit)} {tr("plata", "silver")}
+              </p>
             )}
-
-            {recipe && !hasReturnableMaterials && (
-              <div className="flex items-start gap-2 rounded-lg border border-white/[0.08] bg-[#0D0D10] px-3 py-2 text-[11.5px] leading-snug text-zinc-400">
-                <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-500" />
-                <span>
-                  {isEs
-                    ? "El foco no devuelve materiales en recetas reales o de mejora."
-                    : "Focus does not return materials on Royal or upgrade recipes."}
+          </section>
+        </div>
+      </div>
+      <section>
+        <div className="flex items-center border-t border-white/[0.08] py-1 text-xs">
+          <button
+            type="button"
+            className="endurance-press text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
+            aria-controls="craft-settings"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <SlidersHorizontal size={14} />
+            {tr("Opciones avanzadas", "Advanced settings")}
+            <ChevronDown
+              className={
+                "wl-slide " + (expanded ? "[transform:rotate(180deg)]" : "")
+              }
+              size={14}
+            />
+          </button>
+        </div>
+        <div
+          id="craft-settings"
+          hidden={!expanded}
+          className="endurance-swap mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
+        >
+          <div className="grid grid-cols-3 gap-4 2xl:gap-6">
+            <label className={field + " group"}>
+              <span className="relative w-fit cursor-help underline decoration-dotted underline-offset-4">
+                {tr("Eficiencia del foco (FCE)", "Focus cost efficiency (FCE)")}
+                <span id="craft-fce-help" role="tooltip"
+                  className="pointer-events-none absolute bottom-full left-0 z-10 mb-2 hidden w-64 rounded-lg border border-white/15 bg-slate-900/95 p-3 leading-relaxed text-white shadow-lg group-hover:block group-focus-within:block">
+                  {tr("Albion no publica tus especializaciones ni tu foco. Cada 10.000 de FCE reduce el coste a la mitad.",
+                    "Albion does not expose your specializations or focus. Every 10,000 FCE halves the cost.")}
                 </span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="font-medium text-zinc-400">
-                    {isEs ? "Tasa de retorno (RRR %)" : "Return rate (RRR %)"}
-                  </span>
-                  {hasReturnableMaterials && rrrOverrideStr !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setRrrOverrideStr(null)}
-                      className="inline-flex items-center gap-1 text-[11px] text-zinc-300 hover:text-white"
-                    >
-                      <RotateCcw className="h-2.5 w-2.5" />
-                      <span>Auto</span>
-                    </button>
-                  )}
-                </div>
-                <div className="relative">
-                  <input
-                    type="text"
-                    inputMode="decimal"
-                    disabled={!hasReturnableMaterials}
-                    value={
-                      !hasReturnableMaterials
-                        ? "0.00"
-                        : rrrOverrideStr !== null
-                          ? rrrOverrideStr
-                          : profitReport
-                            ? profitReport.effective_rrr_pct.toFixed(2)
-                            : "15.25"
-                    }
-                    onChange={(e) => {
-                      const next = e.target.value;
-                      setRrrOverrideStr(next.trim() === "" ? null : next);
-                    }}
-                    aria-label={
-                      isEs ? "Tasa de retorno (RRR %)" : "Return rate (RRR %)"
-                    }
-                    className={`wl-input tabular-nums w-full rounded-lg py-1.5 pr-7 pl-3 text-[13px] font-semibold disabled:cursor-not-allowed disabled:opacity-50 ${
-                      rrrOverrideStr !== null
-                        ? "border-white/30 text-white"
-                        : ""
-                    }`}
-                  />
-                  <span className="pointer-events-none absolute top-2 right-2.5 text-[12px] text-zinc-500">
-                    %
-                  </span>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <label className="block text-[12px] font-medium text-zinc-400">
-                  {isEs ? "Tasa estación /100 nut." : "Station fee /100 nut."}
-                </label>
-                <input
-                  type="number"
-                  min={0}
-                  max={9999}
-                  value={stationFeePer100}
-                  onChange={(e) =>
-                    setStationFeePer100(
-                      Math.max(0, Math.min(9999, Number(e.target.value) || 0)),
-                    )
-                  }
-                  className="wl-input tabular-nums w-full rounded-lg px-3 py-1.5 text-[13px] font-semibold"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-3 border-t border-white/[0.07] pt-3.5 text-[12px] text-zinc-400">
-            <label className="flex items-center justify-between gap-3">
-              {isEs ? "Diario de trabajador" : "Laborer journal"}
-              <select
-                value={journalTier}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                className={control}
+                aria-describedby="craft-fce-help"
+                value={totalFce || ""}
+                placeholder="0"
                 onChange={(e) => {
-                  setJournalTier(Number(e.target.value));
+                  setTotalFce(integer(e.target.value, 1000000));
+                  setFocusOverrideStr(null);
+                }}
+              />
+            </label>
+            <label className={field}>
+              {tr("Foco por crafteo", "Focus per craft")}
+              <input
+                type="number"
+                min={0}
+                max={1000000}
+                className={control}
+                value={focusOverrideStr ?? ""}
+                placeholder={fmt(r.focus_per_craft)}
+                onChange={(e) =>
+                  setFocusOverrideStr(
+                    e.target.value
+                      ? String(integer(e.target.value, 1000000))
+                      : null,
+                  )
+                }
+              />
+            </label>
+            <label className={field}>
+              {tr(
+                "Estación · plata por 100 de nutrición",
+                "Station · silver per 100 nutrition",
+              )}
+              <input
+                type="number"
+                min={0}
+                max={9999}
+                className={control}
+                value={stationFeePer100 || ""}
+                placeholder="0"
+                onChange={(e) =>
+                  setStationFeePer100(integer(e.target.value, 9999))
+                }
+              />
+            </label>
+          </div>
+          <div className={configRow}>
+            <label className={field}>
+              {tr("Bono diario (%)", "Daily bonus (%)")}
+              <input type="number" min={0} max={50} placeholder="0" className={control}
+                value={dailyBonus || ""} disabled={!r.has_returnable_materials}
+                onChange={e => setDailyBonus(integer(e.target.value, 50))} />
+            </label>
+            <label className={field}>
+              {tr("Retorno manual (%)", "Manual return rate (%)")}
+              <input
+                type="number"
+                min={0}
+                max={80}
+                step={0.01}
+                disabled={!r.has_returnable_materials}
+                value={rrrOverrideStr ?? ""}
+                placeholder={
+                  tr("Automático", "Automatic") + " · " + pct(r.effective_rrr_pct)
+                }
+                className={control}
+                onChange={(e) =>
+                  setRrrOverrideStr(
+                    e.target.value
+                      ? String(Math.min(80, Math.max(0, +e.target.value)))
+                      : null,
+                  )
+                }
+              />
+            </label>
+            <label className={field}>
+              {tr("Ciudad de venta", "Sell city")}
+              <GlassSelect
+                label={tr("Ciudad de venta", "Sell city")}
+                value={effectiveSellCity}
+                onChange={setMarket}
+                options={availableSellCities.map((value) => ({ value, label: value, iconSrc: cityIcon(value) }))}
+              />
+            </label>
+          <label className={field}>
+            {tr("Tipo de venta", "Sale type")}
+            <GlassSelect
+              label={tr("Tipo de venta", "Sale type")}
+              value={includeSetupFee ? "order" : "instant"}
+              onChange={(value) => {
+                setIncludeSetupFee(value === "order");
+                setSellPriceOverride(null);
+              }}
+              options={[
+                { value: "order", label: tr("Orden de venta · 2,5%", "Sell order · 2.5%") },
+                { value: "instant", label: tr("Venta instantánea · 0%", "Instant sale · 0%") },
+              ]}
+            />
+          </label>
+        </div>
+        {isHideoutMode && (
+          <div className="col-span-2 flex self-end gap-6 pb-2.5 text-xs text-zinc-400">
+            <span>Base · {pct(r.ho_generalist_pct)}</span>
+            <span>
+              {tr("Especialidad", "Specialty")} · {pct(r.ho_specialist_pct)}
+            </span>
+            <span>
+              {tr("Calidad", "Quality")} · {pct(r.ho_quality_pct)}
+            </span>
+          </div>
+          )}
+          <div className={configRow}>
+            <label className={field}>
+              {tr("Diario de trabajador", "Laborer journal")}
+              <GlassSelect
+                label={tr("Diario de trabajador", "Laborer journal")}
+                value={journalTier}
+                onChange={(value) => {
+                  setJournalTier(value);
                   setEmptyPrice(0);
                   setFilledPrice(0);
                 }}
-                className="wl-input rounded-md px-3 py-1.5 tabular-nums"
-              >
-                <option value={0}>{isEs ? "Sin diario" : "No journal"}</option>
-                {TIERS.map((tier) => (
-                  <option key={tier} value={tier}>
-                    T{tier}
-                  </option>
-                ))}
-              </select>
+                options={[
+                  { value: 0, label: tr("Sin diario", "No journal") },
+                  ...TIERS.map((value) => ({ value, label: "T" + value })),
+                ]}
+              />
             </label>
-            {journalTier > 0 && (
+            {journalTier > 0 ? (
               <>
-                <label className="flex items-center justify-between gap-3">
-                  {isEs
-                    ? "Fama para el diario por crafteo"
-                    : "Journal fame per craft"}
+                <label className={field}>
+                  {tr("Fama del diario por crafteo", "Journal fame per craft")}
                   <input
                     type="number"
-                    value={journalFame}
                     min={0}
+                    className={control}
+                    value={journalFame || ""}
+                    placeholder="0"
                     onChange={(e) =>
-                      setJournalFame(
-                        Math.max(
-                          0,
-                          Math.min(
-                            1_000_000_000,
-                            Math.trunc(Number(e.target.value)),
-                          ),
-                        ),
-                      )
+                      setJournalFame(integer(e.target.value, 1000000000))
                     }
-                    className="wl-input w-28 rounded-md px-2 py-1.5 tabular-nums"
                   />
                 </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label>
-                    {isEs ? "Precio vacío" : "Empty price"}
-                    <SilverInput
-                      language={language}
-                      value={emptyPrice}
-                      onChange={setEmptyPrice}
-                      className="wl-input mt-1 w-full rounded-md px-2 py-1.5 tabular-nums"
-                    />
-                  </label>
-                  <label>
-                    {isEs ? "Precio lleno" : "Filled price"}
-                    <SilverInput
-                      language={language}
-                      value={filledPrice}
-                      onChange={setFilledPrice}
-                      className="wl-input mt-1 w-full rounded-md px-2 py-1.5 tabular-nums"
-                    />
-                  </label>
-                </div>
+                <label className={field}>
+                  {tr("Precio del diario vacío", "Empty journal price")}
+                  <SilverInput
+                    language={language}
+                    value={emptyPrice}
+                    className={control}
+                    onChange={setEmptyPrice}
+                  />
+                </label>
+                <label className={field}>
+                  {tr("Precio del diario lleno", "Filled journal price")}
+                  <SilverInput
+                    language={language}
+                    value={filledPrice}
+                    className={control}
+                    onChange={setFilledPrice}
+                  />
+                </label>
               </>
+            ) : (
+              <span className="col-span-3 self-end pb-2.5 text-xs text-zinc-400">
+                {tr(
+                  "Elige un tier para incluir la ganancia de los diarios.",
+                  "Choose a journal tier to include journal income.",
+                )}
+              </span>
             )}
           </div>
-
-          {/* 6. Sell City & Market Tax */}
-          <div className="space-y-3 border-t border-white/[0.07] pt-3.5">
-            <div className="space-y-1.5">
-              <label className="text-[12px] font-medium text-zinc-400">
-                {isEs ? "Ciudad de venta" : "Sell city"}
-              </label>
-              <select
-                value={sellCity}
-                onChange={(e) => {
-                  setSellCity(e.target.value);
-                  setSellPriceOverride(null);
-                }}
-                className="wl-input w-full rounded-lg px-3 py-2 text-[13px] font-medium"
-              >
-                {SELL_CITIES.map((city) => (
-                  <option key={city} value={city}>
-                    {city}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex rounded-lg border border-white/[0.08] bg-[#09090B] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setPremiumTax(true)}
-                  className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
-                    premiumTax
-                      ? "bg-zinc-100 text-zinc-950"
-                      : "text-zinc-400 hover:text-zinc-100"
-                  }`}
-                >
-                  Premium 4%
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPremiumTax(false)}
-                  className={`rounded-md px-2.5 py-1 text-[12px] font-semibold transition-colors ${
-                    !premiumTax
-                      ? "bg-zinc-100 text-zinc-950"
-                      : "text-zinc-400 hover:text-zinc-100"
-                  }`}
-                >
-                  {isEs ? "Sin Premium 8%" : "No Premium 8%"}
-                </button>
-              </div>
-
-              <select
-                aria-label={isEs ? "Tipo de venta" : "Sale type"}
-                value={includeSetupFee ? "order" : "instant"}
-                onChange={(e) => {
-                  setIncludeSetupFee(e.target.value === "order");
-                  setSellPriceOverride(null);
-                }}
-                className="wl-input rounded-md px-2 py-1.5 text-[12px] tabular-nums"
-              >
-                <option value="order">
-                  {isEs ? "Orden de venta +2,5%" : "Sell order +2.5%"}
-                </option>
-                <option value="instant">
-                  {isEs ? "Venta instantánea" : "Instant sale"}
-                </option>
-              </select>
-            </div>
+          <div className="flex items-center justify-between gap-4 text-xs text-zinc-400">
+            <span className="text-ice">
+              {tr("Bono de producción", "Production bonus")} ·{" "}
+              {pct(r.total_production_bonus_pct)}
+              {!isHideoutMode && displayRecipe.bonus_pct > 0 && displayRecipe.bonus_city &&
+                " · " +
+                  tr("Especialidad de ", "Specialty in ") +
+                  displayRecipe.bonus_city}
+            </span>
+            {syncRecipes}
           </div>
-        </Panel>
-
-        {/* RIGHT COLUMN: Live Breakdown */}
-        <div className="min-w-0 space-y-5">
-          {/* Selected Item Header + Single-Batch Live Price Refresh */}
-          <Panel className="overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
-              <div className="flex min-w-0 items-center gap-3.5">
-                <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-[#09090B] p-1">
-                  <AlbionItemIcon
-                    itemId={targetItemId}
-                    size={48}
-                    alt={displayTitle}
-                    className="!rounded-md !border-0 !bg-transparent"
-                  />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-display truncate text-[17.5px] font-bold tracking-tight text-zinc-50">
-                    {displayTitle}
-                  </h3>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                    {activeTier > 0 && (
-                      <span className="tabular-nums rounded border border-white/[0.12] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
-                        T{activeTier}
-                        {supportsEnchant && effectiveEnchantment > 0
-                          ? `.${effectiveEnchantment}`
-                          : ""}
-                      </span>
-                    )}
-                    {recipe && (
-                      <span className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-zinc-300">
-                        {recipe.category}
-                      </span>
-                    )}
-                    {recipe && recipe.amount_crafted > 1 && (
-                      <span className="tabular-nums rounded border border-white/[0.12] bg-[#161619] px-1.5 py-0.5 font-semibold text-zinc-200">
-                        ×{recipe.amount_crafted} / craft
-                      </span>
-                    )}
-                    <span className="text-zinc-500">·</span>
-                    <span className="text-zinc-400">
-                      {serverLabel(server, language)}
-                    </span>
-                    {lastUpdatedLabel && (
-                      <>
-                        <span className="text-zinc-600">·</span>
-                        <span className="tabular-nums text-zinc-400">
-                          {lastUpdatedLabel}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                {cooldownRemaining > 0 && (
-                  <span className="tabular-nums inline-flex items-center gap-1.5 rounded-lg border border-white/[0.1] bg-[#161619] px-2.5 py-1.5 text-[12px] text-zinc-300">
-                    <Clock className="h-3.5 w-3.5 text-zinc-400" />
-                    <span>{cooldownRemaining}s</span>
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={!recipe || fetchingPrices}
-                  onClick={() => {
-                    if (recipe) void fetchBatchedPrices(recipe, server, true);
-                  }}
-                  className="wl-btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[12.5px]"
-                >
-                  <RefreshCw
-                    className={`h-3.5 w-3.5 ${fetchingPrices ? "animate-spin" : ""}`}
-                  />
-                  <span>{isEs ? "Actualizar precios" : "Refresh prices"}</span>
-                </button>
-              </div>
-            </div>
-          </Panel>
-
-          {recipeLoading ? (
-            <Panel className="flex items-center justify-center gap-2.5 py-14 text-[13px] text-zinc-400">
-              <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
-              <span>
-                {isEs
-                  ? "Cargando receta oficial..."
-                  : "Loading official recipe..."}
-              </span>
-            </Panel>
-          ) : recipe && !profitReport ? (
-            <Panel className="p-5 text-[13px] text-zinc-400">
-              {calculationFailed
-                ? isEs
-                  ? "No se pudo calcular la ganancia."
-                  : "Could not calculate profit."
-                : isEs
-                  ? "Calculando…"
-                  : "Calculating…"}
-            </Panel>
-          ) : !recipe || !profitReport ? (
-            <Panel className="space-y-3 p-6">
-              <div className="flex items-start gap-3">
-                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#D4B475]" />
-                <div className="space-y-1">
-                  <div className="text-[14.5px] font-semibold text-zinc-100">
-                    {isEs
-                      ? "Este objeto no tiene receta de crafteo verificada"
-                      : "This item has no verified crafting recipe"}
-                  </div>
-                  <p className="text-[13px] leading-relaxed text-zinc-400">
-                    {isEs
-                      ? "Este objeto puede no ser crafteable (recurso bruto, montura especial o reliquia) o requerir sincronizar el catálogo completo de recetas."
-                      : "This item may not be craftable (raw resource, special mount, or relic) or may require syncing the full recipe catalog."}
-                  </p>
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 pl-8">
-                <button
-                  type="button"
-                  disabled={syncingRecipes}
-                  onClick={() => void handleSyncFullRecipes()}
-                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px]"
-                >
-                  <Sparkles
-                    className={`h-3.5 w-3.5 text-zinc-400 ${syncingRecipes ? "animate-spin" : ""}`}
-                  />
-                  <span>
-                    {isEs
-                      ? "Sincronizar catálogo completo de recetas"
-                      : "Sync full official recipe catalog"}
-                  </span>
-                </button>
-              </div>
-            </Panel>
-          ) : (
-            <>
-              {/* TOP VERDICT CARD: Prominent Animated Rentabilidad Neta (ABOVE Materiales necesarios) */}
-              <Panel
-                className={`overflow-hidden transition-colors duration-200 ${
-                  missingSellPrice
-                    ? fetchingPrices
-                      ? "border-white/[0.08]"
-                      : "!border-[#D4B475]/25"
-                    : isProfitable
-                      ? "!border-[#52B788]/20"
-                      : "!border-[#D9535F]/25"
-                }`}
-              >
-                {/* Verdict Header + Editable Sell Unit Price */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3">
-                  <div className="flex items-center gap-2">
-                    <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                      {isEs ? "Rentabilidad neta" : "Net profitability"}
-                    </h4>
-                    <span className="tabular-nums rounded border border-white/[0.08] bg-[#161619] px-2 py-0.5 text-[11px] font-medium text-zinc-300">
-                      {recipe.amount_crafted > 1
-                        ? `${profitReport.crafts} × ${recipe.amount_crafted} = ${profitReport.total_output_units} ${isEs ? "uds." : "units"}`
-                        : `${profitReport.total_output_units} ${
-                            isEs
-                              ? profitReport.total_output_units === 1
-                                ? "ud."
-                                : "uds."
-                              : profitReport.total_output_units === 1
-                                ? "unit"
-                                : "units"
-                          }`}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 text-[12px]">
-                    <span className="text-zinc-400">
-                      {isEs
-                        ? `Venta en ${sellCity} (c/u):`
-                        : `Sell in ${sellCity} (ea):`}
-                    </span>
-                    <SilverInput
-                      value={effectiveSellUnitPrice}
-                      onChange={(next) => setSellPriceOverride(next)}
-                      language={language}
-                      ariaLabel={
-                        isEs ? "Precio de venta unitario" : "Unit sell price"
-                      }
-                      className={`wl-input tabular-nums w-32 rounded-md px-2.5 py-1 text-right text-[12.5px] font-bold ${
-                        sellPriceOverride !== null
-                          ? "border-white/30 text-white"
-                          : effectiveSellUnitPrice <= 0
-                            ? "border-[#D4B475]/40 bg-[#D4B475]/[0.07] text-[#D4B475]"
-                            : "text-[#D4B475]"
-                      }`}
-                    />
-                  </div>
-                </div>
-
-                {/* Headline Profit / Loss + ROI Band (or Calm Neutral/Amber State when Sell Price is 0) */}
-                {missingSellPrice ? (
-                  <div
-                    className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
-                      fetchingPrices ? "bg-[#0D0D10]" : "bg-[#D4B475]/[0.05]"
-                    }`}
-                  >
-                    <div className="space-y-2 px-5 py-5 sm:col-span-8">
-                      {fetchingPrices ? (
-                        <div className="flex items-center gap-2.5 text-[14px] font-medium text-zinc-300">
-                          <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
-                          <span>
-                            {isEs
-                              ? `Consultando precios en ${sellCity}...`
-                              : `Fetching prices in ${sellCity}...`}
-                          </span>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="flex items-center gap-2">
-                            <AlertTriangle className="h-4 w-4 shrink-0 text-[#D4B475]" />
-                            <span className="font-display text-[22px] font-bold leading-tight tracking-tight text-[#D4B475] sm:text-[24px]">
-                              {isEs ? "Sin precio de venta" : "No sell price"}
-                            </span>
-                          </div>
-                          <p className="text-[12.5px] leading-relaxed text-zinc-300">
-                            {isEs
-                              ? `No hay cotización registrada en ${sellCity}. Ingresa un precio manual arriba o cambia de ciudad de venta para calcular la ganancia.`
-                              : `No quote recorded in ${sellCity}. Enter a manual sell price above or switch sell city to calculate profit.`}
-                          </p>
-                          {alternativeSellCityValid &&
-                            autoSellInfo.alternativeCity && (
-                              <div className="pt-0.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setSellCity(autoSellInfo.alternativeCity!);
-                                    setSellPriceOverride(null);
-                                  }}
-                                  className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-[12px]"
-                                >
-                                  <span>
-                                    {isEs
-                                      ? `Cambiar a ${autoSellInfo.alternativeCity}`
-                                      : `Switch to ${autoSellInfo.alternativeCity}`}
-                                  </span>
-                                  <span className="tabular-nums font-semibold text-[#D4B475]">
-                                    (
-                                    {formatSilver(
-                                      autoSellInfo.alternativePrice,
-                                      language,
-                                    )}{" "}
-                                    {isEs ? "plata" : "silver"})
-                                  </span>
-                                </button>
-                              </div>
-                            )}
-                        </>
-                      )}
-                    </div>
-
-                    <div className="flex flex-col justify-center px-5 py-5 sm:col-span-4">
-                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
-                        ROI %
-                      </div>
-                      <div className="font-display tabular-nums mt-1.5 text-[30px] font-bold leading-none tracking-tight text-zinc-500">
-                        —
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <div
-                    className={`grid grid-cols-1 divide-y divide-white/[0.08] transition-colors duration-200 sm:grid-cols-12 sm:divide-x sm:divide-y-0 ${
-                      isProfitable
-                        ? "bg-[#52B788]/[0.05]"
-                        : "bg-[#D9535F]/[0.06]"
-                    }`}
-                  >
-                    <div className="px-5 py-5 sm:col-span-7">
-                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
-                        {isProfitable
-                          ? isEs
-                            ? "Ganancia neta"
-                            : "Net profit"
-                          : isEs
-                            ? "Pérdida neta"
-                            : "Net loss"}
-                      </div>
-                      <div
-                        className={`font-display tabular-nums mt-1.5 text-[34px] font-bold leading-none tracking-tight sm:text-[38px] ${
-                          isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                        }`}
-                      >
-                        {Math.round(animatedNetProfit) > 0 ? "+" : ""}
-                        {formatSilver(Math.round(animatedNetProfit), language)}
-                        <span className="ml-2 font-sans text-[13px] font-medium text-zinc-400">
-                          {isEs ? "plata" : "silver"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col justify-center px-5 py-5 sm:col-span-5">
-                      <div className="text-[12px] font-semibold tracking-tight text-zinc-400">
-                        ROI %
-                      </div>
-                      <div
-                        className={`font-display tabular-nums mt-1.5 text-[32px] font-bold leading-none tracking-tight sm:text-[36px] ${
-                          isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                        }`}
-                      >
-                        {animatedRoiPct > 0.05 ? "+" : ""}
-                        {animatedRoiPct.toFixed(1)}%
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex flex-wrap justify-between gap-2 border-t border-white/[0.08] px-5 py-3 text-[12px] text-zinc-300 tabular-nums">
-                  <span>
-                    {isEs
-                      ? "Precio de equilibrio por unidad"
-                      : "Break-even unit price"}{" "}
-                    ·{" "}
-                    {formatSilver(profitReport.break_even_sell_price, language)}
-                  </span>
-                  {profitReport.journal_fame_threshold > 0 && (
-                    <span>
-                      {isEs ? "Diarios llenos" : "Filled journals"} ·{" "}
-                      {profitReport.journal_yield}
-                      {" · "}
-                      {profitReport.journal_remaining_fame}/
-                      {profitReport.journal_fame_threshold}{" "}
-                      {isEs ? "fama" : "fame"}
-                      {" · "}
-                      {profitReport.journal_profit > 0 ? "+" : ""}
-                      {formatSilver(profitReport.journal_profit, language)}{" "}
-                      {isEs ? "plata" : "silver"}
-                    </span>
-                  )}
-                </div>
-
-                {/* Clickable Sell-City Quick Comparison Strip */}
-                {(sellCityComparisons.length >= 2 ||
-                  (missingSellPrice && sellCityComparisons.length >= 1)) && (
-                  <div className="border-t border-white/[0.08] bg-[#0D0D10] px-5 py-2.5">
-                    <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] font-medium text-zinc-500">
-                      <span>
-                        {isEs
-                          ? "Comparar venta por ciudad"
-                          : "Compare sell cities"}
-                      </span>
-                      {bestSellComparisonCity && (
-                        <span className="inline-flex items-center gap-1 text-[#D4B475]">
-                          <Star className="h-2.5 w-2.5" />
-                          <span>
-                            {isEs
-                              ? `Mejor: ${bestSellComparisonCity}`
-                              : `Best: ${bestSellComparisonCity}`}
-                          </span>
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {sellCityComparisons.map((entry) => {
-                        const isSelected = sellCity === entry.city;
-                        const isBest = entry.city === bestSellComparisonCity;
-                        const positive = entry.netProfit >= 0;
-                        return (
-                          <button
-                            key={entry.city}
-                            type="button"
-                            onClick={() => {
-                              setSellCity(entry.city);
-                              setSellPriceOverride(null);
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11.5px] transition-colors ${
-                              isSelected
-                                ? "border-white/25 bg-[#161619] text-white"
-                                : isBest
-                                  ? "border-[#D4B475]/30 bg-[#111113] text-zinc-200 hover:border-[#D4B475]/50 hover:bg-[#161619]"
-                                  : "border-white/[0.07] bg-[#111113] text-zinc-400 hover:border-white/[0.16] hover:text-zinc-100"
-                            }`}
-                          >
-                            {isBest && (
-                              <Star className="h-2.5 w-2.5 shrink-0 text-[#D4B475]" />
-                            )}
-                            <span className="font-medium">{entry.city}</span>
-                            <span
-                              className={`tabular-nums font-semibold ${
-                                positive ? "text-[#52B788]" : "text-[#D9535F]"
-                              }`}
-                            >
-                              {entry.netProfit > 0 ? "+" : ""}
-                              {formatCompactSilver(entry.netProfit, language)}
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                {/* Missing Material Price Guard Banner */}
-                {!fetchingPrices && missingPriceMaterials.length > 0 && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 border-t border-[#D4B475]/25 bg-[#D4B475]/[0.07] px-5 py-2.5 text-[12.5px] text-zinc-200"
-                  >
-                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D4B475]" />
-                    <div className="min-w-0 leading-snug">
-                      <span className="font-semibold text-[#D4B475]">
-                        {isEs
-                          ? `Falta precio en ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "es"} — la ganancia real puede ser menor`
-                          : `Missing price on ${missingPriceMaterials.length} material${missingPriceMaterials.length === 1 ? "" : "s"} — actual profit may be lower`}
-                      </span>
-                      <span className="ml-1.5 text-zinc-400">
-                        (
-                        {missingPriceMaterials
-                          .map((m) => (isEs ? m.name_es : m.name_en))
-                          .join(", ")}
-                        )
-                      </span>
-                    </div>
-                  </div>
-                )}
-
-                {/* Paired Supporting Metrics Strip: Coste total | Venta esperada | Por unidad | Plata / foco */}
-                <div className="grid grid-cols-2 divide-y divide-white/[0.07] border-t border-white/[0.08] bg-[#111113] lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-                  <div className="px-4 py-3.5">
-                    <div className="text-[11.5px] font-medium text-zinc-400">
-                      {isEs ? "Coste total" : "Total cost"}
-                    </div>
-                    <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-100">
-                      {formatSilver(Math.round(animatedTotalCost), language)}
-                    </div>
-                    <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
-                      {formatSilver(
-                        Math.round(
-                          profitReport.total_cost_silver /
-                            profitReport.total_output_units,
-                        ),
-                        language,
-                      )}{" "}
-                      /{isEs ? "ud." : "unit"}
-                    </div>
-                  </div>
-
-                  <div className="px-4 py-3.5">
-                    <div className="text-[11.5px] font-medium text-zinc-400">
-                      {isEs
-                        ? "Venta esperada (tras imp.)"
-                        : "Expected sell (after tax)"}
-                    </div>
-                    {missingSellPrice ? (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
-                          —
-                        </div>
-                        <div className="mt-0.5 truncate text-[11px] text-zinc-500">
-                          {isEs
-                            ? `Sin precio en ${sellCity}`
-                            : `No price in ${sellCity}`}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-[#D4B475]">
-                          {formatSilver(
-                            Math.round(animatedNetRevenue),
-                            language,
-                          )}
-                        </div>
-                        <div className="tabular-nums mt-0.5 truncate text-[11px] text-zinc-500">
-                          −
-                          {formatSilver(
-                            profitReport.tax_and_setup_silver,
-                            language,
-                          )}{" "}
-                          (
-                          {(
-                            profitReport.market_tax_pct +
-                            profitReport.setup_fee_pct
-                          ).toFixed(1)}
-                          %)
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="px-4 py-3.5">
-                    <div className="text-[11.5px] font-medium text-zinc-400">
-                      {isEs ? "Por unidad" : "Per unit"}
-                    </div>
-                    {missingSellPrice ? (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
-                          —
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-zinc-500">
-                          {isEs ? "Sin precio de venta" : "No sell price"}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div
-                          className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
-                            isProfitable ? "text-[#52B788]" : "text-[#D9535F]"
-                          }`}
-                        >
-                          {Math.round(animatedProfitPerUnit) > 0 ? "+" : ""}
-                          {formatSilver(
-                            Math.round(animatedProfitPerUnit),
-                            language,
-                          )}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
-                          {isEs ? "neto por unidad" : "net per unit"}
-                        </div>
-                      </>
-                    )}
-                  </div>
-
-                  <div className="px-4 py-3.5">
-                    <div className="text-[11.5px] font-medium text-zinc-400">
-                      {isEs ? "Plata por punto de foco" : "Silver per focus"}
-                    </div>
-                    {!profitReport.has_returnable_materials ? (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
-                          —
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-zinc-500">
-                          {isEs ? "Sin retorno" : "No return"}
-                        </div>
-                      </>
-                    ) : missingSellPrice ? (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-500">
-                          —
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-zinc-500">
-                          {useFocus
-                            ? isEs
-                              ? "Sin precio de venta"
-                              : "No sell price"
-                            : isEs
-                              ? "Activa Foco"
-                              : "Enable Focus"}
-                        </div>
-                      </>
-                    ) : profitReport.silver_per_focus !== null ? (
-                      <>
-                        <div
-                          className={`font-display tabular-nums mt-1 text-[17px] font-bold leading-tight ${
-                            profitReport.silver_per_focus >= 0
-                              ? "text-[#D4B475]"
-                              : "text-[#D9535F]"
-                          }`}
-                        >
-                          {Math.round(animatedSilverPerFocus) > 0 ? "+" : ""}
-                          {formatSilver(
-                            Math.round(animatedSilverPerFocus),
-                            language,
-                          )}
-                        </div>
-                        <div className="tabular-nums mt-0.5 text-[11px] text-zinc-500">
-                          {formatSilver(
-                            profitReport.total_focus_used,
-                            language,
-                          )}{" "}
-                          {isEs ? "foco total" : "total focus"}
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="font-display tabular-nums mt-1 text-[17px] font-bold leading-tight text-zinc-600">
-                          —
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-zinc-500">
-                          {isEs ? "Activa Foco" : "Enable Focus"}
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </Panel>
-
-              {/* MATERIALS TABLE: Directly beneath the top verdict strip */}
-              <Panel className="overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3.5">
-                  <div className="flex items-center gap-2">
-                    <Hammer className="h-4 w-4 text-zinc-400" />
-                    <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                      {isEs ? "Materiales necesarios" : "Required materials"}
-                    </h4>
-                  </div>
-                  <span className="tabular-nums text-[12px] text-zinc-400">
-                    RRR{" "}
-                    <strong className="font-semibold text-zinc-100">
-                      {profitReport.has_returnable_materials
-                        ? `${profitReport.effective_rrr_pct.toFixed(2)}%`
-                        : "0%"}
-                    </strong>
-                    {profitReport.has_returnable_materials &&
-                      profitReport.city_bonus_active && (
-                        <span className="ml-1.5 text-[#D4B475]">
-                          ·{" "}
-                          {isHideoutMode
-                            ? `${isEs ? "Escondite" : "Hideout"} Lv ${hoPowerLevel} Q${hoZoneQuality}`
-                            : `${craftingCity} +${recipe.bonus_pct}%`}
-                        </span>
-                      )}
-                  </span>
-                </div>
-
-                <div className="overflow-x-auto px-5 py-2.5">
-                  <table className="w-full text-left text-[12.5px]">
-                    <thead>
-                      <tr className="border-b border-white/[0.08] text-[11.5px] font-medium text-zinc-400">
-                        <th className="py-2 pr-3">
-                          {isEs ? "Material" : "Material"}
-                        </th>
-                        <th className="px-2 py-2 text-right">
-                          {isEs ? "Base" : "Raw"}
-                        </th>
-                        <th className="px-2 py-2 text-right">
-                          {isEs ? "Efectiva" : "Effective"}
-                        </th>
-                        <th className="px-2 py-2 text-right">
-                          {isEs ? "Precio unit." : "Unit price"}
-                        </th>
-                        <th className="py-2 pl-3 text-right">
-                          {isEs ? "Subtotal" : "Subtotal"}
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-white/[0.06]">
-                      {recipe.materials.map((mat, idx) => {
-                        const row = profitReport.materials[idx];
-                        const matName = isEs ? mat.name_es : mat.name_en;
-                        const cityHint =
-                          resolvedMaterialsPricing.hints[mat.item_id];
-                        const isOverridden =
-                          materialPriceOverrides[mat.item_id] !== undefined;
-                        const isMissingPrice =
-                          !fetchingPrices && row.unit_price_silver <= 0;
-
-                        return (
-                          <tr
-                            key={mat.item_id}
-                            className={`transition-colors ${
-                              isMissingPrice
-                                ? "bg-[#D4B475]/[0.04] hover:bg-[#D4B475]/[0.07]"
-                                : "hover:bg-white/[0.025]"
-                            }`}
-                          >
-                            <td className="py-2.5 pr-3">
-                              <div className="flex items-center gap-2.5">
-                                <AlbionItemIcon
-                                  itemId={mat.item_id}
-                                  size={34}
-                                  alt={matName}
-                                />
-                                <div className="min-w-0">
-                                  <div className="truncate font-medium text-zinc-100">
-                                    {matName}
-                                  </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-500">
-                                    {!mat.returnable ? (
-                                      <span className="rounded border border-white/[0.12] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-zinc-300">
-                                        {isEs ? "Sin retorno" : "No return"}
-                                      </span>
-                                    ) : (
-                                      <span>
-                                        ×{mat.quantity}/
-                                        {isEs ? "craft" : "craft"}
-                                      </span>
-                                    )}
-                                    {isMissingPrice && (
-                                      <span className="rounded border border-[#D4B475]/35 bg-[#D4B475]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#D4B475]">
-                                        {isEs
-                                          ? "Falta precio"
-                                          : "Missing price"}
-                                      </span>
-                                    )}
-                                    {cityHint && (
-                                      <span className="truncate text-zinc-500">
-                                        · {cityHint}
-                                      </span>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </td>
-
-                            <td className="tabular-nums px-2 py-2.5 text-right text-zinc-300">
-                              {formatSilver(row.raw_total_qty, language)}
-                            </td>
-
-                            <td className="tabular-nums px-2 py-2.5 text-right font-medium text-zinc-100">
-                              {mat.returnable
-                                ? row.effective_qty.toFixed(1)
-                                : formatSilver(row.raw_total_qty, language)}
-                            </td>
-
-                            <td className="px-2 py-2.5 text-right">
-                              <SilverInput
-                                value={
-                                  resolvedMaterialsPricing.prices[
-                                    mat.item_id
-                                  ] ?? 0
-                                }
-                                onChange={(next) => {
-                                  setMaterialPriceOverrides((prev) => ({
-                                    ...prev,
-                                    [mat.item_id]: next,
-                                  }));
-                                }}
-                                language={language}
-                                ariaLabel={`${isEs ? "Precio de" : "Price for"} ${matName}`}
-                                className={`wl-input tabular-nums w-28 rounded-md px-2 py-1 text-right text-[12.5px] font-semibold ${
-                                  isMissingPrice
-                                    ? "!border-[#D4B475]/45 !bg-[#D4B475]/[0.08] text-[#D4B475]"
-                                    : isOverridden
-                                      ? "border-white/30 text-white"
-                                      : "text-[#D4B475]"
-                                }`}
-                              />
-                            </td>
-
-                            <td className="tabular-nums py-2.5 pl-3 text-right font-semibold text-zinc-100">
-                              {formatSilver(row.subtotal_silver, language)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Station & Item Value Footnote */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] bg-[#0D0D10] px-5 py-2.5 text-[12px] text-zinc-400">
-                  {recipe.item_value > 0 && (
-                    <span className="tabular-nums inline-flex items-center gap-1.5">
-                      <Info className="h-3.5 w-3.5 text-zinc-500" />
-                      <span>
-                        {isEs ? "Valor base:" : "Item value:"}{" "}
-                        <strong className="text-zinc-200">
-                          {formatSilver(recipe.item_value, language)}
-                        </strong>{" "}
-                        · {isEs ? "Tasa estación:" : "Station fee:"}{" "}
-                        <strong className="text-zinc-200">
-                          {formatSilver(
-                            profitReport.station_fee_silver,
-                            language,
-                          )}
-                        </strong>
-                      </span>
-                    </span>
-                  )}
-                  <span className="tabular-nums ml-auto">
-                    {isEs ? "Materiales:" : "Materials:"}{" "}
-                    <strong className="text-zinc-100">
-                      {formatSilver(
-                        profitReport.materials_cost_silver,
-                        language,
-                      )}
-                    </strong>
-                  </span>
-                </div>
-              </Panel>
-            </>
-          )}
         </div>
-      </div>
+      </section>
     </div>
   );
-}
+});

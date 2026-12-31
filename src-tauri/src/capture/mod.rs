@@ -2,8 +2,10 @@ pub mod debug;
 pub mod helper;
 pub mod opcodes;
 pub mod photon;
+mod silver;
 pub mod source;
 pub mod tracker;
+pub mod zvz;
 
 #[cfg(test)]
 mod tests;
@@ -22,6 +24,8 @@ use tokio::sync::broadcast;
 
 use crate::api::aodp::AodpClient;
 use crate::api::catalog::ItemCatalog;
+use crate::api::killboard::KillboardClient;
+use self::zvz::{GuildContext, ZvzControls, ZvzSnapshot};
 use crate::capture::opcodes::PhotonEventsConfig;
 use crate::capture::photon::PhotonDecoder;
 use crate::capture::source::{
@@ -35,29 +39,66 @@ use crate::capture::tracker::{
 use crate::core::config::AlbionServer;
 use crate::storage::db::Database;
 
-pub const EVENT_LIVE_SESSION: &str = "pandora://live-session";
-pub const EVENT_COMBAT_LOOT_UPDATE: &str = "pandora://combat-loot-update";
-pub const EVENT_LISTENER_STATUS: &str = "pandora://listener-status";
+pub const EVENT_LIVE_SESSION: &str = "endurance://live-session";
+pub const EVENT_COMBAT_LOOT_UPDATE: &str = "endurance://combat-loot-update";
+pub const EVENT_LISTENER_STATUS: &str = "endurance://listener-status";
 
-const DEBUG_LOG_FILENAME: &str = "pandora_events_debug.log";
+const DEBUG_LOG_FILENAME: &str = "endurance_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
-const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 200;
+const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 800;
+
+#[derive(Default)]
+struct WorkerSignal {
+    stopped: AtomicBool,
+    interrupt: Mutex<Option<source::StopHook>>,
+}
+
+impl WorkerSignal {
+    fn install(&self, hook: Option<source::StopHook>) {
+        let mut active = self.interrupt.lock().unwrap_or_else(|e| e.into_inner());
+        if self.stopped.load(Ordering::Acquire) {
+            drop(active);
+            if let Some(wake) = hook {
+                wake();
+            }
+        } else {
+            *active = hook;
+        }
+    }
+
+    fn request(&self) {
+        self.stopped.store(true, Ordering::Release);
+        let hook = self.interrupt.lock().unwrap_or_else(|e| e.into_inner()).take();
+        if let Some(wake) = hook {
+            wake();
+        }
+    }
+}
 
 struct WorkerHandle {
-    stop_flag: Arc<AtomicBool>,
+    stop_flag: Arc<WorkerSignal>,
     join: JoinHandle<()>,
 }
 
+impl WorkerHandle {
+    fn stop(self) {
+        self.stop_flag.request();
+        self.join.thread().unpark();
+        let _ = self.join.join();
+    }
+}
+
 struct CaptureControl {
+    revision: u64,
     enabled: bool,
     preferred_adapter: Option<String>,
     debug_log_enabled: bool,
     worker: Option<WorkerHandle>,
 }
 
-/// Manages Pandora's 100% passive UDP Photon listener, Tauri event emission,
+/// Manages Endurance's 100% passive UDP Photon listener, Tauri event emission,
 /// and live snapshot broadcasting (also consumed by the local read-only LAN QR server).
 pub struct CaptureManager {
     app_handle: AppHandle,
@@ -80,6 +121,7 @@ pub struct CaptureManagerInit {
     pub app_config_dir: PathBuf,
     pub initial_server: AlbionServer,
     pub initial_player_hint: Option<String>,
+    pub initial_weapon_hint: Option<String>,
     pub initial_enabled: bool,
     pub initial_adapter: Option<String>,
     pub initial_debug_log: bool,
@@ -95,6 +137,7 @@ impl CaptureManager {
             app_config_dir,
             initial_server,
             initial_player_hint,
+            initial_weapon_hint,
             initial_enabled,
             initial_adapter,
             initial_debug_log,
@@ -103,7 +146,9 @@ impl CaptureManager {
         let debug_log_path = app_data_dir.join(DEBUG_LOG_FILENAME);
 
         let mut tracker = SessionTracker::new(opcodes, initial_server);
+        tracker.zvz.configure(GuildContext::load(&db, initial_server, initial_player_hint.as_deref()));
         tracker.set_local_player_hint(initial_player_hint);
+        tracker.set_local_player_weapon_hint(initial_weapon_hint);
 
         let initial_state = if initial_enabled {
             ListenerConnectionState::Waiting
@@ -126,6 +171,7 @@ impl CaptureManager {
             debug_log_path: Some(debug_log_path.display().to_string()),
             opcodes_config_path: Some(opcodes_path.display().to_string()),
             detected_player_name: None,
+            profile_mismatch: None,
         };
 
         let (snapshot_tx, _) = broadcast::channel(64);
@@ -141,6 +187,7 @@ impl CaptureManager {
             status: Arc::new(RwLock::new(status)),
             snapshot_tx,
             control: Mutex::new(CaptureControl {
+                revision: 0,
                 enabled: initial_enabled,
                 preferred_adapter: initial_adapter,
                 debug_log_enabled: initial_debug_log,
@@ -149,7 +196,7 @@ impl CaptureManager {
         };
 
         if initial_enabled {
-            manager.restart_worker();
+            manager.start_worker(None, None);
         }
 
         manager
@@ -218,52 +265,124 @@ impl CaptureManager {
         build_permission_diagnostic(needs)
     }
 
-    pub fn set_server(&self, server: AlbionServer) {
-        let delta = {
+    pub fn select_profile(&self, server: AlbionServer, name: Option<String>, weapon: Option<String>) {
+        let guild = GuildContext::load(&self.db, server, name.as_deref());
+        let cleared_mismatch = {
             let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
-            if tracker.server() == server {
+            let had_mismatch = tracker.is_profile_mismatched();
+            let changed = tracker.select_profile(&self.db, server, name, weapon, Utc::now().timestamp_millis());
+            if tracker.detected_local_player().is_none_or(|(_, live)| {
+                guild.player.as_ref().is_none_or(|p| p.eq_ignore_ascii_case(&live))
+            }) {
+                tracker.zvz.configure(guild);
+            }
+            let cleared = had_mismatch && !tracker.is_profile_mismatched();
+            if !changed && !cleared {
                 return;
             }
-            let delta = tracker.drain_farming_delta(Utc::now().timestamp_millis(), true);
-            tracker.set_server(server);
-            delta
+            let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
+            st.profile_mismatch = tracker.profile_mismatch().cloned();
+            if changed {
+                st.detected_player_name = None;
+                st.packets_seen = 0;
+                st.events_decoded = 0;
+                st.loot_events = 0;
+                st.last_packet_at_ms = None;
+                if st.state == ListenerConnectionState::Connected {
+                    st.state = ListenerConnectionState::Waiting;
+                }
+            }
+            cleared
         };
-        if let Some(delta) = delta {
-            let _ = self.db.record_farming_delta(&delta);
-        }
-        self.status
-            .write()
-            .unwrap_or_else(|e| e.into_inner())
-            .detected_player_name = None;
+        let _ = cleared_mismatch;
         self.emit_all();
+    }
+
+    pub fn adopt_detected_session(&self) -> LiveTelemetrySnapshot {
+        let now_ms = Utc::now().timestamp_millis();
+        let adopted = {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.adopt_detected_session(&self.db, now_ms)
+        };
+        if let Some((server, name)) = adopted {
+            let guild = GuildContext::load(&self.db, server, name.as_deref());
+            {
+                let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                tracker.zvz.configure(guild);
+            }
+            let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
+            st.profile_mismatch = None;
+            st.detected_player_name = name;
+            st.packets_seen = 0;
+            st.events_decoded = 0;
+            st.loot_events = 0;
+            st.last_packet_at_ms = None;
+            if st.state == ListenerConnectionState::Connected {
+                st.state = ListenerConnectionState::Waiting;
+            }
+        }
+        self.emit_all();
+        self.current_snapshot()
+    }
+
+    // Keep large officer logs out of the combat and LAN telemetry paths.
+    pub fn zvz_snapshot(&self, session_id: Option<&str>, revision: Option<u64>) -> Option<ZvzSnapshot> {
+        let tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        let ledger = &tracker.zvz;
+        (session_id != Some(&ledger.session_id) || revision != Some(ledger.revision))
+            .then(|| ledger.snapshot())
+    }
+
+    pub fn update_zvz(&self, controls: ZvzControls) -> ZvzSnapshot {
+        let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+        tracker.zvz.set_controls(controls);
+        tracker.zvz.snapshot()
+    }
+
+    pub async fn sync_zvz_roster(&self, client: &KillboardClient) {
+        let (server, session, guild_id) = {
+            let tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            (tracker.server(), tracker.zvz.session_id.clone(), tracker.zvz.guild.id.clone())
+        };
+        let Some(id) = guild_id else { return };
+        if let Some(roster) = client.guild_roster(&self.db, server, &id).await {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.zvz.install_roster(&session, &id, roster.members);
+        }
     }
 
     /// Coalesce bursts into one request using Mercado's shared cache, rate limit
     /// and in-flight deduplication. Never wait for HTTP on the capture thread.
     pub fn start_loot_pricing(self: &Arc<Self>, aodp: Arc<AodpClient>) {
         let weak = Arc::downgrade(self);
+        let wake = self.tracker.lock().unwrap_or_else(|e| e.into_inner()).price_wake.clone();
         tauri::async_runtime::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                let Some(manager) = weak.upgrade() else { break };
-                let upgraded = {
+            let mut next_catalog_check = tokio::time::Instant::now();
+            while let Some(manager) = weak.upgrade() {
+                let (upgraded, delay_ms) = {
                     let now_ms = Utc::now().timestamp_millis();
                     let mut guard = manager.tracker.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.upgrade_unresolved_numeric_items(&manager.catalog, &manager.db, now_ms)
+                    let upgraded = if tokio::time::Instant::now() >= next_catalog_check {
+                        next_catalog_check = tokio::time::Instant::now() + Duration::from_secs(2);
+                        guard.upgrade_unresolved_numeric_items(&manager.catalog, &manager.db, now_ms)
+                    } else {
+                        false
+                    };
+                    (upgraded, guard.price_batch_delay_ms(now_ms))
                 };
-                let repriced = refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
+                let repriced = delay_ms == 0 &&
+                    refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
                 if upgraded || repriced {
                     manager.emit_all();
                 }
+                drop(manager);
+                if delay_ms > 0 {
+                    let until_catalog = next_catalog_check.saturating_duration_since(tokio::time::Instant::now());
+                    let wait = until_catalog.min(Duration::from_millis(delay_ms as u64));
+                    let _ = tokio::time::timeout(wait, wake.notified()).await;
+                }
             }
         });
-    }
-
-    pub fn set_local_player_hint(&self, name: Option<String>) {
-        self.tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .set_local_player_hint(name);
     }
 
     pub fn configure(
@@ -282,12 +401,20 @@ impl CaptureManager {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             let changed = ctrl.enabled != enabled || ctrl.preferred_adapter != clean_adapter;
+            if changed {
+                ctrl.revision = ctrl.revision.wrapping_add(1);
+            }
             ctrl.enabled = enabled;
             ctrl.preferred_adapter = clean_adapter.clone();
             ctrl.debug_log_enabled = debug_log_enabled;
-            changed || (enabled && ctrl.worker.is_none())
+            changed || (enabled && ctrl.worker.as_ref().is_none_or(|worker| worker.join.is_finished()))
         };
 
+        // Drain the old worker before publishing a new state. An in-flight
+        // packet or adapter open must never overwrite Disabled or Waiting.
+        if needs_restart {
+            self.stop_worker();
+        }
         {
             let mut st = self
                 .status
@@ -295,8 +422,12 @@ impl CaptureManager {
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             st.enabled = enabled;
             st.debug_log_enabled = debug_log_enabled;
-            if !enabled {
-                st.state = ListenerConnectionState::Disabled;
+            if needs_restart || !enabled {
+                st.state = if enabled {
+                    ListenerConnectionState::Waiting
+                } else {
+                    ListenerConnectionState::Disabled
+                };
                 st.error_message = None;
                 st.diagnostic = Some(build_permission_diagnostic(false));
             }
@@ -304,9 +435,8 @@ impl CaptureManager {
 
         if needs_restart {
             if enabled {
-                self.restart_worker();
+                self.start_worker(None, None);
             } else {
-                self.stop_worker();
                 let now_ms = Utc::now().timestamp_millis();
                 flush_farming_to_db(&self.tracker, &self.db, now_ms, true);
                 self.tracker
@@ -322,11 +452,11 @@ impl CaptureManager {
 
     pub fn reset_session(&self) -> LiveTelemetrySnapshot {
         let now_ms = Utc::now().timestamp_millis();
-        flush_farming_to_db(&self.tracker, &self.db, now_ms, true);
-        self.tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .reset_session(now_ms);
+        {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.flush_farming(&self.db, now_ms, true);
+            tracker.reset_session(now_ms);
+        }
         self.emit_all();
         self.current_snapshot()
     }
@@ -357,13 +487,14 @@ impl CaptureManager {
     /// - On Windows: checks `wpcap.dll` availability safely without crashing and returns actionable
     ///   Npcap guidance if not installed.
     pub fn authorize_live_capture(&self) -> Result<ListenerStatusPayload, String> {
-        let preferred_adapter = {
+        let (preferred_adapter, revision) = {
             let mut ctrl = self
                 .control
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             ctrl.enabled = true;
-            ctrl.preferred_adapter.clone()
+            ctrl.revision = ctrl.revision.wrapping_add(1);
+            (ctrl.preferred_adapter.clone(), ctrl.revision)
         };
 
         #[cfg(target_os = "linux")]
@@ -373,7 +504,7 @@ impl CaptureManager {
 
             // If direct capture already works (e.g., user already ran setcap), use it directly.
             if let Ok(direct_src) = PcapPacketSource::open(preferred_adapter.as_deref()) {
-                self.spawn_worker_with_source(Box::new(direct_src));
+                self.start_worker(Some(Box::new(direct_src)), Some(revision));
                 return Ok(self.current_status());
             }
 
@@ -411,7 +542,7 @@ impl CaptureManager {
 
             match helper_result {
                 Ok(helper_src) => {
-                    self.spawn_worker_with_source(Box::new(helper_src));
+                    self.start_worker(Some(Box::new(helper_src)), Some(revision));
                     Ok(self.current_status())
                 }
                 Err(err) => {
@@ -451,7 +582,7 @@ impl CaptureManager {
             }
             match PcapPacketSource::open(preferred_adapter.as_deref()) {
                 Ok(src) => {
-                    self.spawn_worker_with_source(Box::new(src));
+                    self.start_worker(Some(Box::new(src)), Some(revision));
                     Ok(self.current_status())
                 }
                 Err(err) => {
@@ -474,92 +605,33 @@ impl CaptureManager {
     }
 
     pub fn stop_worker(&self) {
-        let old = {
-            let mut ctrl = self
-                .control
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ctrl.worker.take()
-        };
-        if let Some(worker) = old {
-            worker.stop_flag.store(true, Ordering::Relaxed);
-            let _ = worker.join.join();
+        let mut ctrl = self.control.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(worker) = ctrl.worker.take() {
+            worker.stop();
         }
     }
 
-    fn spawn_worker_with_source(&self, source: Box<dyn PacketSource>) {
-        self.stop_worker();
-
-        {
-            let mut st = self
-                .status
-                .write()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            st.enabled = true;
-            st.state = ListenerConnectionState::Waiting;
-            st.adapter_id = Some(source.adapter_id().to_string());
-            st.adapter_label = Some(source.adapter_label().to_string());
-            st.diagnostic = Some(build_permission_diagnostic(false));
-            st.error_message = None;
-            st.opcodes_config_path = Some(self.opcodes_config_path.display().to_string());
-        }
-        self.emit_all();
-
-        let stop_flag = Arc::new(AtomicBool::new(false));
-        let thread_stop = Arc::clone(&stop_flag);
-        let app_handle = self.app_handle.clone();
-        let db = Arc::clone(&self.db);
-        let catalog = Arc::clone(&self.catalog);
-        let tracker = Arc::clone(&self.tracker);
-        let status = Arc::clone(&self.status);
-        let snapshot_tx = self.snapshot_tx.clone();
-        let debug_log_path = self.debug_log_path.clone();
-        let opcodes_config_path = self.opcodes_config_path.clone();
-
-        let join = std::thread::Builder::new()
-            .name("pandora-udp-listener".to_string())
-            .spawn(move || {
-                run_capture_loop_with_source(
-                    source,
-                    thread_stop,
-                    app_handle,
-                    db,
-                    catalog,
-                    tracker,
-                    status,
-                    snapshot_tx,
-                    debug_log_path,
-                    opcodes_config_path,
-                );
-            });
-
-        if let Ok(handle) = join {
-            let mut ctrl = self
-                .control
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ctrl.worker = Some(WorkerHandle {
-                stop_flag,
-                join: handle,
-            });
-        }
-    }
-
-    fn restart_worker(&self) {
-        self.stop_worker();
-
-        let (enabled, preferred_adapter) = {
-            let ctrl = self
-                .control
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (ctrl.enabled, ctrl.preferred_adapter.clone())
-        };
-        if !enabled {
+    fn start_worker(&self, source: Option<Box<dyn PacketSource>>, authorization: Option<u64>) {
+        // Serialize replacement including join. An authorization dialog that
+        // completed after Disable or an adapter change cannot revive its worker.
+        let mut ctrl = self.control.lock().unwrap_or_else(|e| e.into_inner());
+        if !ctrl.enabled || authorization.is_some_and(|revision| ctrl.revision != revision) {
             return;
         }
-
-        let stop_flag = Arc::new(AtomicBool::new(false));
+        if let Some(worker) = ctrl.worker.take() {
+            worker.stop();
+        }
+        let preferred_adapter = ctrl.preferred_adapter.clone();
+        if let Some(source) = &source {
+            let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
+            st.enabled = true;
+            st.state = ListenerConnectionState::Waiting;
+            st.adapter_id = Some(source.adapter_id().to_owned());
+            st.adapter_label = Some(source.adapter_label().to_owned());
+            st.diagnostic = Some(build_permission_diagnostic(false));
+            st.error_message = None;
+        }
+        let stop_flag = Arc::new(WorkerSignal::default());
         let thread_stop = Arc::clone(&stop_flag);
         let app_handle = self.app_handle.clone();
         let db = Arc::clone(&self.db);
@@ -571,9 +643,10 @@ impl CaptureManager {
         let opcodes_config_path = self.opcodes_config_path.clone();
 
         let join = std::thread::Builder::new()
-            .name("pandora-udp-listener".to_string())
+            .name("endurance-udp-listener".to_string())
             .spawn(move || {
                 run_capture_loop(
+                    source,
                     thread_stop,
                     preferred_adapter,
                     app_handle,
@@ -587,15 +660,13 @@ impl CaptureManager {
                 );
             });
 
-        if let Ok(handle) = join {
-            let mut ctrl = self
-                .control
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ctrl.worker = Some(WorkerHandle {
-                stop_flag,
-                join: handle,
-            });
+        match join {
+            Ok(join) => ctrl.worker = Some(WorkerHandle { stop_flag, join }),
+            Err(error) => {
+                let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
+                st.state = ListenerConnectionState::Error;
+                st.error_message = Some(error.to_string());
+            }
         }
     }
 
@@ -626,7 +697,8 @@ impl Drop for CaptureManager {
 
 #[allow(clippy::too_many_arguments)]
 fn run_capture_loop(
-    stop_flag: Arc<AtomicBool>,
+    mut initial: Option<Box<dyn PacketSource>>,
+    stop_flag: Arc<WorkerSignal>,
     preferred_adapter: Option<String>,
     app_handle: AppHandle,
     db: Arc<Database>,
@@ -637,49 +709,77 @@ fn run_capture_loop(
     debug_log_path: PathBuf,
     opcodes_config_path: PathBuf,
 ) {
-    let source = match PcapPacketSource::open(preferred_adapter.as_deref()) {
-        Ok(src) => src,
-        Err(err) => {
-            let (state, needs_perm) = match &err {
-                CaptureSourceError::PermissionDenied(_) | CaptureSourceError::DriverMissing(_) => {
-                    (ListenerConnectionState::PermissionRequired, true)
-                }
-                _ => (ListenerConnectionState::Error, false),
-            };
-            let st_payload = {
-                let mut st = status
-                    .write()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                st.state = state;
-                st.diagnostic = Some(build_permission_diagnostic(needs_perm));
-                st.error_message = Some(err.to_string());
-                st.opcodes_config_path = Some(opcodes_config_path.display().to_string());
-                st.clone()
-            };
-            let _ = app_handle.emit(EVENT_LISTENER_STATUS, &st_payload);
-            broadcast_snapshot(&tracker, &status, &snapshot_tx, Utc::now().timestamp_millis());
-            return;
+    let mut delay_secs = 1;
+    while !stop_flag.stopped.load(Ordering::Acquire) {
+        let source = match initial.take() {
+            Some(src) => Ok(src),
+            None => PcapPacketSource::open(preferred_adapter.as_deref())
+                .map(|src| Box::new(src) as Box<dyn PacketSource>),
+        };
+        let result = source.and_then(|source| {
+            if stop_flag.stopped.load(Ordering::Acquire) {
+                return Ok(());
+            }
+            let started = std::time::Instant::now();
+            let result = run_capture_loop_with_source(
+                source, Arc::clone(&stop_flag), app_handle.clone(), Arc::clone(&db),
+                Arc::clone(&catalog), Arc::clone(&tracker), Arc::clone(&status),
+                snapshot_tx.clone(), debug_log_path.clone(), opcodes_config_path.clone(),
+            );
+            if started.elapsed() > Duration::from_secs(30) {
+                delay_secs = 1;
+            }
+            result
+        });
+        let now_ms = Utc::now().timestamp_millis();
+        {
+            let mut current = tracker.lock().unwrap_or_else(|e| e.into_inner());
+            current.flush_farming(&db, now_ms, true);
+            current.set_connected(false, now_ms);
         }
-    };
+        let Err(error) = result else { break };
+        if stop_flag.stopped.load(Ordering::Acquire) {
+            break;
+        }
+        let needs_perm = matches!(error, CaptureSourceError::PermissionDenied(_) | CaptureSourceError::DriverMissing(_));
+        let changed = matches!(error, CaptureSourceError::NetworkChanged);
+        {
+            let mut st = status.write().unwrap_or_else(|e| e.into_inner());
+            st.state = if needs_perm {
+                ListenerConnectionState::PermissionRequired
+            } else if changed {
+                ListenerConnectionState::Waiting
+            } else {
+                ListenerConnectionState::Error
+            };
+            st.diagnostic = Some(build_permission_diagnostic(needs_perm));
+            st.error_message = (!changed).then(|| error.to_string());
+            st.adapter_id = preferred_adapter.clone();
+            st.adapter_label = None;
+            st.last_packet_at_ms = None;
+        }
+        let snap = build_snapshot_now(&tracker, &status, now_ms);
+        let _ = app_handle.emit(EVENT_LISTENER_STATUS, &snap.listener_status);
+        let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+        let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
+        let _ = snapshot_tx.send(snap);
+        if needs_perm {
+            break;
+        }
+        // Recreate the decoder and all handles on this same thread. No timer
+        // task can outlive a disable, profile change, or application exit.
+        if !changed {
+            std::thread::park_timeout(Duration::from_secs(delay_secs));
+            delay_secs = (delay_secs * 2).min(20);
+        }
+    }
 
-    run_capture_loop_with_source(
-        Box::new(source),
-        stop_flag,
-        app_handle,
-        db,
-        catalog,
-        tracker,
-        status,
-        snapshot_tx,
-        debug_log_path,
-        opcodes_config_path,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]
 fn run_capture_loop_with_source(
     mut source: Box<dyn PacketSource>,
-    stop_flag: Arc<AtomicBool>,
+    stop_flag: Arc<WorkerSignal>,
     app_handle: AppHandle,
     db: Arc<Database>,
     catalog: Arc<ItemCatalog>,
@@ -688,8 +788,10 @@ fn run_capture_loop_with_source(
     snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
     debug_log_path: PathBuf,
     opcodes_config_path: PathBuf,
-) {
-    {
+) -> Result<(), CaptureSourceError> {
+    stop_flag.install(source.stop_hook());
+    let mut adapter_id = source.adapter_id().to_owned();
+    let waiting = {
         let mut st = status
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -699,10 +801,12 @@ fn run_capture_loop_with_source(
         st.diagnostic = Some(build_permission_diagnostic(false));
         st.error_message = None;
         st.opcodes_config_path = Some(opcodes_config_path.display().to_string());
-        let _ = app_handle.emit(EVENT_LISTENER_STATUS, &*st);
-    }
+        st.clone()
+    };
+    let _ = app_handle.emit(EVENT_LISTENER_STATUS, &waiting);
 
     let mut decoder = PhotonDecoder::new();
+    let mut generation = tracker.lock().unwrap_or_else(|e| e.into_inner()).generation();
     let mut last_packet_at_ms: Option<i64> = None;
     let mut last_status_emit_ms: i64 = 0;
     let mut last_telemetry_emit_ms: i64 = 0;
@@ -710,12 +814,39 @@ fn run_capture_loop_with_source(
     let mut pending_session_emit = false;
     let mut pending_combat_emit = false;
 
-    while !stop_flag.load(Ordering::Relaxed) {
-        match source.next_datagram() {
+    while !stop_flag.stopped.load(Ordering::Acquire) {
+        let next = source.next_datagram();
+        if stop_flag.stopped.load(Ordering::Acquire) {
+            break;
+        }
+        match next {
             Ok(Some(datagram)) => {
                 let now_ms = datagram.timestamp_ms;
-                last_packet_at_ms = Some(now_ms);
-
+                if adapter_id != source.adapter_id() {
+                    adapter_id = source.adapter_id().to_owned();
+                    decoder = PhotonDecoder::new();
+                    let mut current = tracker.lock().unwrap_or_else(|e| e.into_inner());
+                    if last_packet_at_ms.is_some() {
+                        current.flush_farming(&db, now_ms, true);
+                        current.set_connected(false, now_ms);
+                    }
+                    let mut st = status.write().unwrap_or_else(|e| e.into_inner());
+                    st.adapter_id = Some(adapter_id.clone());
+                    st.adapter_label = Some(source.adapter_label().to_owned());
+                    st.state = ListenerConnectionState::Waiting;
+                }
+                {
+                    let current = tracker.lock().unwrap_or_else(|e| e.into_inner());
+                    if !current.accepts_packet(now_ms) {
+                        continue;
+                    }
+                    if generation != current.generation() {
+                        generation = current.generation();
+                        decoder = PhotonDecoder::new();
+                        pending_session_emit = false;
+                        pending_combat_emit = false;
+                    }
+                }
                 let messages = decoder.decode_udp_payload(
                     datagram.src_port,
                     datagram.dst_port,
@@ -728,13 +859,31 @@ fn run_capture_loop_with_source(
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
                     .debug_log_enabled;
 
-                let mut loot_events = 0;
-                let (session_changed, combat_changed, detected_player_update, debug_lines) = {
+                let mut loot_events = 0u64;
+                let (
+                    session_changed,
+                    combat_changed,
+                    detected_player_update,
+                    current_mismatch,
+                    debug_lines,
+                ) = {
                     let mut guard = tracker
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    let mut s_changed = guard.set_connected(true, now_ms);
-                    let mut c_changed = s_changed;
+                    if guard.generation() != generation {
+                        continue;
+                    }
+                    if !guard.accept_region(datagram.server_hint, &messages) {
+                        continue;
+                    }
+                    last_packet_at_ms = Some(now_ms);
+                    let mut s_changed = false;
+                    let mut c_changed = false;
+                    if !guard.is_profile_mismatched() {
+                        let connected_changed = guard.set_connected(true, now_ms);
+                        s_changed |= connected_changed;
+                        c_changed |= connected_changed;
+                    }
                     let mut d_changed = false;
                     let mut lines = Vec::new();
 
@@ -749,17 +898,22 @@ fn run_capture_loop_with_source(
                             }
                         }
                         let diff = guard.process_message(msg, now_ms, &catalog, &db);
-                        loot_events += u64::from(diff.loot_changed);
+                        loot_events = loot_events.saturating_add(u64::from(diff.loot_changed));
                         s_changed |= diff.session_changed;
                         c_changed |= diff.combat_loot_changed;
                         d_changed |= diff.detected_player_changed;
                     }
-                    let detected_update = if d_changed {
+                    if generation != guard.generation() {
+                        generation = guard.generation();
+                        decoder = PhotonDecoder::new();
+                    }
+                    let mismatch = guard.profile_mismatch().cloned();
+                    let detected_update = if d_changed && mismatch.is_none() {
                         guard.detected_local_player()
                     } else {
                         None
                     };
-                    (s_changed, c_changed, detected_update, lines)
+                    (s_changed, c_changed, detected_update, mismatch, lines)
                 };
 
                 if !debug_lines.is_empty() {
@@ -778,7 +932,11 @@ fn run_capture_loop_with_source(
                 pending_session_emit |= session_changed;
                 pending_combat_emit |= combat_changed;
 
-                let status_changed = {
+                let (status_changed, mismatch_changed_now) = {
+                    let current = tracker.lock().unwrap_or_else(|e| e.into_inner());
+                    if generation != current.generation() {
+                        continue;
+                    }
                     let mut st = status
                         .write()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -788,27 +946,40 @@ fn run_capture_loop_with_source(
                         st.detected_player_name = Some(detected_name.clone());
                         player_changed = true;
                     }
-                    st.state = ListenerConnectionState::Connected;
+                    let mismatch_changed = st.profile_mismatch != current_mismatch;
+                    if mismatch_changed {
+                        st.profile_mismatch = current_mismatch.clone();
+                    }
+                    let next_state = if st.profile_mismatch.is_some() {
+                        ListenerConnectionState::Waiting
+                    } else {
+                        ListenerConnectionState::Connected
+                    };
+                    st.state = next_state;
                     st.packets_seen = st.packets_seen.saturating_add(1);
                     let events = messages.iter().filter(|m| matches!(m, photon::PhotonMessage::EventData { .. })).count();
                     st.events_decoded = st.events_decoded.saturating_add(events as u64);
                     st.loot_events = st.loot_events.saturating_add(loot_events);
                     st.last_packet_at_ms = Some(now_ms);
-                    player_changed
-                        || prev_state != ListenerConnectionState::Connected
-                        || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
+                    (
+                        player_changed
+                            || mismatch_changed
+                            || prev_state != next_state
+                            || now_ms.saturating_sub(last_status_emit_ms) >= 2_000,
+                        mismatch_changed,
+                    )
                 };
 
-                // Throttle high-frequency combat/loot UI emissions to 5 Hz (200ms) so ZvZ bursts
-                // never stall the WebView while keeping immediate transition responsiveness.
-                let telemetry_due = (pending_session_emit || pending_combat_emit)
-                    && (status_changed
-                        || now_ms.saturating_sub(last_telemetry_emit_ms)
+                // Status heartbeats must not bypass the combat burst limit, except when a
+                // profile mismatch banner appears/changes so the user sees it immediately.
+                let telemetry_due = mismatch_changed_now
+                    || ((pending_session_emit || pending_combat_emit)
+                        && now_ms.saturating_sub(last_telemetry_emit_ms)
                             >= UI_TELEMETRY_EMIT_INTERVAL_MS);
 
                 if telemetry_due || status_changed {
                     let snap = build_snapshot_now(&tracker, &status, now_ms);
-                    if pending_session_emit && telemetry_due {
+                    if (pending_session_emit || mismatch_changed_now) && telemetry_due {
                         let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
                         pending_session_emit = false;
                     }
@@ -827,9 +998,13 @@ fn run_capture_loop_with_source(
                 }
             }
             Ok(None) => {
-                // Flush any coalesced UI telemetry delta promptly once packet burst quiets down.
+                // Idle polls are now much faster than the UI refresh interval.
+                // Keep the same limit even when packets arrive in short bursts.
                 let now_ms = Utc::now().timestamp_millis();
-                if pending_session_emit || pending_combat_emit {
+                if (pending_session_emit || pending_combat_emit)
+                    && now_ms.saturating_sub(last_telemetry_emit_ms)
+                        >= UI_TELEMETRY_EMIT_INTERVAL_MS
+                {
                     let snap = build_snapshot_now(&tracker, &status, now_ms);
                     if pending_session_emit {
                         let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
@@ -858,6 +1033,8 @@ fn run_capture_loop_with_source(
                             }
                         };
                         if was_connected {
+                            decoder = PhotonDecoder::new();
+                            last_packet_at_ms = None;
                             flush_farming_to_db(&tracker, &db, now_ms, true);
                             last_farming_flush_ms = now_ms;
                             tracker
@@ -874,39 +1051,13 @@ fn run_capture_loop_with_source(
                 }
             }
             Err(err) => {
-                let (state, needs_perm) = match &err {
-                    CaptureSourceError::PermissionDenied(_)
-                    | CaptureSourceError::DriverMissing(_) => {
-                        (ListenerConnectionState::PermissionRequired, true)
-                    }
-                    _ => (ListenerConnectionState::Error, false),
-                };
-                let now_ms = Utc::now().timestamp_millis();
-                flush_farming_to_db(&tracker, &db, now_ms, true);
-                tracker
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner())
-                    .set_connected(false, now_ms);
-                {
-                    let mut st = status
-                        .write()
-                        .unwrap_or_else(|poisoned| poisoned.into_inner());
-                    st.state = state;
-                    st.diagnostic = Some(build_permission_diagnostic(needs_perm));
-                    st.error_message = Some(err.to_string());
-                }
-                let snap = build_snapshot_now(&tracker, &status, now_ms);
-                let _ = app_handle.emit(EVENT_LISTENER_STATUS, &snap.listener_status);
-                let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
-                let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
-                let _ = snapshot_tx.send(snap);
-                std::thread::sleep(Duration::from_millis(500));
-                break;
+                stop_flag.install(None);
+                return Err(err);
             }
         }
     }
-
-    flush_farming_to_db(&tracker, &db, Utc::now().timestamp_millis(), true);
+    stop_flag.install(None);
+    Ok(())
 }
 
 async fn refresh_loot_prices(
@@ -915,46 +1066,50 @@ async fn refresh_loot_prices(
     aodp: &AodpClient,
 ) -> bool {
     let now_ms = Utc::now().timestamp_millis();
-    let (server, keys) = {
+    let (server, generation, keys) = {
         let mut guard = tracker.lock().unwrap_or_else(|e| e.into_inner());
-        (guard.server(), guard.due_prices(now_ms))
+        if guard.price_batch_delay_ms(now_ms) != 0 {
+            return false;
+        }
+        (guard.server(), guard.generation(), guard.due_prices(now_ms))
     };
     if keys.is_empty() {
         return false;
     }
-    let ids: Vec<_> = keys.iter().map(|(id, _)| id.clone()).collect();
+    // A concurrent market request may have already populated a usable quote.
+    // Live loot estimates need one price, not a complete city/quality matrix.
+    let mut ids: Vec<_> = keys.iter()
+        .filter(|(id, quality)| aodp.resolve_unit_price(db, server, id, *quality) <= 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.dedup();
     // Even on HTTP errors another concurrent market request may have populated SQLite.
     let fetch_res = aodp
         .fetch_catalog_slice_prices(
             db,
             server,
             &ids,
+            0,
             crate::api::aodp::LOOT_PRICE_CACHE_TTL_SECS,
             false,
         )
         .await;
     let retry_delay_ms = match &fetch_res {
-        Ok(resp) if resp.rate_limited => (resp.cooldown_secs.max(3) as i64) * 1_000,
+        Ok(resp) if resp.rate_limited => i64::try_from(resp.cooldown_secs.max(3)).unwrap_or(i64::MAX).saturating_mul(1_000),
         Err(_) => 5_000,
         Ok(_) => 60_000,
     };
     let mut changed = false;
     for (id, quality) in keys {
         let unit = aodp.resolve_unit_price(db, server, &id, quality);
+        let mut guard = tracker.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.generation() != generation {
+            return false;
+        }
         if unit > 0 {
-            changed |= tracker
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .apply_price(server, (id, quality), unit);
+            changed |= guard.apply_price(server, (id, quality), unit);
         } else {
-            tracker
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .reschedule_pending_price(
-                    server,
-                    (id, quality),
-                    now_ms.saturating_add(retry_delay_ms),
-                );
+            guard.reschedule_pending_price(server, (id, quality), now_ms.saturating_add(retry_delay_ms));
         }
     }
     changed
@@ -966,15 +1121,10 @@ fn flush_farming_to_db(
     now_ms: i64,
     finalize_partial_minute: bool,
 ) {
-    let delta = {
-        let mut guard = tracker
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.drain_farming_delta(now_ms, finalize_partial_minute)
-    };
-    if let Some(d) = delta {
-        let _ = db.record_farming_delta(&d);
-    }
+    tracker
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .flush_farming(db, now_ms, finalize_partial_minute);
 }
 
 fn build_snapshot_now(
@@ -1000,15 +1150,6 @@ fn build_snapshot_now(
         combat_loot,
         listener_status,
     }
-}
-
-fn broadcast_snapshot(
-    tracker: &Mutex<SessionTracker>,
-    status: &RwLock<ListenerStatusPayload>,
-    tx: &broadcast::Sender<LiveTelemetrySnapshot>,
-    now_ms: i64,
-) {
-    let _ = tx.send(build_snapshot_now(tracker, status, now_ms));
 }
 
 fn append_debug_lines(path: &PathBuf, lines: &[String]) {

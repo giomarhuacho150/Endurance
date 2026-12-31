@@ -8,13 +8,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::capture::source::{CaptureSourceError, PacketSource, PcapPacketSource, RawUdpDatagram};
+use crate::core::config::AlbionServer;
 
 pub const HELPER_MAGIC: &[u8; 4] = b"PND1";
 pub const FRAME_HEARTBEAT: u8 = 0x00;
 pub const FRAME_DATAGRAM: u8 = 0x01;
+pub const FRAME_DATAGRAM_WITH_SERVER: u8 = 0x02;
 pub const FRAME_ERROR: u8 = 0xFF;
 const MAX_FRAME_PAYLOAD_LEN: usize = 262_144;
 const MAX_MESSAGE_LEN: usize = 4_096;
+
+fn encode_server_tag(server: Option<AlbionServer>) -> u8 {
+    match server {
+        None => 0,
+        Some(AlbionServer::Americas) => 1,
+        Some(AlbionServer::Europe) => 2,
+        Some(AlbionServer::Asia) => 3,
+    }
+}
+
+fn decode_server_tag(tag: u8) -> Option<AlbionServer> {
+    match tag {
+        1 => Some(AlbionServer::Americas),
+        2 => Some(AlbionServer::Europe),
+        3 => Some(AlbionServer::Asia),
+        _ => None,
+    }
+}
 
 /// Encodes a single `RawUdpDatagram` frame for the capture helper stdout pipe.
 pub fn encode_datagram_frame(dgram: &RawUdpDatagram, out: &mut impl Write) -> io::Result<()> {
@@ -22,12 +42,16 @@ pub fn encode_datagram_frame(dgram: &RawUdpDatagram, out: &mut impl Write) -> io
     if payload_len > MAX_FRAME_PAYLOAD_LEN {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Oversized UDP frame"));
     }
-    out.write_all(&[FRAME_DATAGRAM])?;
+    if dgram.server_hint.is_some() {
+        out.write_all(&[FRAME_DATAGRAM_WITH_SERVER, encode_server_tag(dgram.server_hint)])?;
+    } else {
+        out.write_all(&[FRAME_DATAGRAM])?;
+    }
     out.write_all(&dgram.src_port.to_le_bytes())?;
     out.write_all(&dgram.dst_port.to_le_bytes())?;
     out.write_all(&dgram.timestamp_ms.to_le_bytes())?;
     out.write_all(&(payload_len as u32).to_le_bytes())?;
-    out.write_all(&dgram.payload[..payload_len])?;
+    out.write_all(&dgram.payload)?;
     out.flush()
 }
 
@@ -36,34 +60,27 @@ pub fn encode_heartbeat_frame(out: &mut impl Write) -> io::Result<()> {
     out.flush()
 }
 
-pub fn encode_error_frame(msg: &str, out: &mut impl Write) -> io::Result<()> {
-    let bytes = msg.as_bytes();
-    let len = bytes.len().min(MAX_MESSAGE_LEN);
-    out.write_all(&[FRAME_ERROR])?;
+fn write_message(msg: &str, tag: u8, out: &mut impl Write) -> io::Result<()> {
+    let len = msg.floor_char_boundary(MAX_MESSAGE_LEN);
+    let bytes = msg.as_bytes().get(..len).ok_or(io::ErrorKind::InvalidInput)?;
+    out.write_all(&[tag])?;
     out.write_all(&(len as u32).to_le_bytes())?;
-    out.write_all(&bytes[..len])?;
+    out.write_all(bytes)?;
     out.flush()
+}
+
+pub fn encode_error_frame(msg: &str, out: &mut impl Write) -> io::Result<()> {
+    write_message(msg, FRAME_ERROR, out)
 }
 
 pub fn encode_handshake_ok(adapter_id: &str, adapter_label: &str, out: &mut impl Write) -> io::Result<()> {
-    let info = format!("{adapter_id}\n{adapter_label}");
-    let bytes = info.as_bytes();
-    let len = bytes.len().min(MAX_MESSAGE_LEN);
     out.write_all(HELPER_MAGIC)?;
-    out.write_all(&[0x00])?;
-    out.write_all(&(len as u32).to_le_bytes())?;
-    out.write_all(&bytes[..len])?;
-    out.flush()
+    write_message(&format!("{adapter_id}\n{adapter_label}"), 0, out)
 }
 
 pub fn encode_handshake_err(msg: &str, out: &mut impl Write) -> io::Result<()> {
-    let bytes = msg.as_bytes();
-    let len = bytes.len().min(MAX_MESSAGE_LEN);
     out.write_all(HELPER_MAGIC)?;
-    out.write_all(&[FRAME_ERROR])?;
-    out.write_all(&(len as u32).to_le_bytes())?;
-    out.write_all(&bytes[..len])?;
-    out.flush()
+    write_message(msg, FRAME_ERROR, out)
 }
 
 /// Decodes a single helper frame from `reader`.
@@ -83,7 +100,16 @@ pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram
 
     match tag[0] {
         FRAME_HEARTBEAT => Ok(None),
-        FRAME_DATAGRAM => {
+        FRAME_DATAGRAM | FRAME_DATAGRAM_WITH_SERVER => {
+            let server_hint = if tag[0] == FRAME_DATAGRAM_WITH_SERVER {
+                let mut srv = [0u8; 1];
+                reader
+                    .read_exact(&mut srv)
+                    .map_err(|e| CaptureSourceError::CaptureFailed(e.to_string()))?;
+                decode_server_tag(srv[0])
+            } else {
+                None
+            };
             let mut hdr = [0u8; 16];
             reader
                 .read_exact(&mut hdr)
@@ -108,6 +134,7 @@ pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram
                 dst_port,
                 payload,
                 timestamp_ms,
+                server_hint,
             }))
         }
         FRAME_ERROR => {
@@ -140,33 +167,23 @@ pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram
 /// Invoked from `main.rs` BEFORE GTK/WebKit/Tauri initializes.
 /// Exits automatically when stdin closes (parent exit) or stdout pipe breaks.
 pub fn run_capture_helper_cli() -> ExitCode {
-    let args: Vec<String> = std::env::args().collect();
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|a| a == "--check") {
         let mut stdout = io::stdout().lock();
         let _ = writeln!(stdout, "PND1_HELPER_OK");
         return ExitCode::SUCCESS;
     }
-    let mut adapter: Option<String> = None;
-    let mut i = 1usize;
-    while i < args.len() {
-        if args[i] == "--adapter" {
-            if let Some(val) = args.get(i + 1) {
-                let clean = val.trim();
-                if !clean.is_empty() && !clean.eq_ignore_ascii_case("auto") {
-                    adapter = Some(clean.to_string());
-                }
-            }
-            i += 2;
-        } else {
-            i += 1;
-        }
-    }
+    let mut args = args.into_iter();
+    let adapter = args.find(|flag| flag == "--adapter")
+        .and_then(|_| args.next()?.into_string().ok())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
 
-    // Watch stdin for EOF so the helper terminates cleanly whenever Pandora closes.
+    // Watch stdin for EOF so the helper terminates cleanly whenever Endurance closes.
     let stop_flag = Arc::new(AtomicBool::new(false));
     let watchdog_stop = Arc::clone(&stop_flag);
     let _ = std::thread::Builder::new()
-        .name("pandora-helper-stdin-watchdog".to_string())
+        .name("endurance-helper-stdin-watchdog".to_string())
         .spawn(move || {
             let mut stdin = io::stdin().lock();
             let mut sink = [0u8; 64];
@@ -206,9 +223,32 @@ pub fn run_capture_helper_cli() -> ExitCode {
                     break;
                 }
             }
-            Err(err) => {
-                let _ = encode_error_frame(&err.to_string(), &mut stdout);
-                return ExitCode::from(3);
+            Err(mut err) => {
+                // Keep the existing, explicitly authorized helper alive on resume.
+                // Heartbeats let the parent expire the old decoder and roster.
+                drop(source);
+                loop {
+                    if matches!(err, CaptureSourceError::PermissionDenied(_) | CaptureSourceError::DriverMissing(_)) {
+                        let _ = encode_error_frame(&err.to_string(), &mut stdout);
+                        return ExitCode::from(3);
+                    }
+                    if stop_flag.load(Ordering::Acquire) || encode_heartbeat_frame(&mut stdout).is_err() {
+                        return ExitCode::SUCCESS;
+                    }
+                    match PcapPacketSource::open(adapter.as_deref()) {
+                        Ok(opened) => {
+                            source = opened;
+                            break;
+                        }
+                        Err(failure) => err = failure,
+                    }
+                    for _ in 0..20 {
+                        if stop_flag.load(Ordering::Acquire) {
+                            return ExitCode::SUCCESS;
+                        }
+                        std::thread::park_timeout(std::time::Duration::from_millis(100));
+                    }
+                }
             }
         }
     }
@@ -382,6 +422,12 @@ impl HelperPacketSource {
 
 #[cfg(target_os = "linux")]
 impl PacketSource for HelperPacketSource {
+    fn stop_hook(&mut self) -> Option<super::source::StopHook> {
+        // EOF wakes the helper watchdog even when the parent is reading stdout.
+        let stdin = self.child.stdin.take()?;
+        Some(Box::new(move || drop(stdin)))
+    }
+
     fn adapter_id(&self) -> &str {
         &self.adapter_id
     }
@@ -405,12 +451,12 @@ impl Drop for HelperPacketSource {
     }
 }
 
-/// On native (non-AppImage) Linux installations, invokes `pkexec setcap` once so Pandora
+/// On native (non-AppImage) Linux installations, invokes `pkexec setcap` once so Endurance
 /// gains permanent passive `cap_net_raw` without ever running as root.
 #[cfg(target_os = "linux")]
 pub fn grant_linux_native_setcap() -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map_err(|e| format!("No se pudo ubicar el ejecutable de Pandora ({e})"))?;
+        .map_err(|e| format!("No se pudo ubicar el ejecutable de Endurance ({e})"))?;
     let setcap_bin = if std::path::Path::new("/usr/bin/setcap").exists() {
         "/usr/bin/setcap"
     } else if std::path::Path::new("/sbin/setcap").exists() {
@@ -456,9 +502,18 @@ mod tests {
             dst_port: 54321,
             payload: vec![0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02],
             timestamp_ms: 1_750_000_123_456,
+            server_hint: None,
+        };
+        let eu_sample = RawUdpDatagram {
+            src_port: 5056,
+            dst_port: 54321,
+            payload: vec![0xCA, 0xFE],
+            timestamp_ms: 1_750_000_123_999,
+            server_hint: Some(AlbionServer::Europe),
         };
         encode_heartbeat_frame(&mut buf).expect("heartbeat");
         encode_datagram_frame(&sample, &mut buf).expect("datagram");
+        encode_datagram_frame(&eu_sample, &mut buf).expect("eu datagram");
         encode_error_frame("Operation not permitted (EPERM)", &mut buf).expect("error");
 
         let mut cursor = Cursor::new(buf);
@@ -467,6 +522,10 @@ mod tests {
             .expect("decode dgram")
             .expect("some dgram");
         assert_eq!(decoded, sample);
+        let decoded_eu = decode_next_frame(&mut cursor)
+            .expect("decode eu dgram")
+            .expect("some eu dgram");
+        assert_eq!(decoded_eu, eu_sample);
         let err = decode_next_frame(&mut cursor).expect_err("decode err");
         assert!(matches!(err, CaptureSourceError::PermissionDenied(_)));
     }

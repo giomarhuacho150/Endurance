@@ -1,23 +1,25 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { useDismissLayer } from "../lib/shortcuts";
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   Bell,
   CheckCheck,
   ChevronDown,
-  Home,
   Image as ImageIcon,
   LogOut,
-  Newspaper,
-  QrCode,
   Settings,
-  Shield,
-  Store,
-  Swords,
   Trash2,
-  TrendingUp,
   User,
 } from "lucide-react";
-import pandoraLogoWebp from "../assets/pandora-logo.webp";
+import enduranceLogoWebp from "../assets/endurance-logo.webp";
 import { PlayerAvatar } from "./PlayerAvatar";
+import { UpdatePill, type UpdateControls } from "./AppUpdates";
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import {
@@ -29,24 +31,25 @@ import type {
   AppConfig,
   Language,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export type ActiveTab =
   | "home"
   | "combatloot"
   | "battles"
   | "market"
-  | "marketplace"
   | "news"
   | "mobileqr"
   | "settings";
 
 interface TopNavProps {
+  updates: UpdateControls;
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
   language: Language;
   activeServer: AlbionServer;
   config: AppConfig;
+  syncingPlayer: boolean;
   playerSnapshot: PlayerProfileSnapshot | null;
   notifications: AppNotification[];
   onMarkNotificationRead: (id: string) => void;
@@ -60,18 +63,17 @@ interface TopNavProps {
 interface NavItem {
   id: ActiveTab;
   label: string;
-  icon: typeof Home;
 }
 
-export function PandoraShieldMark({ size = 34 }: { size?: number }) {
+export function EnduranceShieldMark({ size = 34 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-[#111113]"
+      className="shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-surface"
     >
       <img
-        src={pandoraLogoWebp}
-        alt="Pandora"
+        src={enduranceLogoWebp}
+        alt="Endurance"
         draggable={false}
         className="h-full w-full object-cover"
       />
@@ -79,13 +81,78 @@ export function PandoraShieldMark({ size = 34 }: { size?: number }) {
   );
 }
 
+// A 100px reference width lets the highlight resize without animating layout.
+export function SlidingIndicator({ active, underline = false }: {
+  active: string;
+  underline?: boolean;
+}) {
+  const ref = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(() => {
+    const pill = ref.current;
+    const track = pill?.parentElement;
+    if (!pill || !track) return;
+    let disposed = false;
+    const align = () => {
+      if (disposed) return;
+      const escapedActive =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(active)
+          : active;
+      const current =
+        track.querySelector<HTMLElement>(`button[data-tab="${escapedActive}"]`) ??
+        track.querySelector<HTMLElement>(
+          'button[aria-current="page"], button[aria-pressed="true"], button[aria-selected="true"]',
+        );
+      const inset = underline ? 10 : 0;
+      const width = current?.offsetWidth ?? 0;
+      if (!current || width <= 2 * inset) {
+        pill.hidden = true;
+        return;
+      }
+
+      // Commit the first valid geometry before enabling slide transitions.
+      const initial = pill.hidden || !pill.style.transform;
+      if (initial) pill.style.transition = "none";
+      pill.hidden = false;
+      const left = current.offsetLeft;
+      pill.style.transform = `translate3d(${left + inset}px, 0, 0) scaleX(${(width - 2 * inset) / 100})`;
+      if (track.scrollWidth > track.clientWidth) {
+        track.scrollLeft = Math.max(left + width - track.clientWidth, Math.min(left, track.scrollLeft));
+      }
+      if (initial) {
+        void pill.offsetWidth;
+        pill.style.removeProperty("transition");
+      }
+    };
+    align();
+    const observer = new ResizeObserver(align);
+    observer.observe(track);
+    // Previous siblings can change width independently when fonts or counts change.
+    track.querySelectorAll("button").forEach((button) => observer.observe(button));
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [active, underline]);
+
+  return (
+    <span
+      ref={ref}
+      aria-hidden
+      className={`endurance-indicator ${underline ? "endurance-underline" : ""}`}
+    />
+  );
+}
+
 export const TopNav = memo(function TopNav({
+  updates,
   activeTab,
   onSelectTab,
   language,
   activeServer,
   config,
   playerSnapshot,
+  syncingPlayer,
   notifications,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
@@ -103,6 +170,9 @@ export const TopNav = memo(function TopNav({
   const bellRef = useRef<HTMLDivElement>(null);
   const profileRef = useRef<HTMLDivElement>(null);
 
+  useDismissLayer(bellOpen, () => setBellOpen(false), false);
+  useDismissLayer(profileMenuOpen, () => setProfileMenuOpen(false), false);
+
   useEffect(() => {
     if (!bellOpen && !profileMenuOpen) return;
     const onPointerDown = (e: MouseEvent) => {
@@ -118,36 +188,26 @@ export const TopNav = memo(function TopNav({
         setProfileMenuOpen(false);
       }
     };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setBellOpen(false);
-        setProfileMenuOpen(false);
-      }
-    };
     window.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [bellOpen, profileMenuOpen]);
 
   const navItems = useMemo<NavItem[]>(
     () => [
-      { id: "home", label: t.navHome, icon: Home },
-      { id: "combatloot", label: t.navCombatLoot, icon: Swords },
-      { id: "battles", label: t.navBattles, icon: Shield },
-      { id: "market", label: t.navMarket, icon: TrendingUp },
-      { id: "marketplace", label: t.navMarketplace, icon: Store },
-      { id: "news", label: t.navNews, icon: Newspaper },
-      { id: "mobileqr", label: t.navMobileQr, icon: QrCode },
+      { id: "home", label: t.navHome },
+      { id: "combatloot", label: t.navCombatLoot },
+      { id: "battles", label: t.navBattles },
+      { id: "market", label: t.navMarket },
+      { id: "news", label: t.navNews },
+      { id: "mobileqr", label: t.navMobileQr },
     ],
     [
       t.navHome,
       t.navCombatLoot,
       t.navBattles,
       t.navMarket,
-      t.navMarketplace,
       t.navNews,
       t.navMobileQr,
     ],
@@ -165,75 +225,70 @@ export const TopNav = memo(function TopNav({
   );
 
   return (
-    <header className="relative z-30 flex h-[54px] w-full shrink-0 items-stretch justify-between gap-3 border-b border-white/[0.08] bg-[#09090B]/95 px-5 backdrop-blur-md xl:gap-4 xl:px-7">
-      {/* LEFT: Pandora Mark + Primary Navigation Tabs */}
+    <header className="endurance-topnav relative isolate z-30 flex h-[var(--endurance-nav)] w-full shrink-0 items-stretch justify-between gap-3 overflow-visible px-5 xl:gap-4 xl:px-7">
+      {/* Isolated translucent obsidian-glass header wash without dynamic backdrop-filter thrashing. */}
+      <div
+        aria-hidden
+        className="endurance-topwash pointer-events-none absolute inset-x-0 top-0 -z-10 h-[76px]"
+      />
+      {/* LEFT: Endurance Mark + Primary Navigation Tabs */}
       <div className="flex min-w-0 flex-1 items-stretch gap-1 xl:gap-2">
         <button
           type="button"
           onClick={() => onSelectTab("home")}
-          className="group mr-1 flex shrink-0 items-center gap-2 pr-1.5 text-left transition-opacity hover:opacity-90 xl:mr-2 xl:gap-2.5 xl:pr-2.5"
+          className="group -ml-2 mr-1 flex shrink-0 items-center gap-2 px-2.5 py-2 text-left hover:opacity-90 xl:mr-2 xl:gap-2.5"
         >
-          <PandoraShieldMark size={30} />
-          <span className="font-display hidden text-[15px] font-semibold tracking-tight text-zinc-100 sm:inline xl:text-[16px]">
-            Pandora
+          {/* The native frame owns the app icon. Keep just the wordmark here. */}
+          <span className="font-display text-[18px] font-bold text-white xl:text-[20px]">
+            Endurance
           </span>
         </button>
 
         <div className="my-3 hidden w-[1px] shrink-0 bg-white/[0.08] sm:block" />
 
         <nav
-          aria-label="Primary"
-          className="flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          aria-label={isEs ? "Principal" : "Primary"}
+          className="relative flex min-w-0 items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
         >
-          {navItems.map((item) => {
-            const Icon = item.icon;
+          {navItems.map((item, index) => {
             const active = activeTab === item.id;
             return (
               <button
                 key={item.id}
+                data-tab={item.id}
+                aria-current={active ? "page" : undefined}
+                aria-keyshortcuts={`Alt+${index + 1}`}
                 type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`group relative flex shrink-0 items-center gap-1.5 whitespace-nowrap px-2.5 text-[13px] transition-colors xl:gap-2 xl:px-3 xl:text-[13.5px] 2xl:px-3.5 ${
-                  active
-                    ? "font-semibold text-white"
-                    : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-100"
-                }`}
+                className="relative flex min-h-[44px] shrink-0 items-center whitespace-nowrap px-3.5 py-2 text-[13px] font-semibold text-zinc-300/90 transition-colors duration-200 hover:text-white aria-[current=page]:text-ice xl:px-4.5 xl:text-sm 2xl:px-5"
               >
-                <Icon
-                  className={`h-3.5 w-3.5 shrink-0 transition-colors ${
-                    active
-                      ? "text-zinc-100"
-                      : "text-zinc-500 group-hover:text-zinc-300"
-                  }`}
-                />
                 <span>{item.label}</span>
-                {active && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute right-2 bottom-0 left-2 h-[2px] rounded-full bg-zinc-100 xl:right-2.5 xl:left-2.5"
-                  />
-                )}
               </button>
             );
           })}
+          <SlidingIndicator active={activeTab} underline />
         </nav>
       </div>
 
       {/* RIGHT UTILITY CLUSTER: Minimal Region Button + Bell + Profile Chip + Settings */}
       <div className="flex shrink-0 items-center gap-1.5 xl:gap-2">
+        <UpdatePill updates={updates} language={language} />
         {/* Crisp Minimal Region Selector (Name + Chevron only) */}
         <button
           type="button"
           onClick={onOpenServerSelector}
           title={isEs ? "Cambiar de servidor" : "Switch server"}
-          className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 transition-colors hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
+          className="group inline-flex h-[34px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 text-[12px] font-medium text-zinc-200 hover:border-white/[0.14] hover:bg-white/[0.09] hover:text-white xl:px-3 xl:text-[12.5px]"
         >
           <span>{serverLabel(activeServer, language)}</span>
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500 transition-colors group-hover:text-zinc-300" />
+          <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-300 group-hover:text-white" />
         </button>
 
         {/* Clean Monochrome Notifications Bell Dropdown */}
-        <div ref={bellRef} className="relative">
+        <div
+          ref={bellRef}
+          className="relative flex h-[46px] items-center overflow-visible pr-1.5"
+        >
           <button
             type="button"
             onClick={() => {
@@ -242,30 +297,30 @@ export const TopNav = memo(function TopNav({
             }}
             aria-label={isEs ? "Notificaciones" : "Notifications"}
             aria-expanded={bellOpen}
-            className={`relative flex h-[34px] w-[34px] items-center justify-center rounded-md border transition-colors ${
+            className={`relative flex h-[34px] w-[34px] items-center justify-center rounded-full border ${
               bellOpen
-                ? "border-white/[0.2] bg-white/[0.12] text-white"
+                ? "border-white/[0.22] bg-white/[0.12] text-white"
                 : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white"
             }`}
           >
-            <Bell className="h-4 w-4" />
+            <Bell className={unreadCount ? "mr-1 mt-1 h-4 w-4" : "h-4 w-4"} />
             {unreadCount > 0 && (
-              <span className="tabular-nums absolute -top-1 -right-1 flex h-[15px] min-w-[15px] items-center justify-center rounded-full border border-[#09090B] bg-zinc-100 px-1 text-[10px] font-bold leading-none text-zinc-950">
+              <span className="tabular-nums absolute -right-[6px] -top-[2px] flex h-4 min-w-4 items-center justify-center rounded-full border border-canvas bg-zinc-100 px-1 text-[10px] font-bold leading-none text-zinc-950">
                 {unreadCount > 9 ? "9+" : unreadCount}
               </span>
             )}
           </button>
 
           {bellOpen && (
-            <div className="wl-modal-surface wl-animate-card absolute top-[42px] right-0 z-50 w-[340px] max-w-[92vw] overflow-hidden rounded-xl">
-              <div className="flex items-center justify-between border-b border-white/[0.08] bg-[#0D0D10] px-4 py-3">
+            <div className="endurance-glass-elevated absolute top-[48px] right-0 z-50 w-[340px] min-w-[300px] max-w-[92vw] overflow-hidden rounded-2xl border border-white/[0.15] bg-[rgba(14,18,28,0.78)] shadow-[inset_0_1px_0_rgba(255,255,255,0.20),0_20px_48px_rgba(6,8,14,0.48)]">
+              <div className="flex items-center justify-between border-b border-white/[0.10] bg-white/[0.04] px-4 py-3.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-[13.5px] font-semibold text-zinc-100">
+                  <span className="font-display text-[14.5px] font-semibold tracking-tight text-white">
                     {isEs ? "Alertas" : "Alerts"}
                   </span>
                   {unreadCount > 0 && (
-                    <span className="tabular-nums text-[11.5px] font-medium text-zinc-400">
-                      ({unreadCount})
+                    <span className="tabular-nums rounded-full border border-white/[0.20] bg-white/[0.10] px-2 py-0.5 text-[11px] font-semibold leading-none text-zinc-100">
+                      {unreadCount}
                     </span>
                   )}
                 </div>
@@ -275,7 +330,7 @@ export const TopNav = memo(function TopNav({
                     <button
                       type="button"
                       onClick={onMarkAllNotificationsRead}
-                      className="inline-flex items-center gap-1 text-[11.5px] font-medium text-zinc-400 transition-colors hover:text-zinc-100"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11.5px] font-medium text-zinc-200 hover:bg-white/[0.08] hover:text-white"
                     >
                       <CheckCheck className="h-3.5 w-3.5" />
                       <span>{isEs ? "Leídas" : "Read all"}</span>
@@ -286,7 +341,8 @@ export const TopNav = memo(function TopNav({
                       type="button"
                       onClick={onClearNotifications}
                       title={isEs ? "Limpiar alertas" : "Clear alerts"}
-                      className="rounded p-1 text-zinc-500 transition-colors hover:text-zinc-200"
+                      aria-label={isEs ? "Limpiar alertas" : "Clear alerts"}
+                      className="rounded-md p-1.5 text-zinc-300 hover:bg-white/[0.06] hover:text-white"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
@@ -294,14 +350,20 @@ export const TopNav = memo(function TopNav({
                 </div>
               </div>
 
-              <div className="max-h-[360px] divide-y divide-white/[0.06] overflow-y-auto">
+              <div className="max-h-[360px] divide-y divide-white/[0.08] overflow-y-auto">
                 {notifications.length === 0 ? (
-                  <div className="px-5 py-8 text-center">
-                    <div className="text-[12.5px] text-zinc-500">
+                  <div className="flex flex-col items-center justify-center gap-3 px-6 py-9 text-center">
+                    <span
+                      aria-hidden
+                      className="grid size-11 place-items-center rounded-2xl border border-white/[0.14] bg-white/[0.06] text-zinc-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
+                    >
+                      <Bell className="size-5" strokeWidth={1.6} />
+                    </span>
+                    <p className="text-[13px] font-medium text-zinc-100">
                       {isEs
-                        ? "Sin alertas pendientes."
-                        : "No alerts right now."}
-                    </div>
+                        ? "Todo tranquilo · Sin alertas pendientes"
+                        : "All quiet · No pending alerts"}
+                    </p>
                   </div>
                 ) : (
                   notifications.map((item) => (
@@ -315,8 +377,8 @@ export const TopNav = memo(function TopNav({
                           setBellOpen(false);
                         }
                       }}
-                      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-white/[0.035] ${
-                        item.read ? "opacity-55" : ""
+                      className={`flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-white/[0.06] ${
+                        item.read ? "opacity-60" : ""
                       }`}
                     >
                       <span
@@ -326,14 +388,14 @@ export const TopNav = memo(function TopNav({
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-baseline justify-between gap-2">
-                          <span className="truncate text-[13px] font-semibold text-zinc-100">
+                          <span className="truncate text-[13px] font-semibold text-white">
                             {item.title}
                           </span>
-                          <span className="tabular-nums shrink-0 text-[11px] text-zinc-500">
+                          <span className="tabular-nums shrink-0 text-[11px] text-zinc-300">
                             {formatNotificationTime(item.timestampMs, language)}
                           </span>
                         </div>
-                        <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-zinc-400">
+                        <p className="mt-0.5 line-clamp-2 text-[12px] leading-snug text-zinc-200">
                           {item.body}
                         </p>
                       </div>
@@ -354,9 +416,9 @@ export const TopNav = memo(function TopNav({
               setProfileMenuOpen((prev) => !prev);
             }}
             aria-expanded={profileMenuOpen}
-            className={`group flex h-[34px] shrink-0 items-center gap-1.5 rounded-md border pr-2 pl-1 transition-colors xl:gap-2 xl:pr-2.5 ${
+            className={`group relative flex h-[34px] shrink-0 items-center gap-1.5 rounded-full border pr-2 pl-1 xl:gap-2 xl:pr-2.5 ${
               profileMenuOpen
-                ? "border-white/[0.2] bg-white/[0.12]"
+                ? "border-white/[0.22] bg-white/[0.12]"
                 : "border-white/[0.08] bg-white/[0.04] hover:border-white/[0.16] hover:bg-white/[0.09]"
             }`}
           >
@@ -366,15 +428,22 @@ export const TopNav = memo(function TopNav({
               frame={avatarFrame}
               size={28}
             />
-            <span className="hidden max-w-[104px] truncate text-[12.5px] font-medium text-zinc-100 md:inline xl:max-w-[132px]">
+            {syncingPlayer && (
+              <span
+                role="status"
+                aria-label={isEs ? "Sincronizando perfil" : "Syncing profile"}
+                className="absolute bottom-0 left-6 size-2 rounded-full bg-ice ring-2 ring-[#090C12] motion-safe:animate-pulse"
+              />
+            )}
+            <span className="hidden max-w-[104px] truncate text-[12.5px] font-medium text-white xl:inline 2xl:max-w-[132px]">
               {playerName ?? (isEs ? "Jugador" : "Player")}
             </span>
-            <ChevronDown className="h-3 w-3 shrink-0 text-zinc-500 transition-colors group-hover:text-zinc-300" />
+            <ChevronDown className="wl-slide h-3 w-3 shrink-0 text-zinc-300 group-hover:text-white group-aria-expanded:[transform:rotate(180deg)]" />
           </button>
 
           {profileMenuOpen && (
-            <div className="wl-modal-surface wl-animate-card absolute top-[42px] right-0 z-50 w-[236px] overflow-hidden rounded-xl">
-              <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-[#0D0D10] px-3.5 py-3">
+            <div className="wl-modal-surface absolute top-[42px] right-0 z-50 w-[236px] overflow-hidden rounded-xl">
+              <div className="flex items-center gap-2.5 border-b border-white/[0.08] bg-inset px-3.5 py-3">
                 <PlayerAvatar
                   src={avatarSrc}
                   playerName={playerName}
@@ -382,10 +451,10 @@ export const TopNav = memo(function TopNav({
                   size={40}
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="truncate text-[13.5px] font-semibold text-zinc-100">
+                  <div className="truncate text-[13.5px] font-semibold text-white">
                     {playerName ?? (isEs ? "Jugador" : "Player")}
                   </div>
-                  <div className="truncate text-[11.5px] text-zinc-400">
+                  <div className="truncate text-[11.5px] text-zinc-300">
                     {playerGuild
                       ? playerAlliance
                         ? `[${playerAlliance}] ${playerGuild}`
@@ -402,9 +471,9 @@ export const TopNav = memo(function TopNav({
                     setProfileMenuOpen(false);
                     onSelectTab("home");
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white"
                 >
-                  <User className="h-3.5 w-3.5 text-zinc-400" />
+                  <User className="h-3.5 w-3.5 text-zinc-300" />
                   <span>{isEs ? "Ver perfil" : "View profile"}</span>
                 </button>
 
@@ -414,9 +483,9 @@ export const TopNav = memo(function TopNav({
                     setProfileMenuOpen(false);
                     onOpenAvatarPicker();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white"
                 >
-                  <ImageIcon className="h-3.5 w-3.5 text-zinc-400" />
+                  <ImageIcon className="h-3.5 w-3.5 text-zinc-300" />
                   <span>{isEs ? "Cambiar avatar" : "Change avatar"}</span>
                 </button>
 
@@ -428,9 +497,9 @@ export const TopNav = memo(function TopNav({
                     setProfileMenuOpen(false);
                     onSwitchAccount();
                   }}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-[12.5px] font-medium text-zinc-200 hover:bg-white/[0.06] hover:text-white"
                 >
-                  <LogOut className="h-3.5 w-3.5 text-zinc-400" />
+                  <LogOut className="h-3.5 w-3.5 text-zinc-300" />
                   <span>{isEs ? "Cambiar cuenta" : "Switch account"}</span>
                 </button>
               </div>
@@ -442,15 +511,16 @@ export const TopNav = memo(function TopNav({
         <button
           type="button"
           onClick={() => onSelectTab("settings")}
+          aria-current={activeTab === "settings" ? "page" : undefined}
           title={t.navSettings}
           aria-label={t.navSettings}
-          className={`flex h-[34px] w-[34px] items-center justify-center rounded-md border transition-colors ${
+          className={`flex h-[34px] w-[34px] items-center justify-center rounded-full border ${
             activeTab === "settings"
-              ? "border-white/[0.2] bg-white/[0.12] text-white"
+              ? "border-white/[0.28] bg-white/[0.14] text-white"
               : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white"
           }`}
         >
-          <Settings className="h-4 w-4" />
+          <Settings className="wl-slide h-4 w-4" />
         </button>
       </div>
     </header>

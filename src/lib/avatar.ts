@@ -1,4 +1,4 @@
-import type { AppConfig, AvatarFrameId } from "../types/pandora";
+import type { AppConfig, AvatarFrameId } from "../types/endurance";
 
 const ALLOWED_AVATAR_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
 const ALLOWED_BANNER_MIME = new Set([
@@ -11,7 +11,7 @@ const MAX_AVATAR_DIMENSION = 160;
 const MAX_BANNER_WIDTH = 1600;
 const MAX_BANNER_HEIGHT = 640;
 const MAX_GIF_BANNER_BYTES = 4_000_000;
-const LOCAL_FRAMES_STORAGE_KEY = "pandora_avatar_frames_v1";
+const LOCAL_FRAMES_STORAGE_KEY = "endurance_avatar_frames_v1";
 
 export interface AvatarFrameMeta {
   id: AvatarFrameId;
@@ -89,8 +89,27 @@ export function normalizeAvatarFrame(
 }
 
 /**
+ * Official female GvG Season Albion Online portraits (`public/assets/avatars/female/`).
+ */
+export const ALBION_FEMALE_AVATARS: readonly string[] = [
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_04.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_14_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_17_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_19_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_20_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_21_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_22_SILVER.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_25_CRYSTAL.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_AVALON_INVASION.png",
+  "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_ENERGY_RUSH_CRYSTAL.png",
+];
+
+const FEMALE_AVATAR_SET = new Set<string>(ALBION_FEMALE_AVATARS);
+
+/**
  * Clean bare Albion Online faces only (excluding the 6 ringed duplicates 06..11,
- * whose official rings live in `/assets/frames/frame-*.png`).
+ * whose official rings live in `/assets/frames/frame-*.png`), plus the 10 female
+ * GvG Season portraits.
  */
 export const ALBION_BARE_AVATARS: readonly string[] = [
   "/assets/avatars/avatar-01.png",
@@ -105,15 +124,21 @@ export const ALBION_BARE_AVATARS: readonly string[] = [
   "/assets/avatars/avatar-16.png",
   "/assets/avatars/avatar-17.png",
   "/assets/avatars/avatar-18.png",
+  ...ALBION_FEMALE_AVATARS,
 ];
 
 export const ALBION_AVATARS: readonly string[] = ALBION_BARE_AVATARS;
 
-export const DEFAULT_PROFILE_BANNER = "/assets/default-banner.jpg";
+export const DEFAULT_AVATAR_FRAME: AvatarFrameId = "arena";
+export const DEFAULT_PROFILE_BANNER = "/assets/banners/banner-17.jpg";
 
 export function isBuiltinAlbionAvatar(src: string | null | undefined): boolean {
   if (!src) return false;
-  return /^\/assets\/avatars\/avatar-(0[1-9]|1[0-8])\.png$/.test(src.trim());
+  const trimmed = src.trim();
+  return (
+    /^\/assets\/avatars\/avatar-(0[1-9]|1[0-8])\.png$/.test(trimmed) ||
+    FEMALE_AVATAR_SET.has(trimmed)
+  );
 }
 
 /**
@@ -142,8 +167,7 @@ function readLocalAvatarFrames(): Record<string, AvatarFrameId> {
     const out: Record<string, AvatarFrameId> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v === "string") {
-        const frame = normalizeAvatarFrame(v);
-        if (frame !== "none") out[k] = frame;
+        if (VALID_FRAME_IDS.has(v.trim().toLowerCase())) out[k] = normalizeAvatarFrame(v);
       }
     }
     return out;
@@ -160,11 +184,7 @@ export function saveLocalAvatarFrame(
   if (!key) return;
   try {
     const current = readLocalAvatarFrames();
-    if (frame === "none") {
-      delete current[key];
-    } else {
-      current[key] = frame;
-    }
+    current[key] = frame;
     localStorage.setItem(LOCAL_FRAMES_STORAGE_KEY, JSON.stringify(current));
   } catch {
     /* ignore storage quota issues */
@@ -182,7 +202,7 @@ export function resolvePlayerAvatarFrame(
     return normalizeAvatarFrame(fromConfig);
   }
   const localMap = readLocalAvatarFrames();
-  return localMap[key] ?? "none";
+  return localMap[key] ?? DEFAULT_AVATAR_FRAME;
 }
 
 /**

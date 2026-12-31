@@ -19,19 +19,19 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 use tokio::net::TcpListener;
-use tokio::sync::{broadcast, oneshot};
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::{broadcast, oneshot, watch};
+use tokio_stream::wrappers::{BroadcastStream, WatchStream};
 use tokio_stream::Stream;
 
-use crate::capture::tracker::LiveTelemetrySnapshot;
+use crate::capture::tracker::{ListenerStatusPayload, LiveTelemetrySnapshot};
 use crate::capture::CaptureManager;
 use crate::core::i18n::Language;
 use crate::lan_qr::mobile_page::render_mobile_html;
 use crate::lan_qr::qr::{
-    constant_time_eq, detect_lan_ipv4, generate_ephemeral_token, render_qr_svg,
+    constant_time_eq, lan_ipv4_candidates, generate_ephemeral_token, render_qr_svg,
 };
 
-pub const EVENT_LAN_QR_STATUS: &str = "pandora://lan-qr-status";
+pub const EVENT_LAN_QR_STATUS: &str = "endurance://lan-qr-status";
 pub const DEFAULT_LAN_PORT: u16 = 47920;
 
 /// Binds to `preferred_port` first so users only need a one-time firewall rule,
@@ -103,6 +103,18 @@ struct LanMobileSnapshotPacket {
     mobile_prefs: LanMobilePrefs,
 }
 
+impl LanMobileSnapshotPacket {
+    fn new(mut snapshot: LiveTelemetrySnapshot, mobile_prefs: LanMobilePrefs) -> Self {
+        // Adapter identifiers, capture diagnostics and local paths stay on the PC.
+        snapshot.listener_status = ListenerStatusPayload {
+            state: snapshot.listener_status.state,
+            enabled: snapshot.listener_status.enabled,
+            ..Default::default()
+        };
+        Self { snapshot, mobile_prefs }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct TokenQuery {
     #[serde(default)]
@@ -114,6 +126,7 @@ pub type SnapshotProvider = Arc<dyn Fn() -> LiveTelemetrySnapshot + Send + Sync>
 
 /// Shared state inside the strictly read-only local LAN HTTP/SSE server.
 pub struct LanServerState {
+    pub stopped: watch::Receiver<bool>,
     pub token: String,
     pub language: Language,
     pub get_snapshot: SnapshotProvider,
@@ -125,7 +138,8 @@ pub struct LanServerState {
 
 impl LanServerState {
     pub fn verify_token(&self, candidate: &str) -> bool {
-        !self.token.is_empty() && constant_time_eq(self.token.as_bytes(), candidate.as_bytes())
+        !*self.stopped.borrow() && !self.token.is_empty()
+            && constant_time_eq(self.token.as_bytes(), candidate.as_bytes())
     }
 
     fn current_prefs(&self) -> LanMobilePrefs {
@@ -148,7 +162,7 @@ pub fn build_lan_router(state: Arc<LanServerState>) -> Router {
 fn unauthorized_response() -> Response {
     let mut resp = (
         StatusCode::UNAUTHORIZED,
-        Html("<!doctype html><html><body style='background:#050506;color:#fafafa;font-family:sans-serif;padding:32px;text-align:center'><h2>Enlace expirado o inválido</h2><p style='color:#98989f'>Escanea el nuevo código QR desde Pandora en tu PC.</p></body></html>"),
+        Html("<!doctype html><html><body style='background:linear-gradient(165deg,#101829,#0a101c);color:#f8fafc;min-height:100vh;margin:0;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:32px;text-align:center'><div style='background:rgba(16,22,34,0.52);border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:28px 32px;max-width:380px'><h2 style='margin:0 0 8px;font-size:19px'>Enlace expirado o inválido</h2><p style='margin:0;color:#cbd5e1;font-size:14px;line-height:1.5'>Escanea el nuevo código QR desde Endurance en tu PC.</p></div></body></html>"),
     )
         .into_response();
     apply_security_headers(&mut resp);
@@ -159,6 +173,9 @@ fn apply_security_headers(resp: &mut Response) {
     let headers = resp.headers_mut();
     headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert("referrer-policy", HeaderValue::from_static("no-referrer"));
+    headers.insert("x-frame-options", HeaderValue::from_static("DENY"));
+    headers.insert("cross-origin-resource-policy", HeaderValue::from_static("same-origin"));
 }
 
 async fn handle_index(
@@ -168,9 +185,15 @@ async fn handle_index(
     if !state.verify_token(&query.t) {
         return unauthorized_response();
     }
-    let html = render_mobile_html(&state.token, state.language);
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let html = render_mobile_html(&state.token, state.language, &nonce);
     let mut resp = Html(html).into_response();
     apply_security_headers(&mut resp);
+    let csp = format!("default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; img-src https://render.albiononline.com; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
+    let Ok(policy) = HeaderValue::from_str(&csp) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    resp.headers_mut().insert("content-security-policy", policy);
     resp
 }
 
@@ -181,10 +204,7 @@ async fn handle_snapshot(
     if !state.verify_token(&query.t) {
         return unauthorized_response();
     }
-    let packet = LanMobileSnapshotPacket {
-        snapshot: (state.get_snapshot)(),
-        mobile_prefs: state.current_prefs(),
-    };
+    let packet = LanMobileSnapshotPacket::new((state.get_snapshot)(), state.current_prefs());
     let mut resp = Json(packet).into_response();
     apply_security_headers(&mut resp);
     resp
@@ -199,20 +219,25 @@ impl ClientGuard {
     fn acquire(
         counter: Arc<AtomicUsize>,
         on_changed: Option<Arc<dyn Fn(usize) + Send + Sync>>,
-    ) -> Self {
-        let next = counter.fetch_add(1, Ordering::SeqCst) + 1;
+    ) -> Option<Self> {
+        let mut current = counter.load(Ordering::SeqCst);
+        let next = loop {
+            let next = current.checked_add(1)?;
+            match counter.compare_exchange_weak(current, next, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break next,
+                Err(actual) => current = actual,
+            }
+        };
         if let Some(ref cb) = on_changed {
             cb(next);
         }
-        Self {
-            counter,
-            on_changed,
-        }
+        Some(Self { counter, on_changed })
     }
 }
 
 impl Drop for ClientGuard {
     fn drop(&mut self) {
+        // Each live guard owns exactly one increment on this counter.
         let prev = self.counter.fetch_sub(1, Ordering::SeqCst);
         let next = prev.saturating_sub(1);
         if let Some(ref cb) = self.on_changed {
@@ -222,6 +247,7 @@ impl Drop for ClientGuard {
 }
 
 struct GuardedSseStream {
+    stopped: WatchStream<bool>,
     initial: Option<Result<Event, Infallible>>,
     updates: BroadcastStream<LiveTelemetrySnapshot>,
     mobile_prefs: Arc<Mutex<LanMobilePrefs>>,
@@ -232,6 +258,14 @@ impl Stream for GuardedSseStream {
     type Item = Result<Event, Infallible>;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        // Graceful HTTP shutdown alone waits forever for open EventSource bodies.
+        loop {
+            match Pin::new(&mut self.stopped).poll_next(cx) {
+                Poll::Ready(Some(false)) => continue,
+                Poll::Ready(_) => return Poll::Ready(None),
+                Poll::Pending => break,
+            }
+        }
         if let Some(first) = self.initial.take() {
             return Poll::Ready(Some(first));
         }
@@ -243,10 +277,7 @@ impl Stream for GuardedSseStream {
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
                         .clone();
-                    let packet = LanMobileSnapshotPacket {
-                        snapshot,
-                        mobile_prefs: prefs,
-                    };
+                    let packet = LanMobileSnapshotPacket::new(snapshot, prefs);
                     if let Ok(json) = serde_json::to_string(&packet) {
                         return Poll::Ready(Some(Ok(Event::default().data(json))));
                     }
@@ -269,18 +300,19 @@ async fn handle_sse(
         return unauthorized_response();
     }
 
-    let guard = ClientGuard::acquire(
+    let Some(guard) = ClientGuard::acquire(
         Arc::clone(&state.connected_clients),
         state.on_clients_changed.clone(),
-    );
-    let initial_packet = LanMobileSnapshotPacket {
-        snapshot: (state.get_snapshot)(),
-        mobile_prefs: state.current_prefs(),
+    ) else {
+        return StatusCode::TOO_MANY_REQUESTS.into_response();
     };
+    let updates = BroadcastStream::new(state.snapshot_tx.subscribe());
+    let initial_packet = LanMobileSnapshotPacket::new((state.get_snapshot)(), state.current_prefs());
     let initial_json = serde_json::to_string(&initial_packet).unwrap_or_default();
     let stream = GuardedSseStream {
         initial: Some(Ok(Event::default().data(initial_json))),
-        updates: BroadcastStream::new(state.snapshot_tx.subscribe()),
+        stopped: WatchStream::new(state.stopped.clone()),
+        updates,
         mobile_prefs: Arc::clone(&state.mobile_prefs),
         _guard: guard,
     };
@@ -293,6 +325,7 @@ async fn handle_sse(
 }
 
 struct RunningServer {
+    stopped: watch::Sender<bool>,
     shutdown_tx: Option<oneshot::Sender<()>>,
     url: String,
     lan_ip: String,
@@ -302,8 +335,9 @@ struct RunningServer {
     snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
 }
 
-/// Manages the lifecycle of Pandora's strictly local, read-only LAN QR second-screen server.
+/// Manages the lifecycle of Endurance's strictly local, read-only LAN QR second-screen server.
 pub struct LanQrManager {
+    lifecycle: tokio::sync::Mutex<()>,
     app_handle: AppHandle,
     capture: Arc<CaptureManager>,
     mobile_prefs: Arc<Mutex<LanMobilePrefs>>,
@@ -313,6 +347,7 @@ pub struct LanQrManager {
 impl LanQrManager {
     pub fn new(app_handle: AppHandle, capture: Arc<CaptureManager>) -> Self {
         Self {
+            lifecycle: tokio::sync::Mutex::new(()),
             app_handle,
             capture,
             mobile_prefs: Arc::new(Mutex::new(LanMobilePrefs::default())),
@@ -376,21 +411,35 @@ impl LanQrManager {
     }
 
     /// Starts the local LAN server with a fresh random ephemeral token.
-    /// Binds strictly to `0.0.0.0:<port>` with zero UPnP or external exposure.
+    /// Only listen on the interface advertised by the QR code.
     pub async fn start(&self, language: Language) -> Result<LanQrStatus, String> {
+        let _transition = self.lifecycle.lock().await;
         if self.status().running {
             return Ok(self.status());
         }
 
-        let listener = bind_lan_listener([0, 0, 0, 0], DEFAULT_LAN_PORT)
-            .await
-            .map_err(|e| format!("No se pudo abrir el puerto local ({e})"))?;
+        let candidates = lan_ipv4_candidates();
+        if candidates.is_empty() {
+            return Err(match language {
+                Language::Es => "Conecta el equipo a una red local para compartir el QR.",
+                Language::En => "Connect to a local network to share the QR code.",
+            }.into());
+        }
+        // A disappearing interface between enumeration and bind (resume, DHCP)
+        // must never leave the QR advertising a different IP than the listener.
+        let mut active = None;
+        for ip in candidates {
+            if let Ok(listener) = bind_lan_listener(ip.octets(), DEFAULT_LAN_PORT).await {
+                active = Some((ip.to_string(), listener));
+                break;
+            }
+        }
+        let (lan_ip, listener) = active.ok_or("No se pudo abrir el puerto local.")?;
 
         let port = listener
             .local_addr()
-            .map_err(|e| format!("No se pudo consultar el puerto local ({e})"))?
+            .map_err(|_| "No se pudo consultar el puerto local.")?
             .port();
-        let lan_ip = detect_lan_ipv4();
         let token = generate_ephemeral_token();
         let url = format!("http://{lan_ip}:{port}/?t={token}");
         let qr_svg = render_qr_svg(&url)?;
@@ -417,12 +466,18 @@ impl LanQrManager {
             }
         });
 
+        let (stopped, stop_rx) = watch::channel(false);
+        let stop_for_cb = stop_rx.clone();
         let app_handle_for_cb = self.app_handle.clone();
         let url_for_cb = url.clone();
         let ip_for_cb = lan_ip.clone();
         let qr_for_cb = qr_svg.clone();
         let prefs_for_cb = Arc::clone(&self.mobile_prefs);
         let on_clients_changed: Arc<dyn Fn(usize) + Send + Sync> = Arc::new(move |count| {
+            let stopped = stop_for_cb.borrow();
+            if *stopped {
+                return;
+            }
             let cur_prefs = prefs_for_cb
                 .lock()
                 .unwrap_or_else(|p| p.into_inner())
@@ -443,6 +498,7 @@ impl LanQrManager {
 
         let capture_for_snap = Arc::clone(&self.capture);
         let state = Arc::new(LanServerState {
+            stopped: stop_rx,
             token,
             language,
             get_snapshot: Arc::new(move || capture_for_snap.current_snapshot()),
@@ -470,6 +526,7 @@ impl LanQrManager {
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             *guard = Some(RunningServer {
+                stopped,
                 shutdown_tx: Some(shutdown_tx),
                 url,
                 lan_ip,
@@ -486,7 +543,12 @@ impl LanQrManager {
     }
 
     /// Stops the local LAN server immediately and invalidates the ephemeral session token.
-    pub fn stop(&self) -> LanQrStatus {
+    pub async fn stop(&self) -> LanQrStatus {
+        let _transition = self.lifecycle.lock().await;
+        self.stop_inner()
+    }
+
+    fn stop_inner(&self) -> LanQrStatus {
         let old = {
             let mut guard = self
                 .inner
@@ -495,6 +557,7 @@ impl LanQrManager {
             guard.take()
         };
         if let Some(mut srv) = old {
+            srv.stopped.send_replace(true);
             if let Some(tx) = srv.shutdown_tx.take() {
                 let _ = tx.send(());
             }
@@ -507,7 +570,7 @@ impl LanQrManager {
 
 impl Drop for LanQrManager {
     fn drop(&mut self) {
-        let _ = self.stop();
+        let _ = self.stop_inner();
     }
 }
 
@@ -556,21 +619,26 @@ mod tests {
                     picked_at_ms: 1_750_000_100_000,
                 }],
                 zone_name: Some("Oakcopse".to_string()),
-                detected_player_name: Some("Giomar".to_string()),
+                detected_player_name: Some("Eldrin".to_string()),
                 ..LiveSessionPayload::default()
             },
             combat_loot: CombatLootLiveUpdate {
                 connected: true,
                 in_party: true,
                 party_member_count: 2,
+                party_started_at_ms: Some(1_750_000_100_000),
                 party_total_loot_silver: 0,
                 zone_name: Some("Oakcopse".to_string()),
                 party_members: vec![
                     LiveCombatPlayer {
                         player_id: None,
                         is_leader: false,
-                        player_name: "Giomar".to_string(),
+                        player_name: "Eldrin".to_string(),
                         weapon_id: Some("T8_2H_CLEAVER_HELL".to_string()),
+                        role: crate::capture::tracker::PartyRole::Dps,
+                        direct_silver: 0,
+                        departed: false,
+                        damage_taken: 0,
                         damage: 12_500,
                         healing: 400,
                         estimated_silver: 0,
@@ -581,6 +649,10 @@ mod tests {
                         is_leader: true,
                         player_name: "Luna".to_string(),
                         weapon_id: None,
+                        role: crate::capture::tracker::PartyRole::Healer,
+                        direct_silver: 0,
+                        departed: false,
+                        damage_taken: 0,
                         damage: 0,
                         healing: 300,
                         estimated_silver: 0,
@@ -618,7 +690,7 @@ mod tests {
         assert!(constant_time_eq(t1.as_bytes(), t1.as_bytes()));
         assert!(!constant_time_eq(t1.as_bytes(), t2.as_bytes()));
 
-        let svg = render_qr_svg("http://192.168.1.50:47920/?t=testtoken123").expect("qr svg");
+        let svg = render_qr_svg("http://192.0.2.50:47920/?t=testtoken123").expect("qr svg");
         assert!(svg.starts_with("<?xml") || svg.starts_with("<svg"));
         assert!(svg.contains("</svg>"));
     }
@@ -655,12 +727,16 @@ mod tests {
     #[tokio::test]
     async fn lan_router_enforces_token_auth_readonly_and_serves_snapshot_and_sse() {
         let token = generate_ephemeral_token();
-        let snap = sample_snapshot();
+        let mut snap = sample_snapshot();
+        snap.listener_status.debug_log_path = Some("private-path".into());
+        snap.listener_status.adapter_label = Some("private-adapter".into());
         let snap_clone = snap.clone();
         let (tx, _) = broadcast::channel::<LiveTelemetrySnapshot>(16);
         let clients = Arc::new(AtomicUsize::new(0));
 
+        let (stopped, stopped_rx) = watch::channel(false);
         let state = Arc::new(LanServerState {
+            stopped: stopped_rx,
             token: token.clone(),
             language: Language::Es,
             get_snapshot: Arc::new(move || snap_clone.clone()),
@@ -711,7 +787,7 @@ mod tests {
         .await;
         assert!(post_resp.starts_with("HTTP/1.1 405"));
 
-        // 3. Valid token serves dark OLED mobile HTML with security headers
+        // 3. Valid token serves Hielo y Luz adaptive mobile/tablet HTML with security headers
         let ok_index = send_raw_http(
             addr,
             &format!("GET /?t={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"),
@@ -719,7 +795,12 @@ mod tests {
         .await;
         assert!(ok_index.starts_with("HTTP/1.1 200"));
         assert!(ok_index.to_ascii_lowercase().contains("cache-control: no-store"));
-        assert!(ok_index.contains("Pandora"));
+        assert!(ok_index.contains("referrer-policy: no-referrer"));
+        assert!(ok_index.contains("script-src 'nonce-"));
+        assert!(!ok_index.contains("onerror=\""));
+        assert!(ok_index.contains("Endurance"));
+        assert!(ok_index.contains("backdrop-filter: blur(22px)"));
+        assert!(ok_index.contains("@media (min-width: 768px)"));
 
         // 4. Valid token serves full JSON snapshot matching live session + CombatLoot
         let ok_snap = send_raw_http(
@@ -728,13 +809,14 @@ mod tests {
         )
         .await;
         assert!(ok_snap.starts_with("HTTP/1.1 200"));
+        assert!(!ok_snap.contains("private-"));
         let (_, body) = ok_snap.split_once("\r\n\r\n").expect("http body");
         let parsed: LiveTelemetrySnapshot =
             serde_json::from_str(body).expect("valid snapshot JSON");
         assert_eq!(parsed.session.estimated_silver, 450_000);
         assert_eq!(parsed.session.chests.blue, 2);
         assert_eq!(parsed.session.recent_pickups[0].item_id, "T1_ROCK");
-        assert_eq!(parsed.combat_loot.party_members[0].player_name, "Giomar");
+        assert_eq!(parsed.combat_loot.party_members[0].player_name, "Eldrin");
         assert_eq!(parsed.combat_loot.party_members[0].damage, 12_500);
 
         // 5. SSE stream increments connected_clients, emits initial event + broadcast update, and cleans up on drop
@@ -765,6 +847,7 @@ mod tests {
             accumulated.push_str(&String::from_utf8_lossy(&chunk[..n2]));
         }
         assert!(accumulated.contains("T1_ROCK"));
+        assert!(!accumulated.contains("private-"));
         assert_eq!(clients.load(Ordering::SeqCst), 1);
 
         // Broadcast an updated snapshot and confirm phone stream receives it
@@ -778,9 +861,13 @@ mod tests {
         let live_push = String::from_utf8_lossy(&chunk[..n3]);
         assert!(live_push.contains("999000"));
 
-        // Close client connection and confirm counter returns to 0
-        drop(sse_stream);
-        tokio::time::sleep(Duration::from_millis(80)).await;
+        // Token revocation also terminates an already authenticated idle stream.
+        stopped.send_replace(true);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while clients.load(Ordering::SeqCst) != 0 { tokio::task::yield_now().await; }
+        }).await.expect("stream released on stop");
+        let revoked = send_raw_http(addr, &format!("GET /?t={token} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")).await;
+        assert!(revoked.starts_with("HTTP/1.1 401"));
         let _ = stop_tx.send(());
         assert_eq!(clients.load(Ordering::SeqCst), 0);
     }

@@ -1,4 +1,17 @@
-import type { Language, PlayerCombatEntry } from "../types/pandora";
+import type { Language, PlayerCombatEntry } from "../types/endurance";
+
+export interface HistoricalWeapon {
+  weapon: string;
+  usages: number;
+  average_item_power: number;
+  kill_fame: number;
+  death_fame: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  fame_ratio: number | null;
+  win_rate: number;
+}
 
 export interface TopWeaponStat {
   familyKey: string;
@@ -9,6 +22,29 @@ export interface TopWeaponStat {
   kills: number;
   deaths: number;
   winRate: number;
+  assists: number | null;
+  killFame: number;
+  deathFame: number;
+  fameRatio: number | null;
+  averageIp: number;
+}
+
+export function historicalWeapon(row: HistoricalWeapon): TopWeaponStat {
+  return {
+    familyKey: weaponFamilyKey(row.weapon),
+    sampleItemId: row.weapon,
+    baseItemId: row.weapon,
+    quality: 1,
+    uses: row.usages,
+    kills: row.kills,
+    deaths: row.deaths,
+    assists: row.assists,
+    winRate: Math.round(row.win_rate * 100),
+    killFame: row.kill_fame,
+    deathFame: row.death_fame,
+    fameRatio: row.fame_ratio,
+    averageIp: Math.round(row.average_item_power),
+  };
 }
 
 function extractTier(itemId: string): number {
@@ -29,6 +65,19 @@ export function weaponFamilyKey(itemId: string): string {
     .replace(/@[1-4]$/, "");
 }
 
+export function combatWeapon(c: PlayerCombatEntry): string | null {
+  const id = (
+    c.player_weapon?.trim() || c.player_equipment?.MainHand?.Type?.trim()
+  )?.toUpperCase();
+  if (!id || !Number.isFinite(c.player_item_power) || c.player_item_power <= 2)
+    return null;
+  return /^T[1-8]_(MAIN|2H|1H)_(?!(?:UNARMED|EMPTY|NONE|FISTS)(?:@|$))[A-Z0-9_]+(?:@[1-4])?$/.test(
+    id,
+  )
+    ? id
+    : null;
+}
+
 export function computeTopWeapons(
   combats: PlayerCombatEntry[],
   limit = 5,
@@ -39,65 +88,73 @@ export function computeTopWeapons(
       sampleItemId: string;
       quality: number;
       score: number;
-      uses: number;
       kills: number;
       deaths: number;
+      killFame: number;
+      deathFame: number;
+      power: number;
     }
   >();
 
   for (const c of combats) {
-    const rawWeapon =
-      c.player_weapon?.trim() ||
-      c.player_equipment?.MainHand?.Type?.trim() ||
-      "";
-    if (!rawWeapon) continue;
-
-    const upper = rawWeapon.toUpperCase();
-    const key = weaponFamilyKey(upper);
-    if (!key) continue;
-
-    const quality =
-      c.player_weapon_quality || c.player_equipment?.MainHand?.Quality || 1;
-    const score = extractTier(upper) * 10 + extractEnchant(upper);
-
-    const existing = map.get(key);
-    if (!existing) {
-      map.set(key, {
-        sampleItemId: upper,
-        quality,
-        score,
-        uses: 1,
-        kills: c.outcome === "kill" ? 1 : 0,
-        deaths: c.outcome === "death" ? 1 : 0,
-      });
-    } else {
-      existing.uses += 1;
-      if (c.outcome === "kill") existing.kills += 1;
-      else existing.deaths += 1;
-      if (score > existing.score) {
-        existing.sampleItemId = upper;
-        existing.quality = quality;
-        existing.score = score;
-      }
+    const id = combatWeapon(c);
+    if (!id) continue;
+    const key = weaponFamilyKey(id);
+    const score = extractTier(id) * 10 + extractEnchant(id);
+    const row = map.get(key) ?? {
+      sampleItemId: id,
+      quality: 1,
+      score: 0,
+      kills: 0,
+      deaths: 0,
+      killFame: 0,
+      deathFame: 0,
+      power: 0,
+    };
+    if (score > row.score) {
+      row.sampleItemId = id;
+      row.quality =
+        c.player_weapon_quality || c.player_equipment?.MainHand?.Quality || 1;
+      row.score = score;
     }
+    if (c.outcome === "kill") {
+      row.kills++;
+      row.killFame += c.fame;
+    } else {
+      row.deaths++;
+      row.deathFame += c.fame;
+    }
+    row.power += c.player_item_power;
+    map.set(key, row);
   }
 
   return Array.from(map.entries())
-    .map(([familyKey, data]) => ({
-      familyKey,
-      sampleItemId: data.sampleItemId,
-      baseItemId: data.sampleItemId.split("@")[0],
-      quality: data.quality,
-      uses: data.uses,
-      kills: data.kills,
-      deaths: data.deaths,
-      winRate: data.uses > 0 ? Math.round((data.kills / data.uses) * 100) : 0,
-    }))
-    .sort((a, b) => {
-      if (b.uses !== a.uses) return b.uses - a.uses;
-      if (b.winRate !== a.winRate) return b.winRate - a.winRate;
-      return b.kills - a.kills;
-    })
+    .map(
+      ([
+        familyKey,
+        { sampleItemId, quality, kills, deaths, killFame, deathFame, power },
+      ]) => {
+        const uses = kills + deaths;
+        return {
+          familyKey,
+          sampleItemId,
+          baseItemId: sampleItemId.split("@")[0],
+          quality,
+          uses,
+          kills,
+          deaths,
+          killFame,
+          deathFame,
+          assists: null, // GameInfo's recent feed only covers kills and deaths.
+          fameRatio: deathFame ? killFame / deathFame : null,
+          averageIp: Math.round(power / uses),
+          winRate: Math.round((kills / uses) * 100),
+        };
+      },
+    )
+    .sort(
+      (a, b) => b.uses - a.uses || b.winRate - a.winRate || b.kills - a.kills,
+    )
     .slice(0, limit);
 }
 
@@ -215,10 +272,16 @@ const FALLBACK_WEAPON_NAMES: Record<string, { es: string; en: string }> = {
   "2H_CROSSBOW": { es: "Ballesta", en: "Crossbow" },
   "2H_CROSSBOWLARGE": { es: "Ballesta pesada", en: "Heavy Crossbow" },
   MAIN_1HCROSSBOW: { es: "Ballesta ligera", en: "Light Crossbow" },
-  "2H_REPEATINGCROSSBOW_UNDEAD": { es: "Repetidora lloresa", en: "Weeping Repeater" },
+  "2H_REPEATINGCROSSBOW_UNDEAD": {
+    es: "Repetidora lloresa",
+    en: "Weeping Repeater",
+  },
   "2H_DUALCROSSBOW_HELL": { es: "Lanzavirotes", en: "Boltcasters" },
   "2H_CROSSBOWLARGE_MORGANA": { es: "Ballesta de asedio", en: "Siegebow" },
-  "2H_CROSSBOW_CANNON_AVALON": { es: "Moldeador de energía", en: "Energy Shaper" },
+  "2H_CROSSBOW_CANNON_AVALON": {
+    es: "Moldeador de energía",
+    en: "Energy Shaper",
+  },
   // Staves (Fire, Frost, Arcane, Holy, Nature, Cursed)
   MAIN_FIRESTAFF: { es: "Báculo ígneo", en: "Fire Staff" },
   "2H_FIRESTAFF": { es: "Gran báculo ígneo", en: "Great Fire Staff" },

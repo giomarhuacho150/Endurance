@@ -2,56 +2,99 @@
 @import "@fontsource-variable/plus-jakarta-sans";
 @import "@fontsource-variable/space-grotesk";
 
-.combat-loot {
-  --font-ui: "Plus Jakarta Sans Variable", sans-serif;
-  --font-display: "Space Grotesk Variable", sans-serif;
-  font-family: var(--font-ui);
-  font-variant-numeric: tabular-nums;
+@theme {
+  --color-ice: #f4f6fb;
+  --color-sapphire: #60a5fa;
+  --color-sapphire-deep: #4f86f7;
+  --color-crimson: #e05d6f;
+  --color-graphite: rgba(25, 25, 31, 0.62);
+  --color-canvas: #161B26;
+  --color-surface: #1E2534;
+  --color-elevated: #273044;
+  --color-inset: #1B2130;
+  --color-zinc-400: #a1a1aa;
+  --color-zinc-300: #d4d4d8;
 }
 
 @layer base {
   :root {
     color-scheme: dark;
-    --wl-frame: #09090b;
-    --wl-canvas: #09090b;
-    --wl-surface: #111113;
-    --wl-surface-elevated: #161619;
+    accent-color: var(--color-ice);
+    /* Hielo y Luz · restrained neutral alabaster & pearl-silver glass */
+    --endurance-base: #0d1017;
+    --endurance-ice-tint: rgba(241, 245, 249, 0.10);
+    --endurance-ice-glow: rgba(248, 250, 252, 0.16);
+    --endurance-ice-rim: inset 0 0 0 1px rgba(241, 245, 249, 0.24);
+    --endurance-ice-halo: 0 2px 10px rgba(226, 232, 240, 0.08);
+    --endurance-glass: rgba(16, 20, 30, 0.32);
+    --endurance-elevated: rgba(16, 20, 30, 0.40);
+    --endurance-frost: blur(22px) saturate(140%);
+    --endurance-edge: rgba(255, 255, 255, 0.12);
+    --endurance-depth: inset 0 1px 0 rgba(255, 255, 255, 0.18),
+      0 12px 36px rgba(6, 8, 14, 0.16);
+    --endurance-nav: 54px;
+    --endurance-dissolve: 100px;
+    --endurance-hero: clamp(284px, 34vh, 400px);
+    --wl-frame: var(--color-canvas);
+    --wl-canvas: var(--color-canvas);
+    --wl-surface: rgba(16, 20, 30, 0.34);
+    --wl-surface-2: rgba(18, 22, 32, 0.42);
+    --wl-frost: blur(22px) saturate(140%);
+    --wl-surface-elevated: rgba(26, 31, 44, 0.46);
     --wl-control: rgba(255, 255, 255, 0.06);
     --wl-control-hover: rgba(255, 255, 255, 0.11);
-    --wl-border: rgba(255, 255, 255, 0.08);
-    --wl-border-hover: rgba(255, 255, 255, 0.16);
-    --wl-text-primary: #f4f4f5;
-    --wl-text-secondary: #a1a1aa;
-    --wl-text-muted: #71717a;
-    --wl-silver: #d4b475;
+    --wl-border: rgba(255, 255, 255, 0.12);
+    --wl-border-hover: rgba(255, 255, 255, 0.18);
+    --wl-text-primary: #FFFFFF;
+    --wl-text-secondary: #d4d4d8;
+    --wl-text-muted: #b7c3d6;
+    --wl-silver: var(--color-ice);
     --wl-green: #52b788;
-    --wl-red: #d9535f;
-    --font-ui:
-      "Inter",
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      sans-serif;
-    --font-display:
-      "Inter",
-      -apple-system,
-      BlinkMacSystemFont,
-      "Segoe UI",
-      Roboto,
-      sans-serif;
+    --wl-red: var(--color-crimson);
+    --font-ui: "Plus Jakarta Sans Variable", sans-serif;
+    --font-display: "Space Grotesk Variable", sans-serif;
+    --wl-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  html,
+  body,
+  button {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  input,
+  textarea,
+  .selectable-text {
+    -webkit-user-select: text;
+    user-select: text;
+  }
+
+  img {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+
+  html,
+  body,
+  .wl-shell > main,
+  * {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
   }
 
   html {
+    overflow-x: clip;
     font-size: 16px;
   }
 
   body {
     font-family: var(--font-ui);
     font-size: 14px;
+    font-variant-numeric: tabular-nums;
     line-height: 1.5;
-    background-color: #09090b;
-    color: #f4f4f5;
+    background-color: var(--color-canvas);
+    color: var(--color-ice);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -59,6 +102,7 @@
   h1,
   h2,
   h3 {
+    font-family: var(--font-display);
     letter-spacing: -0.02em;
   }
 
@@ -93,12 +137,7 @@
 
 .code-mono {
   font-family:
-    ui-monospace,
-    SFMono-Regular,
-    "JetBrains Mono",
-    Menlo,
-    Monaco,
-    Consolas,
+    ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Monaco, Consolas,
     monospace;
   font-variant-numeric: tabular-nums;
 }
@@ -124,27 +163,6 @@
   }
 }
 
-@keyframes wl-bar-grow {
-  from {
-    transform: scaleX(0);
-  }
-  to {
-    transform: scaleX(1);
-  }
-}
-
-@keyframes wl-pop {
-  0% {
-    transform: scale(1);
-  }
-  35% {
-    transform: scale(1.03);
-  }
-  100% {
-    transform: scale(1);
-  }
-}
-
 @keyframes wl-toast-in {
   from {
     opacity: 0;
@@ -167,179 +185,209 @@
   }
 }
 
-@keyframes wl-ledger-row-in {
-  from {
-    opacity: 0;
-    transform: translateY(7px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-@keyframes wl-ledger-bar-in {
-  from {
-    transform: scaleX(0);
-    opacity: 0.45;
-  }
-  to {
-    transform: scaleX(1);
-    opacity: 1;
-  }
-}
-
 .wl-animate-card {
-  animation: wl-card-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wl-card-in 360ms var(--wl-ease) backwards;
 }
 
 .wl-animate-fade {
-  animation: wl-fade-in 200ms ease-out both;
+  animation: wl-fade-in 320ms var(--wl-ease) backwards;
 }
 
 .wl-animate-gate {
-  animation: wl-gate-enter 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-animate-bar {
-  transform-origin: left center;
-  animation: wl-bar-grow 580ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-ledger-row {
-  animation: wl-ledger-row-in 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-ledger-bar {
-  transform-origin: left center;
-  animation: wl-ledger-bar-in 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
-}
-
-.wl-bar-smooth {
-  transition: width 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.wl-clash-seam {
-  transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.wl-animate-pop {
-  animation: wl-pop 200ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: wl-gate-enter 300ms var(--wl-ease) backwards;
 }
 
 .wl-animate-toast {
-  animation: wl-toast-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: wl-toast-in 180ms var(--wl-ease) backwards;
 }
 
-.wl-stagger-1 {
-  animation-delay: 40ms;
-}
-.wl-stagger-2 {
-  animation-delay: 85ms;
-}
-.wl-stagger-3 {
-  animation-delay: 130ms;
-}
-.wl-stagger-4 {
-  animation-delay: 175ms;
-}
-.wl-stagger-5 {
-  animation-delay: 220ms;
-}
-.wl-stagger-6 {
-  animation-delay: 265ms;
+.wl-gate[inert] {
+  pointer-events: none;
+  animation: wl-exit 420ms var(--wl-ease) forwards;
 }
 
-/* Single GPU-composited global ambient profile wallpaper */
-.wl-ambient-backdrop {
+@media (prefers-reduced-motion: reduce) {
+  .wl-gate[inert] {
+    animation: wl-exit 1ms forwards !important;
+  }
+}
+
+@keyframes wl-exit {
+  to {
+    opacity: 0;
+    transform: scale(1.015);
+  }
+}
+
+.wl-shell,
+.wl-modal,
+dialog.bg-surface,
+.wl-modal-surface {
+  --color-surface: var(--wl-surface);
+  --color-elevated: var(--wl-surface-elevated);
+  --color-inset: rgba(16, 20, 30, 0.26);
+}
+
+.endurance-stage {
   contain: strict;
-  transform: translateZ(0);
+  background-color: var(--endurance-base);
 }
 
-.wl-ambient-backdrop-img {
-  transform: scale(1.08) translateZ(0);
-  filter: blur(18px) saturate(0.92);
+/* Keep the opaque cover underneath. Only composite the ambient painting,
+   even when navigation reverses mid-transition. Never fade the glass cards. */
+.endurance-stage[data-home="true"] .endurance-ambient-scene {
+  opacity: 0;
 }
 
-/* Pure matte-black & translucent vibrancy desktop client surfaces */
-.wl-app-canvas {
-  background-image: radial-gradient(
-    ellipse 80% 45% at 50% -10%,
-    rgba(212, 180, 117, 0.04),
-    transparent 70%
+.endurance-stage[data-home="false"] .endurance-breathe {
+  animation-play-state: paused;
+}
+
+.endurance-ambient-scene {
+  opacity: 1;
+  will-change: opacity;
+}
+
+.wl-ambient-layer {
+  position: absolute;
+  inset: 0;
+  opacity: 1;
+  filter: blur(12px) saturate(1.22) brightness(0.95);
+  transform: scale(1.04);
+}
+
+/* On large displays sample the diffuse background at half resolution.
+   The same crop and 12px apparent blur cover the full viewport. Stop
+   painting the occluded layer once the ambient crossfade has finished. */
+@media (min-width: 2200px) {
+  .wl-ambient-layer {
+    inset: 25%;
+    filter: blur(6px) saturate(1.22) brightness(0.95);
+    transform: scale(2.08);
+  }
+  .endurance-stage[data-home="false"] .endurance-cover {
+    opacity: 0;
+  }
+}
+
+@media (min-width: 2200px) and (prefers-reduced-motion: no-preference) {
+  .endurance-stage[data-home="false"] .endurance-cover {
+    transition: opacity 0s linear 550ms;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .endurance-ambient-scene {
+    transition: opacity 550ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .wl-ambient-layer > span {
+    transition: opacity 600ms var(--wl-ease);
+  }
+}
+
+.endurance-ambient-scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse farthest-corner,
+    rgba(14, 17, 24, 0.14),
+    rgba(14, 17, 24, 0.24)
   );
-  background-repeat: no-repeat;
 }
 
-.wl-panel {
-  background-color: rgba(17, 17, 19, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+.wl-shell main :is(section, aside, .wl-animate-card, div.rounded-xl).bg-surface.border:not(.wl-defer),
+.wl-card,
+.wl-panel,
+.wl-panel-interactive,
+.wl-glass,
+.wl-modal,
+dialog.bg-surface,
+.wl-modal-surface {
+  background-color: var(--wl-surface);
+  -webkit-backdrop-filter: var(--wl-frost);
+  backdrop-filter: var(--wl-frost);
+  border: 1px solid var(--wl-border);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 10px 28px rgba(0, 0, 0, 0.42);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 12px 32px rgba(6, 8, 14, 0.18);
+}
+
+.wl-shell :focus-visible,
+.wl-modal-surface :focus-visible,
+dialog :focus-visible {
+  outline: 2px solid rgba(226, 232, 240, 0.78);
+  outline-offset: 2px;
+}
+
+dialog:focus,
+[data-modal-shell]:focus,
+dialog :focus:not(:focus-visible) {
+  outline: none;
+}
+
+button.wl-card:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  background-color: var(--wl-surface-2);
+}
+
+.wl-shell main :is(.bg-surface.border, .wl-card, .wl-panel, .wl-glass, .wl-defer, tr)
+  :is(.bg-surface.border, .wl-card, .wl-panel, .wl-glass, .wl-panel-interactive) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
 
 .wl-panel-interactive {
-  background-color: rgba(17, 17, 19, 0.84);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 8px 22px rgba(0, 0, 0, 0.36);
-  transition:
-    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 150ms ease,
-    background-color 150ms ease,
-    box-shadow 150ms ease;
+  transition: transform 180ms var(--wl-ease);
 }
 
 .wl-panel-interactive:hover {
-  background-color: rgba(22, 22, 25, 0.9);
-  border-color: rgba(255, 255, 255, 0.16);
+  background-color: var(--wl-surface-elevated);
+  border-color: rgba(255, 255, 255, 0.14);
   transform: translateY(-1px);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.08),
     0 12px 28px rgba(0, 0, 0, 0.52);
 }
 
-.wl-modal-backdrop {
-  background-color: rgba(4, 4, 6, 0.82);
+.wl-modal-backdrop,
+dialog.bg-surface::backdrop {
+  background-color: rgba(6, 11, 22, 0.48);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
 }
 
+.wl-modal,
+dialog.bg-surface,
 .wl-modal-surface {
-  background-color: #111113;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  background-color: rgba(18, 22, 32, 0.72);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.06),
-    0 24px 68px rgba(0, 0, 0, 0.78);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 24px 68px rgba(0, 0, 0, 0.38);
 }
 
 .wl-input {
-  background-color: #0d0d10;
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  color: #f4f4f5;
+  background-color: var(--color-inset);
+  border: 1px solid var(--wl-border);
+  color: var(--color-ice);
   font-size: 13.5px;
-  transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    box-shadow 140ms ease;
 }
 
 .wl-input::placeholder {
-  color: #71717a;
+  color: #a1a1aa;
 }
 
 .wl-input:hover:not(:disabled) {
-  border-color: rgba(255, 255, 255, 0.16);
-  background-color: #141417;
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: var(--color-elevated);
 }
 
 .wl-input:focus {
-  outline: none;
-  border-color: rgba(255, 255, 255, 0.32);
-  background-color: #141417;
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  border-color: rgba(226, 232, 240, 0.38);
+  background-color: var(--color-elevated);
+  box-shadow: 0 0 0 1px rgba(226, 232, 240, 0.14);
 }
 
 .wl-input:disabled {
@@ -349,14 +397,13 @@
 
 /* Crisp White Primary CTA */
 .wl-btn-primary {
-  background-color: #f4f4f5;
-  color: #09090b;
+  background-color: var(--color-ice);
+  color: var(--color-canvas);
   border: 1px solid rgba(255, 255, 255, 0.15);
   font-weight: 600;
   transition:
-    background-color 140ms ease,
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 140ms ease;
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
 }
 
 .wl-btn-primary:hover:not(:disabled) {
@@ -379,10 +426,8 @@
   color: #e4e4e7;
   font-weight: 500;
   transition:
-    border-color 140ms ease,
-    background-color 140ms ease,
-    color 140ms ease,
-    transform 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
 }
 
 .wl-btn-secondary:hover:not(:disabled) {
@@ -400,61 +445,1226 @@
   cursor: not-allowed;
 }
 
-/* Slanted server artwork panels */
-.riot-panel-left {
-  clip-path: polygon(0 0, 100% 0, 91% 100%, 0 100%);
+/* Pure GPU-composited dramatic wide accordion diagonal server strips (53% / 23.5% / 23.5%). */
+.server-strips {
+  position: relative;
+  contain: layout paint;
 }
 
-.riot-panel-center {
-  clip-path: polygon(9% 0, 100% 0, 91% 100%, 0 100%);
+.server-strip {
+  --slant: 3.6vw;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(56vw + var(--slant));
+  backface-visibility: hidden;
+  contain: layout paint;
 }
 
-.riot-panel-right {
-  clip-path: polygon(9% 0, 100% 0, 100% 100%, 0 100%);
+.server-strip-left {
+  z-index: 1;
+  transform: translate3d(0, 0, 0);
 }
 
-@media (max-width: 768px) {
-  .riot-panel-left,
-  .riot-panel-center,
-  .riot-panel-right {
-    clip-path: none;
+.server-strip-center {
+  z-index: 2;
+  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
+  transform: translate3d(calc(33.333vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strip-right {
+  z-index: 3;
+  clip-path: polygon(var(--slant) 0, 100% 0, 100% 100%, 0 100%);
+  transform: translate3d(calc(66.667vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="americas"] .server-strip-center {
+  transform: translate3d(calc(53vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="americas"] .server-strip-right {
+  transform: translate3d(calc(76.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="europe"] .server-strip-center {
+  transform: translate3d(calc(23.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="europe"] .server-strip-right {
+  transform: translate3d(calc(76.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="asia"] .server-strip-center {
+  transform: translate3d(calc(23.5vw - var(--slant) / 2), 0, 0);
+}
+
+.server-strips[data-hovered="asia"] .server-strip-right {
+  transform: translate3d(calc(47vw - var(--slant) / 2), 0, 0);
+}
+
+/* The buttons overlap. Track the centre of the exposed 33⅓ / 23.5 / 53vw
+   strip with a counter-translation on the painting, never a width tween. */
+.server-landscape,
+.server-strip-media {
+  container-type: size;
+}
+
+.server-art {
+  --art-width: max(100%, var(--safe-width));
+  width: var(--art-width);
+  left: clamp(calc(100% - var(--art-width)), calc(50% - var(--focus) * var(--art-width)), 0px);
+}
+
+/* Reveal the cliffs beside the knight as America opens. The available
+   overhang limits the pan on ultrawide windows. */
+.server-strip-left[data-active-hover="true"] .server-art {
+  transform: translateX(max(-17%, calc(100cqw - 100%)));
+}
+
+.server-strip-media {
+  opacity: 0.9;
+  transform: translate3d(calc(-11.33vw + var(--strip-offset, 0vw)), 0, 0);
+}
+
+.server-strips:not([data-hovered=""]) .server-strip-media {
+  opacity: 0.54;
+  transform: translate3d(calc(-16.25vw + var(--strip-offset, 0vw)), 0, 0);
+}
+
+.server-strips .server-strip[data-active-hover="true"] .server-strip-media {
+  opacity: 1;
+  transform: translate3d(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))), 0, 0) scale(1.025);
+}
+
+.server-strips .server-strip[data-active-hover="true"] .server-strip-label {
+  transform: translate3d(0, -4px, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .server-strip,
+  .server-strip-left .server-art {
+    transition: transform 480ms var(--wl-ease);
+  }
+
+  .server-strip-media {
+    transition:
+      transform 480ms var(--wl-ease),
+      opacity 360ms var(--wl-ease);
+  }
+
+  .server-strip-label {
+    transition: transform 360ms var(--wl-ease);
+  }
+
+  .profile-choice {
+    transition: transform 360ms var(--wl-ease);
+  }
+
+  .profile-choice:is(:hover, :focus-visible) {
+    transform: translateY(-4px) scale(1.035);
   }
 }
 
 ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 0;
+  height: 0;
+  display: none;
 }
 
-::-webkit-scrollbar-track {
-  background: #09090b;
+.wl-slide {
+  transition: transform 360ms var(--wl-ease), scale 360ms var(--wl-ease),
+    rotate 360ms var(--wl-ease), translate 360ms var(--wl-ease);
 }
 
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 3px;
+.wl-pearl-action {
+  background: var(--color-ice);
+  color: var(--color-canvas);
+  font-weight: 700;
+  transition:
+    transform 320ms var(--wl-ease),
+    opacity 320ms var(--wl-ease);
+}
+.wl-pearl-action:hover:not(:disabled) {
+  opacity: 0.92;
+}
+.wl-pearl-action:active:not(:disabled) {
+  transform: scale(0.985);
+}
+.wl-pearl-action:disabled {
+  opacity: 0.45;
 }
 
-::-webkit-scrollbar-thumb:hover {
+/* Compact the ledger without narrowing large numbers or the action bar. */
+.split-breakdown {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(20px, 2vw, 40px);
+}
+@media (max-width: 1150px) {
+  .split-breakdown {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}
+
+.companion-phone {
+  position: relative;
+  height: clamp(524px, calc(100vh - 184px), 654px);
+  aspect-ratio: 0.495;
+  padding: 3px;
+  border-radius: 44px;
+  background: var(--endurance-glass);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 20px 44px rgba(6, 8, 14, 0.34);
+}
+.companion-phone::before,
+.companion-phone::after {
+  content: "";
+  position: absolute;
+  top: 24%;
+  right: -2px;
+  height: 12%;
+  width: 3px;
+  border-radius: 2px;
   background: rgba(255, 255, 255, 0.26);
+}
+.companion-phone::before {
+  top: 19%;
+  left: -2px;
+  height: 8%;
+  box-shadow: 0 64px rgba(255, 255, 255, 0.26);
+}
+
+.companion-tablet {
+  position: relative;
+  width: min(100%, 640px);
+  aspect-ratio: 16 / 10.4;
+  padding: 3px;
+  border-radius: 28px;
+  background: var(--endurance-glass);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.22),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 20px 44px rgba(6, 8, 14, 0.34);
+}
+
+/* Pearl switch on a graphite track */
+.astra-toggle {
+  overflow: visible;
+  background: var(--color-graphite);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 2px rgba(4, 8, 16, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.astra-toggle-fill {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  pointer-events: none;
+  background: var(--color-ice);
+  opacity: 0;
+}
+
+.astra-toggle[aria-checked="true"] .astra-toggle-fill {
+  opacity: 1;
+}
+
+.astra-toggle-thumb {
+  position: relative;
+  z-index: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 4px rgba(4, 10, 22, 0.45);
+  transform: translate3d(2px, 0, 0);
+  will-change: transform;
+}
+
+.astra-toggle[aria-checked="true"] .astra-toggle-thumb {
+  background: #232329;
+  transform: translate3d(26px, 0, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .astra-toggle-fill {
+    transition: opacity 340ms var(--wl-ease);
+  }
+  .astra-toggle-thumb {
+    transition: transform 380ms cubic-bezier(0.22, 1.28, 0.36, 1);
+  }
+}
+
+/* Contain offscreen rows only where no overlay or sticky child can escape. */
+.wl-defer {
+  content-visibility: auto;
+}
+.wl-defer:is(:hover, :focus-within) {
+  content-visibility: visible;
+}
+
+.duel-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(244px, 22vw, 320px) minmax(0, 1fr);
+  align-items: stretch;
+  background:
+    radial-gradient(ellipse at 18% 46%, #ffffff08, transparent 32%),
+    radial-gradient(ellipse at 82% 46%, #ffffff08, transparent 32%),
+    var(--wl-surface);
+}
+.gear-slot {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border: 1px solid;
+  border-radius: 9px;
+  background: var(--color-inset);
+}
+.gear-slot:last-child {
+  grid-column: 2;
+}
+.gear-slot:is(:hover, :focus-visible) {
+  z-index: 3;
+  outline: 1px solid #ffffff80;
+}
+.gear-tip {
+  pointer-events: none;
+  position: fixed;
+  inset: auto;
+  z-index: 110;
+  margin: 0;
+  color: #fff;
+  background: #192133f5;
+  border: 1px solid var(--wl-border-hover);
+  box-shadow: 0 6px 16px #000b;
+  border-radius: 6px;
+  width: max-content;
+  max-width: min(230px, calc(100vw - 32px));
+  overflow-wrap: anywhere;
+  padding: 6px 10px;
+  font-size: 12px;
+  animation: endurance-readout 320ms var(--wl-ease) backwards;
+}
+.gear-quantity {
+  position: absolute;
+  right: 1px;
+  bottom: 1px;
+  border-radius: 4px;
+  padding: 1px 4px;
+  font-size: 10px;
+  font-weight: 700;
+  background: #12141Bf0;
+}
+
+.weapon-card {
+  min-height: clamp(264px, 20vw, 350px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .show-card:is(:hover, :focus-visible):not(:active) {
+    transform: translateY(-3px);
+  }
+  .show-card:is(:hover, :focus-visible) .show-art {
+    transform: scale(1.05);
+  }
+}
+
+@media (min-width: 1540px) {
+  .weapon-sprite {
+    width: 154px !important;
+    height: 154px !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gear-tip,
+  .show-art {
+    transition: none;
+  }
+}
+
+/* Hielo y Luz · stage and surfaces */
+.wl-shell {
+  background-color: var(--endurance-base);
+}
+
+/* Bound the working surface only. The art and modal scrim cover the monitor. */
+.endurance-studio[open] {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  place-items: center;
+}
+
+.endurance-studio > .studio-workspace {
+  width: min(100%, 1640px);
+  height: min(100%, 1120px);
+  min-width: 0;
+  min-height: 0;
+}
+
+.endurance-studio .overflow-y-auto {
+  overscroll-behavior: contain;
+}
+
+@media (max-height: 700px), (max-width: 1100px) {
+  .endurance-studio[open] {
+    padding: 12px 16px;
+  }
+  .studio-workspace > header {
+    padding: 8px 14px;
+    gap: 12px;
+  }
+  .studio-workspace > [role="tabpanel"] {
+    padding-top: 12px;
+    gap: 12px;
+  }
+  .studio-workspace #studio-panel-1 > section {
+    padding: 14px;
+    gap: 10px;
+  }
+  .studio-workspace #studio-panel-1 > section > footer {
+    padding-top: 10px;
+  }
+}
+
+.endurance-cover {
+  background: linear-gradient(160deg, #8099ae, #384c66 65%, #536781);
+}
+
+.endurance-afterlight {
+  filter: blur(16px) saturate(1.25);
+}
+
+/* The tint sits above the diffused painting, below the sharp hero crop. */
+.endurance-afterlight::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    to bottom,
+    rgba(12, 17, 28, 0.32) 0%,
+    rgba(14, 18, 28, 0.27) 58%,
+    rgba(14, 18, 28, 0.25) 100%
+  );
+}
+
+/* Let the editor measure the entire crop, including the area behind the
+   header and the dissolve below the identity row. */
+.endurance-hero {
+  margin-top: calc(-1.25rem - var(--endurance-nav));
+  padding-top: var(--endurance-nav);
+  padding-bottom: var(--endurance-dissolve);
+  margin-bottom: calc(-1 * var(--endurance-dissolve));
+}
+
+.endurance-hero-content {
+  opacity: var(--endurance-hero-opacity, 1);
+  will-change: opacity;
+}
+
+.endurance-horizon {
+  height: calc(var(--endurance-hero) + var(--endurance-nav) + var(--endurance-dissolve));
+  overflow: hidden;
+  opacity: var(--endurance-horizon-opacity, 1);
+  will-change: opacity;
+  mask-image: linear-gradient(to bottom, black 38%, #000e 50%, #0008 68%, #0002 86%, transparent);
+}
+
+.endurance-horizon::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 22%, rgba(10, 17, 30, 0.32) 75%);
+}
+
+.endurance-home {
+  text-shadow: 0 1px 3px rgba(6, 10, 18, 0.72), 0 2px 10px rgba(6, 10, 18, 0.32);
+}
+
+.endurance-glass,
+.endurance-glass-elevated,
+.endurance-studio #studio-panel-1 > section {
+  background: var(--endurance-glass);
+  border: 1px solid var(--endurance-edge);
+  box-shadow: var(--endurance-depth);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
+}
+
+.endurance-glass-elevated {
+  background: var(--endurance-elevated);
+}
+
+.endurance-modal-scrim,
+.endurance-scrim:not(dialog),
+dialog.endurance-scrim::backdrop,
+dialog.endurance-duel::backdrop,
+.wl-modal-backdrop {
+  background: rgba(10, 14, 22, 0.28);
+  -webkit-backdrop-filter: blur(20px) saturate(140%);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+
+dialog.endurance-modal-dialog::backdrop {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/* Native dialogs occupy a separate top layer. WebKitGTK cannot reliably
+   sample the workspace from there. Keep its painting, scroll and state,
+   and omit underlying text without filtering the navigation layer. */
+body:has(dialog:is(.endurance-modal-dialog, .endurance-scrim):modal) .wl-shell > :is(main, header),
+.endurance-studio:has(dialog:modal) > .studio-workspace {
+  opacity: 0;
+}
+
+dialog.endurance-modal-dialog > .endurance-modal-scrim,
+dialog.endurance-scrim::backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.endurance-obsidian-shell {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 21, 33, 0.50) 0%,
+    rgba(13, 17, 27, 0.56) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 24px 64px rgba(4, 7, 14, 0.42);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+.chest-player-dialog[open] {
+  display: grid;
+  place-items: center;
+}
+
+.chest-player-dialog::backdrop {
+  background: rgba(6, 10, 18, 0.54);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.chest-player-card {
+  background: linear-gradient(
+    180deg,
+    rgba(15, 20, 32, 0.88) 0%,
+    rgba(11, 15, 25, 0.92) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 28px 72px rgba(3, 6, 14, 0.62);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.endurance-duel {
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+.endurance-duel .gear-slot {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.endurance-duel [role="group"] {
+  background: rgba(8, 12, 20, 0.18);
+}
+
+.endurance-duel button:is(:hover, :focus-visible),
+.endurance-studio button:enabled:hover:not(.auto-split),
+.combat-loot .wl-btn-secondary:enabled:hover {
+  color: #ffffff;
+}
+
+.endurance-duel button[aria-expanded="true"] {
+  color: #f8fafc;
+}
+
+:is(.endurance-duel, .combat-loot) :focus-visible {
+  outline-color: rgba(226, 232, 240, 0.82);
+}
+
+.endurance-topwash {
+  background: linear-gradient(
+    180deg,
+    rgba(8, 12, 22, 0.78) 0%,
+    rgba(10, 15, 26, 0.54) 56%,
+    rgba(10, 15, 26, 0.14) 84%,
+    rgba(10, 15, 26, 0) 100%
+  );
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.endurance-topnav {
+  isolation: isolate;
+  text-shadow: 0 1px 3px rgba(4, 9, 18, 0.78), 0 2px 10px rgba(4, 9, 18, 0.42);
+}
+
+.endurance-topnav :focus-visible,
+.endurance-home :focus-visible {
+  outline-color: rgba(241, 245, 249, 0.85);
+}
+
+.endurance-indicator {
+  position: absolute;
+  pointer-events: none;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 100px;
+  transform-origin: left center;
+  border-radius: 999px;
+  background: linear-gradient(var(--endurance-ice-glow), var(--endurance-ice-tint));
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
+}
+
+.endurance-home .endurance-indicator {
+  background: linear-gradient(var(--endurance-ice-glow), var(--endurance-ice-tint));
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
+}
+
+.endurance-underline {
+  top: auto;
+  bottom: 6px;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    rgba(226, 232, 240, 0.65),
+    var(--color-ice),
+    rgba(226, 232, 240, 0.65)
+  );
+  box-shadow: 0 0 10px rgba(248, 250, 252, 0.24);
+}
+
+/* Translate a full-width blue layer so its edge and the light move together. */
+.endurance-fame-track {
+  position: relative;
+  height: 12px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--color-crimson), #c53855);
+  box-shadow: inset 0 1px 0 #ffffff36;
+}
+
+.endurance-fame-fill {
+  position: relative;
+  height: 100%;
+  background: linear-gradient(90deg, #275bce, var(--color-sapphire-deep) 82%, var(--color-sapphire));
+  box-shadow: inset 0 1px 0 #ffffff45;
+}
+
+.endurance-fame-clash {
+  position: absolute;
+  inset-block: 0;
+  right: -1px;
+  width: 2px;
+  background: var(--color-ice);
+  box-shadow: -5px 0 12px 2px #c6d9ff99, 5px 0 12px 2px #ffc4cf88;
+  transform: skewX(-14deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .endurance-fame-fill {
+    transition: transform 360ms var(--wl-ease);
+  }
+  .endurance-fame-clash {
+    opacity: 0.84;
+    transition: transform 320ms var(--wl-ease), opacity 320ms var(--wl-ease);
+  }
+  .endurance-fame-track:hover .endurance-fame-clash {
+    transform: skewX(-14deg) scaleX(1.6);
+    opacity: 1;
+  }
+}
+
+@keyframes endurance-update-sweep {
+  0% {
+    opacity: 0;
+    transform: translate3d(-110%, 0, 0);
+  }
+  18% {
+    opacity: 0.9;
+  }
+  72% {
+    opacity: 0.75;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(115%, 0, 0);
+  }
+}
+
+/* Update flow micro-animations: strictly GPU transform + opacity inside
+   overflow:hidden (zero animated backdrop-filter or box-shadow). */
+.endurance-update-orbit {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  border-radius: 999px;
+  border: 1.75px solid rgba(255, 255, 255, 0.22);
+  border-top-color: #f8fafc;
+  border-right-color: rgba(226, 232, 240, 0.72);
+  will-change: transform;
+}
+
+.endurance-update-sweep {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    112deg,
+    transparent 18%,
+    rgba(255, 255, 255, 0.24) 48%,
+    rgba(226, 232, 240, 0.14) 58%,
+    transparent 82%
+  );
+  transform: translate3d(-115%, 0, 0);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.endurance-update-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  will-change: transform, opacity;
+}
+
+.endurance-update-progress-fill {
+  height: 100%;
+  width: 100%;
+  transform-origin: left center;
+  border-radius: inherit;
+  background: linear-gradient(95deg, #cbd5e1 0%, #e2e8f0 48%, #ffffff 100%);
+  will-change: transform;
+}
+
+.endurance-update-progress-indeterminate {
+  position: absolute;
+  inset: 0;
+  width: 48%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(226, 232, 240, 0.86) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-110%, 0, 0);
+  will-change: transform;
+}
+
+@keyframes endurance-orbit-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes endurance-update-check-reveal {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes endurance-update-dot-pulse {
+  0%, 100% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes endurance-version-glide {
+  0%, 100% {
+    opacity: 0.72;
+    transform: translate3d(-1.5px, 0, 0);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(2px, 0, 0);
+  }
+}
+
+@keyframes endurance-progress-slide {
+  0% {
+    transform: translate3d(-110%, 0, 0);
+  }
+  100% {
+    transform: translate3d(320%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .endurance-update-orbit {
+    animation: endurance-orbit-spin 0.9s linear infinite;
+  }
+  .endurance-update-sweep {
+    animation: endurance-update-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .endurance-update-cta .endurance-update-sweep {
+    animation: endurance-update-sweep 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+  .endurance-update-check-pop {
+    animation: endurance-update-check-reveal 360ms var(--wl-ease) backwards;
+  }
+  .endurance-update-dot {
+    animation: endurance-update-dot-pulse 2.4s ease-in-out infinite;
+  }
+  .endurance-version-arrow {
+    animation: endurance-version-glide 2.2s ease-in-out infinite;
+  }
+  .endurance-update-progress-fill {
+    transition: transform 240ms var(--wl-ease);
+  }
+  .endurance-update-progress-indeterminate {
+    animation: endurance-progress-slide 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  }
+}
+
+.endurance-portrait {
+  filter: drop-shadow(0 -1px 1px #f4f4f7cc) drop-shadow(0 10px 20px #0009);
+}
+
+.endurance-weapon::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -12px -24px 20px;
+  pointer-events: none;
+  background: radial-gradient(ellipse, rgba(244,244,247, 0.28), transparent 70%);
+  opacity: 0;
+}
+
+.endurance-weapon-name {
+  opacity: 0;
+  text-shadow: 0 2px 6px black;
+}
+
+.endurance-weapon:is(:hover, :focus-visible)::after,
+.endurance-weapon:is(:hover, :focus-visible) .endurance-weapon-name {
+  opacity: 1;
+}
+
+/* Fade a painted rim without changing the box dimensions or glass filter. */
+:is(.endurance-sunlight-hover, .endurance-sunlight-active)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(125deg, var(--endurance-ice-tint), transparent 72%);
+  box-shadow: var(--endurance-ice-rim), inset 0 0 24px var(--endurance-ice-tint),
+    var(--endurance-ice-halo);
+  opacity: 0;
+}
+
+.endurance-sunlight-hover:where(:not(:disabled):is(:hover, :focus-visible))::after {
+  background: linear-gradient(125deg, rgba(255, 255, 255, 0.07), transparent 72%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+  opacity: 0.9;
+}
+
+.endurance-sunlight-active::after,
+.endurance-sunlight-hover:enabled:active::after {
+  background: linear-gradient(125deg, var(--endurance-ice-tint), transparent 74%);
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
+  opacity: 1;
+}
+
+.endurance-topnav [aria-current="page"],
+.endurance-home .endurance-indicator ~ button[aria-pressed="true"] {
+  text-shadow: 0 1px 3px #101929, 0 0 12px var(--endurance-ice-glow);
+}
+
+.endurance-monthly dl dd {
+  color: white;
+}
+
+.endurance-duel .duel-grid {
+  --wl-surface: transparent;
+  grid-template-columns: minmax(0, 1fr) clamp(220px, 18vw, 310px) minmax(0, 1fr);
+}
+
+.endurance-duel .duel-grid > div {
+  padding: clamp(20px, 2vw, 36px) clamp(10px, 1.15vw, 24px);
+}
+
+.endurance-duel .duel-grid > .border-x,
+.endurance-duel .duel-grid .bg-elevated {
+  background: transparent;
+}
+
+.endurance-duel .duel-grid > div > strong {
+  color: white;
+  font-size: clamp(26px, 2.25vw, 40px);
+}
+
+.endurance-duel .duel-grid .font-display.flex {
+  font-size: clamp(16px, 1.22vw, 22px);
+}
+
+/* Keep the icon and participant count on one normal text line in both inspectors. */
+.endurance-duel .duel-grid > .border-x > div.flex.text-xs {
+  display: block;
+  flex: none;
+  align-self: center;
+  min-height: max-content;
+  padding: 0.375rem 0.75rem;
+  line-height: 1.5;
+  overflow: visible;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.endurance-duel .duel-grid > .border-x > div.flex.text-xs > svg {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: 0.5rem;
+}
+
+.endurance-duel [role="group"] {
+  padding-block: 16px;
+  gap: 12px;
+  background: rgba(8, 12, 20, 0.18);
+}
+
+.show-card {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  border-radius: 16px;
+}
+
+/* A scrim or a parent panel already samples the scene. Children retain
+   their translucent fills and rims without another WebKit backdrop pass. */
+.endurance-studio .endurance-options {
+  z-index: 100;
+  background: rgba(14, 16, 22, 0.98);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
+.endurance-options {
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
+}
+
+:is(.endurance-glass, .endurance-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+    .wl-modal-backdrop, .endurance-scrim, .endurance-modal-scrim, .endurance-obsidian-shell, .endurance-studio, .bg-surface.border)
+  :is(.endurance-glass, .endurance-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+      .bg-surface.border, .endurance-options, #studio-panel-1 > section),
+dialog.endurance-scrim,
+dialog.endurance-modal-dialog,
+.chest-player-dialog,
+.chest-player-card,
+.endurance-obsidian-shell,
+.show-card,
+.session-loot {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.combat-loot :is(.wl-pearl-action, .wl-btn-primary) {
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  font-weight: 600;
+}
+.combat-loot :is(.wl-pearl-action, .wl-btn-primary):hover:enabled {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(244,244,247, 0.35);
+  color: var(--color-ice);
+  opacity: 1;
+}
+
+/* Semitransparent frosted obsidian glass over the static outer scrim:
+   lets active wallpaper color and light breathe through smoothly while
+   keeping inputs, silver figures, and copy crisp over bright snow and sky. */
+.endurance-scrim .endurance-glass-elevated,
+dialog.endurance-scrim.endurance-glass-elevated {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 21, 33, 0.50) 0%,
+    rgba(13, 17, 27, 0.56) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.15);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 22px 56px rgba(4, 7, 14, 0.40);
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
+}
+
+/* WebKitGTK can composite the entire scrolling pane without sampling
+   the scene again for each row or sticky header. */
+.loot-surface,
+.loot-scroll,
+.loot-scroll > li {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.session-loot {
+  background: transparent;
+  overflow: visible;
+}
+
+.session-loot::before {
+  background: var(--endurance-glass);
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.session-loot > header {
+  border-radius: 1rem 1rem 0 0;
+  background: rgba(26, 31, 44, 0.28);
+}
+
+.session-loot .endurance-indicator {
+  box-shadow: var(--endurance-ice-rim);
+}
+
+.market-tabs .endurance-underline { bottom: 0; }
+.craft-segment .endurance-indicator {
+  inset-block: 2px;
+  border-radius: 6px;
+}
+
+.news-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px;
+  background: linear-gradient(150deg, #171f30b8, #10141ea8);
+  border: 1px solid var(--endurance-edge);
+  box-shadow: inset 0 1px 0 #ffffff1a;
+}
+
+/* Paint each row highlight on the cells so table layout stays untouched. */
+.endurance-rows td {
+  position: relative;
+}
+.endurance-rows td::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(255,255,255,0.055);
+  opacity: 0;
+}
+.endurance-rows tr:is(:hover, :focus-within) td::before { opacity: 1; }
+
+/* Keep WebKitGTK from creating temporary backdrop roots over glass surfaces. */
+:is(.endurance-enter, .endurance-swap, .wl-animate-card, .wl-animate-fade, .wl-animate-gate):is(
+  .endurance-glass,
+  .endurance-glass-elevated,
+  .endurance-obsidian-shell,
+  .wl-modal-surface,
+  .wl-panel,
+  .wl-card,
+  .bg-surface,
+  :has(.endurance-glass, .endurance-glass-elevated, .endurance-obsidian-shell, .wl-panel, .wl-card, .wl-modal-surface, .bg-surface.border)
+) {
+  animation: none !important;
+}
+
+/* Transient entrances use backwards fill so glass regains its backdrop root. */
+@keyframes endurance-readout {
+  from { opacity: 0.68; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes endurance-enter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes endurance-swap {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.endurance-breathe,
+.server-art-stage {
+  transform-origin: 50% 50%;
+  backface-visibility: hidden;
+  will-change: transform;
+}
+
+.server-strip-center .server-art-stage {
+  animation-delay: -6s;
+}
+
+.server-strip-right .server-art-stage {
+  animation-delay: -12s;
+}
+
+/* Watermark-safe GPU Ken Burns drift: children are already hard-clipped to
+   their logo-free safeHeight box, and |pan%| < (scale - 1) / 2 * 100% at every
+   keyframe so edges and watermarks can never enter view on any viewport. */
+@keyframes endurance-breathe {
+  0% {
+    transform: translate3d(-1.35%, -0.65%, 0) scale(1.036);
+  }
+  50% {
+    transform: translate3d(0.45%, 1.15%, 0) scale(1.074);
+  }
+  100% {
+    transform: translate3d(1.65%, -0.85%, 0) scale(1.052);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .endurance-rows td::before {
+    transition: opacity 320ms var(--wl-ease);
+  }
+
+  .endurance-topnav button:is(:hover, :focus-visible) .lucide-settings {
+    transform: rotate(22deg);
+  }
+
+  /* Only the changing readout moves, with the same timing as both pills. */
+  .mobile-preview,
+  :is(.endurance-scrim, .wl-modal-backdrop) :is(h1, h2),
+  .endurance-topnav :is(.wl-modal-surface, .endurance-glass-elevated) > :first-child {
+    animation: endurance-readout 360ms var(--wl-ease) backwards;
+  }
+
+  .endurance-enter {
+    animation: endurance-enter 450ms var(--wl-ease) backwards;
+  }
+
+  .stagger-2 { animation-delay: 60ms; }
+
+  .endurance-swap {
+    animation: endurance-swap 400ms var(--wl-ease) backwards;
+  }
+
+  .endurance-breathe,
+  .server-art-stage {
+    animation: endurance-breathe 18s ease-in-out infinite alternate;
+  }
+
+  .endurance-indicator {
+    transition: transform 420ms var(--wl-ease);
+  }
+
+  .endurance-topnav button,
+  .endurance-press,
+  .show-card {
+    transition: transform 360ms var(--wl-ease);
+  }
+
+  :is(.wl-btn-primary, .wl-btn-secondary):enabled:hover:not(:active) {
+    transform: translateY(-1px);
+  }
+  .endurance-topnav button:enabled:active { transform: scale(0.98); }
+  .endurance-press:enabled:active, button.show-card:active { transform: scale(0.98); }
+  .endurance-portrait:hover:not(:active) { transform: scale(1.03); }
+
+  .show-art,
+  .endurance-weapon-art,
+  .endurance-weapon-name,
+  .endurance-weapon::after,
+  :is(.endurance-sunlight-hover, .endurance-sunlight-active)::after {
+    transition: transform 420ms var(--wl-ease), scale 420ms var(--wl-ease), opacity 360ms var(--wl-ease);
+  }
+
+  .endurance-weapon:is(:hover, :focus-visible) .endurance-weapon-art {
+    transform: translateY(-8px) scale(1.06);
+  }
+
+  .endurance-weapon:not(:hover, :focus-visible) .endurance-weapon-name {
+    transform: translateY(4px);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wl-animate-card,
-  .wl-animate-fade,
-  .wl-animate-gate,
-  .wl-animate-bar,
-  .wl-ledger-row,
-  .wl-ledger-bar,
-  .wl-animate-pop,
-  .wl-animate-toast {
-    animation: none !important;
+  .wl-panel-interactive:hover,
+  .wl-btn-primary:active,
+  .wl-btn-secondary:active,
+  .wl-pearl-action:active,
+  .server-strips .server-strip[data-active-hover="true"] .server-strip-label {
+    transform: none !important;
   }
-  .wl-bar-smooth,
-  .wl-clash-seam,
-  .wl-panel-interactive,
-  .wl-btn-primary,
-  .wl-btn-secondary {
+  .server-strips .server-strip[data-active-hover="true"] .server-strip-media {
+    transform: translateX(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))));
+  }
+  *, *::before, *::after {
     transition: none !important;
+    animation: none !important;
+    scroll-behavior: auto !important;
   }
 }
+
+.launch-curtain {
+  background: radial-gradient(ellipse at 50% 42%, #253d5b, #101b30 72%);
+  animation-fill-mode: both;
+}
+.launch-wall, .launch-beam {
+  animation-duration: inherit;
+  animation-fill-mode: both;
+}
+.launch-wall:not(:first-child) { opacity: 0; }
+.launch-veil {
+  background:
+    radial-gradient(ellipse at 50% 45%, rgba(9, 18, 34, 0.24), rgba(9, 18, 34, 0.08) 58%, rgba(5, 12, 25, 0.42)),
+    linear-gradient(rgba(7, 16, 34, 0.26), rgba(9, 20, 38, 0.18) 48%, rgba(6, 13, 26, 0.58));
+}
+.launch-beam {
+  transform: scaleX(0);
+  background: linear-gradient(90deg, rgba(244,244,247, 0.78), #f4f4f7 70%, #f8fafc);
+  box-shadow: 0 0 6px rgba(244,244,247, 0.32);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .launch-curtain[data-ready="true"] { animation-name: launch-out; }
+  .launch-curtain[data-ready="true"] .launch-wall { animation-name: launch-drift; }
+  .launch-curtain[data-ready="true"] .launch-wall:nth-child(2) { animation-name: launch-second; }
+  .launch-curtain[data-ready="true"] .launch-wall:nth-child(3) { animation-name: launch-third; }
+  .launch-curtain[data-ready="true"] .launch-beam {
+    animation-name: launch-progress;
+    animation-timing-function: linear;
+  }
+}
+@keyframes launch-drift { to { transform: scale(1.05); } }
+@keyframes launch-second {
+  0%, 19% { opacity: 0; transform: scale(1.04); }
+  41% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes launch-third {
+  0%, 51% { opacity: 0; transform: scale(1); }
+  72% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1.035); }
+}
+@keyframes launch-progress { 90%, 100% { transform: scaleX(1); } }
+@keyframes launch-out { 0%, 89% { opacity: 1; } 100% { opacity: 0; } }

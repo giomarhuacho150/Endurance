@@ -17,7 +17,8 @@ import {
   getCardTintPreset,
   type CardTint,
 } from "../lib/layoutPrefs";
-import type { Language } from "../types/pandora";
+import { SlidingIndicator } from "./TopNav";
+import type { Language } from "../types/endurance";
 
 export function PageHeader({
   title,
@@ -68,13 +69,14 @@ export function SubTabBar<T extends string>({
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.08]">
-      <div className="flex flex-wrap items-center gap-1" role="tablist">
+      <div className="market-tabs relative flex max-w-full items-center gap-1 overflow-x-auto" role="tablist">
+        <SlidingIndicator active={activeTab} underline />
         {tabs.map((tab) => {
           const active = tab.id === activeTab;
           const Icon = tab.icon;
           const badgeCls =
             tab.badgeTone === "rose"
-              ? "bg-[#D9535F]/12 text-[#D9535F] border-[#D9535F]/28"
+              ? "bg-crimson/12 text-crimson border-crimson/28"
               : tab.badgeTone === "emerald"
                 ? "bg-[#52B788]/12 text-[#52B788] border-[#52B788]/28"
                 : "bg-white/[0.06] text-zinc-300 border-white/[0.09]";
@@ -85,7 +87,7 @@ export function SubTabBar<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onChange(tab.id)}
-              className={`group relative inline-flex items-center gap-2 px-3.5 py-2.5 text-[13.5px] transition-colors ${
+              className={`endurance-press group relative inline-flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-[13.5px] ${
                 active
                   ? "font-semibold text-white"
                   : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"
@@ -108,9 +110,6 @@ export function SubTabBar<T extends string>({
                   {tab.badge}
                 </span>
               )}
-              {active && (
-                <span className="absolute right-0 bottom-0 left-0 h-[2px] bg-zinc-100" />
-              )}
             </button>
           );
         })}
@@ -132,7 +131,7 @@ export function Panel({
   const preset = getCardTintPreset(tint);
   return (
     <section
-      className={`wl-animate-card relative rounded-lg border bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] transition-colors duration-150 ${preset.panelBorderClass} ${className}`}
+      className={`wl-animate-card relative rounded-lg border bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] transition-colors duration-150 ${preset.panelBorderClass} ${className}`}
     >
       {preset.topGlowBackground && (
         <div
@@ -176,7 +175,7 @@ export function MetricBand({
 
   return (
     <section
-      className={`wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] ${className}`}
+      className={`wl-animate-card overflow-hidden rounded-lg border border-white/[0.08] bg-surface shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_24px_rgba(0,0,0,0.34)] ${className}`}
     >
       <div
         className={`grid divide-y divide-white/[0.07] sm:divide-y-0 ${gridCols}`}
@@ -184,11 +183,11 @@ export function MetricBand({
         {items.map((item, idx) => {
           const valueColor =
             item.tone === "gold"
-              ? "text-[#D4B475]"
+              ? "text-ice"
               : item.tone === "emerald"
                 ? "text-[#52B788]"
                 : item.tone === "rose"
-                  ? "text-[#D9535F]"
+                  ? "text-crimson"
                   : "text-zinc-100";
 
           return (
@@ -232,15 +231,15 @@ export function KpiCard({
 }) {
   const valueColor =
     tone === "gold"
-      ? "text-[#D4B475]"
+      ? "text-ice"
       : tone === "emerald"
         ? "text-[#52B788]"
         : tone === "rose"
-          ? "text-[#D9535F]"
+          ? "text-crimson"
           : "text-zinc-100";
 
   return (
-    <div className="wl-animate-card rounded-lg border border-white/[0.08] bg-[#111113]/84 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors hover:border-white/[0.14]">
+    <div className="wl-animate-card rounded-lg border border-white/[0.08] bg-surface px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-colors hover:border-white/[0.14]">
       <div className="truncate text-[12px] font-medium text-zinc-400">
         {label}
       </div>
@@ -323,7 +322,7 @@ export function CustomizeBanner({
 }) {
   const isEs = language === "es";
   return (
-    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-[#161619] px-4 py-2.5 text-[12.5px] text-zinc-200">
+    <div className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/[0.1] bg-elevated px-4 py-2.5 text-[12.5px] text-zinc-200">
       <div className="flex items-center gap-2">
         <GripVertical className="h-4 w-4 shrink-0 text-zinc-400" />
         <span>
@@ -444,17 +443,17 @@ export function CustomizableCard({
         allowDragRef.current = false;
         onDragEnd();
       }}
-      className={`transition-all duration-150 ${wrapperClassName} ${
-        isDragging ? "scale-[0.99] opacity-55" : ""
+      className={`${wrapperClassName} ${
+        isDragging ? "ring-1 ring-ice/50" : ""
       } ${
         isDragOver
-          ? "rounded-lg ring-1 ring-white/35 ring-offset-2 ring-offset-[#09090B]"
+          ? "rounded-lg ring-1 ring-white/35 ring-offset-2 ring-offset-canvas"
           : ""
       }`}
     >
       <Panel tint={tint} className={className}>
         {customizing && (
-          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-[#161619] px-4 py-2">
+          <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.08] bg-elevated px-4 py-2">
             <div className="flex items-center gap-2">
               <span
                 data-drag-handle="true"
@@ -524,7 +523,7 @@ export function CustomizableCard({
                       style={{ backgroundColor: option.swatch }}
                     >
                       {selected && (
-                        <span className="h-1.5 w-1.5 rounded-full bg-[#09090B]" />
+                        <span className="h-1.5 w-1.5 rounded-full bg-canvas" />
                       )}
                     </button>
                   );

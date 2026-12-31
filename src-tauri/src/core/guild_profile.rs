@@ -33,6 +33,7 @@ pub enum ActivityProfile {
     Ganking,
     Tracking,
     StaticDungeon,
+    Castles,
     #[serde(rename = "zvz", alias = "zv_z")]
     ZvZ,
 }
@@ -45,6 +46,7 @@ impl ActivityProfile {
             Self::Ganking,
             Self::Tracking,
             Self::StaticDungeon,
+            Self::Castles,
             Self::ZvZ,
         ]
     }
@@ -56,6 +58,7 @@ impl ActivityProfile {
             Self::Ganking => "ganking",
             Self::Tracking => "tracking",
             Self::StaticDungeon => "static_dungeon",
+            Self::Castles => "castles",
             Self::ZvZ => "zvz",
         }
     }
@@ -72,6 +75,8 @@ impl ActivityProfile {
             (Self::Tracking, Language::En) => "Tracking",
             (Self::StaticDungeon, Language::Es) => "Estática",
             (Self::StaticDungeon, Language::En) => "Static Dungeon",
+            (Self::Castles, Language::Es) => "Castillos / Roaming",
+            (Self::Castles, Language::En) => "Castles / Roaming",
             (Self::ZvZ, Language::Es) => "ZvZ / CTA",
             (Self::ZvZ, Language::En) => "ZvZ / CTA",
         }
@@ -98,54 +103,19 @@ pub struct ActivityPreset {
 
 impl ActivityPreset {
     pub fn default_for(activity: ActivityProfile) -> Self {
-        match activity {
-            ActivityProfile::WorldBoss => Self {
-                activity,
-                guild_tax_bps: 1000,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 12_000,
-                fine_destination: FineDestination::GuildFund,
+        Self {
+            activity,
+            guild_tax_bps: 0,
+            tab_discount_bps: 2000,
+            default_scout_fixed_pay: 0,
+            caller_weight_bps: match activity {
+                ActivityProfile::WorldBoss => 12_000,
+                ActivityProfile::Avalonian => 11_000,
+                _ => 10_000,
             },
-            ActivityProfile::Avalonian => Self {
-                activity,
-                guild_tax_bps: 1000,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 11_000,
-                fine_destination: FineDestination::GuildFund,
-            },
-            ActivityProfile::Ganking => Self {
-                activity,
-                guild_tax_bps: 500,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 10_000,
-                fine_destination: FineDestination::RedistributeToParty,
-            },
-            ActivityProfile::Tracking => Self {
-                activity,
-                guild_tax_bps: 500,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 10_000,
-                fine_destination: FineDestination::RedistributeToParty,
-            },
-            ActivityProfile::StaticDungeon => Self {
-                activity,
-                guild_tax_bps: 1000,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 10_000,
-                fine_destination: FineDestination::GuildFund,
-            },
-            ActivityProfile::ZvZ => Self {
-                activity,
-                guild_tax_bps: 1500,
-                tab_discount_bps: 2000,
-                default_scout_fixed_pay: 0,
-                caller_weight_bps: 10_000,
-                fine_destination: FineDestination::GuildFund,
+            fine_destination: match activity {
+                ActivityProfile::Ganking | ActivityProfile::Tracking => FineDestination::RedistributeToParty,
+                _ => FineDestination::GuildFund,
             },
         }
     }
@@ -173,7 +143,7 @@ impl Default for GuildEconomyRules {
     fn default() -> Self {
         Self {
             default_activity: ActivityProfile::WorldBoss,
-            default_guild_tax_bps: 1000,
+            default_guild_tax_bps: 0,
             tab_discount_bps: 2000,
             default_scout_fixed_pay: 0,
             default_fine_destination: FineDestination::GuildFund,
@@ -233,7 +203,7 @@ impl GuildProfile {
         Self {
             schema_version: GUILD_PROFILE_SCHEMA_VERSION,
             id: "default-guild".to_string(),
-            name: "Pandora Guild".to_string(),
+            name: "Endurance Guild".to_string(),
             guild_id: None,
             alliance_tag: None,
             server: AlbionServer::Americas,
@@ -351,6 +321,14 @@ impl GuildProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_guilds_require_an_explicit_reserve_for_every_activity() {
+        let rules = GuildEconomyRules::default();
+        assert_eq!(rules.default_guild_tax_bps, 0);
+        assert_eq!(rules.presets.len(), ActivityProfile::all().len());
+        assert!(rules.presets.iter().all(|preset| preset.guild_tax_bps == 0));
+    }
 
     #[test]
     fn roundtrip_profile_json_export_import() {

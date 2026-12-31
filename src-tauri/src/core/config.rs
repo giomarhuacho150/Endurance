@@ -71,6 +71,7 @@ fn default_live_capture_enabled() -> bool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
 pub struct AppConfig {
     pub language: Language,
     pub active_server: AlbionServer,
@@ -99,8 +100,8 @@ pub struct AppConfig {
     /// Per-region linked character sessions keyed by server code ("americas", "europe", "asia").
     #[serde(default)]
     pub region_sessions: BTreeMap<String, RegionPlayerSession>,
-    /// Whether passive local game-event detection is enabled.
-    #[serde(default = "default_live_capture_enabled")]
+    /// Whether passive local game-event detection is enabled and auto-starts on launch.
+    #[serde(default = "default_live_capture_enabled", alias = "auto_start_capture")]
     pub live_capture_enabled: bool,
     /// Preferred network adapter identifier (`None` = automatic selection).
     #[serde(default)]
@@ -113,7 +114,23 @@ pub struct AppConfig {
 /// Upper bound for the stored avatar data URL (the UI downsizes to 160px first).
 pub const MAX_AVATAR_DATA_URL_LEN: usize = 1_500_000;
 
+const BUILTIN_FEMALE_AVATARS: &[&str] = &[
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_04.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_14_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_17_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_19_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_20_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_21_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_22_SILVER.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_25_CRYSTAL.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_AVALON_INVASION.png",
+    "/assets/avatars/female/HUMAN_FEMALE_GVGSEASON_ENERGY_RUSH_CRYSTAL.png",
+];
+
 fn is_builtin_albion_avatar(avatar: &str) -> bool {
+    if BUILTIN_FEMALE_AVATARS.contains(&avatar) {
+        return true;
+    }
     let Some(rest) = avatar.strip_prefix("/assets/avatars/avatar-") else {
         return false;
     };
@@ -156,11 +173,62 @@ pub fn normalize_player_avatar_key(name: &str) -> String {
 }
 
 impl AppConfig {
+    /// Disk data may predate the current schema. Recover each field separately,
+    /// while keeping validation strict on configuration submitted over IPC.
+    pub(crate) fn from_storage(json: &str) -> Self {
+        let Ok(serde_json::Value::Object(mut object)) = serde_json::from_str(json) else {
+            return Self { live_capture_enabled: false, ..Self::default() };
+        };
+        let mut cfg = Self::default();
+        macro_rules! read_fields {
+            ($($field:ident),+) => {
+                $(if let Some(value) = object.remove(stringify!($field)) {
+                    if let Ok(value) = serde_json::from_value(value) {
+                        cfg.$field = value;
+                    }
+                })+
+            };
+        }
+        cfg.live_capture_enabled = object
+            .get("live_capture_enabled")
+            .or_else(|| object.get("auto_start_capture"))
+            .is_none_or(|value| value.as_bool() == Some(true));
+        read_fields!(language, active_server, active_profile_id, price_cache_ttl_secs,
+            cta_min_assists, dedupe_window_secs, player_name, player_id, player_main_weapon,
+            player_avatar, capture_adapter, capture_debug_log);
+        fn entries<T: serde::de::DeserializeOwned>(value: Option<serde_json::Value>) -> BTreeMap<String, T> {
+            let Some(serde_json::Value::Object(map)) = value else { return BTreeMap::new() };
+            map.into_iter().filter_map(|(key, value)| {
+                serde_json::from_value(value).ok().map(|entry| (key, entry))
+            }).collect()
+        }
+        cfg.region_sessions = entries(object.remove("region_sessions"));
+        cfg.player_avatars = entries(object.remove("player_avatars"));
+        cfg.player_avatar_frames = entries(object.remove("player_avatar_frames"));
+        cfg.player_avatar = cfg.player_avatar.filter(|v| validate_avatar_data_url(v.trim()).is_ok());
+        cfg.player_avatars.retain(|_, v| validate_avatar_data_url(v.trim()).is_ok());
+        cfg.sanitized().unwrap_or_default()
+    }
+
     /// Normalizes optional player fields, per-region sessions, and rejects unsupported avatar payloads.
     pub fn sanitized(mut self) -> Result<Self, String> {
-        let clean = |v: Option<String>| v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-        self.player_name = clean(self.player_name);
-        self.player_id = clean(self.player_id);
+        let clean = |v: Option<String>| v.map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.chars().any(char::is_control));
+        let valid_id = |id: &str| id.len() <= 128 && id.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'='));
+        let defaults = Self::default();
+        if !(0..=86_400).contains(&self.price_cache_ttl_secs) {
+            self.price_cache_ttl_secs = defaults.price_cache_ttl_secs;
+        }
+        if !(0..=86_400).contains(&self.dedupe_window_secs) {
+            self.dedupe_window_secs = defaults.dedupe_window_secs;
+        }
+        if self.cta_min_assists > 10_000 {
+            self.cta_min_assists = defaults.cta_min_assists;
+        }
+        self.active_profile_id = clean(self.active_profile_id);
+        self.player_name = clean(self.player_name).filter(|s| s.chars().count() <= 128);
+        self.player_id = clean(self.player_id).filter(|id| valid_id(id));
         self.player_main_weapon = clean(self.player_main_weapon);
         self.player_avatar = clean(self.player_avatar);
         self.capture_adapter = clean(self.capture_adapter);
@@ -193,7 +261,7 @@ impl AppConfig {
         for (raw_name, raw_frame) in self.player_avatar_frames {
             let key = normalize_player_avatar_key(&raw_name);
             let frame = raw_frame.trim().to_ascii_lowercase();
-            if key.is_empty() || frame.is_empty() || frame == "none" {
+            if key.is_empty() || frame.is_empty() {
                 continue;
             }
             if is_valid_avatar_frame(&frame) {
@@ -205,10 +273,15 @@ impl AppConfig {
         // Normalize per-region character sessions.
         let mut normalized_sessions = BTreeMap::new();
         for (raw_region, session) in self.region_sessions {
-            let server_key = AlbionServer::from_code(&raw_region).as_str().to_string();
+            let server_key = match raw_region.trim().to_ascii_lowercase().as_str() {
+                "americas" | "america" | "na" | "west" => AlbionServer::Americas,
+                "europe" | "eu" | "ams" => AlbionServer::Europe,
+                "asia" | "east" | "sgp" => AlbionServer::Asia,
+                _ => continue,
+            }.as_str().to_string();
             let pname = session.player_name.trim().to_string();
             let pid = session.player_id.trim().to_string();
-            if pname.is_empty() || pid.is_empty() {
+            if pname.is_empty() || pname.chars().count() > 128 || pname.chars().any(char::is_control) || pid.is_empty() || !valid_id(&pid) {
                 continue;
             }
             normalized_sessions.insert(
@@ -339,6 +412,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn damaged_settings_preserve_valid_sessions_and_ignore_bad_fields() {
+        let cfg = AppConfig::from_storage(r#"{
+            "language":"en","active_server":"europe","price_cache_ttl_secs":-1,
+            "player_avatar":"invalid","cta_min_assists":"none","dedupe_window_secs":99999999999,
+            "region_sessions":{"europe":{"player_name":" Eva ","player_id":"abc-123"},
+                "asia":42,"other":{"player_name":"Bad","player_id":"wrong"}},
+            "player_avatars":{"Eva":"/assets/avatars/avatar-02.png","Other":"file:///bad","wrong":0},
+            "live_capture_enabled":false
+        }"#);
+        assert_eq!(cfg.language, Language::En);
+        assert_eq!(cfg.player_name.as_deref(), Some("Eva"));
+        assert_eq!(cfg.region_sessions.len(), 1);
+        assert_eq!(cfg.player_avatars.len(), 1);
+        assert_eq!(cfg.price_cache_ttl_secs, 900);
+        assert_eq!((cfg.cta_min_assists, cfg.dedupe_window_secs), (5, 5));
+        assert!(!cfg.live_capture_enabled);
+        assert!(!AppConfig::from_storage("{").live_capture_enabled);
+        assert_eq!(AppConfig::from_storage("{}"), AppConfig::default());
+        assert!(!AppConfig::from_storage(r#"{"auto_start_capture":false}"#).live_capture_enabled);
+        assert!(AppConfig::from_storage(r#"{"auto_start_capture":true}"#).live_capture_enabled);
+    }
+
+    #[test]
+    fn live_capture_enabled_persists_across_database_reloads() {
+        let db = crate::storage::db::Database::open_in_memory().expect("in-memory db");
+        let disabled = AppConfig {
+            live_capture_enabled: false,
+            ..AppConfig::default()
+        };
+        db.save_app_config(&disabled).expect("save disabled");
+        assert!(!db.get_app_config().expect("reload disabled").live_capture_enabled);
+
+        let enabled = AppConfig {
+            live_capture_enabled: true,
+            ..AppConfig::default()
+        };
+        db.save_app_config(&enabled).expect("save enabled");
+        assert!(db.get_app_config().expect("reload enabled").live_capture_enabled);
+    }
+
+    #[test]
     fn legacy_config_json_without_player_fields_still_loads() {
         let legacy = r#"{"language":"es","active_server":"europe","active_profile_id":null,
             "price_cache_ttl_secs":900,"cta_min_assists":5,"dedupe_window_secs":5}"#;
@@ -399,6 +513,24 @@ mod tests {
         }
         .sanitized();
         assert!(traversal.is_err());
+
+        for path in BUILTIN_FEMALE_AVATARS {
+            let female_cfg = AppConfig {
+                player_name: Some("Lyra".to_string()),
+                player_avatar: Some((*path).to_string()),
+                ..AppConfig::default()
+            }
+            .sanitized()
+            .unwrap();
+            assert_eq!(female_cfg.player_avatar.as_deref(), Some(*path));
+        }
+
+        let bad_female = AppConfig {
+            player_avatar: Some("/assets/avatars/female/../avatar-01.png".to_string()),
+            ..AppConfig::default()
+        }
+        .sanitized();
+        assert!(bad_female.is_err());
     }
 
     #[test]
@@ -434,7 +566,7 @@ mod tests {
     fn region_sessions_isolate_characters_per_server_and_migrate_legacy() {
         let mut cfg = AppConfig {
             active_server: AlbionServer::Americas,
-            player_name: Some("giomarhuacho".to_string()),
+            player_name: Some("eldrinsilver".to_string()),
             player_id: Some("id-na".to_string()),
             player_main_weapon: Some("T8_2H_CLEAVER_HELL".to_string()),
             ..AppConfig::default()
@@ -444,7 +576,7 @@ mod tests {
 
         assert_eq!(
             cfg.region_sessions.get("americas").map(|s| s.player_name.as_str()),
-            Some("giomarhuacho")
+            Some("eldrinsilver")
         );
         assert!(!cfg.region_sessions.contains_key("europe"));
 
@@ -454,7 +586,7 @@ mod tests {
         assert_eq!(cfg.player_id, None);
         assert_eq!(
             cfg.region_sessions.get("americas").map(|s| s.player_name.as_str()),
-            Some("giomarhuacho")
+            Some("eldrinsilver")
         );
 
         // Linking a Europe character keeps both Americas and Europe stored.
@@ -469,9 +601,9 @@ mod tests {
         assert_eq!(cfg.player_name.as_deref(), Some("EuroKnight"));
         assert_eq!(cfg.region_sessions.len(), 2);
 
-        // Switching back to Americas restores giomarhuacho immediately.
+        // Switching back to Americas restores eldrinsilver immediately.
         cfg.select_server(AlbionServer::Americas);
-        assert_eq!(cfg.player_name.as_deref(), Some("giomarhuacho"));
+        assert_eq!(cfg.player_name.as_deref(), Some("eldrinsilver"));
         assert_eq!(cfg.player_id.as_deref(), Some("id-na"));
 
         // Logging out of Americas leaves Europe intact.
@@ -507,7 +639,7 @@ mod tests {
             cfg.player_avatar_frames.get("mage").map(String::as_str),
             Some("crucible")
         );
-        assert!(!cfg.player_avatar_frames.contains_key("shadow"));
+        assert_eq!(cfg.player_avatar_frames.get("shadow").map(String::as_str), Some("none"));
         assert!(!cfg.player_avatar_frames.contains_key("hacker"));
     }
 }

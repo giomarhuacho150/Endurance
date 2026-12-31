@@ -1,9 +1,19 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { fraction } from "../lib/combatMath";
+import {
+  memo,
+  useLayoutEffect,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   AlertCircle,
   ArrowDown,
   ArrowRight,
   ArrowUp,
+  ChevronRight,
   Clock,
   Crown,
   Play,
@@ -16,29 +26,34 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { BattleGuildHeading, KillInspector } from "../components/BattleInsights";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
-import {
-  GuildCrest,
-  resolveClashCrestPair,
-} from "../components/GuildCrest";
-import { InlineEmptyState, Panel } from "../components/ui";
+import { SlidingIndicator } from "../components/TopNav";
+import { InlineEmptyState } from "../components/ui";
 import {
   formatCompactFame,
   formatHumanTimestamp,
+  formatExactUtcTooltip,
   formatSilver,
+  parseUtcDate,
+  TEXT,
 } from "../lib/i18n";
 import { api } from "../lib/tauri";
+import {
+  battleHeadline, representativeOrder, battleTime, matchesBattle, mergeBattlePage, orderBattles, type BattleFeed, type ZvzOrder,
+} from "../lib/battleOrder";
 import type {
   AlbionServer,
   BattleDetail,
   BattleGuildStat,
   BattleNotableKill,
+  BattleListResponse,
   BattleScope,
   BattleSideSummary,
   BattleSummaryItem,
   Language,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface BattlesViewProps {
   language: Language;
@@ -47,21 +62,49 @@ interface BattlesViewProps {
   initialScope?: BattleScope;
   initialBattleId?: number | null;
   onConsumeInitialHint?: () => void;
+  onNotify?: (msg: string) => void;
 }
 
 type GuildSortKey = "players" | "kills" | "deaths" | "kd_ratio" | "kill_fame";
 
-const BATTLE_SWITCH_DEBOUNCE_MS = 250;
+const BATTLE_SWITCH_DEBOUNCE_MS = 140;
 const RATE_LIMIT_RETRY_MS = 1500;
 const MAX_SESSION_CACHE_ENTRIES = 120;
 
+// Separate maps keep each resource typed. A request can finish after Activity
+// disconnects its effects. Cache the result, but never commit to a stale view.
+function shareRequest<T>() {
+  const pending = new Map<string, Promise<T>>();
+  return (key: string, load: () => Promise<T>) => {
+    const current = pending.get(key);
+    if (current) return current;
+    const request = load().finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
+  };
+}
+
+const requestList = shareRequest<Awaited<ReturnType<typeof api.fetchBattles>>>();
+const requestDetail = shareRequest<BattleDetail>();
+const requestKills = shareRequest<BattleNotableKill[]>();
+interface CachedFeed extends BattleFeed {
+  fetchedAt: number;
+  warning: BattleListResponse["warning"];
+  delayedSince: string | null;
+}
+const battleLists = new Map<string, CachedFeed>();
 const battleDetailSessionCache = new Map<string, BattleDetail>();
 const battleKillsSessionCache = new Map<string, BattleNotableKill[]>();
 
-function cachePut<V>(map: Map<string, V>, key: string, value: V): void {
+function cachePut<V>(
+  map: Map<string, V>,
+  key: string,
+  value: V,
+  limit = MAX_SESSION_CACHE_ENTRIES,
+): void {
   if (map.has(key)) {
     map.delete(key);
-  } else if (map.size >= MAX_SESSION_CACHE_ENTRIES) {
+  } else if (map.size >= limit) {
     const oldest = map.keys().next().value;
     if (oldest !== undefined) map.delete(oldest);
   }
@@ -124,7 +167,7 @@ function renderStyledEntityLabel(
   const trimmed = rawLabel.trim();
   const tagCls = options?.tagClassName ?? "font-medium text-zinc-400";
   const nameCls = options?.nameClassName ?? "font-semibold text-zinc-100";
-  const extraCls = options?.extraClassName ?? "font-medium text-zinc-500";
+  const extraCls = options?.extraClassName ?? "font-medium text-zinc-400";
 
   const match = trimmed.match(/^(\[[^\]]+\])\s*(.*)$/);
   const tag = match ? match[1] : null;
@@ -154,12 +197,17 @@ function renderStyledMatchupLabel(
   if (parts.length < 2) {
     return renderStyledEntityLabel(matchupLabel, options);
   }
-  const vsCls = options?.vsClassName ?? "mx-2 font-normal text-zinc-500";
+  const vsCls = options?.vsClassName ?? "mx-2 font-normal text-zinc-400";
   return (
     <>
       {parts.map((part, idx) => (
         <span key={`${part}-${idx}`}>
-          {idx > 0 && <span className={vsCls}>vs</span>}
+          {idx > 0 && (
+            <>
+              {" "}
+              <span className={vsCls}>vs</span>{" "}
+            </>
+          )}
           {renderStyledEntityLabel(part, options)}
         </span>
       ))}
@@ -174,6 +222,7 @@ export function BattlesView({
   initialScope,
   initialBattleId = null,
   onConsumeInitialHint,
+  onNotify,
 }: BattlesViewProps) {
   const isEs = language === "es";
   const playerGuildId = playerSnapshot?.guild_id ?? null;
@@ -184,15 +233,34 @@ export function BattlesView({
     return playerGuildId ? "guild" : "zvz";
   });
   const [query, setQuery] = useState("");
-  const [battles, setBattles] = useState<BattleSummaryItem[]>([]);
-  const [listLoading, setListLoading] = useState(true);
-  const [listWarning, setListWarning] = useState<string | null>(null);
-  const [listError, setListError] = useState<string | null>(null);
-
-  const [selectedBattleId, setSelectedBattleId] = useState<number | null>(
-    initialBattleId,
+  const t = TEXT[language];
+  const listKey = JSON.stringify([server, scope, playerGuildId]);
+  const [zvzOrder, setZvzOrder] = useState<ZvzOrder>("recent");
+  const [feed, setFeed] = useState(() => battleLists.get(listKey));
+  const battles = useMemo(() => orderBattles(
+    (feed?.rows ?? []).filter(row => matchesBattle(row, query)), scope, zvzOrder,
+  ), [feed, query, scope, zvzOrder]);
+  const selections = useRef(new Map<string, number>());
+  const [loading, setLoading] = useState<"head" | "next" | null>(
+    () => battleLists.has(listKey) ? null : "head",
   );
-  const [detail, setDetail] = useState<BattleDetail | null>(null);
+  const listLoading = loading !== null;
+  const [listError, setListError] = useState<"page" | "offline" | "failed" | null>(null);
+  const delayed = formatExactUtcTooltip(feed?.delayedSince);
+  const listWarning = [
+    listError === "page" ? t.battlePageFailed : listError === "offline" ? t.battleUnavailable
+      : feed?.warning === "saved" ? t.battleSaved : feed?.warning === "empty" ? t.battleEmpty
+      : feed?.warning === "partial" ? t.battlePartial : null,
+    delayed && t.battleDelayed + " · " + delayed,
+  ].filter(Boolean).join(" ");
+
+  const firstId = initialBattleId ?? battles[0]?.id ?? null;
+  const [selectedBattleId, setSelectedBattleId] = useState<number | null>(
+    firstId,
+  );
+  const [detail, setDetail] = useState<BattleDetail | null>(
+    () => battleDetailSessionCache.get(`${server}:${firstId}`) ?? null,
+  );
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailStatusBanner, setDetailStatusBanner] = useState<{
@@ -202,28 +270,31 @@ export function BattlesView({
   } | null>(null);
   const [retryNonce, setRetryNonce] = useState(0);
 
-  const [notableKills, setNotableKills] = useState<BattleNotableKill[]>([]);
+  const [inspecting, setInspecting] = useState<number | null>(null);
+  const [notableKills, setNotableKills] = useState<BattleNotableKill[]>(
+    () => battleKillsSessionCache.get(`${server}:${firstId}`) ?? [],
+  );
   const [killsLoading, setKillsLoading] = useState(false);
   const [showAllKills, setShowAllKills] = useState(false);
   const [povCooldown, setPovCooldown] = useState(false);
 
   const [sortKey, setSortKey] = useState<GuildSortKey>("kill_fame");
   const [sortDir, setSortDir] = useState<"desc" | "asc">("desc");
-  const [barMetric, setBarMetric] = useState<"fame" | "players">("fame");
+
 
   const listSeqRef = useRef(0);
+  const listFlight = useRef<number | null>(null);
   const detailSeqRef = useRef(0);
   const killsSeqRef = useRef(0);
   const povLockRef = useRef(false);
   const povTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const detailRef = useRef<BattleDetail | null>(null);
   detailRef.current = detail;
-  const battlesRef = useRef<BattleSummaryItem[]>([]);
-  battlesRef.current = battles;
-
   useEffect(() => {
     return () => {
       if (povTimerRef.current) clearTimeout(povTimerRef.current);
+      povLockRef.current = false;
+      setPovCooldown(false);
     };
   }, []);
 
@@ -240,60 +311,72 @@ export function BattlesView({
     }
   }, [initialScope, initialBattleId, onConsumeInitialHint]);
 
-  const loadBattles = useCallback(async () => {
-    const seq = ++listSeqRef.current;
-    setListLoading(true);
+  const selectBattle = useCallback((id: number) => {
+    cachePut(selections.current, listKey, id, 12);
+    setSelectedBattleId(id);
+  }, [listKey]);
+
+  // Scope changes invalidate pending work before paint. Search and the two
+  // presentation orders are local, so neither can lose an in-flight page.
+  useLayoutEffect(() => {
+    const cached = battleLists.get(listKey);
+    setFeed(cached);
+    setLoading(cached ? null : "head");
     setListError(null);
-    setListWarning(null);
+    const remembered = selections.current.get(listKey);
+    setSelectedBattleId(remembered ?? initialBattleId);
+    return () => { listSeqRef.current++; };
+  }, [listKey, initialBattleId]);
+
+  const loadBattles = useCallback(async (mode: "initial" | "refresh" | "next" = "initial") => {
+    if (listFlight.current === listSeqRef.current) return;
+    const cached = battleLists.get(listKey);
+    if (mode === "initial" && cached && Date.now() - cached.fetchedAt < 60_000) return;
+    const more = mode === "next";
+    const page = more ? cached?.next : null;
+    if (more && !page) return;
+    const seq = ++listSeqRef.current;
+    listFlight.current = seq;
+    setLoading(more ? "next" : "head");
+    setListError(null);
     try {
-      const resp = await api.fetchBattles(
-        server,
-        scope,
-        playerGuildId,
-        query.trim() || null,
+      const resp = await requestList(JSON.stringify([listKey, mode, page]), () =>
+        api.fetchBattles(server, scope, playerGuildId, null, mode === "refresh", page),
       );
       if (seq !== listSeqRef.current) return;
-      setBattles(resp.battles);
-      setListWarning(resp.warning);
-      setSelectedBattleId((prev) => {
-        if (prev && resp.battles.some((b) => b.id === prev)) return prev;
-        if (prev && initialBattleId === prev) return prev;
-        return resp.battles[0]?.id ?? null;
-      });
-    } catch (err) {
-      if (seq !== listSeqRef.current) return;
-      const errText = String(err);
-      if (battlesRef.current.length > 0 && isRateLimitErrorMessage(errText)) {
-        setListWarning(
-          isEs
-            ? "Pausa breve de consultas; mostrando las batallas cargadas."
-            : "Brief rate-limit pause; showing loaded battles.",
-        );
-      } else {
-        setBattles([]);
-        setListError(errText);
+      if (resp.server !== server || resp.scope !== scope || !Array.isArray(resp.battles)) {
+        throw new Error("invalid battle page");
       }
+      const keepSaved = !more && cached?.rows.length && !resp.battles.length && resp.warning;
+      const result: CachedFeed = keepSaved ? { ...cached, warning: "saved" } : {
+        ...mergeBattlePage(more ? cached : undefined, resp.battles, scope, resp.next_page ?? null),
+        fetchedAt: Date.now(),
+        warning: resp.warning,
+        delayedSince: more ? cached?.delayedSince ?? null : resp.delayed_since,
+      };
+      cachePut(battleLists, listKey, result, 12);
+      setFeed(result);
+      setSelectedBattleId(id => id === initialBattleId || result.rows.some(b => b.id === id) ? id : null);
+    } catch {
+      if (seq === listSeqRef.current) setListError(more ? "page" : cached ? "offline" : "failed");
     } finally {
-      if (seq === listSeqRef.current) {
-        setListLoading(false);
-      }
+      if (listFlight.current === seq) listFlight.current = null;
+      if (seq === listSeqRef.current) setLoading(null);
     }
-  }, [server, scope, playerGuildId, query, initialBattleId, isEs]);
+  }, [server, scope, playerGuildId, initialBattleId, listKey]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void loadBattles();
-    }, 80);
-    return () => clearTimeout(timer);
-  }, [loadBattles]);
+  useEffect(() => { void loadBattles(); }, [loadBattles]);
 
-  // Auto-select the first available battle immediately so we never flash an empty state
-  const effectiveBattleId = selectedBattleId ?? battles[0]?.id ?? null;
+  const effectiveBattleId = selectedBattleId && (
+    battles.some(b => b.id === selectedBattleId) || (initialBattleId === selectedBattleId && !query.trim())
+  ) ? selectedBattleId : battles[0]?.id ?? null;
 
   // Clear stale detail only once a list load finishes with zero battles
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!effectiveBattleId && !listLoading) {
       setDetail(null);
+      setDetailLoading(false);
+      setInspecting(null);
       setDetailError(null);
       setDetailStatusBanner(null);
       setNotableKills([]);
@@ -303,13 +386,14 @@ export function BattlesView({
   }, [effectiveBattleId, listLoading]);
 
   // Debounced, session-cached battle detail + notable kills fetcher with non-destructive 429 retry
-  // Initial load fires immediately (0ms) so entering Batallas feels instant.
-  useEffect(() => {
+  // A warm selection stays visible while both resources revalidate.
+  useLayoutEffect(() => {
     if (!effectiveBattleId) {
       return;
     }
 
     const cacheKey = `${server}:${effectiveBattleId}`;
+    setInspecting(null);
     const cachedDetail = battleDetailSessionCache.get(cacheKey);
     const cachedKills = battleKillsSessionCache.get(cacheKey);
 
@@ -317,17 +401,12 @@ export function BattlesView({
     setDetailError(null);
     setDetailStatusBanner(null);
 
-    // Instant revisit when both detail and killfeed are already in session cache (zero network calls)
-    if (cachedDetail && cachedKills) {
-      detailSeqRef.current += 1;
-      killsSeqRef.current += 1;
+    if (cachedDetail) {
       setDetail(cachedDetail);
-      setNotableKills(cachedKills);
-      setDetailLoading(false);
-      setKillsLoading(false);
-      return;
+      setNotableKills(cachedKills ?? []);
     }
-
+    setDetailLoading(!cachedDetail);
+    setKillsLoading(!cachedKills);
     let cancelled = false;
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -338,21 +417,14 @@ export function BattlesView({
 
     const loadNotableKills = async (allowRetry: boolean) => {
       if (cancelled || kSeq !== killsSeqRef.current) return;
-      const hit = battleKillsSessionCache.get(cacheKey);
-      if (hit) {
-        setNotableKills(hit);
-        setKillsLoading(false);
-        return;
-      }
-      setKillsLoading(true);
       try {
-        const res = await api.fetchBattleNotableKills(
-          server,
-          effectiveBattleId,
-        );
+        const kills = await requestKills(cacheKey, async () => {
+          const res = await api.fetchBattleNotableKills(server, effectiveBattleId);
+          cachePut(battleKillsSessionCache, cacheKey, res.kills);
+          return res.kills;
+        });
         if (cancelled || kSeq !== killsSeqRef.current) return;
-        cachePut(battleKillsSessionCache, cacheKey, res.kills);
-        setNotableKills(res.kills);
+        setNotableKills(kills);
         setKillsLoading(false);
       } catch (err) {
         if (cancelled || kSeq !== killsSeqRef.current) return;
@@ -362,58 +434,42 @@ export function BattlesView({
           }, RATE_LIMIT_RETRY_MS);
           return;
         }
-        setNotableKills([]);
+        if (!cachedKills) setNotableKills([]);
         setKillsLoading(false);
       }
     };
 
-    // If detail is cached, render it immediately and debounce only the killfeed fetch
-    if (cachedDetail) {
-      setDetail(cachedDetail);
-      setDetailLoading(false);
-      setKillsLoading(true);
-      debounceTimer = setTimeout(() => {
-        void loadNotableKills(true);
-      }, BATTLE_SWITCH_DEBOUNCE_MS);
-
-      return () => {
-        cancelled = true;
-        if (debounceTimer) clearTimeout(debounceTimer);
-        if (killsRetryTimer) clearTimeout(killsRetryTimer);
-      };
-    }
-
-    setDetailLoading(true);
-
     const loadDetail = async (allowRetry: boolean) => {
       if (cancelled || seq !== detailSeqRef.current) return;
       try {
-        const res = await api.fetchBattleDetail(server, effectiveBattleId);
+        const res = await requestDetail(cacheKey, async () => {
+          const result = await api.fetchBattleDetail(server, effectiveBattleId);
+          cachePut(battleDetailSessionCache, cacheKey, result);
+          return result;
+        });
         if (cancelled || seq !== detailSeqRef.current) return;
-        cachePut(battleDetailSessionCache, cacheKey, res);
         setDetail(res);
         setDetailError(null);
         setDetailStatusBanner(null);
         setDetailLoading(false);
 
-        const existingKills = battleKillsSessionCache.get(cacheKey);
-        if (existingKills) {
-          setNotableKills(existingKills);
-          setKillsLoading(false);
-        } else {
-          setNotableKills([]);
-          void loadNotableKills(true);
-        }
+        if (!cachedKills) setNotableKills([]);
+        void loadNotableKills(true);
       } catch (err) {
         if (cancelled || seq !== detailSeqRef.current) return;
+        if (cachedDetail) {
+          setDetailLoading(false);
+          void loadNotableKills(true);
+          return;
+        }
         const rateLimited = isRateLimitErrorMessage(err);
 
         if (rateLimited && allowRetry) {
           // Never wipe the currently displayed battle; show quiet inline status & single 1.5s retry
           setDetailStatusBanner({
             message: isEs
-              ? "Consultas muy seguidas en Albion. Reintentando en un instante..."
-              : "Albion rate limit reached. Retrying in a moment...",
+              ? "Volveremos a intentarlo en unos segundos…"
+              : "Trying again in a moment…",
             retrying: true,
             canRetry: false,
           });
@@ -426,6 +482,9 @@ export function BattlesView({
         setDetailLoading(false);
         setKillsLoading(false);
 
+        const unavailable = isEs
+          ? "No se pudo cargar la batalla."
+          : "Could not load this battle.";
         if (detailRef.current) {
           // Preserve currently visible battle non-destructively instead of blanking the panel
           setDetailStatusBanner({
@@ -433,7 +492,7 @@ export function BattlesView({
               ? isEs
                 ? "Demasiadas consultas seguidas. Mostrando la batalla anterior."
                 : "Too many requests in a row. Showing previous battle."
-              : String(err),
+              : unavailable,
             retrying: false,
             canRetry: true,
           });
@@ -443,7 +502,7 @@ export function BattlesView({
               ? isEs
                 ? "Muchas consultas seguidas. Espera unos segundos y reintenta."
                 : "Too many requests in a row. Wait a few seconds and retry."
-              : String(err),
+              : unavailable,
           );
         }
       }
@@ -472,6 +531,9 @@ export function BattlesView({
     setPovCooldown(true);
     try {
       await api.openExternalUrl(buildZvzYoutubeSearchUrl(target));
+      onNotify?.(isEs ? "Abierto en tu navegador" : "Opened in your browser");
+    } catch {
+      onNotify?.(isEs ? "No se pudo abrir el navegador." : "Could not open browser.");
     } finally {
       if (povTimerRef.current) clearTimeout(povTimerRef.current);
       povTimerRef.current = setTimeout(() => {
@@ -488,7 +550,7 @@ export function BattlesView({
       const av = a[sortKey];
       const bv = b[sortKey];
       if (av === bv) {
-        return b.kill_fame - a.kill_fame;
+        return representativeOrder(a, b);
       }
       return sortDir === "desc" ? bv - av : av - bv;
     });
@@ -505,7 +567,10 @@ export function BattlesView({
   }
 
   function isPlayerGuild(g: BattleGuildStat): boolean {
-    if (playerGuildId && g.guild_id.toLowerCase() === playerGuildId.toLowerCase()) {
+    if (
+      playerGuildId &&
+      g.guild_id.toLowerCase() === playerGuildId.toLowerCase()
+    ) {
       return true;
     }
     if (
@@ -523,44 +588,40 @@ export function BattlesView({
     { id: "recent", label: isEs ? "Recientes" : "Recent" },
   ];
 
-  const sideA = detail?.side_a ?? null;
-  const sideB = detail?.side_b ?? null;
-  const sideAVal =
-    barMetric === "fame" ? (sideA?.kill_fame ?? 0) : (sideA?.players ?? 0);
-  const sideBVal =
-    barMetric === "fame" ? (sideB?.kill_fame ?? 0) : (sideB?.players ?? 0);
-  const sideTotal = sideAVal + sideBVal;
-  const sideAPct =
-    sideTotal > 0
-      ? Math.min(92, Math.max(8, Math.round((sideAVal / sideTotal) * 100)))
-      : 50;
-  const sideBPct = 100 - sideAPct;
-  const sideALeading = sideAVal > sideBVal;
-  const sideBLeading = sideBVal > sideAVal;
+  const battleStart = parseUtcDate(detail?.start_time);
+  const [sideA, sideB, matchupLabel] = detail
+    ? battleHeadline(battles.find(row => row.id === detail.id) ?? detail, detail)
+    : [];
+  const combinedFame = (sideA?.kill_fame ?? 0) + (sideB?.kill_fame ?? 0);
+  const fameShare = sideA && sideB && combinedFame > 0
+    ? Math.round(100 * fraction(sideA.kill_fame, combinedFame))
+    : null;
 
-  const clashCrests = useMemo(() => {
-    if (!sideA || !sideB) return null;
-    return resolveClashCrestPair(
-      sideA.primary_guild_name || sideA.label,
-      sideA.alliance_name,
-      sideB.primary_guild_name || sideB.label,
-      sideB.alliance_name,
-    );
-  }, [sideA, sideB]);
-
-  const showDetailSkeleton =
+  const waitingForDetail =
     !detail &&
-    ((listLoading && !listError) || (effectiveBattleId !== null && !detailError));
+    ((listLoading && !listError) ||
+      (effectiveBattleId !== null && !detailError));
 
   return (
-    <div className="pb-8">
+    <div className="wl-battles tabular-nums">
+      {inspecting !== null && (
+        <KillInspector
+          key={inspecting}
+          eventId={inspecting}
+          server={server}
+          language={language}
+          playerName={playerSnapshot?.name}
+          onClose={() => setInspecting(null)}
+        />
+      )}
       {/* Edge-to-Edge Master-Detail Tactical Layout */}
-      <div className="flex flex-col items-start gap-6 lg:flex-row">
+      <div className="flex flex-col items-start gap-4 2xl:gap-6 lg:flex-row">
         {/* LEFT COLUMN (360–410px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
-        <aside className="flex w-full shrink-0 flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_28px_rgba(0,0,0,0.4)] lg:sticky lg:top-0 lg:max-h-[calc(100vh-100px)] lg:w-[360px] xl:w-[410px]">
+        <aside className="flex w-full shrink-0 flex-col overflow-visible rounded-2xl endurance-glass lg:sticky lg:top-0 lg:h-[calc(100vh-106px)] lg:w-[360px] xl:w-[410px]">
           {/* Scope Tabs, Search & Refresh */}
-          <div className="space-y-2.5 border-b border-white/[0.08] bg-[#0D0D10]/75 p-3.5">
-            <div className="grid grid-cols-3 gap-1 rounded-md border border-white/[0.08] bg-[#09090B] p-0.5">
+          <div className="space-y-2.5 border-b border-white/[0.08] p-3.5">
+            <div className="relative grid grid-cols-3 gap-1 rounded-full bg-white/[0.05] p-1">
+              <SlidingIndicator active={scope} />
               {scopeTabs.map((tab) => {
                 const active = scope === tab.id;
                 return (
@@ -568,11 +629,8 @@ export function BattlesView({
                     key={tab.id}
                     type="button"
                     onClick={() => setScope(tab.id)}
-                    className={`rounded px-2 py-1.5 text-[12px] font-semibold transition-colors ${
-                      active
-                        ? "bg-zinc-100 text-zinc-950"
-                        : "text-zinc-400 hover:text-zinc-100"
-                    }`}
+                    aria-pressed={active}
+                    className="endurance-press endurance-sunlight-hover relative rounded-full px-1 py-1.5 text-[12px] font-semibold text-zinc-300 hover:text-white aria-pressed:text-white"
                   >
                     {tab.label}
                   </button>
@@ -582,7 +640,7 @@ export function BattlesView({
 
             <div className="flex items-center gap-2">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-500" />
+                <Search className="pointer-events-none absolute top-2.5 left-3 h-3.5 w-3.5 text-zinc-400" />
                 <input
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
@@ -598,7 +656,7 @@ export function BattlesView({
                     type="button"
                     onClick={() => setQuery("")}
                     aria-label={isEs ? "Limpiar búsqueda" : "Clear search"}
-                    className="absolute top-2 right-2 text-zinc-500 hover:text-zinc-200"
+                    className="absolute top-2 right-2 text-zinc-400 hover:text-zinc-200"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -608,24 +666,37 @@ export function BattlesView({
               <button
                 type="button"
                 disabled={listLoading}
-                onClick={() => void loadBattles()}
+                onClick={() => void loadBattles("refresh")}
                 title={isEs ? "Actualizar batallas" : "Refresh battles"}
                 aria-label={isEs ? "Actualizar batallas" : "Refresh battles"}
                 className="wl-btn-secondary inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-md"
               >
                 <RefreshCw
-                  className={`h-3.5 w-3.5 text-zinc-400 ${listLoading ? "animate-spin" : ""}`}
+                  className={`h-3.5 w-3.5 text-zinc-400 ${listLoading ? "wl-animate-fade" : ""}`}
                 />
               </button>
             </div>
 
+            {scope === "zvz" && (
+              <div role="group" aria-label={isEs ? "Orden de batallas" : "Battle order"} className="relative mx-auto flex w-fit rounded-full bg-white/5 p-0.5">
+                <SlidingIndicator active={zvzOrder} />
+                {(["recent", "fame"] as const).map((order) => (
+                  <button type="button" key={order} data-tab={order}
+                    className="relative rounded-full px-3 py-1 text-xs font-medium text-zinc-300 hover:text-white aria-pressed:text-white"
+                    aria-pressed={zvzOrder === order}
+                    onClick={() => setZvzOrder(order)}>
+                    {order === "fame" ? (isEs ? "Por fama" : "By fame") : (isEs ? "Más recientes" : "Most recent")}
+                  </button>
+                ))}
+              </div>
+            )}
             {listWarning && (
-              <div className="text-[11.5px] text-zinc-400">{listWarning}</div>
+              <div role="status" className="text-[11.5px] text-slate-300">{listWarning}</div>
             )}
           </div>
 
           {/* Scrollable List */}
-          <div className="flex-1 divide-y divide-white/[0.06] overflow-y-auto">
+          <div key={scope + zvzOrder} aria-busy={listLoading} className="min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto overscroll-contain rounded-b-2xl">
             {scope === "guild" && !playerGuildId ? (
               <div className="space-y-3 p-5 text-[13px] text-zinc-400">
                 <p>
@@ -642,23 +713,18 @@ export function BattlesView({
                 </button>
               </div>
             ) : listLoading && battles.length === 0 ? (
-              <div className="space-y-2 p-3.5">
-                {Array.from({ length: 8 }, (_, i) => (
-                  <div
-                    key={`bsk-${i}`}
-                    className="h-[68px] animate-pulse rounded-lg border border-white/[0.05] bg-[#161619]"
-                  />
-                ))}
-              </div>
-            ) : listError ? (
+              <p role="status" className="p-5 text-sm text-slate-300">
+                {isEs ? "Buscando batallas…" : "Finding battles…"}
+              </p>
+            ) : listError === "failed" ? (
               <div className="space-y-3 p-5 text-[13px] text-zinc-200">
                 <div className="flex items-start gap-2">
-                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#D9535F]" />
-                  <span>{listError}</span>
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-zinc-400" />
+                  <span>{t.battleLoadFailed}</span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void loadBattles()}
+                  onClick={() => void loadBattles("refresh")}
                   className="wl-btn-secondary rounded-md px-3 py-1.5 text-[12px]"
                 >
                   {isEs ? "Reintentar" : "Retry"}
@@ -688,96 +754,45 @@ export function BattlesView({
                 }
               />
             ) : (
-              battles.map((battle) => {
-                const selected = battle.id === effectiveBattleId;
-                const timeInfo = formatHumanTimestamp(
-                  battle.start_time,
-                  language,
-                );
-                return (
-                  <button
-                    key={battle.id}
-                    type="button"
-                    onClick={() => setSelectedBattleId(battle.id)}
-                    className={`relative flex w-full flex-col gap-1.5 px-4 py-3 text-left transition-colors ${
-                      selected ? "bg-[#161619]/95" : "hover:bg-white/[0.03]"
-                    }`}
-                  >
-                    {selected && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute top-0 bottom-0 left-0 w-[2px] bg-zinc-100"
-                      />
-                    )}
-
-                    <div className="flex items-start justify-between gap-2">
-                      <span
-                        className={`line-clamp-1 text-[14px] font-semibold tracking-tight ${
-                          selected ? "text-white" : "text-zinc-100"
-                        }`}
-                      >
-                        {renderStyledMatchupLabel(battle.matchup_label, {
-                          tagClassName: "font-medium text-zinc-400",
-                          nameClassName: selected
-                            ? "font-semibold text-white"
-                            : "font-semibold text-zinc-100",
-                          vsClassName: "mx-1.5 font-normal text-zinc-500",
-                        })}
-                      </span>
-                      <span
-                        title={timeInfo.exactUtc}
-                        className="tabular-nums shrink-0 text-[11px] text-zinc-500"
-                      >
-                        {timeInfo.label}
-                      </span>
-                    </div>
-
-                    <div className="tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-zinc-400">
-                      <span className="inline-flex items-center gap-1 text-zinc-200">
-                        <Users className="h-3 w-3 text-zinc-500" />
-                        {battle.total_players}
-                      </span>
-                      <span className="text-zinc-600">·</span>
-                      <span className="inline-flex items-center gap-1">
-                        <Swords className="h-3 w-3 text-zinc-500" />
-                        {battle.total_kills} {isEs ? "bajas" : "kills"}
-                      </span>
-                      <span className="text-zinc-600">·</span>
-                      <span className="font-semibold text-[#D4B475]">
-                        {formatCompactFame(battle.total_fame)}{" "}
-                        {isEs ? "fama" : "fame"}
-                      </span>
-                      {battle.other_sides_count > 0 && (
-                        <span className="text-zinc-500">
-                          +{battle.other_sides_count}
-                        </span>
-                      )}
-                      {battle.contains_player_guild && scope !== "guild" && (
-                        <span className="font-medium text-zinc-200">
-                          · {isEs ? "Tu gremio" : "Your guild"}
-                        </span>
-                      )}
-                    </div>
-                  </button>
-                );
-              })
+              battles.map((battle) => (
+                <BattleRow
+                  key={battle.id}
+                  battle={battle}
+                  detail={detail?.id === battle.id ? detail : battleDetailSessionCache.get(`${server}:${battle.id}`) ?? null}
+                  selected={battle.id === effectiveBattleId}
+                  scope={scope}
+                  language={language}
+                  setSelectedBattleId={selectBattle}
+                />
+              ))
+            )}
+            {feed?.next && (
+              <button
+                type="button"
+                disabled={listLoading}
+                onClick={() => void loadBattles("next")}
+                className="endurance-press flex w-full items-center justify-center gap-2 py-4 text-[13px] font-semibold text-slate-200 hover:bg-white/5 hover:text-white disabled:opacity-60"
+              >
+                <ArrowDown size={14} aria-hidden />
+                {loading === "next" ? t.battleLoadingMore : t.battleLoadMore}
+              </button>
             )}
           </div>
         </aside>
 
         {/* RIGHT WORKSPACE (flex-1): Unified Clash Hero + Wide 2-Column Tactical Grid */}
-        <div className="min-w-0 flex-1 space-y-6">
+        <div className="min-w-0 flex-1 space-y-4 lg:h-[calc(100vh-106px)] lg:overflow-y-auto motion-safe:scroll-smooth lg:pr-2">
           {/* Quiet non-destructive inline status banner when rate-limited or retrying */}
           {detailStatusBanner && (
             <div
               role="status"
-              className="wl-animate-fade flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#D4B475]/25 bg-[#161619]/92 px-4 py-2.5 text-[12.5px] text-zinc-200"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg endurance-glass-elevated px-4 py-2.5 text-[12.5px] text-zinc-200"
             >
               <div className="flex items-center gap-2.5">
                 {detailStatusBanner.retrying ? (
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-[#D4B475]" />
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0 wl-animate-fade text-zinc-400" />
                 ) : (
-                  <Clock className="h-3.5 w-3.5 shrink-0 text-[#D4B475]" />
+                  <Clock className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
                 )}
                 <span>{detailStatusBanner.message}</span>
               </div>
@@ -794,44 +809,15 @@ export function BattlesView({
             </div>
           )}
 
-          {showDetailSkeleton ? (
-            <div className="space-y-6">
-              {/* Unified Clash Hero Skeleton */}
-              <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                <div className="flex items-center justify-between border-b border-white/[0.07] bg-[#0D0D10]/60 px-5 py-3">
-                  <div className="h-4 w-44 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-4 w-56 animate-pulse rounded bg-white/[0.06]" />
-                  <div className="h-6 w-28 animate-pulse rounded bg-white/[0.06]" />
-                </div>
-                <div className="space-y-5 p-6">
-                  <div className="flex items-center justify-between gap-6">
-                    <div className="flex items-center gap-3.5">
-                      <div className="h-12 w-11 animate-pulse rounded-lg bg-white/[0.06]" />
-                      <div className="space-y-2">
-                        <div className="h-6 w-48 animate-pulse rounded bg-white/[0.07]" />
-                        <div className="h-3.5 w-36 animate-pulse rounded bg-white/[0.05]" />
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-3.5">
-                      <div className="space-y-2 text-right">
-                        <div className="ml-auto h-6 w-48 animate-pulse rounded bg-white/[0.07]" />
-                        <div className="ml-auto h-3.5 w-36 animate-pulse rounded bg-white/[0.05]" />
-                      </div>
-                      <div className="h-12 w-11 animate-pulse rounded-lg bg-white/[0.06]" />
-                    </div>
-                  </div>
-                  <div className="h-3.5 w-full animate-pulse rounded-full bg-white/[0.06]" />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                <div className="h-80 animate-pulse rounded-lg border border-white/[0.07] bg-[#111113]/84" />
-                <div className="h-80 animate-pulse rounded-lg border border-white/[0.07] bg-[#111113]/84" />
-              </div>
-            </div>
+          {waitingForDetail ? (
+            <p role="status" className="flex items-center gap-2 p-5 text-sm text-slate-200">
+              <RefreshCw className="size-4 motion-safe:animate-spin" />
+              {isEs ? "Cargando batalla…" : "Loading battle…"}
+            </p>
           ) : !detail && detailError ? (
-            <Panel className="space-y-3 p-6">
+            <section className="endurance-glass rounded-2xl space-y-3 p-6">
               <div className="flex items-center gap-2 text-[13.5px] text-zinc-200">
-                <AlertCircle className="h-4 w-4 text-[#D9535F]" />
+                <AlertCircle className="h-4 w-4 text-zinc-400" />
                 <span>{detailError}</span>
               </div>
               <button
@@ -841,10 +827,10 @@ export function BattlesView({
               >
                 {isEs ? "Reintentar" : "Retry"}
               </button>
-            </Panel>
+            </section>
           ) : !detail ? (
-            <Panel className="flex min-h-[260px] flex-col items-center justify-center gap-2 p-8 text-center">
-              <Shield className="h-7 w-7 text-zinc-600" />
+            <section className="endurance-glass rounded-2xl flex min-h-[260px] flex-col items-center justify-center gap-2 p-8 text-center">
+              <Shield className="h-7 w-7 text-zinc-400" />
               <div className="text-[14.5px] font-medium text-zinc-300">
                 {query.trim()
                   ? isEs
@@ -867,378 +853,198 @@ export function BattlesView({
                   {isEs ? "Explorar Grandes ZvZ" : "Browse Large ZvZ"}
                 </button>
               )}
-            </Panel>
+            </section>
           ) : (
-            <div
-              className={`space-y-6 transition-opacity duration-150 ${
-                detailLoading && detail.id !== effectiveBattleId
-                  ? "opacity-75"
-                  : "opacity-100"
-              }`}
-            >
-              {/* UNIFIED "LESS IS MORE" CLASH HEADER (Zero Duplication) */}
-              <section className="wl-animate-card overflow-hidden rounded-xl border border-white/[0.08] bg-[#111113]/84 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_12px_32px_rgba(0,0,0,0.42)]">
-                {/* Top Metadata & Controls Bar */}
-                <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 border-b border-white/[0.07] bg-[#0D0D10]/65 px-5 py-3 xl:px-6">
-                  {/* Left: ID, Timestamp & Duration */}
-                  <div className="tabular-nums flex flex-wrap items-center gap-2 text-[12px] text-zinc-400">
-                    <span className="code-mono font-medium text-zinc-300">
-                      #{detail.id}
-                    </span>
-                    {detailLoading && detail.id !== effectiveBattleId && (
-                      <RefreshCw className="h-3 w-3 animate-spin text-zinc-400" />
+            <div className="space-y-3 2xl:space-y-5" aria-busy={detailLoading}>
+              <section className="endurance-glass-elevated overflow-hidden rounded-2xl tabular-nums">
+                <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/[0.08] px-5 py-3 text-xs text-zinc-300">
+                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                    {battleStart && (
+                      <time
+                        dateTime={battleStart.toISOString()}
+                        title={formatHumanTimestamp(detail.start_time, language).exactUtc}
+                        className="font-medium whitespace-nowrap text-zinc-200"
+                      >
+                        {battleStart.toLocaleDateString(isEs ? "es-ES" : "en-GB", {
+                          day: "numeric", month: "short", year: "numeric",
+                        })} · {battleStart.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                      </time>
                     )}
-                    <span className="text-zinc-600">·</span>
-                    <span
-                      title={
-                        formatHumanTimestamp(detail.start_time, language)
-                          .exactUtc
-                      }
-                      className="text-zinc-300"
-                    >
-                      {formatHumanTimestamp(detail.start_time, language).label}
-                    </span>
                     {detail.duration_secs > 0 && (
-                      <>
-                        <span className="text-zinc-600">·</span>
-                        <span className="inline-flex items-center gap-1 text-zinc-400">
-                          <Clock className="h-3 w-3 text-zinc-500" />
-                          {formatBattleDuration(detail.duration_secs, language)}
-                        </span>
-                      </>
+                      <span className="whitespace-nowrap text-zinc-400">
+                        {battleStart ? "· " : ""}{formatBattleDuration(detail.duration_secs, language)}
+                      </span>
                     )}
-                  </div>
-
-                  {/* Center: Battle Totals */}
-                  <div className="tabular-nums flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px]">
-                    <span className="text-zinc-400">
-                      <strong className="font-display font-semibold text-zinc-100">
-                        {detail.total_players}
-                      </strong>{" "}
-                      {isEs ? "jugadores" : "players"}
-                    </span>
-                    <span className="text-zinc-600">·</span>
-                    <span className="text-zinc-400">
-                      <strong className="font-display font-semibold text-zinc-100">
-                        {detail.total_kills}
-                      </strong>{" "}
-                      {isEs ? "bajas" : "kills"}
-                    </span>
-                    <span className="text-zinc-600">·</span>
-                    <span
-                      title={formatSilver(detail.total_fame, language)}
-                      className="text-zinc-400"
-                    >
-                      <strong className="font-display font-bold text-[#D4B475]">
-                        {formatCompactFame(detail.total_fame)}
-                      </strong>{" "}
-                      {isEs ? "fama total" : "total fame"}
+                    <span className="whitespace-nowrap text-zinc-400">
+                      {battleStart || detail.duration_secs > 0 ? "· " : ""}
+                      {detail.total_players} {isEs ? "jugadores" : "players"} · {detail.total_kills} {isEs ? "bajas" : "kills"} ·{" "}
+                      <span className="font-display text-ice" title={formatSilver(detail.total_fame, language)}>
+                        {formatCompactFame(detail.total_fame)} {isEs ? "fama" : "fame"}
+                      </span>
                     </span>
                   </div>
-
-                  {/* Right: YouTube POV + Metric Toggle */}
-                  <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2">
+                    {detailLoading && detail.id !== effectiveBattleId && (
+                      <RefreshCw className="wl-animate-fade size-3.5 text-zinc-400" />
+                    )}
                     {detail.total_players >= 40 && (
                       <button
                         type="button"
                         disabled={povCooldown}
-                        onClick={() => void handleSearchYoutubePov(detail)}
-                        className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11.5px]"
+                        onClick={() => void handleSearchYoutubePov({ ...detail, side_a: sideA ?? null, side_b: sideB ?? null })}
+                        className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
                       >
                         <Play className="h-3 w-3 text-zinc-400" />
                         <span>
                           {povCooldown
                             ? isEs
-                              ? "Abriendo..."
-                              : "Opening..."
+                              ? "Abriendo…"
+                              : "Opening…"
                             : isEs
-                              ? "Buscar POV en YouTube"
-                              : "Search YouTube POV"}
+                              ? "Buscar en YouTube"
+                              : "Search YouTube"}
                         </span>
                       </button>
                     )}
-
-                    {sideA && sideB && (
-                      <div className="inline-flex rounded-md border border-white/[0.08] bg-[#09090B]/90 p-0.5 text-[11.5px]">
-                        <button
-                          type="button"
-                          onClick={() => setBarMetric("fame")}
-                          className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-                            barMetric === "fame"
-                              ? "bg-zinc-100 text-zinc-950"
-                              : "text-zinc-400 hover:text-zinc-100"
-                          }`}
-                        >
-                          {isEs ? "Fama" : "Fame"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setBarMetric("players")}
-                          className={`rounded px-2.5 py-0.5 font-semibold transition-colors ${
-                            barMetric === "players"
-                              ? "bg-zinc-100 text-zinc-950"
-                              : "text-zinc-400 hover:text-zinc-100"
-                          }`}
-                        >
-                          {isEs ? "Jugadores" : "Players"}
-                        </button>
-                      </div>
-                    )}
                   </div>
-                </div>
-
-                {/* Face-Off Body */}
-                <div className="px-5 py-5 xl:px-6 xl:py-6">
-                  {sideA && sideB && clashCrests ? (
-                    <div className="space-y-5">
-                      {/* Leading Faction 1 vs Leading Faction 2 (Displayed ONCE) */}
-                      <div className="grid grid-cols-1 items-center gap-5 md:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]">
-                        {/* Left Side */}
-                        <div className="flex min-w-0 items-center gap-3.5 xl:gap-4">
-                          <GuildCrest
-                            name={sideA.primary_guild_name || sideA.label}
-                            allianceTag={sideA.alliance_name}
-                            paletteOverride={clashCrests.left.palette}
-                            size={48}
+                </header>
+                <div className="px-4 py-3">
+                  {sideA && sideB ? (
+                    <>
+                      <div key={detail.id} className="endurance-swap relative grid grid-cols-2 items-end gap-16">
+                        <span className="font-display absolute bottom-0 left-1/2 flex -translate-x-1/2 flex-col items-center leading-tight">
+                          <img
+                            src="/assets/icons/albion/icon_module_attack.png"
+                            alt=""
+                            width={28}
+                            height={28}
+                            draggable={false}
+                            className="mb-0.5 size-7 object-contain opacity-90"
                           />
-                          <div className="min-w-0 flex-1">
-                            {sideALeading && (
-                              <div
-                                className={`mb-1 inline-flex items-center gap-1 text-[11.5px] font-semibold leading-none tracking-tight ${
-                                  barMetric === "fame"
-                                    ? "text-[#52B788]"
-                                    : "text-zinc-300"
-                                }`}
-                              >
-                                {barMetric === "fame" ? (
-                                  <Trophy className="h-3 w-3" />
-                                ) : (
-                                  <Users className="h-3 w-3 text-zinc-400" />
-                                )}
-                                <span>
-                                  {barMetric === "fame"
-                                    ? isEs
-                                      ? "Victoria"
-                                      : "Victory"
-                                    : isEs
-                                      ? "Mayoría"
-                                      : "Leading"}
-                                </span>
-                              </div>
-                            )}
-
-                            <h2
-                              title={sideA.label}
-                              className="font-display truncate text-xl font-bold leading-tight tracking-[-0.02em] text-white xl:text-[24px]"
-                            >
-                              {renderStyledEntityLabel(sideA.label, {
-                                tagClassName:
-                                  "font-medium text-zinc-400 text-[0.82em] tracking-normal",
-                                nameClassName: "font-bold text-white",
-                                extraClassName:
-                                  "font-medium text-zinc-500 text-[0.78em]",
-                              })}
-                            </h2>
-
-                            <div className="tabular-nums mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-zinc-400">
-                              <span className="font-medium text-zinc-200">
-                                {sideA.players} {isEs ? "jug." : "pl."}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span className="font-medium text-zinc-200">
-                                {sideA.kills} {isEs ? "bajas" : "kills"}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span>
-                                {sideA.deaths} {isEs ? "muertes" : "deaths"}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span
-                                title={formatSilver(sideA.kill_fame, language)}
-                                className="font-semibold text-[#D4B475]"
-                              >
-                                {formatCompactFame(sideA.kill_fame)}
-                              </span>
+                          <span className="text-xl font-bold text-zinc-100 xl:text-2xl">VS</span>
+                        </span>
+                        {[sideA, sideB].map((side, i) => (
+                          <BattleGuildHeading key={side.label} side={side} opposing={i === 1} />
+                        ))}
+                      </div>
+                      {fameShare !== null && (
+                        <div className="my-3">
+                          <div className="font-display mb-2 grid grid-cols-[1fr_auto_1fr] items-center text-2xl font-bold tabular-nums xl:text-3xl">
+                            <span className="text-sapphire">
+                              {fameShare}%
+                            </span>
+                            <span className="text-sm font-semibold text-zinc-200 xl:text-base">{isEs ? "Reparto de fama" : "Fame share"}</span>
+                            <span className="text-right text-crimson">
+                              {100 - fameShare}%
+                            </span>
+                          </div>
+                          <div aria-hidden className="endurance-fame-track">
+                            <div className="endurance-fame-fill" style={{ transform: `translateX(${fameShare - 100}%)` }}>
+                              {fameShare > 0 && fameShare < 100 && <span className="endurance-fame-clash" />}
                             </div>
                           </div>
                         </div>
-
-                        {/* Center VS */}
-                        <div className="hidden items-center justify-center px-1 md:flex">
-                          <span className="font-display text-[14px] font-medium text-zinc-500">
-                            vs
-                          </span>
-                        </div>
-
-                        {/* Right Side (Mirrored) */}
-                        <div className="flex min-w-0 flex-row-reverse items-center gap-3.5 md:flex-row xl:gap-4">
-                          <div className="min-w-0 flex-1 md:text-right">
-                            {sideBLeading && (
+                      )}
+                      <div className="mt-2 space-y-0.5">
+                        {(
+                          [
+                            [
+                              isEs ? "Jugadores" : "Players",
+                              sideA.players,
+                              sideB.players,
+                            ],
+                            [
+                              isEs ? "Bajas" : "Kills",
+                              sideA.kills,
+                              sideB.kills,
+                            ],
+                            [
+                              isEs ? "Muertes" : "Deaths",
+                              sideA.deaths,
+                              sideB.deaths,
+                            ],
+                            [
+                              "K/D",
+                              sideA.kills / Math.max(1, sideA.deaths),
+                              sideB.kills / Math.max(1, sideB.deaths),
+                              "ratio",
+                            ],
+                            [
+                              isEs ? "Fama" : "Fame",
+                              sideA.kill_fame,
+                              sideB.kill_fame,
+                              "fame",
+                            ],
+                          ] as const
+                        ).map(([label, a, b, format]) => {
+                          const isFame = format === "fame";
+                          const share = fraction(a, a + b);
+                          const fmt = (v: number) =>
+                            isFame
+                              ? formatCompactFame(v)
+                              : format === "ratio"
+                                ? v.toFixed(2)
+                                : v;
+                          const bar = (value: number, right: boolean) => (
+                            <div className="h-2 rounded-full bg-white/[0.07]">
                               <div
-                                className={`mb-1 inline-flex items-center gap-1 text-[11.5px] font-semibold leading-none tracking-tight ${
-                                  barMetric === "fame"
-                                    ? "text-[#52B788]"
-                                    : "text-zinc-300"
+                                className={`wl-slide h-full rounded-full ${right ? "origin-left" : "origin-right"} ${
+                                  value >= 0.5
+                                    ? right
+                                      ? "bg-slate-300/75"
+                                      : "bg-zinc-100/85"
+                                    : right
+                                      ? "bg-slate-400/38"
+                                      : "bg-zinc-300/45"
                                 }`}
-                              >
-                                {barMetric === "fame" ? (
-                                  <Trophy className="h-3 w-3" />
-                                ) : (
-                                  <Users className="h-3 w-3 text-zinc-400" />
-                                )}
-                                <span>
-                                  {barMetric === "fame"
-                                    ? isEs
-                                      ? "Victoria"
-                                      : "Victory"
-                                    : isEs
-                                      ? "Mayoría"
-                                      : "Leading"}
-                                </span>
-                              </div>
-                            )}
-
-                            <h2
-                              title={sideB.label}
-                              className="font-display truncate text-xl font-bold leading-tight tracking-[-0.02em] text-white xl:text-[24px]"
-                            >
-                              {renderStyledEntityLabel(sideB.label, {
-                                tagClassName:
-                                  "font-medium text-zinc-400 text-[0.82em] tracking-normal",
-                                nameClassName: "font-bold text-white",
-                                extraClassName:
-                                  "font-medium text-zinc-500 text-[0.78em]",
-                              })}
-                            </h2>
-
-                            <div className="tabular-nums mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-zinc-400 md:justify-end">
-                              <span
-                                title={formatSilver(sideB.kill_fame, language)}
-                                className="font-semibold text-[#D4B475]"
-                              >
-                                {formatCompactFame(sideB.kill_fame)}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span>
-                                {sideB.deaths} {isEs ? "muertes" : "deaths"}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span className="font-medium text-zinc-200">
-                                {sideB.kills} {isEs ? "bajas" : "kills"}
-                              </span>
-                              <span className="text-zinc-600">·</span>
-                              <span className="font-medium text-zinc-200">
-                                {sideB.players} {isEs ? "jug." : "pl."}
-                              </span>
+                                style={{ transform: `scaleX(${value})` }}
+                              />
                             </div>
-                          </div>
-
-                          <GuildCrest
-                            name={sideB.primary_guild_name || sideB.label}
-                            allianceTag={sideB.alliance_name}
-                            paletteOverride={clashCrests.right.palette}
-                            size={48}
-                          />
-                        </div>
-                      </div>
-
-                      {/* Horizontal "Clash" Power Bar (Deterministic Crest Colors Colliding) */}
-                      <div className="space-y-2">
-                        <div className="relative h-3.5 w-full rounded-full bg-[#09090B]/90 p-[2px] ring-1 ring-white/[0.08]">
-                          <div className="flex h-full w-full overflow-hidden rounded-full">
+                          );
+                          return (
                             <div
-                              className="wl-bar-smooth h-full"
-                              style={{
-                                width: `${sideAPct}%`,
-                                background: `linear-gradient(90deg, ${clashCrests.left.palette.barFrom} 0%, ${clashCrests.left.palette.barTo} 100%)`,
-                              }}
-                            />
-                            <div
-                              className="h-full flex-1"
-                              style={{
-                                background: `linear-gradient(90deg, ${clashCrests.right.palette.barTo} 0%, ${clashCrests.right.palette.barFrom} 100%)`,
-                              }}
-                            />
-                          </div>
-
-                          {/* Luminous center collision seam */}
-                          <div
-                            aria-hidden="true"
-                            className="wl-clash-seam pointer-events-none absolute top-1/2 -translate-x-1/2 -translate-y-1/2"
-                            style={{ left: `${sideAPct}%` }}
-                          >
-                            <div
-                              className="absolute top-1/2 left-1/2 h-6 w-6 -translate-x-1/2 -translate-y-1/2 rounded-full blur-[5px]"
-                              style={{
-                                background: `radial-gradient(circle, rgba(255,255,255,0.85) 0%, ${clashCrests.left.palette.accent}66 45%, ${clashCrests.right.palette.accent}44 75%, transparent 100%)`,
-                              }}
-                            />
-                            <div className="relative h-[18px] w-[2.5px] rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.9)]" />
-                          </div>
-                        </div>
-
-                        <div className="tabular-nums flex items-center justify-between gap-3 text-[12px]">
-                          <div className="flex items-baseline gap-2">
-                            <span
-                              className="font-display text-[14px] font-bold"
-                              style={{ color: clashCrests.left.palette.accent }}
+                              key={label}
+                              className="grid grid-cols-[1fr_5rem_5rem_5rem_1fr] items-center gap-2 py-1 font-display text-sm font-semibold text-ice"
                             >
-                              {sideAPct}%
-                            </span>
-                            <span className="text-zinc-500">
-                              {barMetric === "fame"
-                                ? formatCompactFame(sideA.kill_fame)
-                                : `${sideA.players} ${isEs ? "jug." : "pl."}`}
-                            </span>
-                          </div>
-
-                          {detail.other_sides_count > 0 && (
-                            <span className="truncate text-[11.5px] text-zinc-500">
-                              +{detail.other_sides_count}{" "}
-                              {detail.other_sides_count === 1
-                                ? isEs
-                                  ? "bando adicional"
-                                  : "additional side"
-                                : isEs
-                                  ? "bandos adicionales"
-                                  : "additional sides"}
-                            </span>
-                          )}
-
-                          <div className="flex items-baseline gap-2">
-                            <span className="text-zinc-500">
-                              {barMetric === "fame"
-                                ? formatCompactFame(sideB.kill_fame)
-                                : `${sideB.players} ${isEs ? "jug." : "pl."}`}
-                            </span>
-                            <span
-                              className="font-display text-[14px] font-bold"
-                              style={{
-                                color: clashCrests.right.palette.accent,
-                              }}
-                            >
-                              {sideBPct}%
-                            </span>
-                          </div>
-                        </div>
+                              {bar(share, false)}
+                              <span
+                                className="text-right"
+                                title={
+                                  isFame
+                                    ? formatSilver(a, language)
+                                    : undefined
+                                }
+                              >
+                                {fmt(a)}
+                              </span>
+                              <span className="text-center text-sm font-medium tracking-normal text-zinc-300">
+                                {label}
+                              </span>
+                              <span
+                                className="text-left"
+                                title={
+                                  isFame
+                                    ? formatSilver(b, language)
+                                    : undefined
+                                }
+                              >
+                                {fmt(b)}
+                              </span>
+                              {bar(fraction(b, a + b), true)}
+                            </div>
+                          );
+                        })}
                       </div>
-                    </div>
+                    </>
                   ) : (
                     <div className="flex items-center gap-3.5">
-                      <GuildCrest
-                        name={
-                          sideA?.primary_guild_name || detail.matchup_label
-                        }
-                        allianceTag={sideA?.alliance_name}
-                        size={46}
-                      />
                       <h2 className="font-display text-xl font-bold leading-tight tracking-[-0.02em] text-white xl:text-2xl">
-                        {renderStyledMatchupLabel(detail.matchup_label, {
+                        {renderStyledMatchupLabel(matchupLabel ?? detail.matchup_label, {
                           tagClassName:
                             "font-medium text-zinc-400 text-[0.82em] tracking-normal",
                           nameClassName: "font-bold text-white",
                           vsClassName:
-                            "mx-2.5 text-[0.72em] font-normal text-zinc-500",
+                            "mx-2.5 text-[0.72em] font-normal text-zinc-400",
                         })}
                       </h2>
                     </div>
@@ -1246,406 +1052,258 @@ export function BattlesView({
                 </div>
               </section>
 
-              {/* WIDE 2-COLUMN TACTICAL GRID BELOW HERO */}
-              <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
-                {/* LEFT TACTICAL COLUMN: Spacious Guilds & Alliances Sortable Table */}
-                <Panel className="min-w-0 overflow-hidden">
-                  <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
-                    <h4 className="text-[14.5px] font-semibold tracking-tight text-zinc-100">
-                      {isEs ? "Gremios y alianzas" : "Guilds & alliances"}
-                    </h4>
-                    <span className="tabular-nums text-[12px] text-zinc-500">
-                      {sortedGuilds.length} {isEs ? "gremios" : "guilds"}
-                    </span>
-                  </div>
-
-                  {sortedGuilds.length === 0 ? (
-                    <InlineEmptyState
-                      message={
-                        isEs
-                          ? "Sin desglose de gremios disponible."
-                          : "No guild breakdown available."
-                      }
-                    />
-                  ) : (
-                    <div className="max-h-[680px] overflow-x-auto overflow-y-auto">
-                      <table className="w-full text-left text-[13px]">
-                        <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[#0D0D10] text-[11.5px] font-semibold text-zinc-400">
-                          <tr>
-                            <th className="px-5 py-3">
-                              {isEs ? "Gremio / Alianza" : "Guild / Alliance"}
-                            </th>
-                            {(
-                              [
-                                ["players", isEs ? "Jugadores" : "Players"],
-                                ["kills", isEs ? "Bajas" : "Kills"],
-                                ["deaths", isEs ? "Muertes" : "Deaths"],
-                                ["kd_ratio", "K/D"],
-                                ["kill_fame", isEs ? "Fama" : "Fame"],
-                              ] as const
-                            ).map(([key, label]) => {
-                              const active = sortKey === key;
-                              return (
-                                <th
-                                  key={key}
-                                  className="whitespace-nowrap px-3.5 py-3 text-right last:pr-5"
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => toggleSort(key)}
-                                    className={`inline-flex items-center gap-1 transition-colors ${
-                                      active
-                                        ? "text-zinc-100"
-                                        : "text-zinc-400 hover:text-zinc-200"
-                                    }`}
-                                  >
-                                    <span>{label}</span>
-                                    {active &&
-                                      (sortDir === "desc" ? (
-                                        <ArrowDown className="h-3 w-3" />
-                                      ) : (
-                                        <ArrowUp className="h-3 w-3" />
-                                      ))}
-                                  </button>
-                                </th>
-                              );
-                            })}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-white/[0.06]">
-                          {sortedGuilds.map((g) => {
-                            const ownGuild = isPlayerGuild(g);
-                            const matchesShiftedRight = Boolean(
-                              clashCrests?.rightColorShifted &&
-                                sideB &&
-                                g.guild_name.toLowerCase() ===
-                                  sideB.primary_guild_name.toLowerCase(),
-                            );
+              <section className="endurance-glass rounded-2xl min-w-0 overflow-hidden">
+                <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
+                  <Shield size={16} />
+                  {isEs ? "Gremios y alianzas" : "Guilds & alliances"}
+                  <span className="text-xs text-zinc-400">{sortedGuilds.length}</span>
+                </h3>
+                {sortedGuilds.length === 0 ? (
+                  <InlineEmptyState
+                    message={
+                      isEs
+                        ? "Sin desglose de gremios disponible."
+                        : "No guild breakdown available."
+                    }
+                  />
+                ) : (
+                  <div className="overflow-x-auto overflow-y-auto">
+                    <table className="w-full text-left text-sm tabular-nums 2xl:text-base 2xl:[&_td]:py-4 max-2xl:[&_th]:px-1.5 max-2xl:[&_td]:px-1.5 max-2xl:[&_tr>:first-child]:pl-3 max-2xl:[&_tr>:last-child]:pr-3">
+                      <thead className="sticky top-0 z-10 border-b border-white/[0.08] bg-[rgba(24,29,41,0.94)] text-[13px] font-semibold text-slate-300">
+                        <tr>
+                          <th className="px-5 py-3">
+                            {isEs ? "Gremio y alianza" : "Guild and alliance"}
+                          </th>
+                          {(
+                            [
+                              ["players", isEs ? "Jugadores" : "Players"],
+                              ["kills", isEs ? "Bajas" : "Kills"],
+                              ["deaths", isEs ? "Muertes" : "Deaths"],
+                              ["kd_ratio", "K/D"],
+                              ["kill_fame", isEs ? "Fama" : "Fame"],
+                            ] as const
+                          ).map(([key, label]) => {
+                            const active = sortKey === key;
                             return (
-                              <tr
-                                key={`${g.guild_id}-${g.guild_name}`}
-                                className={`transition-colors ${
-                                  ownGuild
-                                    ? "bg-white/[0.06]"
-                                    : "hover:bg-white/[0.025]"
-                                }`}
+                              <th
+                                key={key}
+                                className="whitespace-nowrap px-3.5 py-3 text-right last:pr-5"
                               >
-                                <td className="relative px-5 py-3">
-                                  {ownGuild && (
-                                    <span
-                                      aria-hidden="true"
-                                      className="absolute top-0 bottom-0 left-0 w-[2px] bg-zinc-100"
-                                    />
-                                  )}
-                                  <div className="flex items-center gap-2.5">
-                                    <GuildCrest
-                                      name={g.guild_name}
-                                      allianceTag={g.alliance_name}
-                                      paletteOverride={
-                                        matchesShiftedRight
-                                          ? clashCrests?.right.palette
-                                          : undefined
-                                      }
-                                      size={22}
-                                    />
-                                    <span className="text-[14.5px] font-semibold text-zinc-100">
-                                      {g.guild_name}
-                                    </span>
-                                    {g.alliance_name && (
-                                      <span className="shrink-0 text-[12.5px] font-medium text-zinc-400">
-                                        [{g.alliance_name}]
-                                      </span>
-                                    )}
-                                    {ownGuild && (
-                                      <span className="shrink-0 text-[11.5px] font-semibold text-zinc-300">
-                                        · {isEs ? "Tú" : "You"}
-                                      </span>
-                                    )}
-                                  </div>
-                                </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right text-zinc-300">
-                                  {g.players}
-                                </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right font-semibold text-zinc-100">
-                                  {g.kills}
-                                </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right text-zinc-400">
-                                  {g.deaths}
-                                </td>
-                                <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right font-medium text-zinc-200">
-                                  {g.kd_ratio.toFixed(2)}
-                                </td>
-                                <td
-                                  title={formatSilver(g.kill_fame, language)}
-                                  className="tabular-nums whitespace-nowrap py-3.5 pr-5 pl-3.5 text-right font-semibold text-[#D4B475]"
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSort(key)}
+                                  className={`inline-flex items-center gap-1 ${
+                                    active
+                                      ? "text-zinc-100"
+                                      : "text-zinc-400 hover:text-zinc-200"
+                                  }`}
                                 >
-                                  {formatCompactFame(g.kill_fame)}
-                                </td>
-                              </tr>
+                                  <span>{label}</span>
+                                  {active &&
+                                    (sortDir === "desc" ? (
+                                      <ArrowDown className="h-3 w-3" />
+                                    ) : (
+                                      <ArrowUp className="h-3 w-3" />
+                                    ))}
+                                </button>
+                              </th>
                             );
                           })}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </Panel>
-
-                {/* RIGHT TACTICAL COLUMN: MVPs + Bajas destacadas (Killfeed) */}
-                <div className="min-w-0 space-y-5">
-                  {/* MVPs / Jugadores destacados */}
-                  {(detail.top_killers.length > 0 ||
-                    detail.top_fame.length > 0) && (
-                    <Panel className="grid grid-cols-1 divide-y divide-white/[0.08] overflow-hidden md:grid-cols-2 md:divide-x md:divide-y-0">
-                      {/* Top Killers */}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3">
-                          <Crown className="h-3.5 w-3.5 text-zinc-400" />
-                          <h4 className="text-[13.5px] font-semibold text-zinc-100">
-                            {isEs ? "MVPs · Más bajas" : "MVPs · Top killers"}
-                          </h4>
-                        </div>
-                        <div className="divide-y divide-white/[0.06]">
-                          {detail.top_killers.map((p, idx) => (
-                            <div
-                              key={`tk-${p.id}-${idx}`}
-                              className="flex items-center justify-between gap-2.5 px-4 py-2.5"
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <span
-                                  className={`tabular-nums w-4 text-center text-[11.5px] font-semibold ${
-                                    idx === 0
-                                      ? "text-zinc-100"
-                                      : "text-zinc-500"
-                                  }`}
-                                >
-                                  {idx + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[13px] font-semibold text-zinc-100">
-                                    {p.name}
-                                  </div>
-                                  {(p.guild_name || p.alliance_name) && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {p.alliance_name
-                                        ? `[${p.alliance_name}] `
-                                        : ""}
-                                      {p.guild_name ?? ""}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="tabular-nums shrink-0 text-right">
-                                <div className="font-display inline-flex items-center gap-1 text-[13.5px] font-semibold text-zinc-100">
-                                  <Skull className="h-3 w-3 text-zinc-400" />
-                                  <span>{p.kills}</span>
-                                </div>
-                                <div className="text-[11px] text-zinc-500">
-                                  {formatCompactFame(p.kill_fame)}
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Top Kill Fame */}
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3">
-                          <Trophy className="h-3.5 w-3.5 text-zinc-400" />
-                          <h4 className="text-[13.5px] font-semibold text-zinc-100">
-                            {isEs
-                              ? "MVPs · Mayor fama"
-                              : "MVPs · Top kill fame"}
-                          </h4>
-                        </div>
-                        <div className="divide-y divide-white/[0.06]">
-                          {detail.top_fame.map((p, idx) => (
-                            <div
-                              key={`tf-${p.id}-${idx}`}
-                              className="flex items-center justify-between gap-2.5 px-4 py-2.5"
-                            >
-                              <div className="flex min-w-0 items-center gap-2.5">
-                                <span
-                                  className={`tabular-nums w-4 text-center text-[11.5px] font-semibold ${
-                                    idx === 0
-                                      ? "text-zinc-100"
-                                      : "text-zinc-500"
-                                  }`}
-                                >
-                                  {idx + 1}
-                                </span>
-                                <div className="min-w-0">
-                                  <div className="truncate text-[13px] font-semibold text-zinc-100">
-                                    {p.name}
-                                  </div>
-                                  {(p.guild_name || p.alliance_name) && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {p.alliance_name
-                                        ? `[${p.alliance_name}] `
-                                        : ""}
-                                      {p.guild_name ?? ""}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="tabular-nums shrink-0 text-right">
-                                <div className="font-display text-[13.5px] font-semibold text-[#D4B475]">
-                                  {formatCompactFame(p.kill_fame)}
-                                </div>
-                                <div className="text-[11px] text-zinc-500">
-                                  {p.kills}K / {p.deaths}D
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </Panel>
-                  )}
-
-                  {/* Tactical Killfeed: Bajas destacadas */}
-                  <Panel className="overflow-hidden">
-                    <div className="flex items-center justify-between border-b border-white/[0.08] px-4 py-3">
-                      <div className="flex items-center gap-2">
-                        <Swords className="h-3.5 w-3.5 text-zinc-400" />
-                        <h4 className="text-[14px] font-semibold tracking-tight text-zinc-100">
-                          {isEs ? "Bajas destacadas" : "Notable kills"}
-                        </h4>
-                      </div>
-                      <span className="tabular-nums text-[11.5px] text-zinc-500">
-                        {killsLoading
-                          ? isEs
-                            ? "Cargando..."
-                            : "Loading..."
-                          : `${notableKills.length} ${isEs ? "bajas" : "kills"}`}
-                      </span>
-                    </div>
-
-                    {killsLoading && notableKills.length === 0 ? (
-                      <div className="space-y-2 p-4">
-                        {Array.from({ length: 4 }, (_, i) => (
-                          <div
-                            key={`ksk-${i}`}
-                            className="h-12 animate-pulse rounded-md bg-[#161619]"
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/[0.06]">
+                        {sortedGuilds.map((g) => (
+                          <GuildRow
+                            key={`${g.guild_id}-${g.guild_name}`}
+                            g={g}
+                            ownGuild={isPlayerGuild(g)}
+                            language={language}
                           />
                         ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </section>
+
+              <section className="endurance-glass rounded-2xl overflow-hidden">
+                <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
+                  <img
+                    src="/assets/icons/albion/icon_module_attack.png"
+                    alt=""
+                    width={20}
+                    height={20}
+                    draggable={false}
+                    className="size-5 shrink-0 object-contain"
+                  />
+                  {isEs ? "Bajas destacadas" : "Notable kills"}
+                  <span className="text-xs text-zinc-400">{notableKills.length}</span>
+                </h3>
+                {killsLoading && notableKills.length === 0 ? (
+                  <p role="status" className="p-4 text-sm text-slate-300">
+                    {isEs ? "Cargando bajas…" : "Loading kills…"}
+                  </p>
+                ) : notableKills.length === 0 ? (
+                  <InlineEmptyState
+                    message={
+                      isEs
+                        ? "Sin eventos de bajas disponibles para esta batalla."
+                        : "No kill events available for this battle."
+                    }
+                  />
+                ) : (
+                  <>
+                    <div className="divide-y divide-white/[0.06] overflow-y-auto">
+                      {(showAllKills
+                        ? notableKills
+                        : notableKills.slice(0, 8)
+                      ).map((ev) => (
+                        <KillRow
+                          ev={ev}
+                          key={ev.event_id}
+                          language={language}
+                          playerName={playerSnapshot?.name}
+                          setInspecting={setInspecting}
+                        />
+                      ))}
+                    </div>
+
+                    {notableKills.length > 8 && (
+                      <div className="border-t border-white/[0.07] px-4 py-2.5 text-center">
+                        <button
+                          type="button"
+                          onClick={() => setShowAllKills((prev) => !prev)}
+                          className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
+                        >
+                          {showAllKills
+                            ? isEs
+                              ? "Mostrar menos"
+                              : "Show less"
+                            : isEs
+                              ? `Ver todas (${notableKills.length})`
+                              : `Show all (${notableKills.length})`}
+                        </button>
                       </div>
-                    ) : notableKills.length === 0 ? (
-                      <InlineEmptyState
-                        message={
-                          isEs
-                            ? "Sin eventos de bajas disponibles para esta batalla."
-                            : "No kill events available for this battle."
-                        }
-                      />
-                    ) : (
-                      <>
-                        <div className="max-h-[460px] divide-y divide-white/[0.06] overflow-y-auto">
-                          {(showAllKills
-                            ? notableKills
-                            : notableKills.slice(0, 8)
-                          ).map((ev) => (
-                            <div
-                              key={ev.event_id}
-                              className="flex items-center justify-between gap-3 px-4 py-2.5 transition-colors hover:bg-white/[0.02]"
-                            >
-                              {/* Killer -> Victim with real weapon icons & IP */}
-                              <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <AlbionItemIcon
-                                  itemId={ev.killer_weapon ?? ""}
-                                  quality={ev.killer_weapon_quality}
-                                  size={28}
-                                  alt={ev.killer_name}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 text-[12.5px]">
-                                    <span className="truncate font-semibold text-zinc-100">
-                                      {ev.killer_name}
-                                    </span>
-                                    {ev.killer_ip > 0 && (
-                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
-                                        {ev.killer_ip}
-                                      </span>
-                                    )}
+                    )}
+                  </>
+                )}
+              </section>
+
+              <section className="endurance-glass rounded-2xl overflow-hidden">
+                <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
+                  <Trophy size={16} />
+                  {isEs ? "Destacados" : "Top players"}
+                </h3>
+                {!detail.top_killers.length && !detail.top_fame.length ? (
+                  <InlineEmptyState
+                    message={
+                      isEs ? "Sin jugadores destacados." : "No featured players."
+                    }
+                  />
+                ) : (
+                  <div className="grid grid-cols-1 divide-y divide-white/[0.08] overflow-hidden md:grid-cols-2 md:divide-x md:divide-y-0">
+                    {/* Top Killers */}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3">
+                        <Crown className="h-3.5 w-3.5 text-zinc-400" />
+                        <h4 className="text-[13.5px] font-semibold text-zinc-100">
+                          {isEs ? "Más bajas" : "Top killers"}
+                        </h4>
+                      </div>
+                      <div className="divide-y divide-white/[0.06]">
+                        {detail.top_killers.map((p, idx) => (
+                          <div
+                            key={`tk-${p.id}-${idx}`}
+                            className="flex items-center justify-between gap-2.5 px-4 py-2.5"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`tabular-nums w-4 text-center text-[11.5px] font-semibold ${
+                                  idx === 0 ? "text-zinc-100" : "text-zinc-400"
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold text-zinc-100">
+                                  {p.name}
+                                </div>
+                                {(p.guild_name || p.alliance_name) && (
+                                  <div className="truncate text-[11px] text-zinc-400">
+                                    {p.alliance_name
+                                      ? `[${p.alliance_name}] `
+                                      : ""}
+                                    {p.guild_name ?? ""}
                                   </div>
-                                  {ev.killer_guild && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {ev.killer_alliance
-                                        ? `[${ev.killer_alliance}] `
-                                        : ""}
-                                      {ev.killer_guild}
-                                    </div>
-                                  )}
-                                </div>
-
-                                <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-600" />
-
-                                <AlbionItemIcon
-                                  itemId={ev.victim_weapon ?? ""}
-                                  quality={ev.victim_weapon_quality}
-                                  size={28}
-                                  alt={ev.victim_name}
-                                />
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1.5 text-[12.5px]">
-                                    <span className="truncate font-medium text-zinc-300">
-                                      {ev.victim_name}
-                                    </span>
-                                    {ev.victim_ip > 0 && (
-                                      <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-500">
-                                        {ev.victim_ip}
-                                      </span>
-                                    )}
-                                  </div>
-                                  {ev.victim_guild && (
-                                    <div className="truncate text-[11px] text-zinc-500">
-                                      {ev.victim_alliance
-                                        ? `[${ev.victim_alliance}] `
-                                        : ""}
-                                      {ev.victim_guild}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-
-                              {/* Kill Fame + Participants */}
-                              <div className="tabular-nums shrink-0 text-right">
-                                <div
-                                  title={formatSilver(ev.kill_fame, language)}
-                                  className="font-display text-[13px] font-semibold text-[#D4B475]"
-                                >
-                                  {formatCompactFame(ev.kill_fame)}
-                                </div>
-                                <div className="text-[11px] text-zinc-500">
-                                  {ev.participants} {isEs ? "jug." : "pl."}
-                                </div>
+                                )}
                               </div>
                             </div>
-                          ))}
-                        </div>
-
-                        {notableKills.length > 8 && (
-                          <div className="border-t border-white/[0.07] px-4 py-2.5 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setShowAllKills((prev) => !prev)}
-                              className="wl-btn-secondary rounded-md px-3 py-1 text-[12px]"
-                            >
-                              {showAllKills
-                                ? isEs
-                                  ? "Mostrar menos"
-                                  : "Show less"
-                                : isEs
-                                  ? `Ver todas (${notableKills.length})`
-                                  : `Show all (${notableKills.length})`}
-                            </button>
+                            <div className="tabular-nums shrink-0 text-right">
+                              <div className="font-display inline-flex items-center gap-1 text-[13.5px] font-semibold text-zinc-100">
+                                <Skull className="h-3 w-3 text-zinc-400" />
+                                <span>{p.kills}</span>
+                              </div>
+                              <div className="text-[11px] text-zinc-400">
+                                {formatCompactFame(p.kill_fame)}
+                              </div>
+                            </div>
                           </div>
-                        )}
-                      </>
-                    )}
-                  </Panel>
-                </div>
-              </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Top Kill Fame */}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 border-b border-white/[0.08] px-4 py-3">
+                        <Trophy className="h-3.5 w-3.5 text-zinc-400" />
+                        <h4 className="text-[13.5px] font-semibold text-zinc-100">
+                          {isEs ? "Más fama por bajas" : "Top kill fame"}
+                        </h4>
+                      </div>
+                      <div className="divide-y divide-white/[0.06]">
+                        {detail.top_fame.map((p, idx) => (
+                          <div
+                            key={`tf-${p.id}-${idx}`}
+                            className="flex items-center justify-between gap-2.5 px-4 py-2.5"
+                          >
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span
+                                className={`tabular-nums w-4 text-center text-[11.5px] font-semibold ${
+                                  idx === 0 ? "text-zinc-100" : "text-zinc-400"
+                                }`}
+                              >
+                                {idx + 1}
+                              </span>
+                              <div className="min-w-0">
+                                <div className="truncate text-[13px] font-semibold text-zinc-100">
+                                  {p.name}
+                                </div>
+                                {(p.guild_name || p.alliance_name) && (
+                                  <div className="truncate text-[11px] text-zinc-400">
+                                    {p.alliance_name
+                                      ? `[${p.alliance_name}] `
+                                      : ""}
+                                    {p.guild_name ?? ""}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                            <div className="tabular-nums shrink-0 text-right">
+                              <div className="font-display text-[13.5px] font-semibold text-zinc-100">
+                                {formatCompactFame(p.kill_fame)}
+                              </div>
+                              <div className="text-[11px] text-zinc-400">
+                                {p.kills} {isEs ? "bajas" : "kills"} · {p.deaths}{" "}
+                                {isEs ? "muertes" : "deaths"}
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
         </div>
@@ -1653,3 +1311,272 @@ export function BattlesView({
     </div>
   );
 }
+
+const BattleRow = memo(function BattleRow({
+  battle,
+  detail,
+  selected,
+  language,
+  scope,
+  setSelectedBattleId,
+}: {
+  battle: BattleSummaryItem;
+  detail: BattleDetail | null;
+  selected: boolean;
+  language: Language;
+  scope: BattleScope;
+  setSelectedBattleId: (id: number) => void;
+}) {
+  const isEs = language === "es";
+  const timeInfo = formatHumanTimestamp(battleTime(battle), language);
+  const [first, second, label] = battleHeadline(battle, detail);
+  const entityTone = {
+    tagClassName: "font-medium text-zinc-400",
+    nameClassName: selected
+      ? "font-semibold text-white"
+      : "font-semibold text-zinc-200",
+  };
+  return (
+    <button
+      type="button"
+      onClick={() => setSelectedBattleId(battle.id)}
+      aria-pressed={selected}
+      className={`endurance-press endurance-sunlight-hover wl-defer [contain-intrinsic-block-size:auto_84px] relative flex w-full flex-col gap-1.5 px-4 py-3.5 text-left 2xl:px-5 2xl:py-4 ${
+        selected ? "endurance-sunlight-active bg-white/[0.07]" : ""
+      }`}
+    >
+      <span
+        aria-hidden="true"
+        className="wl-slide absolute inset-y-0 left-0 w-[2px] bg-zinc-100"
+        style={{ transform: selected ? "scaleY(1)" : "scaleY(0)" }}
+      />
+
+      <div className="min-w-0 w-full space-y-0.5" title={label}>
+        <div className="flex w-full items-center justify-between gap-2">
+          <span
+            className={`min-w-0 flex-1 truncate text-[14.5px] leading-snug font-semibold tracking-[-0.02em] ${
+              selected ? "text-white" : "text-zinc-200"
+            }`}
+          >
+            {renderStyledEntityLabel(first?.label ?? label, entityTone)}
+          </span>
+          <span
+            title={timeInfo.exactUtc}
+            className="tabular-nums shrink-0 text-[11px] text-zinc-400"
+          >
+            {timeInfo.label}
+          </span>
+        </div>
+        {second && (
+          <div
+            className={`w-full truncate text-[14px] leading-snug font-semibold tracking-[-0.02em] ${
+              selected ? "text-white" : "text-zinc-200"
+            }`}
+          >
+            <span className="mr-1.5 text-[12px] font-normal text-zinc-400">
+              vs
+            </span>
+            {renderStyledEntityLabel(second.label, entityTone)}
+          </div>
+        )}
+      </div>
+
+      <div className="tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11.5px] text-zinc-400">
+        <span className="inline-flex items-center gap-1 text-zinc-200">
+          <Users className="h-3 w-3 text-zinc-400" />
+          {battle.total_players}
+        </span>
+        <span className="text-zinc-400">·</span>
+        <span className="inline-flex items-center gap-1">
+          <Swords className="h-3 w-3 text-zinc-400" />
+          {battle.total_kills} {isEs ? "bajas" : "kills"}
+        </span>
+        <span className="text-zinc-400">·</span>
+        <span className="font-display font-semibold text-ice">
+          {formatCompactFame(battle.total_fame)} {isEs ? "fama" : "fame"}
+        </span>
+        {battle.contains_player_guild && scope !== "guild" && (
+          <span className="font-medium text-zinc-200">
+            · {isEs ? "Tu gremio" : "Your guild"}
+          </span>
+        )}
+      </div>
+    </button>
+  );
+});
+
+const KillRow = memo(function KillRow({
+  ev,
+  language,
+  playerName,
+  setInspecting,
+}: {
+  ev: BattleNotableKill;
+  language: Language;
+  playerName?: string | null;
+  setInspecting: (id: number) => void;
+}) {
+  const isEs = language === "es";
+  const isPlayerDeath = Boolean(
+    playerName &&
+      ev.victim_name.trim().toLowerCase() === playerName.trim().toLowerCase(),
+  );
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      aria-label={
+        (isEs ? "Ver equipo de " : "Inspect gear for ") +
+        ev.killer_name +
+        " vs " +
+        ev.victim_name
+      }
+      onClick={() => setInspecting(ev.event_id)}
+      className="wl-defer [contain-intrinsic-block-size:auto_60px] endurance-sunlight-hover relative endurance-press group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
+    >
+      {/* Killer and victim */}
+      <div className="flex min-w-0 flex-1 items-center gap-2">
+        <AlbionItemIcon
+          itemId={ev.killer_weapon ?? ""}
+          quality={ev.killer_weapon_quality}
+          size={34}
+          alt={ev.killer_name}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[14px]">
+            <span className="truncate font-semibold text-zinc-100">
+              {ev.killer_name}
+            </span>
+            {ev.killer_ip > 0 && (
+              <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-400">
+                {ev.killer_ip}
+              </span>
+            )}
+          </div>
+          {ev.killer_guild && (
+            <div className="truncate text-[12px] text-zinc-400">
+              {ev.killer_alliance ? `[${ev.killer_alliance}] ` : ""}
+              {ev.killer_guild}
+            </div>
+          )}
+        </div>
+
+        {isPlayerDeath ? (
+          <img
+            src="/assets/icons/albion/CURSOR_execute_crystal.png"
+            alt=""
+            width={18}
+            height={18}
+            draggable={false}
+            className="size-[18px] shrink-0 object-contain"
+          />
+        ) : (
+          <ArrowRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+        )}
+
+        <AlbionItemIcon
+          itemId={ev.victim_weapon ?? ""}
+          quality={ev.victim_weapon_quality}
+          size={34}
+          alt={ev.victim_name}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5 text-[14px]">
+            <span className="truncate font-medium text-zinc-300">
+              {ev.victim_name}
+            </span>
+            {ev.victim_ip > 0 && (
+              <span className="tabular-nums shrink-0 text-[10.5px] text-zinc-400">
+                {ev.victim_ip}
+              </span>
+            )}
+          </div>
+          {ev.victim_guild && (
+            <div className="truncate text-[12px] text-zinc-400">
+              {ev.victim_alliance ? `[${ev.victim_alliance}] ` : ""}
+              {ev.victim_guild}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Kill Fame + Participants */}
+      <div className="tabular-nums shrink-0 text-right">
+        <div
+          title={formatSilver(ev.kill_fame, language)}
+          className="font-display text-[13px] font-semibold text-zinc-100"
+        >
+          {formatCompactFame(ev.kill_fame)}
+        </div>
+        <div className="text-[12px] text-zinc-400">
+          {ev.participants > Math.max(1, ev.reported_participants) ? (isEs ? "Grupo de " : "Group of ") + ev.participants : ev.participants + (isEs ? " jug." : " pl.")}
+        </div>
+      </div>
+      <ChevronRight
+        className="wl-slide shrink-0 text-zinc-400 group-hover:text-white motion-safe:group-hover:[transform:translateX(2px)]"
+        size={15}
+      />
+    </button>
+  );
+});
+
+const GuildRow = memo(function GuildRow({
+  g,
+  ownGuild,
+  language,
+}: {
+  g: BattleGuildStat;
+  ownGuild: boolean;
+  language: Language;
+}) {
+  const isEs = language === "es";
+  return (
+    <tr
+      className={` ${ownGuild ? "bg-white/[0.07]" : "hover:bg-white/[0.05]"}`}
+    >
+      <td className="relative px-5 py-3">
+        {ownGuild && (
+          <span
+            aria-hidden="true"
+            className="absolute top-0 bottom-0 left-0 w-[2px] bg-zinc-100"
+          />
+        )}
+        <div className="flex min-w-0 items-center gap-2 2xl:gap-2.5">
+          <div className="min-w-0">
+            <span className="text-[15px] break-normal 2xl:text-base font-semibold text-zinc-100">
+              {g.guild_name}
+            </span>
+            {g.alliance_name && (
+              <span className="ml-2 inline text-xs font-medium text-zinc-400 2xl:text-[12.5px]">
+                [{g.alliance_name}]
+              </span>
+            )}
+          </div>
+          {ownGuild && (
+            <span className="shrink-0 text-[11.5px] font-semibold text-zinc-300">
+              · {isEs ? "Tu gremio" : "Your guild"}
+            </span>
+          )}
+        </div>
+      </td>
+      <td className="tabular-nums whitespace-nowrap px-3.5 py-3.5 text-right text-zinc-300">
+        {g.players}
+      </td>
+      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.kills > 0 ? "text-[#52B788]" : "text-zinc-400"}`}>
+        {g.kills}
+      </td>
+      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.deaths > 0 ? "text-crimson" : "text-zinc-400"}`}>
+        {g.deaths}
+      </td>
+      <td className={`whitespace-nowrap px-3.5 py-3.5 text-right font-semibold ${g.kills > g.deaths ? "text-[#52B788]" : g.kills < g.deaths ? "text-crimson" : "text-zinc-100"}`}>
+        {g.kd_ratio.toFixed(2)}
+      </td>
+      <td
+        title={formatSilver(g.kill_fame, language)}
+        className="tabular-nums whitespace-nowrap py-3.5 pr-5 pl-3.5 text-right font-semibold text-zinc-100"
+      >
+        {formatCompactFame(g.kill_fame)}
+      </td>
+    </tr>
+  );
+});

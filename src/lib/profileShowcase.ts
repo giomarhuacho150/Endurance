@@ -1,16 +1,18 @@
 import { DEFAULT_PROFILE_BANNER, normalizeAvatarKey } from "./avatar";
+import {
+  ALL_ALBION_BANNERS,
+  CENTER_FRAME,
+  clampFrame,
+  normalizeBannerUrl,
+  type BannerFrame,
+} from "./bannerCatalog";
 
-const BUILTIN_BANNER_COUNT = 27;
+export { CENTER_FRAME, clampFrame, type BannerFrame };
 
-export const BUILTIN_PROFILE_BANNERS: readonly string[] = [
-  DEFAULT_PROFILE_BANNER,
-  ...Array.from(
-    { length: BUILTIN_BANNER_COUNT },
-    (_, idx) => `/assets/banners/banner-${String(idx + 1).padStart(2, "0")}.jpg`,
-  ),
-];
+export const BUILTIN_PROFILE_BANNERS: readonly string[] = ALL_ALBION_BANNERS;
 
 export interface PlayerShowcasePrefs {
+  frame: BannerFrame;
   bannerUrl: string | null;
   discord: string;
   twitch: string;
@@ -22,9 +24,10 @@ interface PersistedShowcaseV1 {
   players: Record<string, PlayerShowcasePrefs>;
 }
 
-const STORAGE_KEY = "pandora_profile_showcase_v1";
+const STORAGE_KEY = "endurance_profile_showcase_v1";
 
 const EMPTY_PREFS: PlayerShowcasePrefs = {
+  frame: CENTER_FRAME,
   bannerUrl: null,
   discord: "",
   twitch: "",
@@ -40,6 +43,7 @@ function readEnvelope(): PersistedShowcaseV1 {
       !parsed ||
       parsed.version !== 1 ||
       typeof parsed.players !== "object" ||
+      Array.isArray(parsed.players) ||
       parsed.players === null
     ) {
       return { version: 1, players: {} };
@@ -67,15 +71,11 @@ function sanitizeHandle(val: unknown): string {
 function sanitizePrefs(
   raw: Partial<PlayerShowcasePrefs> | null | undefined,
 ): PlayerShowcasePrefs {
-  const bannerUrl =
-    typeof raw?.bannerUrl === "string" &&
-    (raw.bannerUrl.startsWith("data:image/") ||
-      raw.bannerUrl.startsWith("/assets/"))
-      ? raw.bannerUrl
-      : null;
+  const bannerUrl = normalizeBannerUrl(raw?.bannerUrl);
 
   return {
     bannerUrl,
+    frame: raw?.bannerUrl && !bannerUrl ? CENTER_FRAME : clampFrame(raw?.frame),
     discord: sanitizeHandle(raw?.discord),
     twitch: sanitizeHandle(raw?.twitch),
     social: sanitizeHandle(raw?.social),

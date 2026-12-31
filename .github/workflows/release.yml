@@ -1,80 +1,99 @@
 name: Release Multi-OS
-
 on:
   push:
-    tags:
-      - "v*"
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish-tauri:
-    name: Build Release (${{ matrix.label }})
+  build:
+    name: Package ${{ matrix.target }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - label: macOS Apple Silicon
-            platform: macos-latest
-            rust_target: aarch64-apple-darwin
-            args: --target aarch64-apple-darwin
-          - label: macOS Intel
-            platform: macos-latest
-            rust_target: x86_64-apple-darwin
-            args: --target x86_64-apple-darwin
-          - label: Linux x86_64
-            platform: ubuntu-22.04
-            rust_target: ""
-            args: ""
-          - label: Windows x86_64
-            platform: windows-latest
-            rust_target: ""
-            args: ""
-
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,rpm,appimage
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - platform: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
     runs-on: ${{ matrix.platform }}
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust_target }}
-
-      - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri -> target
-
-      - name: Install Linux Tauri dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+          target: ${{ matrix.target }}
+      - name: Validate version, tests and locked dependencies
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      - name: Install frontend dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Build and publish Tauri bundles
-        uses: tauri-apps/tauri-action@v0
+          node scripts/release.mjs version
+          pnpm test
+          cargo test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Build platform installers
+        run: pnpm tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
+      - name: Verify the Windows application without Npcap
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/verify-windows.ps1 ./src-tauri/target/${{ matrix.target }}/release/endurance.exe
+      - name: Collect and verify all installers
+        run: node scripts/release.mjs stage ${{ matrix.target }} ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: "Pandora v__VERSION__"
-          releaseBody: "Pandora multi-platform release (Windows, Linux, macOS). Licensed under GPL-3.0."
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: Endurance_${{ matrix.target }}
+          path: release-files/
+          if-no-files-found: error
+          compression-level: 0
+
+  draft:
+    needs: build
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Endurance_*
+          merge-multiple: true
+          path: release-files
+      - name: Generate and verify checksums
+        working-directory: release-files
+        run: |
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.*' -printf '%f\0' | LC_ALL=C sort -z | xargs -0 sha256sum -- > SHA256SUMS.tmp
+          mv SHA256SUMS.tmp SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Assemble a single draft after all platforms pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(node scripts/release.mjs version)
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then prerelease=true; fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
+            gh release edit "$tag" --prerelease="$prerelease"
+            gh release upload "$tag" release-files/* --clobber
+          else
+            gh release create "$tag" release-files/* --draft --prerelease="$prerelease" --target "$GITHUB_SHA" \
+              --title "Endurance $tag" --notes "Endurance para Windows y Linux. Beta experimental para macOS. Esta versión usa un perfil local nuevo. Verifica tu descarga con SHA256SUMS.txt. GPL-3.0."
+          fi

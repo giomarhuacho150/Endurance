@@ -11,6 +11,7 @@ use crate::core::config::AlbionServer;
 use crate::core::i18n::Language;
 use crate::storage::db::Database;
 
+pub(crate) const NEWS_LIMIT: usize = 25;
 const NEWS_CACHE_TTL: Duration = Duration::from_secs(30 * 60);
 const SERVER_STATUS_CACHE_TTL: Duration = Duration::from_secs(60);
 const NEWS_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
@@ -26,20 +27,17 @@ const TRANSLATION_CHUNK_CHAR_BUDGET: usize = 950;
 const TRANSLATION_CHUNK_MAX_ITEMS: usize = 8;
 const TRANSLATION_MAX_CONCURRENCY: usize = 3;
 const TRANSLATION_MARKER_BASE: usize = 9100;
-const STEAM_ALBION_NEWS_API_URL: &str = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=761890&count=12&feeds=steam_community_announcements&maxlength=0&format=json";
+const STEAM_ALBION_NEWS_API_URL: &str = "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?appid=761890&count=25&feeds=steam_community_announcements&maxlength=0&format=json";
 const STEAM_ALBION_RSS_URL: &str = "https://steamcommunity.com/ogg/761890/announcements/rss";
 const STEAM_CLAN_IMAGE_CDN: &str = "https://clan.fastly.steamstatic.com/images/";
 
 const AMERICAS_STATUS_URLS: &[&str] = &[
     "https://serverstatus.albiononline.com/",
-    "http://serverstatus.albiononline.com/",
 ];
 const EUROPE_STATUS_URLS: &[&str] = &[
     "https://serverstatus-ams.albiononline.com/",
-    "http://serverstatus-ams.albiononline.com/",
 ];
 const ASIA_STATUS_URLS: &[&str] = &[
-    "http://serverstatus-sgp.albiononline.com/",
     "https://serverstatus-sgp.albiononline.com/",
 ];
 
@@ -156,6 +154,42 @@ struct CachedTranslation {
 type ChunkTranslationOutput = (Vec<(usize, String)>, &'static str);
 
 const ARTICLE_BODY_CACHE_MAX_ENTRIES: usize = 64;
+const NEWS_MAX_REDIRECTS: usize = 5;
+
+fn is_trusted_news_redirect_host(host: &str) -> bool {
+    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    normalized == "albiononline.com"
+        || normalized.ends_with(".albiononline.com")
+        || matches!(
+            normalized.as_str(),
+            "api.steampowered.com"
+                | "store.steampowered.com"
+                | "steamcommunity.com"
+                | "translate.googleapis.com"
+                | "clients5.google.com"
+        )
+}
+
+fn is_allowed_news_redirect_url(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.domain().is_some_and(is_trusted_news_redirect_host)
+}
+
+fn trusted_news_redirect_policy() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > NEWS_MAX_REDIRECTS {
+            return attempt.error("too many redirects");
+        }
+        if is_allowed_news_redirect_url(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
+}
 
 pub struct AlbionNewsClient {
     http: Client,
@@ -178,6 +212,8 @@ impl Default for AlbionNewsClient {
 impl AlbionNewsClient {
     pub fn new() -> Self {
         let http = Client::builder()
+            .default_headers(super::http::json_headers())
+            .redirect(trusted_news_redirect_policy())
             .user_agent(NEWS_USER_AGENT)
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(8))
@@ -185,6 +221,8 @@ impl AlbionNewsClient {
             .unwrap_or_else(|_| Client::new());
 
         let article_http = Client::builder()
+            .default_headers(super::http::json_headers())
+            .redirect(trusted_news_redirect_policy())
             .user_agent(NEWS_USER_AGENT)
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(6))
@@ -192,6 +230,8 @@ impl AlbionNewsClient {
             .unwrap_or_else(|_| Client::new());
 
         let status_http = Client::builder()
+            .default_headers(super::http::json_headers())
+            .redirect(trusted_news_redirect_policy())
             .user_agent(NEWS_USER_AGENT)
             .connect_timeout(Duration::from_secs(3))
             .timeout(Duration::from_secs(5))
@@ -200,6 +240,8 @@ impl AlbionNewsClient {
 
         // 10s per-request timeout so long multi-paragraph batches never time out prematurely.
         let translate_http = Client::builder()
+            .default_headers(super::http::json_headers())
+            .redirect(trusted_news_redirect_policy())
             .user_agent(NEWS_USER_AGENT)
             .connect_timeout(Duration::from_secs(4))
             .timeout(Duration::from_secs(10))
@@ -339,7 +381,7 @@ impl AlbionNewsClient {
         url: &str,
         title: &str,
     ) -> Result<NewsArticleBodyResult, String> {
-        let clean_url = validate_external_https_url(url)?;
+        let clean_url = news_url(url).ok_or("Enlace de noticias no válido.")?;
         let wants_spanish = clean_url.to_ascii_lowercase().contains("/es/news/")
             || !clean_url.to_ascii_lowercase().contains("/en/news/");
 
@@ -494,7 +536,7 @@ impl AlbionNewsClient {
         if let Ok(resp) = self.article_http.get(STEAM_ALBION_NEWS_API_URL).send().await {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
-                    let parsed = parse_steam_news_json(&body, 15);
+                    let parsed = parse_steam_news_json(&body, NEWS_LIMIT);
                     if !parsed.is_empty() {
                         if let Ok(mut guard) = self.steam_feed_cache.lock() {
                             *guard = Some((Instant::now(), parsed.clone()));
@@ -648,7 +690,7 @@ impl AlbionNewsClient {
         force_refresh: bool,
         limit: usize,
     ) -> AlbionNewsResponse {
-        let limit = limit.clamp(1, 12);
+        let limit = limit.clamp(1, NEWS_LIMIT);
 
         if !force_refresh {
             if let Some(resp) = self.read_fresh_cache(language, limit) {
@@ -656,7 +698,8 @@ impl AlbionNewsClient {
             }
         }
 
-        if let Some((items, source_label)) = self.fetch_live_waterfall(language, limit).await {
+        if let Some((items, source_label)) = self.fetch_live_waterfall(language).await {
+            let items = recent_news(items);
             let now_utc = Utc::now().to_rfc3339();
             if let Ok(mut guard) = self.cache.lock() {
                 guard.insert(
@@ -808,9 +851,9 @@ impl AlbionNewsClient {
     async fn fetch_live_waterfall(
         &self,
         language: Language,
-        limit: usize,
     ) -> Option<(Vec<AlbionNewsItem>, String)> {
-        let fetch_cap = limit.max(10);
+        // Cache a full edition even when the first caller requests a smaller slice.
+        let fetch_cap = NEWS_LIMIT;
         let accept_lang = match language {
             Language::Es => "es-ES,es;q=0.95,en;q=0.3",
             Language::En => "en-US,en;q=0.9",
@@ -843,21 +886,22 @@ impl AlbionNewsClient {
                         // Enrich missing cover thumbnails & full article bodies concurrently
                         // from the official localized article pages.
                         self.enrich_albion_articles(&mut parsed, accept_lang).await;
-                        if language == Language::Es
-                            || parsed.iter().any(|item| item.image_url.is_some())
+                        if parsed.len() >= fetch_cap
+                            && (language == Language::Es
+                                || parsed.iter().any(|item| item.image_url.is_some()))
                         {
                             return Some((parsed, "albiononline.com".to_string()));
                         }
                         albion_web_items = parsed;
                     }
                 }
-            } else if status.as_u16() == 403 && cf_mitigated {
+            } else if status.as_u16() == 429 || (status.as_u16() == 403 && cf_mitigated) {
                 albion_origin_challenged = true;
             }
         }
 
         // 2) Official Albion Online localized RSS feed if the origin is not challenge-gated.
-        if !albion_origin_challenged {
+        if !albion_origin_challenged && albion_web_items.len() < fetch_cap {
             let rss_url = match language {
                 Language::Es => ALBION_RSS_ES_URL,
                 Language::En => ALBION_RSS_URL,
@@ -875,16 +919,19 @@ impl AlbionNewsClient {
             {
                 if resp.status().is_success() {
                     if let Ok(body) = resp.text().await {
-                        let mut parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
+                        let parsed = parse_rss_or_atom(&body, "albiononline.com", fetch_cap);
                         if !parsed.is_empty() {
-                            self.enrich_albion_articles(&mut parsed, accept_lang).await;
-                            if language == Language::Es
-                                || parsed.iter().any(|item| item.image_url.is_some())
-                            {
-                                return Some((parsed, "albiononline.com".to_string()));
+                            let before = albion_web_items.len();
+                            merge_unique_news_items(&mut albion_web_items, parsed, fetch_cap);
+                            if albion_web_items.len() > before {
+                                self.enrich_albion_articles(&mut albion_web_items[before..], accept_lang)
+                                    .await;
                             }
-                            if albion_web_items.is_empty() {
-                                albion_web_items = parsed;
+                            if albion_web_items.len() >= fetch_cap
+                                && (language == Language::Es
+                                    || albion_web_items.iter().any(|item| item.image_url.is_some()))
+                            {
+                                return Some((albion_web_items, "albiononline.com".to_string()));
                             }
                         }
                     }
@@ -898,19 +945,27 @@ impl AlbionNewsClient {
                 if let Ok(body) = resp.text().await {
                     let parsed = parse_steam_news_json(&body, fetch_cap);
                     if !parsed.is_empty() {
-                        return Some((parsed, "Albion Online Official".to_string()));
+                        if albion_web_items.is_empty() {
+                            return Some((parsed, "Albion Online Official".to_string()));
+                        }
+                        merge_unique_news_items(&mut albion_web_items, parsed, fetch_cap);
+                        return Some((albion_web_items, "albiononline.com".to_string()));
                     }
                 }
             }
         }
 
         // 4) Official Steam Announcements RSS fallback.
-        if let Ok(resp) = self.http.get(STEAM_ALBION_RSS_URL).send().await {
+        if let Ok(resp) = self.http.get(STEAM_ALBION_RSS_URL).header(reqwest::header::ACCEPT, "application/rss+xml, application/xml").send().await {
             if resp.status().is_success() {
                 if let Ok(body) = resp.text().await {
                     let parsed = parse_rss_or_atom(&body, "Albion Online Official", fetch_cap);
                     if !parsed.is_empty() {
-                        return Some((parsed, "Albion Online Official".to_string()));
+                        if albion_web_items.is_empty() {
+                            return Some((parsed, "Albion Online Official".to_string()));
+                        }
+                        merge_unique_news_items(&mut albion_web_items, parsed, fetch_cap);
+                        return Some((albion_web_items, "albiononline.com".to_string()));
                     }
                 }
             }
@@ -928,9 +983,10 @@ impl AlbionNewsClient {
             .iter()
             .enumerate()
             .filter(|(_, item)| {
-                item.url.starts_with("https://")
+                news_url(&item.url).is_some()
                     && (item.image_url.is_none() || item.body_blocks.is_empty())
             })
+            // Defer older bodies to fetch_article_body to bound concurrent requests.
             .take(8)
             .map(|(idx, item)| {
                 (
@@ -953,6 +1009,7 @@ impl AlbionNewsClient {
             handles.push(tokio::spawn(async move {
                 let Ok(resp) = client
                     .get(&url)
+                    .header(reqwest::header::ACCEPT, "text/html")
                     .header(reqwest::header::ACCEPT_LANGUAGE, accept_lang)
                     .send()
                     .await
@@ -999,6 +1056,58 @@ impl AlbionNewsClient {
                     }
                 }
             }
+        }
+    }
+}
+
+fn normalize_news_url_key(url: &str) -> String {
+    url.trim()
+        .to_ascii_lowercase()
+        .trim_start_matches("https://")
+        .trim_start_matches("http://")
+        .trim_start_matches("www.")
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn recent_news(items: Vec<AlbionNewsItem>) -> Vec<AlbionNewsItem> {
+    // All paths, including a direct Steam fallback, share the same deduplication.
+    let mut edition = Vec::new();
+    merge_unique_news_items(&mut edition, items, usize::MAX);
+    edition.sort_by_cached_key(|item| {
+        std::cmp::Reverse(DateTime::parse_from_rfc3339(&item.published_at_utc).ok())
+    });
+    edition.truncate(NEWS_LIMIT);
+    edition
+}
+
+fn merge_unique_news_items(
+    base: &mut Vec<AlbionNewsItem>,
+    extra: Vec<AlbionNewsItem>,
+    cap: usize,
+) {
+    for item in extra {
+        if base.len() >= cap {
+            break;
+        }
+        let candidate_url = normalize_news_url_key(&item.url);
+        let candidate_title = collapse_whitespace(&item.title).to_ascii_lowercase();
+        let is_dup = base.iter().any(|existing| {
+            (!item.id.is_empty() && existing.id == item.id)
+                || (!candidate_url.is_empty() && normalize_news_url_key(&existing.url) == candidate_url)
+                || (!candidate_title.is_empty()
+                    && collapse_whitespace(&existing.title).to_ascii_lowercase() == candidate_title)
+        }) || (item.source != "albiononline.com"
+            && base.iter().any(|existing| {
+                existing.source == "albiononline.com" && find_matching_steam_article(
+                    std::slice::from_ref(&item),
+                    &existing.url,
+                    &existing.title,
+                )
+                .is_some()
+            }));
+        if !is_dup {
+            base.push(item);
         }
     }
 }
@@ -1283,16 +1392,29 @@ fn normalize_albion_article_url(raw_href: &str, language: Language) -> Option<St
         rest
     } else if let Some(rest) = clean.strip_prefix("http://albiononline.com") {
         rest
+    } else if let Some(rest) = clean.strip_prefix("https://www.albiononline.com") {
+        rest
+    } else if let Some(rest) = clean.strip_prefix("http://www.albiononline.com") {
+        rest
     } else if clean.starts_with('/') {
         clean
     } else {
         return None;
     };
 
-    let slug = path
+    let (section, slug) = if let Some(s) = path
         .strip_prefix("/es/news/")
         .or_else(|| path.strip_prefix("/en/news/"))
-        .or_else(|| path.strip_prefix("/news/"))?;
+        .or_else(|| path.strip_prefix("/news/"))
+    {
+        ("news", s)
+    } else {
+        let slug = path
+            .strip_prefix("/es/video/")
+            .or_else(|| path.strip_prefix("/en/video/"))
+            .or_else(|| path.strip_prefix("/video/"))?;
+        ("video", slug)
+    };
 
     if slug.is_empty()
         || slug.contains('/')
@@ -1307,10 +1429,14 @@ fn normalize_albion_article_url(raw_href: &str, language: Language) -> Option<St
         Language::En => "en",
     };
 
-    let canonical_path = if path.starts_with("/es/news/") || path.starts_with("/en/news/") {
+    let canonical_path = if path.starts_with("/es/news/")
+        || path.starts_with("/en/news/")
+        || path.starts_with("/es/video/")
+        || path.starts_with("/en/video/")
+    {
         path.to_string()
     } else {
-        format!("/{}/news/{}", lang_prefix, slug)
+        format!("/{}/{}/{}", lang_prefix, section, slug)
     };
 
     sanitize_http_url(&format!("https://albiononline.com{}", canonical_path))
@@ -1708,7 +1834,7 @@ pub fn parse_steam_news_json(raw: &str, limit: usize) -> Vec<AlbionNewsItem> {
     let mut out = Vec::new();
     for item in appnews.newsitems.into_iter() {
         let title = collapse_whitespace(&decode_xml_entities(&item.title));
-        let url = sanitize_http_url(&item.url);
+        let url = news_url(&item.url);
         if title.is_empty() || url.is_none() {
             continue;
         }
@@ -1766,7 +1892,7 @@ pub fn parse_rss_or_atom(xml: &str, source: &str, limit: usize) -> Vec<AlbionNew
             .or_else(|| extract_link_href(&block))
             .unwrap_or_default();
 
-        let Some(url) = sanitize_http_url(&raw_link) else {
+        let Some(url) = news_url(&raw_link) else {
             continue;
         };
 
@@ -2507,11 +2633,13 @@ fn extract_balanced_elements_by_attr(
             let matches_marker = attr_markers.iter().any(|m| open_lower.contains(m));
             if matches_marker {
                 let end = find_balanced_element_end(&lower, raw, tag, open_gt);
-                let inner_end = end
-                    .checked_sub(tag.len() + 3)
-                    .filter(|&e| e > open_gt)
-                    .unwrap_or(end);
-                found.push(raw[open_gt + 1..inner_end].to_string());
+                // A truncated article may have no closing tag at all. Never
+                // subtract a guessed ASCII length from the last UTF-8 codepoint.
+                let inner = &raw[open_gt + 1..end];
+                let body = inner.rsplit_once("</")
+                    .filter(|(_, suffix)| suffix.trim_end_matches('>').trim().eq_ignore_ascii_case(tag))
+                    .map_or(inner, |(body, _)| body);
+                found.push(body.to_owned());
                 cursor = end;
             } else {
                 cursor = open_gt + 1;
@@ -3855,6 +3983,49 @@ fn split_for_mymemory(text: &str, max_chars: usize) -> Vec<String> {
     chunks
 }
 
+// Only fetch the publisher's article paths. User-provided social links can
+// open in the browser, but must never become arbitrary native HTTP requests.
+fn news_url(raw: &str) -> Option<String> {
+    let clean = validate_external_https_url(&sanitize_http_url(raw)?).ok()?;
+    let url = reqwest::Url::parse(&clean).ok()?;
+    let path = url.path();
+    if url.host_str()? == "steamstore-a.akamaihd.net"
+        && path.starts_with("/news/externalpost/steam_community_announcements/")
+    {
+        let canonical = format!("https://store.steampowered.com{path}");
+        return validate_external_https_url(&canonical).ok();
+    }
+    let valid = match url.host_str()? {
+        "albiononline.com" | "www.albiononline.com" => [
+            "/news",
+            "/es/news",
+            "/en/news",
+            "/changelog",
+            "/es/changelog",
+            "/en/changelog",
+            "/video",
+            "/es/video",
+            "/en/video",
+            "/videos",
+            "/es/videos",
+            "/en/videos",
+        ]
+        .iter()
+        .any(|prefix| {
+            path == *prefix
+                || path
+                    .strip_prefix(prefix)
+                    .is_some_and(|tail| tail.starts_with('/'))
+        }),
+        "steamcommunity.com" => path.starts_with("/games/761890/announcements/")
+            || path.starts_with("/ogg/761890/announcements/"),
+        "store.steampowered.com" => path.starts_with("/news/app/761890/")
+            || path.starts_with("/news/externalpost/steam_community_announcements/"),
+        _ => false,
+    };
+    valid.then_some(clean)
+}
+
 /// Validates an external URL before handing it to the OS browser launcher.
 pub fn validate_external_https_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
@@ -3870,12 +4041,43 @@ pub fn validate_external_https_url(raw: &str) -> Result<String, String> {
     {
         return Err("El enlace contiene caracteres no permitidos.".to_string());
     }
-    Ok(trimmed.to_string())
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|_| "El enlace no tiene un formato válido.".to_string())?;
+    if parsed.scheme() != "https" {
+        return Err("Solo se permiten enlaces seguros HTTPS.".to_string());
+    }
+    let host = parsed.domain().unwrap_or("").trim_end_matches('.');
+    if !host.contains('.') || host.ends_with(".localhost") || host.ends_with(".local")
+        || host.ends_with(".internal") || parsed.port().is_some() || trimmed.contains('\\')
+    {
+        return Err("El enlace no tiene un dominio válido.".to_string());
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err("El enlace no puede incluir credenciales.".to_string());
+    }
+    if parsed.query_pairs().any(|(key, _)| matches!(key.to_ascii_lowercase().as_str(),
+        "redirect" | "redirect_uri" | "redirect_url" | "return_to" | "next" | "url" | "continue"))
+        || parsed.path().trim_end_matches('/').ends_with("/redirect")
+    {
+        return Err("Destino de enlace no válido.".to_string());
+    }
+    Ok(parsed.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn malformed_news_keeps_multibyte_text_at_incomplete_closing_tags() {
+        for end in ["", "</div>", "</DIV  >"] {
+            let raw = format!(r#"<div class="article-body">Crónica 世界xé{end}"#);
+            assert_eq!(
+                extract_balanced_elements_by_attr(&raw, &["div"], &["article-body"]),
+                ["Crónica 世界xé"]
+            );
+        }
+    }
 
     #[test]
     fn parses_official_albion_web_news_es_and_en_with_real_artwork() {
@@ -4166,8 +4368,75 @@ mod tests {
         assert!(client.read_fresh_cache(Language::En, 4).is_none());
 
         assert!(validate_external_https_url("https://albiononline.com/es/news").is_ok());
+        assert!(validate_external_https_url("https://github.com/giomarhuacho150/Endurance").is_ok());
+        assert!(
+            validate_external_https_url("https://github.com/giomarhuacho150/Endurance/releases")
+                .is_ok()
+        );
+        assert!(validate_external_https_url("https://discord.gg/example").is_ok());
+        assert!(validate_external_https_url("https://discord.com/invite/example").is_ok());
+        assert!(validate_external_https_url("https://npcap.com/#download").is_ok());
         assert!(validate_external_https_url("http://albiononline.com").is_err());
         assert!(validate_external_https_url("javascript:alert(1)").is_err());
+        assert!(validate_external_https_url("https://user:pass@github.com").is_err());
+        assert!(validate_external_https_url("https://").is_err());
+        for bad in ["https://localhost/", "https://127.0.0.1/", "https://[::1]/",
+                    "https://github.com:1234/", "https://example.org/?redirect=https://github.com",
+                    "https://github.com/redirect", "https://example.org/\\hidden"] {
+            assert!(validate_external_https_url(bad).is_err());
+        }
+        assert!(news_url("https://albiononline.com.example.org/news/test").is_none());
+        assert!(news_url("https://albiononline.com/logout").is_none());
+        assert!(news_url("https://albiononline.com/en/news/test").is_some());
+        assert!(news_url("https://albiononline.com/es/video/dev-talk-test").is_some());
+        assert_eq!(
+            news_url("https://steamstore-a.akamaihd.net/news/externalpost/steam_community_announcements/123456").as_deref(),
+            Some("https://store.steampowered.com/news/externalpost/steam_community_announcements/123456")
+        );
+
+        // Trusted redirect policy whitelist checks
+        for ok_url in [
+            "https://albiononline.com/es/news",
+            "https://www.albiononline.com/es/news/parche",
+            "https://serverstatus.albiononline.com/",
+            "https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/",
+            "https://store.steampowered.com/news/app/761890/view/123",
+            "https://steamcommunity.com/games/761890/announcements/detail/123",
+            "https://translate.googleapis.com/translate_a/single",
+            "https://clients5.google.com/translate_a/t",
+        ] {
+            let parsed = reqwest::Url::parse(ok_url).unwrap();
+            assert!(is_allowed_news_redirect_url(&parsed), "should allow {ok_url}");
+        }
+        for blocked_url in [
+            "http://albiononline.com/es/news",
+            "https://albiononline.com.evil.com/es/news",
+            "https://evil.example.com/news",
+            "https://albiononline.com:8443/es/news",
+            "https://user:pass@albiononline.com/es/news",
+            "https://127.0.0.1/es/news",
+        ] {
+            let parsed = reqwest::Url::parse(blocked_url).unwrap();
+            assert!(!is_allowed_news_redirect_url(&parsed), "should block {blocked_url}");
+        }
+
+        // Dev-talk/video articles in Spanish Albion news feed parse cleanly
+        let video_html = r#"
+        <section class="news-list">
+          <article class="news-card">
+            <a href="/es/video/charla-dev-reinos-divididos">
+              <img data-src="https://assets.albiononline.com/uploads/devtalk.jpg" />
+              <h3>Charla con los desarrolladores: Reinos Divididos</h3>
+            </a>
+          </article>
+        </section>"#;
+        let video_items = parse_albion_web_news_html(video_html, Language::Es, 4);
+        assert_eq!(video_items.len(), 1);
+        assert_eq!(
+            video_items[0].url,
+            "https://albiononline.com/es/video/charla-dev-reinos-divididos"
+        );
+        assert_eq!(video_items[0].category, "Dev Talk");
     }
 
     #[test]
@@ -4667,5 +4936,97 @@ mod tests {
                 "Leaked forbidden string `{forbidden}` in extracted blocks: {serialized}"
             );
         }
+    }
+
+    #[test]
+    fn edition_keeps_the_latest_25_distinct_official_articles() {
+        let items = (1..=30).flat_map(|day| {
+            let item = AlbionNewsItem {
+                id: format!("steam-{day}"),
+                title: format!("Season patch {day}"),
+                url: format!("https://store.steampowered.com/news/app/761890/view/{day}"),
+                published_at_utc: format!("2026-12-{day:02}T00:00:00Z"),
+                source: "Albion Online".into(),
+                summary: String::new(),
+                image_url: None,
+                category: "News".into(),
+                body_blocks: vec![],
+            };
+            [item.clone(), item]
+        });
+        let edition = recent_news(items.collect());
+        assert_eq!(edition.len(), 25);
+        for (index, item) in edition.iter().enumerate() {
+            assert_eq!(item.id, format!("steam-{}", 30 - index));
+        }
+    }
+
+    #[test]
+    fn merge_unique_news_items_tops_up_short_feeds_without_duplicates() {
+        let mut base = vec![
+            AlbionNewsItem {
+                id: "albion-patch-5".into(),
+                title: "Notas de parche: Reinos Divididos 5".into(),
+                url: "https://albiononline.com/es/news/reinos-divididos-5".into(),
+                published_at_utc: "2026-12-22T14:00:00Z".into(),
+                summary: "Cambios".into(),
+                image_url: None,
+                category: "Patch Notes".into(),
+                source: "albiononline.com".into(),
+                body_blocks: vec![],
+            },
+            AlbionNewsItem {
+                id: "albion-winter".into(),
+                title: "Desafío de Invierno 2026".into(),
+                url: "https://albiononline.com/es/news/desafio-invierno-2026".into(),
+                published_at_utc: "2026-12-14T10:00:00Z".into(),
+                summary: "Evento".into(),
+                image_url: None,
+                category: "Event".into(),
+                source: "albiononline.com".into(),
+                body_blocks: vec![],
+            },
+        ];
+        let extra = vec![
+            // Duplicate URL (with trailing slash and www) must be skipped
+            AlbionNewsItem {
+                id: "dup-url".into(),
+                title: "Duplicado URL".into(),
+                url: "https://www.albiononline.com/es/news/reinos-divididos-5/".into(),
+                published_at_utc: "2026-12-22T14:00:00Z".into(),
+                summary: "".into(),
+                image_url: None,
+                category: "News".into(),
+                source: "albiononline.com".into(),
+                body_blocks: vec![],
+            },
+            // Distinct official articles top up the feed up to cap
+            AlbionNewsItem {
+                id: "albion-season-26".into(),
+                title: "Temporada 26: Fechas de invasión".into(),
+                url: "https://albiononline.com/es/news/temporada-26-invasiones".into(),
+                published_at_utc: "2026-12-10T10:00:00Z".into(),
+                summary: "Calendario".into(),
+                image_url: None,
+                category: "Season".into(),
+                source: "albiononline.com".into(),
+                body_blocks: vec![],
+            },
+            AlbionNewsItem {
+                id: "steam-dev-talk".into(),
+                title: "Dev Talk: Crystal Weapons".into(),
+                url: "https://store.steampowered.com/news/app/761890/view/999".into(),
+                published_at_utc: "2026-12-08T10:00:00Z".into(),
+                summary: "Weapons preview".into(),
+                image_url: None,
+                category: "Dev Talk".into(),
+                source: "Albion Online Official".into(),
+                body_blocks: vec![],
+            },
+        ];
+        merge_unique_news_items(&mut base, extra, NEWS_LIMIT);
+        assert_eq!(base.len(), 4);
+        assert_eq!(base[2].id, "albion-season-26");
+        assert_eq!(base[3].id, "steam-dev-talk");
     }
 }

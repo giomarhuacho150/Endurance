@@ -4,6 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 const MAX_FRAGMENT_TOTAL_LEN: usize = 2 * 1024 * 1024;
 /// Maximum concurrent incomplete fragment assemblies tracked in memory.
 const MAX_ACTIVE_FRAGMENT_ASSEMBLIES: usize = 256;
+/// Also bound the aggregate while many large assemblies are incomplete.
+const MAX_BUFFERED_FRAGMENT_BYTES: usize = 32 * 1024 * 1024;
 /// Expiry window for incomplete fragment buffers (30 seconds).
 const FRAGMENT_TTL_MS: i64 = 30_000;
 /// Maximum recursion depth for nested Photon containers.
@@ -82,18 +84,7 @@ impl Protocol16Value {
     pub fn as_string_list(&self) -> Option<Vec<String>> {
         match self {
             Self::StringArray(list) => Some(list.clone()),
-            Self::Array(items) => {
-                let strs: Vec<String> = items
-                    .iter()
-                    .filter_map(|v| v.as_str().map(ToOwned::to_owned))
-                    .collect();
-                if strs.is_empty() && !items.is_empty() {
-                    None
-                } else {
-                    Some(strs)
-                }
-            }
-            Self::String(s) => Some(vec![s.clone()]),
+            Self::Array(items) => items.iter().map(|v| v.as_str().map(ToOwned::to_owned)).collect(),
             _ => None,
         }
     }
@@ -101,14 +92,7 @@ impl Protocol16Value {
     pub fn as_i32_list(&self) -> Option<Vec<i32>> {
         match self {
             Self::IntArray(list) => Some(list.clone()),
-            Self::Array(items) => {
-                let ints: Vec<i32> = items.iter().filter_map(Self::as_i32).collect();
-                if ints.is_empty() && !items.is_empty() {
-                    None
-                } else {
-                    Some(ints)
-                }
-            }
+            Self::Array(items) => items.iter().map(Self::as_i32).collect(),
             Self::ByteArray(bytes) => Some(bytes.iter().map(|b| i32::from(*b)).collect()),
             _ => None,
         }
@@ -118,14 +102,7 @@ impl Protocol16Value {
         match self {
             Self::ByteArray(bytes) => Some(bytes.iter().copied().map(i64::from).collect()),
             Self::IntArray(list) => Some(list.iter().map(|&v| i64::from(v)).collect()),
-            Self::Array(items) => {
-                let vals: Vec<i64> = items.iter().filter_map(Self::as_i64).collect();
-                if vals.is_empty() && !items.is_empty() {
-                    None
-                } else {
-                    Some(vals)
-                }
-            }
+            Self::Array(items) => items.iter().map(Self::as_i64).collect(),
             _ => None,
         }
     }
@@ -241,127 +218,57 @@ impl PhotonDecoder {
         now_ms: i64,
     ) -> Vec<PhotonMessage> {
         let mut out = Vec::new();
-        if payload.len() < 12 {
+        let Some((header, mut commands)) = payload.split_first_chunk::<12>() else { return out };
+        let [peer_hi, peer_lo, flags, count, _, _, _, _, a, b, c, d] = *header;
+        let peer_id = u16::from_be_bytes([peer_hi, peer_lo]);
+        if flags == 0x01 || count == 0 {
             return out;
         }
-
-        let peer_id = u16::from_be_bytes([payload[0], payload[1]]);
-        let flags = payload[2];
-        let command_count = usize::from(payload[3]);
-
-        // Encrypted Photon packet (flag 0x01) cannot be decoded passively; skip gracefully.
-        if flags == 0x01 || command_count == 0 {
-            return out;
-        }
-
-        let mut offset = 12usize;
         if flags == 0xcc {
-            if payload.len() < 16 {
-                return out;
-            }
+            let Some((checksum, rest)) = commands.split_first_chunk::<4>() else { return out };
             // Photon includes a zeroed CRC field and omits the final IEEE XOR.
             let mut crc = crc32fast::Hasher::new();
-            crc.update(&payload[..12]);
+            crc.update(header);
             crc.update(&[0; 4]);
-            crc.update(&payload[16..]);
-            if (!crc.finalize()).to_be_bytes() != payload[12..16] {
+            crc.update(rest);
+            if (!crc.finalize()).to_be_bytes() != *checksum {
                 return out;
             }
-            offset = 16;
+            commands = rest;
         }
-        for _ in 0..command_count {
-            if offset + 12 > payload.len() {
-                break;
-            }
-            let cmd_type = payload[offset];
-            let channel_id = payload[offset + 1];
-            let cmd_len_raw = i32::from_be_bytes([
-                payload[offset + 4],
-                payload[offset + 5],
-                payload[offset + 6],
-                payload[offset + 7],
-            ]);
-            if cmd_len_raw < 12 {
-                break;
-            }
-            let cmd_len = cmd_len_raw as usize;
-            if offset + cmd_len > payload.len() {
-                break;
-            }
-
-            let cmd_slice = &payload[offset..offset + cmd_len];
-            offset += cmd_len;
+        for _ in 0..count {
+            let Some(header) = commands.first_chunk::<12>() else { break };
+            let [kind, channel_id, _, _, l0, l1, l2, l3, ..] = *header;
+            let len = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+            let Some((command, rest)) = commands.split_at_checked(len) else { break };
+            let Some(body) = command.get(12..) else { break };
+            commands = rest;
             self.commands_decoded = self.commands_decoded.saturating_add(1);
-
-            match cmd_type {
-                // SendReliable: 12-byte command header + Photon message payload
-                6 => {
-                    if let Some(msg) = decode_photon_message(&cmd_slice[12..]) {
-                        out.push(msg);
-                    }
-                }
-                // SendUnreliable: 12-byte header + 4-byte unreliable seq num + payload
-                7 if cmd_slice.len() > 16 => {
-                    if let Some(msg) = decode_photon_message(&cmd_slice[16..]) {
-                        out.push(msg);
-                    }
-                }
-                // SendReliableFragment (8) or SendUnreliableFragment (11): 32-byte header + fragment
-                8 | 11 if cmd_slice.len() >= 32 => {
-                    let start_seq_num = i32::from_be_bytes([
-                        cmd_slice[12],
-                        cmd_slice[13],
-                        cmd_slice[14],
-                        cmd_slice[15],
-                    ]);
-                    let fragment_count = i32::from_be_bytes([
-                        cmd_slice[16],
-                        cmd_slice[17],
-                        cmd_slice[18],
-                        cmd_slice[19],
-                    ]);
-                    let fragment_number = i32::from_be_bytes([
-                        cmd_slice[20],
-                        cmd_slice[21],
-                        cmd_slice[22],
-                        cmd_slice[23],
-                    ]);
-                    let total_length = i32::from_be_bytes([
-                        cmd_slice[24],
-                        cmd_slice[25],
-                        cmd_slice[26],
-                        cmd_slice[27],
-                    ]);
-                    let fragment_offset = i32::from_be_bytes([
-                        cmd_slice[28],
-                        cmd_slice[29],
-                        cmd_slice[30],
-                        cmd_slice[31],
-                    ]);
-
-                    if let Some(assembled) = self.ingest_fragment(
+            let message = match kind {
+                6 => decode_photon_message(body),
+                7 => body.get(4..).and_then(decode_photon_message),
+                8 | 11 => {
+                    let mut reader = Cursor::new(body);
+                    let (Some(start_seq_num), Some(count), Some(number), Some(total), Some(offset)) = (
+                        reader.read_i32(), reader.read_i32(), reader.read_i32(),
+                        reader.read_i32(), reader.read_i32(),
+                    ) else { continue };
+                    self.ingest_fragment(
                         FragmentKey {
-                            challenge: payload[8..12].try_into().unwrap(),
+                            challenge: [a, b, c, d],
                             src_port,
                             dst_port,
                             peer_id,
                             channel_id,
                             start_seq_num,
                         },
-                        fragment_count,
-                        fragment_number,
-                        total_length,
-                        fragment_offset,
-                        &cmd_slice[32..],
-                        now_ms,
-                    ) {
-                        if let Some(msg) = decode_photon_message(&assembled) {
-                            out.push(msg);
-                        }
-                    }
+                        count, number, total, offset, reader.buf, now_ms,
+                    ).as_deref().and_then(decode_photon_message)
                 }
-                // Ack (1), Connect (2), VerifyConnect (3), Disconnect (4), Ping (5), etc.
-                _ => {}
+                _ => None,
+            };
+            if let Some(message) = message {
+                out.push(message);
             }
         }
 
@@ -400,22 +307,16 @@ impl PhotonDecoder {
         if data.is_empty() || frag_cnt > total_len {
             return None;
         }
-        if self.fragments.get(&key).is_some_and(|a| now_ms.saturating_sub(a.created_at_ms) > FRAGMENT_TTL_MS) {
+        if self.fragments.get(&key).is_some_and(|a| now_ms.abs_diff(a.created_at_ms) > FRAGMENT_TTL_MS as u64) {
             self.fragments.remove(&key);
         }
-        if !self.fragments.contains_key(&key) && self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES {
-            self.fragments
-                .retain(|_, asm| now_ms.saturating_sub(asm.created_at_ms) <= FRAGMENT_TTL_MS);
-            if self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES {
-                // Evict oldest incomplete fragment buffer to stay strictly memory-bounded.
-                if let Some(oldest_key) = self
-                    .fragments
-                    .iter()
-                    .min_by_key(|(_, asm)| asm.created_at_ms)
-                    .map(|(k, _)| *k)
-                {
-                    self.fragments.remove(&oldest_key);
-                }
+        if !self.fragments.contains_key(&key) {
+            self.fragments.retain(|_, asm| now_ms.abs_diff(asm.created_at_ms) <= FRAGMENT_TTL_MS as u64);
+            let mut buffered = self.fragments.values().fold(total_len, |n, asm| n.saturating_add(asm.buffer.len()));
+            while self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES || buffered > MAX_BUFFERED_FRAGMENT_BYTES {
+                let oldest = self.fragments.iter().min_by_key(|(_, asm)| asm.created_at_ms).map(|(key, _)| *key)?;
+                let removed = self.fragments.remove(&oldest)?;
+                buffered = buffered.saturating_sub(removed.buffer.len());
             }
         }
 
@@ -431,20 +332,20 @@ impl PhotonDecoder {
             return None;
         }
 
-        let range = frag_off..frag_off + data.len();
+        let range = frag_off..frag_off.checked_add(data.len())?;
         if let Some(old) = entry.ranges.get(&frag_num) {
-            if old != &range || &entry.buffer[range] != data {
+            if old != &range || entry.buffer.get(range) != Some(data) {
                 self.fragments.remove(&key);
             }
             return None;
         }
-        entry.buffer[range.clone()].copy_from_slice(data);
+        entry.buffer.get_mut(range.clone())?.copy_from_slice(data);
         entry.ranges.insert(frag_num, range);
 
         if entry.ranges.len() == entry.fragment_count {
             let mut end = 0;
             for i in 0..frag_cnt {
-                let r = &entry.ranges[&i];
+                let r = entry.ranges.get(&i)?;
                 if r.start != end {
                     self.fragments.remove(&key);
                     return None;
@@ -463,20 +364,11 @@ impl PhotonDecoder {
 
 /// Require an exact table boundary so a Protocol16 count cannot look like empty Protocol18.
 pub fn decode_photon_message(data: &[u8]) -> Option<PhotonMessage> {
-    if data.len() < 3 {
+    let (&[signature, raw_msg_type], body) = data.split_first_chunk::<2>()?;
+    if !matches!(signature, 0xf3 | 0xf1 | 0) || raw_msg_type & 0x80 != 0 {
         return None;
     }
-    let signature = data[0];
-    if !matches!(signature, 0xf3 | 0xf1 | 0) {
-        return None;
-    }
-    let raw_msg_type = data[1];
-    // High bit indicates encrypted message payload.
-    if (raw_msg_type & 0x80) != 0 {
-        return None;
-    }
-    decode_body(raw_msg_type, &data[2..], true)
-        .or_else(|| decode_body(raw_msg_type, &data[2..], false))
+    decode_body(raw_msg_type, body, true).or_else(|| decode_body(raw_msg_type, body, false))
 }
 
 fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
@@ -537,63 +429,55 @@ fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
 
 struct Cursor<'a> {
     buf: &'a [u8],
-    pos: usize,
+    // Constant/packed tags can expand much further than the wire length.
+    remaining_values: usize,
 }
 
 impl<'a> Cursor<'a> {
     fn new(buf: &'a [u8]) -> Self {
-        Self { buf, pos: 0 }
+        Self { buf, remaining_values: 131_072 }
     }
 
     fn remaining(&self) -> usize {
-        self.buf.len().saturating_sub(self.pos)
+        self.buf.len()
     }
 
     fn read_bytes(&mut self, len: usize) -> Option<&'a [u8]> {
-        if self.remaining() < len {
-            return None;
-        }
-        let slice = &self.buf[self.pos..self.pos + len];
-        self.pos += len;
+        let (slice, rest) = self.buf.split_at_checked(len)?;
+        self.buf = rest;
         Some(slice)
     }
 
+    fn read_array<const N: usize>(&mut self) -> Option<[u8; N]> {
+        self.read_bytes(N)?.try_into().ok()
+    }
+
     fn read_u8(&mut self) -> Option<u8> {
-        self.read_bytes(1).map(|b| b[0])
+        Some(u8::from_be_bytes(self.read_array()?))
     }
 
     fn read_u16(&mut self) -> Option<u16> {
-        let b = self.read_bytes(2)?;
-        Some(u16::from_be_bytes([b[0], b[1]]))
+        Some(u16::from_be_bytes(self.read_array()?))
     }
 
     fn read_i16(&mut self) -> Option<i16> {
-        let b = self.read_bytes(2)?;
-        Some(i16::from_be_bytes([b[0], b[1]]))
+        Some(i16::from_be_bytes(self.read_array()?))
     }
 
     fn read_i32(&mut self) -> Option<i32> {
-        let b = self.read_bytes(4)?;
-        Some(i32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        Some(i32::from_be_bytes(self.read_array()?))
     }
 
     fn read_i64(&mut self) -> Option<i64> {
-        let b = self.read_bytes(8)?;
-        Some(i64::from_be_bytes([
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-        ]))
+        Some(i64::from_be_bytes(self.read_array()?))
     }
 
     fn read_f32(&mut self) -> Option<f32> {
-        let b = self.read_bytes(4)?;
-        Some(f32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        Some(f32::from_be_bytes(self.read_array()?))
     }
 
     fn read_f64(&mut self) -> Option<f64> {
-        let b = self.read_bytes(8)?;
-        Some(f64::from_be_bytes([
-            b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7],
-        ]))
+        Some(f64::from_be_bytes(self.read_array()?))
     }
 
     fn read_string(&mut self) -> Option<String> {
@@ -614,7 +498,7 @@ fn read_parameter_table(cursor: &mut Cursor<'_>, depth: usize) -> Option<Paramet
     for _ in 0..count {
         let key = cursor.read_u8()?;
         let val = read_typed_value(cursor, depth + 1)?;
-        map.insert(key, val);
+        if map.insert(key, val).is_some() { return None; }
     }
     Some(map)
 }
@@ -635,6 +519,7 @@ fn read_value_of_type(
     if depth > MAX_PROTOCOL_DEPTH {
         return None;
     }
+    cursor.remaining_values = cursor.remaining_values.checked_sub(1)?;
     match type_code {
         // Unknown / Null
         0x00 | 0x2A => Some(Protocol16Value::Null),
@@ -682,7 +567,7 @@ fn read_value_of_type(
             if count.saturating_mul(2) > cursor.remaining() {
                 return None;
             }
-            let mut vals = Vec::with_capacity(count);
+            let mut vals = Vec::with_capacity(count.min(4096));
             for _ in 0..count {
                 vals.push(cursor.read_string()?);
             }
@@ -694,7 +579,7 @@ fn read_value_of_type(
             if count > cursor.remaining() {
                 return None;
             }
-            let mut vals = Vec::with_capacity(count);
+            let mut vals = Vec::with_capacity(count.min(4096));
             for _ in 0..count {
                 vals.push(read_typed_value(cursor, depth + 1)?);
             }

@@ -1,0 +1,597 @@
+UniqueName	ES-ES	EN-US
+T4_ORE	Mineral de hierro	Iron Ore
+T5_ORE	Mineral de titanio	Titanium Ore
+T6_ORE	Mineral de runita	Runite Ore
+T7_ORE	Mineral de meteorito	Meteorite Ore
+T8_ORE	Mineral de adamantio	Adamantium Ore
+T4_WOOD	Troncos de pino	Pine Logs
+T5_WOOD	Troncos de cedro	Cedar Logs
+T6_WOOD	Troncos de roble rojo	Bloodoak Logs
+T7_WOOD	Troncos de cortezaceniza	Ashenbark Logs
+T8_WOOD	Troncos de maderablanca	Whitewood Logs
+T4_FIBER	Cáñamo	Hemp
+T5_FIBER	Duranta	Skyflower
+T6_FIBER	Algodón ambarino	Amberleaf Cotton
+T7_FIBER	Lino solar	Sunflax
+T8_FIBER	Cáñamo fantasma	Ghost Hemp
+T4_HIDE	Piel media	Medium Hide
+T5_HIDE	Piel pesada	Heavy Hide
+T6_HIDE	Piel fornida	Robust Hide
+T7_HIDE	Piel gruesa	Thick Hide
+T8_HIDE	Piel resistente	Resilient Hide
+T4_METALBAR	Lingote de acero	Steel Bar
+T5_METALBAR	Lingote de titanio	Titanium Steel Bar
+T6_METALBAR	Lingote de runita	Runite Steel Bar
+T7_METALBAR	Lingote de meteorito	Meteorite Steel Bar
+T8_METALBAR	Lingote de adamantio	Adamantium Steel Bar
+T4_PLANKS	Tablas de pino	Pine Planks
+T5_PLANKS	Tablas de cedro	Cedar Planks
+T6_PLANKS	Tablas de roble rojo	Bloodoak Planks
+T7_PLANKS	Tablas de cortezaceniza	Ashenbark Planks
+T8_PLANKS	Tablas de maderablanca	Whitewood Planks
+T4_CLOTH	Tela fina	Fine Cloth
+T5_CLOTH	Tela decorada	Ornate Cloth
+T6_CLOTH	Tela suntuosa	Lavish Cloth
+T7_CLOTH	Tela opulenta	Opulent Cloth
+T8_CLOTH	Tela barroca	Baroque Cloth
+T4_LEATHER	Cuero trabajado	Worked Leather
+T5_LEATHER	Cuero curtido	Cured Leather
+T6_LEATHER	Cuero endurecido	Hardened Leather
+T7_LEATHER	Cuero reforzado	Reinforced Leather
+T8_LEATHER	Cuero fortalecido	Fortified Leather
+T4_ROCK	Travertino	Travertine
+T5_ROCK	Granito	Granite
+T6_ROCK	Pizarra	Slate
+T7_ROCK	Basalto	Basalt
+T8_ROCK	Mármol	Marble
+T4_STONEBLOCK	Bloque de travertino	Travertine Block
+T5_STONEBLOCK	Bloque de granito	Granite Block
+T6_STONEBLOCK	Bloque de pizarra	Slate Block
+T7_STONEBLOCK	Bloque de basalto	Basalt Block
+T8_STONEBLOCK	Bloque de mármol	Marble Block
+T4_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del iniciado	Adept's Carved Bone
+T5_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del experto	Expert's Carved Bone
+T6_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del maestro	Master's Carved Bone
+T7_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del gran maestro	Grandmaster's Carved Bone
+T8_ARTEFACT_2H_BOW_KEEPER	Hueso tallado del anciano	Elder's Carved Bone
+T4_RUNE	Runa del iniciado	Adept's Rune
+T5_RUNE	Runa del experto	Expert's Rune
+T6_RUNE	Runa del maestro	Master's Rune
+T7_RUNE	Runa del gran maestro	Grandmaster's Rune
+T8_RUNE	Runa del anciano	Elder's Rune
+T4_SOUL	Alma del iniciado	Adept's Soul
+T5_SOUL	Alma del experto	Expert's Soul
+T6_SOUL	Alma del maestro	Master's Soul
+T7_SOUL	Alma del gran maestro	Grandmaster's Soul
+T8_SOUL	Alma del anciano	Elder's Soul
+T4_RELIC	Reliquia del iniciado	Adept's Relic
+T5_RELIC	Reliquia del experto	Expert's Relic
+T6_RELIC	Reliquia del maestro	Master's Relic
+T7_RELIC	Reliquia del gran maestro	Grandmaster's Relic
+T8_RELIC	Reliquia del anciano	Elder's Relic
+TREASURE_KNOWLEDGE_RARITY1	Pergamino corrompido	Corrupted Scroll
+TREASURE_KNOWLEDGE_RARITY2	Libreta fina	Thin Booklet
+TREASURE_KNOWLEDGE_RARITY3	Tomo anciano	Ancient Tome
+TREASURE_SILVERWARE_RARITY1	Copa de plata	Silver Cup
+TREASURE_SILVERWARE_RARITY2	Espejo de plata	Silver Mirror
+TREASURE_SILVERWARE_RARITY3	Lámpara de plata	Silver Candelabrum
+TREASURE_DECORATIVE_RARITY1	Simple juguete de piedra	Simple Stone Toy
+TREASURE_DECORATIVE_RARITY2	Máscara de piedra	Stone Mask
+TREASURE_DECORATIVE_RARITY3	Imagen de piedra	Stone Idol
+TREASURE_CEREMONIAL_RARITY1	Globo crucífero	Ornamental Scepter
+TREASURE_CEREMONIAL_RARITY2	Cetro ornamental	Globus Cruciger
+TREASURE_CEREMONIAL_RARITY3	Corona dorada	Golden Crown
+TREASURE_TRIBAL_RARITY1	Talismán de pluma	Feather Talisman
+TREASURE_TRIBAL_RARITY2	Atrapa sueños	Dreamcatcher
+TREASURE_TRIBAL_RARITY3	Hechizo sagrado	Holy Fetish
+TREASURE_RITUAL_RARITY1	Velas de ritual	Ritual Candles
+TREASURE_RITUAL_RARITY2	Cáliz de sangre	Blood Chalice
+TREASURE_RITUAL_RARITY3	Daga de sacrificio	Sacrificial Dagger
+TREASURE_AVALON_RARITY1	Marco dorado	Golden Frame
+TREASURE_AVALON_RARITY2	Giroscopio dorado	Golden Gyroscope
+TREASURE_AVALON_RARITY3	Sextante dorado	Golden Sextant
+T1_SILVERBAG_NONTRADABLE	Bolsa de plata del principiante	Beginner's Bag of Silver
+T2_SILVERBAG_NONTRADABLE	Bolsa de plata del novato	Novice's Bag of Silver
+T3_SILVERBAG_NONTRADABLE	Bolsa de plata del obrero	Journeyman's Bag of Silver
+T4_SILVERBAG_NONTRADABLE	Bolsa de plata del iniciado	Adept's Bag of Silver
+T5_SILVERBAG_NONTRADABLE	Bolsa de plata del experto	Expert's Bag of Silver
+T6_SILVERBAG_NONTRADABLE	Bolsa de plata del maestro	Master's Bag of Silver
+T7_SILVERBAG_NONTRADABLE	Bolsa de plata del gran maestro	Grandmaster's Bag of Silver
+T8_SILVERBAG_NONTRADABLE	Bolsa de plata del anciano	Elder's Bag of Silver
+T1_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del principiante	Beginner's Tome of Insight
+T2_JOURNAL_FIBER	Diario del agricultor novato (parcialmente lleno)	Novice Cropper's Journal (Partially Full)
+T2_JOURNAL_FIBER_EMPTY	Diario del agricultor novato (vacío)	Novice Cropper's Journal (Empty)
+T2_JOURNAL_FIBER_FULL	Diario del agricultor novato (lleno)	Novice Cropper's Journal (Full)
+T2_JOURNAL_FISHING	Diario del pescador novato (parcialmente lleno)	Novice Fisherman's Journal (Partially Full)
+T2_JOURNAL_FISHING_EMPTY	Diario del pescador novato (vacío)	Novice Fisherman's Journal (Empty)
+T2_JOURNAL_FISHING_FULL	Diario del pescador novato (lleno)	Novice Fisherman's Journal (Full)
+T2_JOURNAL_HIDE	Diario del guardabosques novato (parcialmente lleno)	Novice Gamekeeper's Journal (Partially Full)
+T2_JOURNAL_HIDE_EMPTY	Diario del guardabosques novato (vacío)	Novice Gamekeeper's Journal (Empty)
+T2_JOURNAL_HIDE_FULL	Diario del guardabosques novato (lleno)	Novice Gamekeeper's Journal (Full)
+T2_JOURNAL_HUNTER	Diario del flechero novato (parcialmente lleno)	Novice Fletcher's Journal (Partially Full)
+T2_JOURNAL_HUNTER_EMPTY	Diario del flechero novato (vacío)	Novice Fletcher's Journal (Empty)
+T2_JOURNAL_HUNTER_FULL	Diario del flechero novato (lleno)	Novice Fletcher's Journal (Full)
+T2_JOURNAL_MAGE	Diario del herrero mágico novato (parcialmente lleno)	Novice Imbuer's Journal (Partially Full)
+T2_JOURNAL_MAGE_EMPTY	Diario del herrero mágico novato (vacío)	Novice Imbuer's Journal (Empty)
+T2_JOURNAL_MAGE_FULL	Diario del herrero mágico novato (lleno)	Novice Imbuer's Journal (Full)
+T2_JOURNAL_MERCENARY	Diario del mercenario novato (parcialmente lleno)	Novice Mercenary's Journal (Partially Full)
+T2_JOURNAL_MERCENARY_EMPTY	Diario del mercenario novato (vacío)	Novice Mercenary's Journal (Empty)
+T2_JOURNAL_MERCENARY_FULL	Diario del mercenario novato (lleno)	Novice Mercenary's Journal (Full)
+T2_JOURNAL_ORE	Diario del prospector novato (parcialmente lleno)	Novice Prospector's Journal (Partially Full)
+T2_JOURNAL_ORE_EMPTY	Diario del prospector novato (vacío)	Novice Prospector's Journal (Empty)
+T2_JOURNAL_ORE_FULL	Diario del prospector novato (lleno)	Novice Prospector's Journal (Full)
+T2_JOURNAL_STONE	Diario del cantero novato (parcialmente lleno)	Novice Stonecutter's Journal (Partially Full)
+T2_JOURNAL_STONE_EMPTY	Diario del cantero novato (vacío)	Novice Stonecutter's Journal (Empty)
+T2_JOURNAL_STONE_FULL	Diario del cantero novato (lleno)	Novice Stonecutter's Journal (Full)
+T2_JOURNAL_TOOLMAKER	Diario del hojalatero novato (parcialmente lleno)	Novice Tinker's Journal (Partially Full)
+T2_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero novato (vacío)	Novice Tinker's Journal (Empty)
+T2_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero novato (lleno)	Novice Tinker's Journal (Full)
+T2_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor novato (Parcialmente lleno)	Novice Cropper's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor novato (vacío)	Novice Cropper's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor novato (lleno)	Novice Cropper's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador novato (Parcialmente lleno)	Novice Fisherman's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador novato (vacío)	Novice Fisherman's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador novato (lleno)	Novice Fisherman's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de novato (parcialmente lleno)	Novice's Generalist Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de novato (vacío)	Novice's Generalist Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de novato (lleno)	Novice's Generalist Trophy Journal (Full)
+T2_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques novato (parcialmente lleno)	Novice Gamekeeper's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques novato (vacío)	Novice Gamekeeper's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques novato (lleno)	Novice Gamekeeper's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario novato (parcialmente lleno)	Novice Mercenary's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario novato (vacío)	Novice Mercenary's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario novato (lleno)	Novice Mercenary's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector novato (Parcialmente lleno)	Novice Prospector's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector novato (vacío)	Novice Prospector's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector novato (lleno)	Novice Prospector's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero novato (Parcialmente lleno)	Novice Stonecutter's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero novato (vacío)	Novice Stonecutter's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero novato (lleno)	Novice Stonecutter's Trophy Journal (Full)
+T2_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador novato (Parcialmente lleno)	Novice Lumberjack's Trophy Journal (Partially Full)
+T2_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador novato (vacío)	Novice Lumberjack's Trophy Journal (Empty)
+T2_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador novato (lleno)	Novice Lumberjack's Trophy Journal (Full)
+T2_JOURNAL_WARRIOR	Diario del herrero novato (parcialmente lleno)	Novice Blacksmith's Journal (Partially Full)
+T2_JOURNAL_WARRIOR_EMPTY	Diario del herrero novato (vacío)	Novice Blacksmith's Journal (Empty)
+T2_JOURNAL_WARRIOR_FULL	Diario del herrero novato (lleno)	Novice Blacksmith's Journal (Full)
+T2_JOURNAL_WOOD	Diario del leñador novato (parcialmente lleno)	Novice Lumberjack's Journal (Partially Full)
+T2_JOURNAL_WOOD_EMPTY	Diario del leñador novato (vacío)	Novice Lumberjack's Journal (Empty)
+T2_JOURNAL_WOOD_FULL	Diario del leñador novato (lleno)	Novice Lumberjack's Journal (Full)
+T2_MOUNT_MULE	Mula del novato	Novice's Mule
+T2_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del novato	Novice's Tome of Insight
+T3_JOURNAL_FIBER	Diario del agricultor obrero (parcialmente lleno)	Journeyman Cropper's Journal (Partially Full)
+T3_JOURNAL_FIBER_EMPTY	Diario del agricultor obrero (vacío)	Journeyman Cropper's Journal (Empty)
+T3_JOURNAL_FIBER_FULL	Diario del agricultor obrero (lleno)	Journeyman Cropper's Journal (Full)
+T3_JOURNAL_FISHING	Diario del pescador obrero (parcialmente lleno)	Journeyman Fisherman's Journal (Partially Full)
+T3_JOURNAL_FISHING_EMPTY	Diario del pescador obrero (vacío)	Journeyman Fisherman's Journal (Empty)
+T3_JOURNAL_FISHING_FULL	Diario del pescador obrero (lleno)	Journeyman Fisherman's Journal (Full)
+T3_JOURNAL_HIDE	Diario del guardabosques obrero (parcialmente lleno)	Journeyman Gamekeeper's Journal (Partially Full)
+T3_JOURNAL_HIDE_EMPTY	Diario del guardabosques obrero (vacío)	Journeyman Gamekeeper's Journal (Empty)
+T3_JOURNAL_HIDE_FULL	Diario del guardabosques obrero (lleno)	Journeyman Gamekeeper's Journal (Full)
+T3_JOURNAL_HUNTER	Diario del flechero obrero (parcialmente lleno)	Journeyman Fletcher's Journal (Partially Full)
+T3_JOURNAL_HUNTER_EMPTY	Diario del flechero obrero (vacío)	Journeyman Fletcher's Journal (Empty)
+T3_JOURNAL_HUNTER_FULL	Diario del flechero obrero (lleno)	Journeyman Fletcher's Journal (Full)
+T3_JOURNAL_MAGE	Diario del herrero mágico obrero (parcialmente lleno)	Journeyman Imbuer's Journal (Partially Full)
+T3_JOURNAL_MAGE_EMPTY	Diario del herrero mágico obrero (vacío)	Journeyman Imbuer's Journal (Empty)
+T3_JOURNAL_MAGE_FULL	Diario del herrero mágico obrero (lleno)	Journeyman Imbuer's Journal (Full)
+T3_JOURNAL_MERCENARY	Diario del mercenario obrero (parcialmente lleno)	Journeyman Mercenary's Journal (Partially Full)
+T3_JOURNAL_MERCENARY_EMPTY	Diario del mercenario obrero (vacío)	Journeyman Mercenary's Journal (Empty)
+T3_JOURNAL_MERCENARY_FULL	Diario del mercenario obrero (lleno)	Journeyman Mercenary's Journal (Full)
+T3_JOURNAL_ORE	Diario del prospector obrero (parcialmente lleno)	Journeyman Prospector's Journal (Partially Full)
+T3_JOURNAL_ORE_EMPTY	Diario del prospector obrero (vacío)	Journeyman Prospector's Journal (Empty)
+T3_JOURNAL_ORE_FULL	Diario del prospector obrero (lleno)	Journeyman Prospector's Journal (Full)
+T3_JOURNAL_STONE	Diario del cantero obrero (parcialmente lleno)	Journeyman Stonecutter's Journal (Partially Full)
+T3_JOURNAL_STONE_EMPTY	Diario del cantero obrero (vacío)	Journeyman Stonecutter's Journal (Empty)
+T3_JOURNAL_STONE_FULL	Diario del cantero obrero (lleno)	Journeyman Stonecutter's Journal (Full)
+T3_JOURNAL_TOOLMAKER	Diario del hojalatero obrero (parcialmente lleno)	Journeyman Tinker's Journal (Partially Full)
+T3_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero obrero (vacío)	Journeyman Tinker's Journal (Empty)
+T3_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero obrero (lleno)	Journeyman Tinker's Journal (Full)
+T3_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor obrero (Parcialmente lleno)	Journeyman Cropper's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor obrero (vacío)	Journeyman Cropper's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor obrero (lleno)	Journeyman Cropper's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador obrero (Parcialmente lleno)	Journeyman Fisherman's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador obrero (vacío)	Journeyman Fisherman's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador obrero (lleno)	Journeyman Fisherman's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de obrero (parcialmente lleno)	Journeyman's Generalist Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de obrero (vacío)	Journeyman's Generalist Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de obrero (lleno)	Journeyman's Generalist Trophy Journal (Full)
+T3_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques obrero (parcialmente lleno)	Journeyman Gamekeeper's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques obrero (vacío)	Journeyman Gamekeeper's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques obrero (lleno)	Journeyman Gamekeeper's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario obrero (parcialmente lleno)	Journeyman Mercenary's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario obrero (vacío)	Journeyman Mercenary's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario obrero (lleno)	Journeyman Mercenary's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector obrero (Parcialmente lleno)	Journeyman Prospector's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector obrero (vacío)	Journeyman Prospector's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector obrero (lleno)	Journeyman Prospector's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero obrero (Parcialmente lleno)	Journeyman Stonecutter's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero obrero (vacío)	Journeyman Stonecutter's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero obrero (lleno)	Journeyman Stonecutter's Trophy Journal (Full)
+T3_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador obrero (Parcialmente lleno)	Journeyman Lumberjack's Trophy Journal (Partially Full)
+T3_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador obrero (vacío)	Journeyman Lumberjack's Trophy Journal (Empty)
+T3_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador obrero (lleno)	Journeyman Lumberjack's Trophy Journal (Full)
+T3_JOURNAL_WARRIOR	Diario del herrero obrero (parcialmente lleno)	Journeyman Blacksmith's Journal (Partially Full)
+T3_JOURNAL_WARRIOR_EMPTY	Diario del herrero obrero (vacío)	Journeyman Blacksmith's Journal (Empty)
+T3_JOURNAL_WARRIOR_FULL	Diario del herrero obrero (lleno)	Journeyman Blacksmith's Journal (Full)
+T3_JOURNAL_WOOD	Diario del leñador obrero (parcialmente lleno)	Journeyman Lumberjack's Journal (Partially Full)
+T3_JOURNAL_WOOD_EMPTY	Diario del leñador obrero (vacío)	Journeyman Lumberjack's Journal (Empty)
+T3_JOURNAL_WOOD_FULL	Diario del leñador obrero (lleno)	Journeyman Lumberjack's Journal (Full)
+T3_MOUNT_HORSE	Caballo de montar del obrero	Journeyman's Riding Horse
+T3_MOUNT_OX	Buey de transporte del obrero	Journeyman's Transport Ox
+T3_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del obrero	Journeyman's Tome of Insight
+T4_JOURNAL_FIBER	Diario del agricultor iniciado (parcialmente lleno)	Adept Cropper's Journal (Partially Full)
+T4_JOURNAL_FIBER_EMPTY	Diario del agricultor iniciado (vacío)	Adept Cropper's Journal (Empty)
+T4_JOURNAL_FIBER_FULL	Diario del agricultor iniciado (lleno)	Adept Cropper's Journal (Full)
+T4_JOURNAL_FISHING	Diario del pescador iniciado (parcialmente lleno)	Adept Fisherman's Journal (Partially Full)
+T4_JOURNAL_FISHING_EMPTY	Diario del pescador iniciado (vacío)	Adept Fisherman's Journal (Empty)
+T4_JOURNAL_FISHING_FULL	Diario del pescador iniciado (lleno)	Adept Fisherman's Journal (Full)
+T4_JOURNAL_HIDE	Diario del guardabosques iniciado (parcialmente lleno)	Adept Gamekeeper's Journal (Partially Full)
+T4_JOURNAL_HIDE_EMPTY	Diario del guardabosques iniciado (vacío)	Adept Gamekeeper's Journal (Empty)
+T4_JOURNAL_HIDE_FULL	Diario del guardabosques iniciado (lleno)	Adept Gamekeeper's Journal (Full)
+T4_JOURNAL_HUNTER	Diario del flechero iniciado (parcialmente lleno)	Adept Fletcher's Journal (Partially Full)
+T4_JOURNAL_HUNTER_EMPTY	Diario del flechero iniciado (vacío)	Adept Fletcher's Journal (Empty)
+T4_JOURNAL_HUNTER_FULL	Diario del flechero iniciado (lleno)	Adept Fletcher's Journal (Full)
+T4_JOURNAL_MAGE	Diario del herrero mágico iniciado (parcialmente lleno)	Adept Imbuer's Journal (Partially Full)
+T4_JOURNAL_MAGE_EMPTY	Diario del herrero mágico iniciado (vacío)	Adept Imbuer's Journal (Empty)
+T4_JOURNAL_MAGE_FULL	Diario del herrero mágico iniciado (lleno)	Adept Imbuer's Journal (Full)
+T4_JOURNAL_MERCENARY	Diario del mercenario iniciado (parcialmente lleno)	Adept Mercenary's Journal (Partially Full)
+T4_JOURNAL_MERCENARY_EMPTY	Diario del mercenario iniciado (vacío)	Adept Mercenary's Journal (Empty)
+T4_JOURNAL_MERCENARY_FULL	Diario del mercenario iniciado (lleno)	Adept Mercenary's Journal (Full)
+T4_JOURNAL_ORE	Diario del prospector iniciado (parcialmente lleno)	Adept Prospector's Journal (Partially Full)
+T4_JOURNAL_ORE_EMPTY	Diario del prospector iniciado (vacío)	Adept Prospector's Journal (Empty)
+T4_JOURNAL_ORE_FULL	Diario del prospector iniciado (lleno)	Adept Prospector's Journal (Full)
+T4_JOURNAL_STONE	Diario del cantero iniciado (parcialmente lleno)	Adept Stonecutter's Journal (Partially Full)
+T4_JOURNAL_STONE_EMPTY	Diario del cantero iniciado (vacío)	Adept Stonecutter's Journal (Empty)
+T4_JOURNAL_STONE_FULL	Diario del cantero iniciado (lleno)	Adept Stonecutter's Journal (Full)
+T4_JOURNAL_TOOLMAKER	Diario del hojalatero iniciado (parcialmente lleno)	Adept Tinker's Journal (Partially Full)
+T4_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero iniciado (vacío)	Adept Tinker's Journal (Empty)
+T4_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero iniciado (lleno)	Adept Tinker's Journal (Full)
+T4_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor iniciado (Parcialmente lleno)	Adept Cropper's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor iniciado (vacío)	Adept Cropper's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor iniciado (lleno)	Adept Cropper's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador iniciado (Parcialmente lleno)	Adept Fisherman's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador iniciado (vacío)	Adept Fisherman's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador iniciado (lleno)	Adept Fisherman's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista iniciado (parcialmente lleno)	Adept's Generalist Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista iniciado (vacío)	Adept's Generalist Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista iniciado (lleno)	Adept's Generalist Trophy Journal (Full)
+T4_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques iniciado (parcialmente lleno)	Adept Gamekeeper's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques iniciado (vacío)	Adept Gamekeeper's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques iniciado (lleno)	Adept Gamekeeper's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario iniciado (parcialmente lleno)	Adept Mercenary's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario iniciado (vacío)	Adept Mercenary's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario iniciado (lleno)	Adept Mercenary's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector iniciado (Parcialmente lleno)	Adept Prospector's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector iniciado (vacío)	Adept Prospector's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector iniciado (lleno)	Adept Prospector's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero iniciado (Parcialmente lleno)	Adept Stonecutter's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero iniciado (vacío)	Adept Stonecutter's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero iniciado (lleno)	Adept Stonecutter's Trophy Journal (Full)
+T4_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador iniciado (Parcialmente lleno)	Adept Lumberjack's Trophy Journal (Partially Full)
+T4_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador iniciado (vacío)	Adept Lumberjack's Trophy Journal (Empty)
+T4_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador iniciado (lleno)	Adept Lumberjack's Trophy Journal (Full)
+T4_JOURNAL_WARRIOR	Diario del herrero iniciado (parcialmente lleno)	Adept Blacksmith's Journal (Partially Full)
+T4_JOURNAL_WARRIOR_EMPTY	Diario del herrero iniciado (vacío)	Adept Blacksmith's Journal (Empty)
+T4_JOURNAL_WARRIOR_FULL	Diario del herrero iniciado (lleno)	Adept Blacksmith's Journal (Full)
+T4_JOURNAL_WOOD	Diario del leñador iniciado (parcialmente lleno)	Adept Lumberjack's Journal (Partially Full)
+T4_JOURNAL_WOOD_EMPTY	Diario del leñador iniciado (vacío)	Adept Lumberjack's Journal (Empty)
+T4_JOURNAL_WOOD_FULL	Diario del leñador iniciado (lleno)	Adept Lumberjack's Journal (Full)
+T4_MOUNT_GIANTSTAG	Ciervo gigante del iniciado	Adept's Giant Stag
+T4_MOUNT_HORSE	Caballo de montar del iniciado	Adept's Riding Horse
+T4_MOUNT_OX	Buey de transporte del iniciado	Adept's Transport Ox
+T4_SKILLBOOK_GATHER_FIBER	Tomo de cosechador de fibras iniciado	Adept Fiber Harvester Tome
+T4_SKILLBOOK_GATHER_HIDE	Tomo de peletero iniciado	Adept Animal Skinner Tome
+T4_SKILLBOOK_GATHER_ORE	Tomo de minero iniciado	Adept Ore Miner Tome
+T4_SKILLBOOK_GATHER_ROCK	Tomo de cantero iniciado	Adept Quarrier Tome
+T4_SKILLBOOK_GATHER_WOOD	Tomo de leñador iniciado	Adept Lumberjack Tome
+T4_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del iniciado	Adept's Tome of Insight
+T4_SKILLBOOK_STANDARD	Tomo de conocimiento del iniciado	Adept's Tome of Insight
+T5_JOURNAL_FIBER	Diario del agricultor experto (parcialmente lleno)	Expert Cropper's Journal (Partially Full)
+T5_JOURNAL_FIBER_EMPTY	Diario del agricultor experto (vacío)	Expert Cropper's Journal (Empty)
+T5_JOURNAL_FIBER_FULL	Diario del agricultor experto (lleno)	Expert Cropper's Journal (Full)
+T5_JOURNAL_FISHING	Diario del pescador experto (parcialmente lleno)	Expert Fisherman's Journal (Partially Full)
+T5_JOURNAL_FISHING_EMPTY	Diario del pescador experto (vacío)	Expert Fisherman's Journal (Empty)
+T5_JOURNAL_FISHING_FULL	Diario del pescador experto (lleno)	Expert Fisherman's Journal (Full)
+T5_JOURNAL_HIDE	Diario del guardabosques experto (parcialmente lleno)	Expert Gamekeeper's Journal (Partially Full)
+T5_JOURNAL_HIDE_EMPTY	Diario del guardabosques experto (vacío)	Expert Gamekeeper's Journal (Empty)
+T5_JOURNAL_HIDE_FULL	Diario del guardabosques experto (lleno)	Expert Gamekeeper's Journal (Full)
+T5_JOURNAL_HUNTER	Diario del flechero experto (parcialmente lleno)	Expert Fletcher's Journal (Partially Full)
+T5_JOURNAL_HUNTER_EMPTY	Diario del flechero experto (vacío)	Expert Fletcher's Journal (Empty)
+T5_JOURNAL_HUNTER_FULL	Diario del flechero experto (lleno)	Expert Fletcher's Journal (Full)
+T5_JOURNAL_MAGE	Diario del herrero mágico experto (parcialmente lleno)	Expert Imbuer's Journal (Partially Full)
+T5_JOURNAL_MAGE_EMPTY	Diario del herrero mágico experto (vacío)	Expert Imbuer's Journal (Empty)
+T5_JOURNAL_MAGE_FULL	Diario del herrero mágico experto (lleno)	Expert Imbuer's Journal (Full)
+T5_JOURNAL_MERCENARY	Diario del mercenario experto (parcialmente lleno)	Expert Mercenary's Journal (Partially Full)
+T5_JOURNAL_MERCENARY_EMPTY	Diario del mercenario experto (vacío)	Expert Mercenary's Journal (Empty)
+T5_JOURNAL_MERCENARY_FULL	Diario del mercenario experto (lleno)	Expert Mercenary's Journal (Full)
+T5_JOURNAL_ORE	Diario del prospector experto (parcialmente lleno)	Expert Prospector's Journal (Partially Full)
+T5_JOURNAL_ORE_EMPTY	Diario del prospector experto (vacío)	Expert Prospector's Journal (Empty)
+T5_JOURNAL_ORE_FULL	Diario del prospector experto (lleno)	Expert Prospector's Journal (Full)
+T5_JOURNAL_STONE	Diario del cantero experto (parcialmente lleno)	Expert Stonecutter's Journal (Partially Full)
+T5_JOURNAL_STONE_EMPTY	Diario del cantero experto (vacío)	Expert Stonecutter's Journal (Empty)
+T5_JOURNAL_STONE_FULL	Diario del cantero experto (lleno)	Expert Stonecutter's Journal (Full)
+T5_JOURNAL_TOOLMAKER	Diario del hojalatero experto (parcialmente lleno)	Expert Tinker's Journal (Partially Full)
+T5_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero experto (vacío)	Expert Tinker's Journal (Empty)
+T5_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero experto (lleno)	Expert Tinker's Journal (Full)
+T5_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor experto (Parcialmente lleno)	Expert Cropper's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor experto (vacío)	Expert Cropper's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor experto (lleno)	Expert Cropper's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador experto (Parcialmente lleno)	Expert Fisherman's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador experto (vacío)	Expert Fisherman's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador experto (lleno)	Expert Fisherman's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de experto (parcialmente lleno)	Expert's Generalist Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de experto (vacío)	Expert's Generalist Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de experto (lleno)	Expert's Generalist Trophy Journal (Full)
+T5_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques experto (parcialmente lleno)	Expert Gamekeeper's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques experto (vacío)	Expert Gamekeeper's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques experto (lleno)	Expert Gamekeeper's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario experto (parcialmente lleno)	Expert Mercenary's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario experto (vacío)	Expert Mercenary's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario experto (lleno)	Expert Mercenary's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector experto (Parcialmente lleno)	Expert Prospector's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector experto (vacío)	Expert Prospector's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector experto (lleno)	Expert Prospector's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero experto (Parcialmente lleno)	Expert Stonecutter's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero experto (vacío)	Expert Stonecutter's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero experto (lleno)	Expert Stonecutter's Trophy Journal (Full)
+T5_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador experto (Parcialmente lleno)	Expert Lumberjack's Trophy Journal (Partially Full)
+T5_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador experto (vacío)	Expert Lumberjack's Trophy Journal (Empty)
+T5_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador experto (lleno)	Expert Lumberjack's Trophy Journal (Full)
+T5_JOURNAL_WARRIOR	Diario del herrero experto (parcialmente lleno)	Expert Blacksmith's Journal (Partially Full)
+T5_JOURNAL_WARRIOR_EMPTY	Diario del herrero experto (vacío)	Expert Blacksmith's Journal (Empty)
+T5_JOURNAL_WARRIOR_FULL	Diario del herrero experto (lleno)	Expert Blacksmith's Journal (Full)
+T5_JOURNAL_WOOD	Diario del leñador experto (parcialmente lleno)	Expert Lumberjack's Journal (Partially Full)
+T5_JOURNAL_WOOD_EMPTY	Diario del leñador experto (vacío)	Expert Lumberjack's Journal (Empty)
+T5_JOURNAL_WOOD_FULL	Diario del leñador experto (lleno)	Expert Lumberjack's Journal (Full)
+T5_MOUNT_ARMORED_HORSE	Caballo blindado del experto	Expert's Armored Horse
+T5_MOUNT_ARMORED_HORSE_SKIN_01	Caballo de guerra del experto	Expert's Warhorse
+T5_MOUNT_COUGAR_KEEPER	Garrapresta	Swiftclaw
+T5_MOUNT_DIREBEAR_FW_FORTSTERLING	Oso de invierno ensillado	Saddled Winter Bear
+T5_MOUNT_DIREBOAR_FW_LYMHURST	Jabalí salvaje ensillado	Saddled Wild Boar
+T5_MOUNT_GREYWOLF_FW_CAERLEON	Lobo gris ensillado	Saddled Greywolf
+T5_MOUNT_HORSE	Caballo de montar del experto	Expert's Riding Horse
+T5_MOUNT_MOABIRD_FW_BRIDGEWATCH	Ave moa ensillada	Saddled Moabird
+T5_MOUNT_OWL_FW_BRECILIEN	Búho místico ensillado	Saddled Mystic Owl
+T5_MOUNT_OX	Buey de transporte del experto	Expert's Transport Ox
+T5_MOUNT_RAM_FW_MARTLOCK	Carnero cimarrón ensillado	Saddled Bighorn Ram
+T5_MOUNT_SPIDER_HELL	Tejedor de Infiernos	Hellspinner
+T5_MOUNT_SWAMPDRAGON_FW_THETFORD	Salamandra de pantano ensillada	Saddled Swamp Salamander
+T5_SKILLBOOK_GATHER_FIBER	Tomo de cosechador de fibras experto	Expert Fiber Harvester Tome
+T5_SKILLBOOK_GATHER_HIDE	Tomo de peletero experto	Expert Animal Skinner Tome
+T5_SKILLBOOK_GATHER_ORE	Tomo de minero experto	Expert Ore Miner Tome
+T5_SKILLBOOK_GATHER_ROCK	Tomo de cantero experto	Expert Quarrier Tome
+T5_SKILLBOOK_GATHER_WOOD	Tomo de leñador experto	Expert Lumberjack Tome
+T5_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del experto	Expert's Tome of Insight
+T6_JOURNAL_FIBER	Diario del agricultor maestro (parcialmente lleno)	Master Cropper's Journal (Partially Full)
+T6_JOURNAL_FIBER_EMPTY	Diario del agricultor maestro (vacío)	Master Cropper's Journal (Empty)
+T6_JOURNAL_FIBER_FULL	Diario del agricultor maestro (lleno)	Master Cropper's Journal (Full)
+T6_JOURNAL_FISHING	Diario del pescador maestro (parcialmente lleno)	Master Fisherman's Journal (Partially Full)
+T6_JOURNAL_FISHING_EMPTY	Diario del pescador maestro (vacío)	Master Fisherman's Journal (Empty)
+T6_JOURNAL_FISHING_FULL	Diario del pescador maestro (lleno)	Master Fisherman's Journal (Full)
+T6_JOURNAL_HIDE	Diario del guardabosques maestro (parcialmente lleno)	Master Gamekeeper's Journal (Partially Full)
+T6_JOURNAL_HIDE_EMPTY	Diario del guardabosques maestro (vacío)	Master Gamekeeper's Journal (Empty)
+T6_JOURNAL_HIDE_FULL	Diario del guardabosques maestro (lleno)	Master Gamekeeper's Journal (Full)
+T6_JOURNAL_HUNTER	Diario del flechero maestro (parcialmente lleno)	Master Fletcher's Journal (Partially Full)
+T6_JOURNAL_HUNTER_EMPTY	Diario del flechero maestro (vacío)	Master Fletcher's Journal (Empty)
+T6_JOURNAL_HUNTER_FULL	Diario del flechero maestro (lleno)	Master Fletcher's Journal (Full)
+T6_JOURNAL_MAGE	Diario del herrero mágico maestro (parcialmente lleno)	Master Imbuer's Journal (Partially Full)
+T6_JOURNAL_MAGE_EMPTY	Diario del herrero mágico maestro (vacío)	Master Imbuer's Journal (Empty)
+T6_JOURNAL_MAGE_FULL	Diario del herrero mágico maestro (lleno)	Master Imbuer's Journal (Full)
+T6_JOURNAL_MERCENARY	Diario del mercenario maestro (parcialmente lleno)	Master Mercenary's Journal (Partially Full)
+T6_JOURNAL_MERCENARY_EMPTY	Diario del mercenario maestro (vacío)	Master Mercenary's Journal (Empty)
+T6_JOURNAL_MERCENARY_FULL	Diario del mercenario maestro (lleno)	Master Mercenary's Journal (Full)
+T6_JOURNAL_ORE	Diario del prospector maestro (parcialmente lleno)	Master Prospector's Journal (Partially Full)
+T6_JOURNAL_ORE_EMPTY	Diario del prospector maestro (vacío)	Master Prospector's Journal (Empty)
+T6_JOURNAL_ORE_FULL	Diario del prospector maestro (lleno)	Master Prospector's Journal (Full)
+T6_JOURNAL_STONE	Diario del cantero maestro (parcialmente lleno)	Master Stonecutter's Journal (Partially Full)
+T6_JOURNAL_STONE_EMPTY	Diario del cantero maestro (vacío)	Master Stonecutter's Journal (Empty)
+T6_JOURNAL_STONE_FULL	Diario del cantero maestro (lleno)	Master Stonecutter's Journal (Full)
+T6_JOURNAL_TOOLMAKER	Diario del hojalatero maestro (parcialmente lleno)	Master Tinker's Journal (Partially Full)
+T6_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero maestro (vacío)	Master Tinker's Journal (Empty)
+T6_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero maestro (lleno)	Master Tinker's Journal (Full)
+T6_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor maestro (Parcialmente lleno)	Master Cropper's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor maestro (vacío)	Master Cropper's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor maestro (lleno)	Master Cropper's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador maestro (Parcialmente lleno)	Master Fisherman's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador maestro (vacío)	Master Fisherman's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador maestro (lleno)	Master Fisherman's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de maestro (parcialmente lleno)	Master's Generalist Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de maestro (vacío)	Master's Generalist Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de maestro (lleno)	Master's Generalist Trophy Journal (Full)
+T6_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques maestro (parcialmente lleno)	Master Gamekeeper's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques maestro (vacío)	Master Gamekeeper's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques maestro (lleno)	Master Gamekeeper's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario maestro (parcialmente lleno)	Master Mercenary's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario maestro (vacío)	Master Mercenary's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario maestro (lleno)	Master Mercenary's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector maestro (Parcialmente lleno)	Master Prospector's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector maestro (vacío)	Master Prospector's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector maestro (lleno)	Master Prospector's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero maestro (Parcialmente lleno)	Master Stonecutter's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero maestro (vacío)	Master Stonecutter's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero maestro (lleno)	Master Stonecutter's Trophy Journal (Full)
+T6_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador maestro (Parcialmente lleno)	Master Lumberjack's Trophy Journal (Partially Full)
+T6_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador maestro (vacío)	Master Lumberjack's Trophy Journal (Empty)
+T6_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador maestro (lleno)	Master Lumberjack's Trophy Journal (Full)
+T6_JOURNAL_WARRIOR	Diario del herrero maestro (parcialmente lleno)	Master Blacksmith's Journal (Partially Full)
+T6_JOURNAL_WARRIOR_EMPTY	Diario del herrero maestro (vacío)	Master Blacksmith's Journal (Empty)
+T6_JOURNAL_WARRIOR_FULL	Diario del herrero maestro (lleno)	Master Blacksmith's Journal (Full)
+T6_JOURNAL_WOOD	Diario del leñador maestro (parcialmente lleno)	Master Lumberjack's Journal (Partially Full)
+T6_JOURNAL_WOOD_EMPTY	Diario del leñador maestro (vacío)	Master Lumberjack's Journal (Empty)
+T6_JOURNAL_WOOD_FULL	Diario del leñador maestro (lleno)	Master Lumberjack's Journal (Full)
+T6_MOUNT_ARMORED_HORSE	Caballo blindado del maestro	Master's Armored Horse
+T6_MOUNT_ARMORED_HORSE_SKIN_01	Caballo de guerra del maestro	Master's Warhorse
+T6_MOUNT_DIREWOLF	Huargo	Direwolf
+T6_MOUNT_FROSTRAM_ADC	Carnero de hielo	Frost Ram
+T6_MOUNT_GIANTSTAG_MOOSE	Alce	Moose
+T6_MOUNT_HORSE	Caballo de montar del maestro	Master's Riding Horse
+T6_MOUNT_OX	Buey de transporte del maestro	Master's Transport Ox
+T6_MOUNT_SIEGE_BALLISTA	Balista de asedio	Siege Ballista
+T6_SKILLBOOK_GATHER_FIBER	Tomo de cosechador de fibras maestro	Master Fiber Harvester Tome
+T6_SKILLBOOK_GATHER_HIDE	Tomo de peletero maestro	Master Animal Skinner Tome
+T6_SKILLBOOK_GATHER_ORE	Tomo de minero maestro	Master Ore Miner Tome
+T6_SKILLBOOK_GATHER_ROCK	Tomo de cantero maestro	Master Quarrier Tome
+T6_SKILLBOOK_GATHER_WOOD	Tomo de leñador maestro	Master Lumberjack Tome
+T6_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del maestro	Master's Tome of Insight
+T7_JOURNAL_FIBER	Diario del agricultor gran maestro (parcialmente lleno)	Grandmaster Cropper's Journal (Partially Full)
+T7_JOURNAL_FIBER_EMPTY	Diario del agricultor gran maestro (vacío)	Grandmaster Cropper's Journal (Empty)
+T7_JOURNAL_FIBER_FULL	Diario del agricultor gran maestro (lleno)	Grandmaster Cropper's Journal (Full)
+T7_JOURNAL_FISHING	Diario del pescador gran maestro (parcialmente lleno)	Grandmaster Fisherman's Journal (Partially Full)
+T7_JOURNAL_FISHING_EMPTY	Diario del pescador gran maestro (vacío)	Grandmaster Fisherman's Journal (Empty)
+T7_JOURNAL_FISHING_FULL	Diario del pescador gran maestro (lleno)	Grandmaster Fisherman's Journal (Full)
+T7_JOURNAL_HIDE	Diario del guardabosques gran maestro (parcialmente lleno)	Grandmaster Gamekeeper's Journal (Partially Full)
+T7_JOURNAL_HIDE_EMPTY	Diario del guardabosques gran maestro (vacío)	Grandmaster Gamekeeper's Journal (Empty)
+T7_JOURNAL_HIDE_FULL	Diario del guardabosques gran maestro (lleno)	Grandmaster Gamekeeper's Journal (Full)
+T7_JOURNAL_HUNTER	Diario del flechero gran maestro (parcialmente lleno)	Grandmaster Fletcher's Journal (Partially Full)
+T7_JOURNAL_HUNTER_EMPTY	Diario del flechero gran maestro (vacío)	Grandmaster Fletcher's Journal (Empty)
+T7_JOURNAL_HUNTER_FULL	Diario del flechero gran maestro (lleno)	Grandmaster Fletcher's Journal (Full)
+T7_JOURNAL_MAGE	Diario del herrero mágico gran maestro (parcialmente lleno)	Grandmaster Imbuer's Journal (Partially Full)
+T7_JOURNAL_MAGE_EMPTY	Diario del herrero mágico gran maestro (vacío)	Grandmaster Imbuer's Journal (Empty)
+T7_JOURNAL_MAGE_FULL	Diario del herrero mágico gran maestro (lleno)	Grandmaster Imbuer's Journal (Full)
+T7_JOURNAL_MERCENARY	Diario del mercenario gran maestro (parcialmente lleno)	Grandmaster Mercenary's Journal (Partially Full)
+T7_JOURNAL_MERCENARY_EMPTY	Diario del mercenario gran maestro (vacío)	Grandmaster Mercenary's Journal (Empty)
+T7_JOURNAL_MERCENARY_FULL	Diario del mercenario gran maestro (lleno)	Grandmaster Mercenary's Journal (Full)
+T7_JOURNAL_ORE	Diario del prospector gran maestro (parcialmente lleno)	Grandmaster Prospector's Journal (Partially Full)
+T7_JOURNAL_ORE_EMPTY	Diario del prospector gran maestro (vacío)	Grandmaster Prospector's Journal (Empty)
+T7_JOURNAL_ORE_FULL	Diario del prospector gran maestro (lleno)	Grandmaster Prospector's Journal (Full)
+T7_JOURNAL_STONE	Diario del cantero gran maestro (parcialmente lleno)	Grandmaster Stonecutter's Journal (Partially Full)
+T7_JOURNAL_STONE_EMPTY	Diario del cantero gran maestro (vacío)	Grandmaster Stonecutter's Journal (Empty)
+T7_JOURNAL_STONE_FULL	Diario del cantero gran maestro (lleno)	Grandmaster Stonecutter's Journal (Full)
+T7_JOURNAL_TOOLMAKER	Diario del hojalatero gran maestro (parcialmente lleno)	Grandmaster Tinker's Journal (Partially Full)
+T7_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero gran maestro (vacío)	Grandmaster Tinker's Journal (Empty)
+T7_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero gran maestro (lleno)	Grandmaster Tinker's Journal (Full)
+T7_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor gran maestro (Parcialmente lleno)	Grandmaster Cropper's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor gran maestro (vacío)	Grandmaster Cropper's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor gran maestro (lleno)	Grandmaster Cropper's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador gran maestro (Parcialmente lleno)	Grandmaster Fisherman's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador gran maestro (vacío)	Grandmaster Fisherman's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador gran maestro (lleno)	Grandmaster Fisherman's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de gran maestro (parcialmente lleno)	Grandmaster's Generalist Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de gran maestro (vacío)	Grandmaster's Generalist Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de gran maestro (lleno)	Grandmaster's Generalist Trophy Journal (Full)
+T7_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques gran maestro (parcialmente lleno)	Grandmaster Gamekeeper's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques gran maestro (vacío)	Grandmaster Gamekeeper's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques gran maestro (lleno)	Grandmaster Gamekeeper's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario gran maestro (parcialmente lleno)	Grandmaster Mercenary's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos de mercenario gran maestro (vacío)	Grandmaster Mercenary's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario gran maestro (full)	Grandmaster Mercenary's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector gran maestro (Parcialmente lleno)	Grandmaster Prospector's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector gran maestro (vacío)	Grandmaster Prospector's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector gran maestro (lleno)	Grandmaster Prospector's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero gran maestro (Parcialmente lleno)	Grandmaster Stonecutter's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero gran maestro (vacío)	Grandmaster Stonecutter's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero gran maestro (lleno)	Grandmaster Stonecutter's Trophy Journal (Full)
+T7_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador gran maestro (Parcialmente lleno)	Grandmaster Lumberjack's Trophy Journal (Partially Full)
+T7_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador gran maestro (vacío)	Grandmaster Lumberjack's Trophy Journal (Empty)
+T7_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador gran maestro (lleno)	Grandmaster Lumberjack's Trophy Journal (Full)
+T7_JOURNAL_WARRIOR	Diario del herrero gran maestro (parcialmente lleno)	Grandmaster Blacksmith's Journal (Partially Full)
+T7_JOURNAL_WARRIOR_EMPTY	Diario del herrero gran maestro (vacío)	Grandmaster Blacksmith's Journal (Empty)
+T7_JOURNAL_WARRIOR_FULL	Diario del herrero gran maestro (lleno)	Grandmaster Blacksmith's Journal (Full)
+T7_JOURNAL_WOOD	Diario del leñador gran maestro (parcialmente lleno)	Grandmaster Lumberjack's Journal (Partially Full)
+T7_JOURNAL_WOOD_EMPTY	Diario del leñador gran maestro (vacío)	Grandmaster Lumberjack's Journal (Empty)
+T7_JOURNAL_WOOD_FULL	Diario del leñador gran maestro (lleno)	Grandmaster Lumberjack's Journal (Full)
+T7_MOUNT_ARMORED_HORSE	Caballo blindado del gran maestro	Grandmaster's Armored Horse
+T7_MOUNT_ARMORED_HORSE_SKIN_01	Caballo de guerra del gran maestro	Grandmaster's Warhorse
+T7_MOUNT_ARMORED_SWAMPDRAGON_BATTLE	Basilisco venenoso	Venom Basilisk
+T7_MOUNT_DIREBOAR	Jabalí ensillado	Saddled Direboar
+T7_MOUNT_HORSE	Caballo de montar del gran maestro	Grandmaster's Riding Horse
+T7_MOUNT_HUSKY_ADC	Husky de nieve	Snow Husky
+T7_MOUNT_MONITORLIZARD_ADC	Lagartija de plaga	Pest Lizard
+T7_MOUNT_OX	Buey de transporte del gran maestro	Grandmaster's Transport Ox
+T7_MOUNT_SWAMPDRAGON	Dragón de pantano ensillado	Saddled Swamp Dragon
+T7_MOUNT_SWAMPDRAGON_AVALON_BASILISK	Basilisco avaloniano	Avalonian Basilisk
+T7_MOUNT_SWAMPDRAGON_BATTLE	Basilisco de fuego	Flame Basilisk
+T7_MOUNT_TERRORBIRD_ADC	Ave de terror ensillada	Saddled Terrorbird
+T7_SKILLBOOK_GATHER_FIBER	Tomo de cosechador de fibras gran maestro	Grandmaster Fiber Harvester Tome
+T7_SKILLBOOK_GATHER_HIDE	Tomo de peletero gran maestro	Grandmaster Animal Skinner Tome
+T7_SKILLBOOK_GATHER_ORE	Tomo de minero gran maestro	Grandmaster Ore Miner Tome
+T7_SKILLBOOK_GATHER_ROCK	Tomo de cantero gran maestro	Grandmaster Quarrier Tome
+T7_SKILLBOOK_GATHER_WOOD	Tomo de leñador gran maestro	Grandmaster Lumberjack Tome
+T7_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del gran maestro	Grandmaster's Tome of Insight
+T8_JOURNAL_FIBER	Diario del agricultor anciano (parcialmente lleno)	Elder Cropper's Journal (Partially Full)
+T8_JOURNAL_FIBER_EMPTY	Diario del agricultor anciano (vacío)	Elder Cropper's Journal (Empty)
+T8_JOURNAL_FIBER_FULL	Diario del agricultor anciano (lleno)	Elder Cropper's Journal (Full)
+T8_JOURNAL_FISHING	Diario del pescador anciano (parcialmente lleno)	Elder Fisherman's Journal (Partially Full)
+T8_JOURNAL_FISHING_EMPTY	Diario del pescador anciano (vacío)	Elder Fisherman's Journal (Empty)
+T8_JOURNAL_FISHING_FULL	Diario del pescador anciano (lleno)	Elder Fisherman's Journal (Full)
+T8_JOURNAL_HIDE	Diario del guardabosques anciano (parcialmente lleno)	Elder Gamekeeper's Journal (Partially Full)
+T8_JOURNAL_HIDE_EMPTY	Diario del guardabosques anciano (vacío)	Elder Gamekeeper's Journal (Empty)
+T8_JOURNAL_HIDE_FULL	Diario del guardabosques anciano (lleno)	Elder Gamekeeper's Journal (Full)
+T8_JOURNAL_HUNTER	Diario del flechero anciano (parcialmente lleno)	Elder Fletcher's Journal (Partially Full)
+T8_JOURNAL_HUNTER_EMPTY	Diario del flechero anciano (vacío)	Elder Fletcher's Journal (Empty)
+T8_JOURNAL_HUNTER_FULL	Diario del flechero anciano (lleno)	Elder Fletcher's Journal (Full)
+T8_JOURNAL_MAGE	Diario del herrero mágico anciano (parcialmente lleno)	Elder Imbuer's Journal (Partially Full)
+T8_JOURNAL_MAGE_EMPTY	Diario del herrero mágico anciano (vacío)	Elder Imbuer's Journal (Empty)
+T8_JOURNAL_MAGE_FULL	Diario del herrero mágico anciano (lleno)	Elder Imbuer's Journal (Full)
+T8_JOURNAL_MERCENARY	Diario del mercenario anciano (parcialmente lleno)	Elder Mercenary's Journal (Partially Full)
+T8_JOURNAL_MERCENARY_EMPTY	Diario del mercenario anciano (vacío)	Elder Mercenary's Journal (Empty)
+T8_JOURNAL_MERCENARY_FULL	Diario del mercenario anciano (lleno)	Elder Mercenary's Journal (Full)
+T8_JOURNAL_ORE	Diario del prospector anciano (parcialmente lleno)	Elder Prospector's Journal (Partially Full)
+T8_JOURNAL_ORE_EMPTY	Diario del prospector anciano (vacío)	Elder Prospector's Journal (Empty)
+T8_JOURNAL_ORE_FULL	Diario del prospector anciano (lleno)	Elder Prospector's Journal (Full)
+T8_JOURNAL_STONE	Diario del cantero anciano (parcialmente lleno)	Elder Stonecutter's Journal (Partially Full)
+T8_JOURNAL_STONE_EMPTY	Diario del cantero anciano (vacío)	Elder Stonecutter's Journal (Empty)
+T8_JOURNAL_STONE_FULL	Diario del cantero anciano (lleno)	Elder Stonecutter's Journal (Full)
+T8_JOURNAL_TOOLMAKER	Diario del hojalatero anciano (parcialmente lleno)	Elder Tinker's Journal (Partially Full)
+T8_JOURNAL_TOOLMAKER_EMPTY	Diario del hojalatero anciano (vacío)	Elder Tinker's Journal (Empty)
+T8_JOURNAL_TOOLMAKER_FULL	Diario del hojalatero anciano (lleno)	Elder Tinker's Journal (Full)
+T8_JOURNAL_TROPHY_FIBER	Diario de trofeos del agricultor anciano (Parcialmente lleno)	Elder Cropper's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_FIBER_EMPTY	Diario de trofeos del agricultor anciano (vacío)	Elder Cropper's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_FIBER_FULL	Diario de trofeos del agricultor anciano (lleno)	Elder Cropper's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_FISHING	Diario de trofeos del pescador anciano (Parcialmente lleno)	Elder Fisherman's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_FISHING_EMPTY	Diario de trofeos del pescador anciano (vacío)	Elder Fisherman's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_FISHING_FULL	Diario de trofeos del pescador anciano (lleno)	Elder Fisherman's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_GENERAL	Diario de trofeos de generalista de anciano (parcialmente lleno)	Elder's Generalist Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_GENERAL_EMPTY	Diario de trofeos de generalista de anciano (vacío)	Elder's Generalist Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_GENERAL_FULL	Diario de trofeos de generalista de anciano (lleno)	Elder's Generalist Trophy Journal (Full)
+T8_JOURNAL_TROPHY_HIDE	Diario de trofeos de guardabosques anciano (parcialmente lleno)	Elder Gamekeeper's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_HIDE_EMPTY	Diario de trofeos de guardabosques anciano (vacío)	Elder Gamekeeper's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_HIDE_FULL	Diario de trofeos de guardabosques anciano (lleno)	Elder Gamekeeper's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_MERCENARY	Diario de trofeos de mercenario anciano (parcialmente lleno)	Elder Mercenary's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_MERCENARY_EMPTY	Diario de trofeos del mercenario anciano (vacío)	Elder Mercenary's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_MERCENARY_FULL	Diario de trofeos de mercenario anciano (lleno)	Elder Mercenary's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_ORE	Diario de trofeos del prospector anciano (Parcialmente lleno)	Elder Prospector's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_ORE_EMPTY	Diario de trofeos del prospector anciano (vacío)	Elder Prospector's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_ORE_FULL	Diario de trofeos del prospector anciano (lleno)	Elder Prospector's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_STONE	Diario de trofeos del cantero anciano (Parcialmente lleno)	Elder Stonecutter's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_STONE_EMPTY	Diario de trofeos del cantero anciano (vacío)	Elder Stonecutter's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_STONE_FULL	Diario de trofeos del cantero anciano (lleno)	Elder Stonecutter's Trophy Journal (Full)
+T8_JOURNAL_TROPHY_WOOD	Diario de trofeos del leñador anciano (Parcialmente lleno)	Elder Lumberjack's Trophy Journal (Partially Full)
+T8_JOURNAL_TROPHY_WOOD_EMPTY	Diario de trofeos del leñador anciano (vacío)	Elder Lumberjack's Trophy Journal (Empty)
+T8_JOURNAL_TROPHY_WOOD_FULL	Diario de trofeos del leñador anciano (lleno)	Elder Lumberjack's Trophy Journal (Full)
+T8_JOURNAL_WARRIOR	Diario del herrero anciano (parcialmente lleno)	Elder Blacksmith's Journal (Partially Full)
+T8_JOURNAL_WARRIOR_EMPTY	Diario del herrero anciano (vacío)	Elder Blacksmith's Journal (Empty)
+T8_JOURNAL_WARRIOR_FULL	Diario del herrero anciano (lleno)	Elder Blacksmith's Journal (Full)
+T8_JOURNAL_WOOD	Diario del leñador anciano (parcialmente lleno)	Elder Lumberjack's Journal (Partially Full)
+T8_JOURNAL_WOOD_EMPTY	Diario del leñador anciano (vacío)	Elder Lumberjack's Journal (Empty)
+T8_JOURNAL_WOOD_FULL	Diario del leñador anciano (lleno)	Elder Lumberjack's Journal (Full)
+T8_MOUNT_ARMORED_HORSE	Caballo blindado del anciano	Elder's Armored Horse
+T8_MOUNT_ARMORED_HORSE_MORGANA	Pesadilla de Morgana	Morgana Nightmare
+T8_MOUNT_ARMORED_HORSE_SKIN_01	Caballo de guerra del anciano	Elder's Warhorse
+T8_MOUNT_COUGAR_KEEPER	Garrafuria	Rageclaw
+T8_MOUNT_DIREBEAR	Oso gigante ensillado	Saddled Direbear
+T8_MOUNT_DIREBEAR_FW_FORTSTERLING_ELITE	Oso de invierno de élite	Elite Winter Bear
+T8_MOUNT_DIREBOAR_FW_LYMHURST_ELITE	Jabalí salvaje de élite	Elite Wild Boar
+T8_MOUNT_DRAKE_FIRE	Draco Ala de Fuego	Firewing Drake
+T8_MOUNT_GREYWOLF_FW_CAERLEON_ELITE	Lobo gris de élite	Elite Greywolf
+T8_MOUNT_HORSE	Caballo de montar del anciano	Elder's Riding Horse
+T8_MOUNT_HORSE_UNDEAD	Caballo huesudo espectral	Spectral Bonehorse
+T8_MOUNT_MAMMOTH_BATTLE	Mamut de comando del anciano	Elder's Command Mammoth
+T8_MOUNT_MAMMOTH_TRANSPORT	Mamut de transporte del anciano	Elder's Transport Mammoth
+T8_MOUNT_MOABIRD_FW_BRIDGEWATCH_ELITE	Ave de terror de élite	Elite Terrorbird
+T8_MOUNT_OWL_FW_BRECILIEN_ELITE	Búho místico de élite	Elite Mystic Owl
+T8_MOUNT_OX	Buey de transporte del anciano	Elder's Transport Ox
+T8_MOUNT_RABBIT_EASTER	Conejo primaveral	Spring Cottontail
+T8_MOUNT_RABBIT_EASTER_DARK	Conejo de Caerleon	Caerleon Cottontail
+T8_MOUNT_RAM_FW_MARTLOCK_ELITE	Carnero cimarrón de élite	Elite Bighorn Ram
+T8_MOUNT_SPIDER_HELL	Tejedor de Almas	Soulspinner
+T8_MOUNT_SWAMPDRAGON_FW_THETFORD_ELITE	Salamandra de pantano de élite	Elite Swamp Salamander
+T8_SKILLBOOK_GATHER_FIBER	Tomo de cosechador de fibras anciano	Elder Fiber Harvester Tome
+T8_SKILLBOOK_GATHER_HIDE	Tomo de peletero anciano	Elder Animal Skinner Tome
+T8_SKILLBOOK_GATHER_ORE	Tomo de minero anciano	Elder Ore Miner Tome
+T8_SKILLBOOK_GATHER_ROCK	Tomo de cantero anciano	Elder Quarrier Tome
+T8_SKILLBOOK_GATHER_WOOD	Tomo de leñador anciano	Elder Lumberjack Tome
+T8_SKILLBOOK_NONTRADABLE	Tomo de conocimiento del anciano	Elder's Tome of Insight
+T6_ARMOR_CLOTH_AVALON	Túnica de pureza del maestro	Master's Robe of Purity
+T7_ARMOR_PLATE_HELL	Armadura de demonio del gran maestro	Grandmaster's Demon Armor
+T5_2H_SHAPESHIFTER_SET2	Bastón enraizado del experto	Expert's Rootbound Staff
+T6_HEAD_LEATHER_SET3	Capucha de asesino del maestro	Master's Assassin Hood

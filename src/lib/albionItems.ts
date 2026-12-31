@@ -1,8 +1,80 @@
+import { LOOT_NAMES, TEXT } from "./i18n.ts";
+
+import type { LiveLootHighlight } from "./session";
+
+export function untradableLoot(id: string) {
+  return /(?:^|_)(?:NONTRADABLE|UNTRADABLE|SOULBOUND)(?:_|@|$)|^OVERGIVENTOMEMETA$/i.test(id.trim());
+}
+
+export function resourceKind(id: string) {
+  const key = id.trim().toUpperCase();
+  if (/^T[1-8]_(ORE|WOOD|HIDE|FIBER|ROCK)(?:_LEVEL[1-4])?(?:@[1-4])?$/.test(key)) return "gathering";
+  if (/^T[1-8]_(FISH_[A-Z0-9_]+|SEAWEED|FISHSAUCE(?:_[A-Z0-9_]+)?|FISHCHOPS)(?:@[1-4])?$/.test(key)) return "fishing";
+  return null;
+}
+
+export function resourceSummary(items: LiveLootHighlight[], kind: "gathering" | "fishing") {
+  const rows = new Map<string, LiveLootHighlight>();
+  let units = 0;
+  let silver = 0;
+  for (const item of items) {
+    if (resourceKind(item.itemId) !== kind) continue;
+    const key = canonicalItemId(item.itemId) || item.itemId;
+    const row = rows.get(key);
+    if (row) {
+      row.quantity += item.quantity;
+      row.estimatedSilver += item.estimatedSilver;
+    } else rows.set(key, { ...item, itemId: key });
+    units += item.quantity;
+    silver += item.estimatedSilver;
+  }
+  return { units, silver, rows: sortSessionLoot([...rows.values()], true) };
+}
+
+export function sortSessionLoot<T extends { estimatedSilver: number }>(items: T[], byValue: boolean) {
+  return byValue ? [...items].sort((a, b) => b.estimatedSilver - a.estimatedSilver) : items;
+}
+
+// The rendered icon already carries tier and enchantment. Preserve the full
+// label when the catalog has no icon to show.
+export function lootIconLabel(name: string, icon: string) {
+  return icon ? name.replace(/(?:\s+(?:T[1-8](?:\.[0-4])?|\.[1-4]))+$/i, "") : name;
+}
+
+// Older saved sessions may contain the humanized label instead of the item ID.
+export function isUnlockNotification(id: string): boolean {
+  return /^\s*UNIQUE[_\s]+UNLOCK[_\s]+/i.test(id);
+}
+
+// Until the catalog resolves a numeric pickup, use the local package icon.
+// The renderer returns a valid question-mark image for these placeholders.
+export function liveLootDisplay(id: string, name: string, es: boolean) {
+  const lang = es ? "es" : "en";
+  const key = (id.trim() || name.trim()).toUpperCase().replace(/\s+/g, "_").replace(/_RARITY_(\d+)$/, "_RARITY$1");
+  const base = key.replace(/@[0-4]$/, "");
+  if (/@MOB_/i.test(id + " " + name)) return { icon: "", name: TEXT[lang].itemUnknown };
+  const localized = LOOT_NAMES[base]?.[lang];
+  if (localized) return { icon: key, name: localized };
+  if (key.endsWith("_SKILLBOOK_NONTRADABLE") && /SKILLBOOK/i.test(name)) {
+    return { icon: id, name: TEXT[lang].itemBoundTome };
+  }
+  if (/^ITEM_\d+$/i.test(id.trim())) {
+    return { icon: "", name: TEXT[lang].itemUnknown };
+  }
+  const label = name.trim() || id;
+  if (/^overgiven[ _]?tome[ _]?meta$/i.test(label)) {
+    return { icon: "", name: LOOT_NAMES.OVERGIVENTOMEMETA[lang] };
+  }
+  const clean = label.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/_+/g, " ");
+  return { icon: id, name: clean || TEXT[lang].itemUnknown };
+}
+
 const ENCHANTABLE_RESOURCE_STEMS = new Set([
   "ORE",
   "WOOD",
   "FIBER",
   "HIDE",
+  "ROCK",
   "PLANKS",
   "METALBAR",
   "CLOTH",
@@ -119,7 +191,6 @@ const NON_ENCHANT_PREFIXES = [
   "VANITY_",
   "SKIN_",
   "UNIQUE_GVGTOKEN_",
-  "ROCK",
   "STONEBLOCK",
   "CARROT",
   "BEAN",
@@ -175,7 +246,7 @@ export function stripEnchantmentFromItemId(itemId: string): string {
 
 export function replaceItemTier(itemId: string, newTier: number): string | null {
   const clean = stripEnchantmentFromItemId(itemId);
-  if (!/^T[1-8]_/.test(clean) || newTier < 1 || newTier > 8) return null;
+  if (!/^T[1-8]_/.test(clean) || !Number.isInteger(newTier) || newTier < 1 || newTier > 8) return null;
   return `T${newTier}_${clean.slice(3)}`;
 }
 
@@ -187,14 +258,14 @@ export function stripTierPrefix(baseId: string): string {
 /**
  * Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
  * - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
- *   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+ *   runes/souls/relics, stone blocks, tomes, journals, and T1–T3 gear/resources/potions.
  * - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
  * - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
  */
 export function maxEnchantmentForItem(itemId: string): number {
   const tier = parseItemTier(itemId);
   const rest = stripTierPrefix(itemId);
-  if (!rest) return 0;
+  if (!rest || !tier) return 0;
 
   if (NON_ENCHANT_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
     return 0;
@@ -247,7 +318,7 @@ export function maxEnchantmentForItem(itemId: string): number {
 /**
  * Returns false for non-enchantable Albion items:
  * mounts (MOUNT), repair/tracking kits & tools (TOOL_), gatherer gear, cape crests (_BP),
- * journals, books, tomes, artifacts, stone (ROCK/STONEBLOCK), runes/souls/relics, tokens,
+ * journals, books, tomes, artifacts, stone blocks, runes/souls/relics, tokens,
  * farmables, T1-T3 gear/resources.
  */
 export function itemSupportsEnchantment(itemId: string): boolean {
@@ -261,7 +332,7 @@ export function itemSupportsEnchantment(itemId: string): boolean {
  */
 export function itemSupportsQuality(itemId: string): boolean {
   const rest = stripTierPrefix(itemId);
-  if (!rest) return false;
+  if (!rest || /^ITEM_\d+$/.test(rest)) return false;
 
   for (const stem of NON_QUALITY_RESOURCE_STEMS) {
     if (
@@ -323,10 +394,10 @@ export function buildEnchantedItemId(
 
   const ruleMax = maxEnchantmentForItem(cleanBase);
   const maxEnch =
-    maxEnchantOverride !== undefined
+    maxEnchantOverride !== undefined && Number.isFinite(maxEnchantOverride)
       ? Math.min(ruleMax, Math.max(0, Math.trunc(maxEnchantOverride)))
       : ruleMax;
-  if (maxEnch <= 0) {
+  if (maxEnch <= 0 || !Number.isFinite(enchantment)) {
     return cleanBase;
   }
 
@@ -340,6 +411,73 @@ export function buildEnchantedItemId(
     return `${cleanBase}_LEVEL${ench}@${ench}`;
   }
   return `${cleanBase}@${ench}`;
+}
+
+export function canonicalItemId(value: string) {
+  const id = value?.trim().toUpperCase();
+  if (!id || id.length > 128 || !/^[A-Z0-9_]+(?:@[0-4])?$/.test(id)
+    || /^ITEM_|^T\d+_(?!.)|^T(?:0|9|\d{2,})_/.test(id) || isUnlockNotification(id)) return "";
+  return buildEnchantedItemId(id, parseEnchantmentFromItemId(id));
+}
+
+export function buildAlbionItemIconUrl(itemId: string, quality = 1, renderSize = 128): string {
+  const id = canonicalItemId(itemId);
+  if (!id) return "";
+  const q = Number.isFinite(quality) && itemSupportsQuality(id)
+    ? Math.max(1, Math.min(5, Math.trunc(quality))) : 1;
+  const px = renderSize > 64 ? 128 : 64;
+  return `https://render.albiononline.com/v1/item/${encodeURIComponent(id)}.png?quality=${q}&size=${px}`;
+}
+
+/**
+ * Returns true ONLY for Albion Online items eligible to be bought by the Black Market:
+ * combat weapons, off-hands, helmets/armor/shoes, bags, and capes (T2+).
+ * Explicitly excludes gathering tools, fishing rods, kits, mounts, gatherer gear,
+ * consumables, furniture, resources, refined materials, crests, artifacts, journals,
+ * tokens, vanity items, and silver bags.
+ */
+export function isBlackMarketEligible(itemId: string): boolean {
+  const clean = stripEnchantmentFromItemId(itemId);
+  const tier = parseItemTier(clean);
+  const rest = stripTierPrefix(clean);
+  if (!rest || tier < 2) return false;
+
+  if (
+    rest.includes("TOOL_") ||
+    rest.includes("_TOOL") ||
+    rest.includes("FISHINGROD") ||
+    rest.includes("SIEGEHAMMER") ||
+    rest.includes("DEMOLITION") ||
+    rest.includes("GATHERER") ||
+    rest.includes("BACKPACK_") ||
+    rest.includes("REPAIRKIT") ||
+    rest.includes("TRACKING") ||
+    rest.endsWith("_BP") ||
+    rest.includes("_ARTEFACT") ||
+    rest.includes("_ARTIFACT") ||
+    rest.includes("MOUNT") ||
+    rest.includes("SILVERBAG") ||
+    rest.includes("VANITY_") ||
+    rest.includes("SKIN_") ||
+    rest.includes("FURNITUREITEM_") ||
+    rest.includes("JOURNAL") ||
+    rest.includes("TOKEN")
+  ) {
+    return false;
+  }
+
+  return (
+    rest.startsWith("MAIN_") ||
+    rest.startsWith("2H_") ||
+    rest.startsWith("OFF_") ||
+    rest.startsWith("HEAD_") ||
+    rest.startsWith("ARMOR_") ||
+    rest.startsWith("SHOES_") ||
+    rest === "BAG" ||
+    rest.startsWith("BAG_") ||
+    rest === "CAPE" ||
+    rest.startsWith("CAPEITEM_")
+  );
 }
 
 /**

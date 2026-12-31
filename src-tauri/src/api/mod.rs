@@ -1,6 +1,11 @@
 pub mod aodp;
 pub mod battles;
 pub mod catalog;
+pub mod gameinfo;
+pub(crate) mod guild_roster;
+pub(crate) mod http;
 pub mod killboard;
+pub mod murder_ledger;
 pub mod news;
 pub mod recipes;
+pub mod updates;

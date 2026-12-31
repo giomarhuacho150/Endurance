@@ -36,95 +36,92 @@ pub fn render_qr_svg(content: &str) -> Result<String, String> {
     Ok(svg_str)
 }
 
-/// Detects the best local LAN IPv4 address for phones on the same Wi-Fi/router.
-/// Never sends packets to the internet: UDP `connect` only queries the OS routing table,
-/// with interface enumeration as a full offline LAN fallback.
-pub fn detect_lan_ipv4() -> String {
-    // Method 1: OS routing table lookup via unconnected-wire UDP socket.
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("192.0.2.1:80").is_ok() || sock.connect("10.255.255.254:80").is_ok() {
-            if let Ok(local) = sock.local_addr() {
-                if let IpAddr::V4(v4) = local.ip() {
-                    if is_usable_lan_ipv4(v4) {
-                        return v4.to_string();
-                    }
-                }
-            }
-        }
-    }
-
-    // Method 2: Enumerate local network interfaces (works even on an air-gapped LAN router).
-    if let Ok(ifaces) = local_ip_address::list_afinet_netifas() {
-        let mut candidates: Vec<(i32, Ipv4Addr)> = Vec::new();
-        for (name, ip) in ifaces {
-            let IpAddr::V4(v4) = ip else {
-                continue;
-            };
-            if !is_usable_lan_ipv4(v4) {
-                continue;
-            }
-            let lower = name.to_ascii_lowercase();
-            if lower.starts_with("docker")
-                || lower.starts_with("br-")
-                || lower.starts_with("veth")
-                || lower.starts_with("virbr")
-                || lower.starts_with("vbox")
-                || lower.starts_with("vmnet")
-                || lower == "lo"
-                || lower == "lo0"
-            {
-                continue;
-            }
-            let score = lan_ipv4_priority(&lower, v4);
-            candidates.push((score, v4));
-        }
-        candidates.sort_by_key(|a| std::cmp::Reverse(a.0));
-        if let Some((_, best)) = candidates.first() {
-            return best.to_string();
-        }
-    }
-
-    if let Ok(IpAddr::V4(v4)) = local_ip_address::local_ip() {
-        if !v4.is_loopback() && !v4.is_unspecified() {
-            return v4.to_string();
-        }
-    }
-
-    "127.0.0.1".to_string()
+/// The default route can belong to a VPN. Use it as a tie-breaker after
+/// ranking all local addresses. UDP connect only asks the OS for a route.
+pub(super) fn lan_ipv4_candidates() -> Vec<Ipv4Addr> {
+    let route = UdpSocket::bind("0.0.0.0:0").ok().and_then(|socket| {
+        socket.connect("192.0.2.1:80").ok()?;
+        Some(socket.local_addr().ok()?.ip())
+    }).or_else(|| local_ip_address::local_ip().ok());
+    rank_ipv4(local_ip_address::list_afinet_netifas().unwrap_or_default(), route)
 }
 
-fn is_usable_lan_ipv4(ip: Ipv4Addr) -> bool {
-    !ip.is_loopback() && !ip.is_unspecified() && !ip.is_link_local() && !ip.is_multicast()
+fn rank_ipv4(mut interfaces: Vec<(String, IpAddr)>, route: Option<IpAddr>) -> Vec<Ipv4Addr> {
+    if let Some(ip) = route {
+        // Never add a second, nameless copy of a known tunnel address.
+        if !interfaces.iter().any(|(_, addr)| *addr == ip) {
+            interfaces.push((String::new(), ip));
+        }
+    }
+    let mut ranked = Vec::new();
+    for (name, addr) in interfaces {
+        let IpAddr::V4(ip) = addr else { continue };
+        // Do not expose a server on a public, loopback or all-interfaces address.
+        if !ip.is_private() && !ip.is_link_local() {
+            continue;
+        }
+        let name = name.to_ascii_lowercase();
+        let virtual_adapter = [
+            "vethernet", "virtualbox", "vmware", "hyper-v", "hyperv", "wsl",
+            "tailscale", "wireguard", "wintun", "hamachi", "vpn", "zerotier",
+            "docker", "virtual ethernet", "tap-windows", "exitlag", "cloudflare",
+        ].iter().any(|pattern| name.contains(pattern))
+            || ["veth", "br-", "virbr", "vbox", "vmnet", "wg", "tun", "utun",
+                "tap", "podman", "lxc", "zt", "ppp"].iter().any(|prefix| name.starts_with(prefix));
+        let physical = ["eth", "en", "wl"].iter().any(|prefix| name.starts_with(prefix))
+            || ["ethernet", "wifi", "wi-fi", "wi‑fi", "wireless", "802.11", "inalámbrica"]
+                .iter().any(|pattern| name.contains(pattern));
+        let class = if ip.is_link_local() {
+            0
+        } else if virtual_adapter {
+            1
+        } else if physical {
+            3
+        } else {
+            // Includes tethering, mobile hotspots and locally renamed adapters.
+            2
+        };
+        ranked.push((class, Some(addr) == route, ip));
+    }
+    ranked.sort_unstable_by_key(|&(class, routed, ip)| (std::cmp::Reverse((class, routed)), ip));
+    let mut candidates = Vec::new();
+    for (_, _, ip) in ranked {
+        if !candidates.contains(&ip) {
+            candidates.push(ip);
+        }
+    }
+    candidates
 }
 
-fn lan_ipv4_priority(iface_lower: &str, ip: Ipv4Addr) -> i32 {
-    let octets = ip.octets();
-    let mut score = 0;
-    if octets[0] == 192 && octets[1] == 168 {
-        score += 100;
-    } else if octets[0] == 10 {
-        score += 80;
-    } else if octets[0] == 172 && (16..=31).contains(&octets[1]) {
-        score += 70;
-    } else {
-        score += 20;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rank(rows: &[(&str, &str)], route: &str) -> Vec<String> {
+        rank_ipv4(rows.iter().map(|(name, ip)| (name.to_string(), ip.parse().unwrap())).collect(),
+            route.parse().ok()).iter().map(ToString::to_string).collect()
     }
 
-    if iface_lower.starts_with("wl")
-        || iface_lower.contains("wifi")
-        || iface_lower.contains("wi-fi")
-        || iface_lower.starts_with("en")
-        || iface_lower.starts_with("eth")
-    {
-        score += 30;
+    #[test]
+    fn lan_beats_routed_tunnels_containers_and_link_local() {
+        for name in ["vEthernet (WSL)", "Hyper-V Virtual Ethernet", "docker0", "br-1",
+            "VirtualBox Host-Only Ethernet", "VMware Network Adapter VMnet8",
+            "Tailscale", "WireGuard", "wg0", "Hamachi", "Mullvad VPN", "tun0"] {
+            for (lan, ip) in [("Wi-Fi", "172.31.0.2"), ("enp4s0", "10.1.1.2"),
+                ("Ethernet 2", "192.168.10.8"), ("wlan0", "172.16.0.3")] {
+                let ranked = rank(&[(name, "192.168.0.1"), (lan, ip), ("en1", "169.254.1.2")],
+                    "192.168.0.1");
+                assert_eq!(ranked[0], ip, "{name}");
+                assert_eq!(ranked.len(), 3);
+            }
+        }
     }
-    if iface_lower.starts_with("tun")
-        || iface_lower.starts_with("wg")
-        || iface_lower.contains("tailscale")
-        || iface_lower.contains("vpn")
-    {
-        // Prefer physical Wi-Fi / LAN interface for phones on the same home Wi-Fi.
-        score -= 40;
+
+    #[test]
+    fn route_breaks_lan_ties_and_hotspots_survive_offline() {
+        assert_eq!(rank(&[("Wi-Fi", "192.168.1.1"), ("eth0", "10.42.0.1")], "192.168.1.1")[0], "192.168.1.1");
+        assert_eq!(rank(&[("Punto de acceso", "172.20.10.2"), ("docker0", "172.17.0.1")], "")[0], "172.20.10.2");
+        assert_eq!(rank(&[], "10.10.0.2"), ["10.10.0.2"]);
+        assert!(rank(&[("en1", "172.32.1.2"), ("lo", "127.0.0.1"), ("eth0", "::1")], "0.0.0.0").is_empty());
     }
-    score
 }

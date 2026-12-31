@@ -627,10 +627,14 @@ mod tests {
                 in_party: true,
                 party_member_count: 2,
                 party_started_at_ms: Some(1_750_000_100_000),
+                combat_elapsed_ms: 0,
                 party_total_loot_silver: 0,
                 zone_name: Some("Oakcopse".to_string()),
                 party_members: vec![
                     LiveCombatPlayer {
+                        is_local: false,
+                        fame: None,
+                        estimated_fame: 0,
                         player_id: None,
                         is_leader: false,
                         player_name: "Eldrin".to_string(),
@@ -645,6 +649,9 @@ mod tests {
                         looted_items: vec![],
                     },
                     LiveCombatPlayer {
+                        is_local: false,
+                        fame: None,
+                        estimated_fame: 0,
                         player_id: None,
                         is_leader: true,
                         player_name: "Luna".to_string(),

@@ -1018,6 +1018,9 @@ export interface PartyLootFeedItem {
 export type PartyRole = "healer" | "tank" | "support" | "dps" | "unknown";
 
 export interface LiveCombatPlayer {
+  is_local?: boolean;
+  fame?: number | null;
+  estimated_fame?: number;
   direct_silver: number;
   role: PartyRole;
   player_id: string | null;
@@ -1037,6 +1040,7 @@ export interface CombatLootLiveUpdate {
   in_party: boolean;
   party_member_count: number;
   party_started_at_ms: number | null;
+  combat_elapsed_ms: number;
   party_total_loot_silver?: number;
   zone_name: string | null;
   party_members: LiveCombatPlayer[];

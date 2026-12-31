@@ -11,7 +11,6 @@ import {
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { EmptyStateArt } from "./BannerArt";
 import { SlidingIndicator } from "./TopNav";
-import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
 import { liveLootDisplay, sortSessionLoot, resourceSummary, untradableLoot } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
@@ -57,7 +56,7 @@ const PickupRows = memo(function PickupRows({ items, language, grouped }: {
         const rarity = chests.find(([key]) => key === item.chestRarity);
         return (
           <li key={grouped ? item.itemId : item.id}
-            className="wl-defer flex items-center gap-3 py-2.5 text-[13px] [contain-intrinsic-block-size:auto_60px]">
+            className="flex items-center gap-3 py-2.5 text-[13px]">
             <AlbionItemIcon itemId={icon} quality={item.quality} size={40} alt={name} hideTitle
               className="border-0! bg-transparent!" />
             <div className="min-w-0 flex-1">
@@ -72,7 +71,7 @@ const PickupRows = memo(function PickupRows({ items, language, grouped }: {
             </div>
             <span className="text-zinc-300">×{number(item.quantity)}</span>
             <strong className="font-display w-[22%] text-right text-[15px] text-ice wrap-anywhere">
-              {!bound && item.estimatedSilver > 0 ? number(item.estimatedSilver) : "—"}
+              {bound ? "—" : item.estimatedSilver > 0 ? number(item.estimatedSilver) : t.officerUnknownValue}
             </strong>
           </li>
         );
@@ -144,7 +143,7 @@ const SessionLoot = memo(function SessionLoot({
             <dd className="font-display font-semibold text-ice">{amount === null ? "—" : number(amount)}</dd>
           </div>)}
       </dl>}
-      <div key={tab + byValue} className="min-h-0 flex-1 overflow-auto rounded-b-2xl border-t border-white/[0.08]">
+      <div key={tab + byValue} className="loot-scroll min-h-0 flex-1 overflow-auto rounded-b-2xl border-t border-white/[0.08]">
         {!!items.length && <PickupRows items={items} language={language} grouped={!!summary} />}
         {!items.length && (
           <div className="relative isolate flex min-h-full flex-col items-start justify-end overflow-hidden p-[clamp(28px,3vw,60px)]">
@@ -191,10 +190,7 @@ export const CombatLootSession = memo(function CombatLootSession({
     elapsedMs === session.elapsedMs && session.famePerHour !== null
       ? session.famePerHour
       : computeHourlyRate(session.totalFame, elapsedMs);
-  const dps =
-    elapsedMs === session.elapsedMs
-      ? session.dps
-      : perSecond(session.damageDealt, elapsedMs);
+  const dps = session.dps;
   const metrics = [
     {
       label: t.sessionTime,

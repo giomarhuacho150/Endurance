@@ -1428,7 +1428,13 @@ dialog.endurance-scrim.endurance-glass-elevated {
    the scene again for each row or sticky header. */
 .loot-surface,
 .loot-scroll,
-.loot-scroll > li {
+.loot-scroll > li,
+.loot-scroll > li > button,
+.chest-player-card,
+.chest-player-card .overflow-y-auto {
+  transform: none !important;
+  will-change: auto !important;
+  transition: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }

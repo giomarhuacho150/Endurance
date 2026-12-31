@@ -92,6 +92,7 @@ interface LootSplitStudioProps {
   initialParticipantNames?: string[];
   missingPlayers: ReceiptMissingPlayer[];
   onClose: () => void;
+  allowExample?: boolean;
   onClearSample?: () => void;
   onSplitSaved?: (record: PingSplitRecord) => void;
 }
@@ -335,6 +336,7 @@ function StudioDraft({
   missingPlayers: initialMissing,
   chest,
   onClose,
+  allowExample,
   onClearSample,
   onSplitSaved,
   onLoadSample,
@@ -373,6 +375,9 @@ function StudioDraft({
   const [fromSession, setFromSession] = useState(
     initialChestSilver > 0 && chest.members.length > 0,
   );
+  const [fixedCosts, setFixedCosts] = useState(0);
+  const netPot = Math.max(0, chestSilver - fixedCosts);
+  const costsLabel = es ? "Gastos / costos fijos" : "Fixed costs";
   const [bankRepair, setBankRepair] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>();
   const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: preset.reserveBps });
@@ -444,7 +449,7 @@ function StudioDraft({
   const saved = useRef("");
   const operation = useRef(false);
   const copyingPayout = useRef(false);
-  const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle, objectives]);
+  const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle, objectives, chestSilver, fixedCosts]);
   const included = guildOnly ? roster.length : roster.filter((p) => p.role !== "excluded").length;
   const canCalculate = guildOnly || included > 0;
   const [response, setResponse] = useState<{
@@ -463,7 +468,7 @@ function StudioDraft({
       activity: studioActivity,
       valuation: {
         mode: "manual_closed_price",
-        closed_silver: chestSilver,
+        closed_silver: netPot,
       },
       expenses: [
         { label: repairLabel, amount_silver: bankRepair, reimburse_to: null },
@@ -520,7 +525,7 @@ function StudioDraft({
       studioActivity,
       repairLabel,
       taxLabel,
-      chestSilver,
+      netPot,
       bankRepair,
       repairsOrder,
       tax,
@@ -537,7 +542,7 @@ function StudioDraft({
 
   useEffect(() => {
     if (!canCalculate) return;
-    if (![chestSilver, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
+    if (![chestSilver, fixedCosts, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
       setResponse({ calculation, input, missingPlayers, error: es
         ? "Revisa los importes de plata. El reparto necesita números enteros dentro del límite."
         : "Check the silver amounts. The split requires whole numbers within range." });
@@ -545,7 +550,7 @@ function StudioDraft({
     }
     if (
       fixedTax &&
-      fixedTax > chestSilver - (repairsOrder === "before_tax" ? bankRepair : 0)
+      fixedTax > netPot - (repairsOrder === "before_tax" ? bankRepair : 0)
     ) {
       setResponse({
         calculation,
@@ -578,11 +583,12 @@ function StudioDraft({
         nontradableToGuild: result.nontradable_to_guild_silver,
         missingPlayers,
         repairsOrder,
-        gross: result.effective_gross_silver,
+        gross: chestSilver,
+        fixedCosts,
         repair: result.expenses_total_silver - fixedTax,
         guildTax: result.guild_tax_silver + fixedTax,
         uncoveredExpenses: result.uncovered_expenses_silver,
-        totalDeductions: result.total_deductions_silver,
+        totalDeductions: result.total_deductions_silver + (chestSilver - netPot),
         netAfterRepair: result.net_after_expenses_silver + fixedTax,
         players: included,
         callerPct: appliedCaller.kind === "percent" ? appliedCaller.bps / 100 : 0,
@@ -635,6 +641,8 @@ function StudioDraft({
     fixedTax,
     bankRepair,
     chestSilver,
+    fixedCosts,
+    netPot,
     language,
     es,
     recordId,
@@ -957,7 +965,7 @@ function StudioDraft({
           selectedActivity={studioActivity}
           objectives={preset.objectives ? objectives : 0}
           onSync={syncAudit}
-          onLoadSample={onLoadSample}
+          onLoadSample={allowExample ? onLoadSample : undefined}
           onReturn={returnToSplit}
         />
         <div
@@ -1000,6 +1008,10 @@ function StudioDraft({
                       setFromSession(false);
                     }}
                   />
+                  <label className={field}>
+                    {costsLabel}
+                    <Money language={language} label={costsLabel} value={fixedCosts} onChange={setFixedCosts} />
+                  </label>
                 </div>
               </div>
               {preset.objectives && (

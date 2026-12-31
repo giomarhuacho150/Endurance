@@ -608,7 +608,8 @@ impl ItemCatalog {
         if upper == "OVERGIVENTOMEMETA" {
             return ("Tome".into(), "Tomo".into());
         }
-        if upper.starts_with("TREASURE_") || upper.ends_with("_SILVERBAG_NONTRADABLE")
+        if upper.starts_with("TREASURE_") || upper.ends_with("_NONTRADABLE")
+            || upper.contains("_RANDOM_DUNGEON_SOLO_TOKEN_D1") || upper == "T8_MOUNTUPGRADE_HORSE_CURSE"
             || upper.contains("_MOUNT_") || upper.contains("_JOURNAL_") || upper.contains("_SKILLBOOK_")
         {
             if let Some(names) = crate::economy::chest_items::localized_loot_names(&upper) {
@@ -1395,6 +1396,7 @@ const NON_QUALITY_PREFIXES: &[&str] = &[
     "ALCOHOL",
     "HERB_",
     "LOOTCHEST_",
+    "MOUNTUPGRADE_",
     "RANDOM_DUNGEON_",
     "DUNGEON_TOKEN",
     "ROYAL_SIGIL",
@@ -1455,6 +1457,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         "ALCOHOL",
         "HERB_",
         "LOOTCHEST_",
+        "MOUNTUPGRADE_",
         "RANDOM_DUNGEON_",
         "DUNGEON_TOKEN",
         "ROYAL_SIGIL",
@@ -1526,6 +1529,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
 /// - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
 pub fn item_max_enchantment(item_id: &str) -> u8 {
     let (tier, rest) = split_tier_and_rest(item_id);
+    if (6..=8).contains(&tier) && rest == "RANDOM_DUNGEON_SOLO_TOKEN_D1" { return 4; }
     if tier == 0 || rest.is_empty() || is_non_enchantable_misc(&rest) {
         return 0;
     }

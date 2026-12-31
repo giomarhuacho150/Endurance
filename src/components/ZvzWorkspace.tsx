@@ -1,7 +1,7 @@
 import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronRight, X } from "lucide-react";
-import { liveLootDisplay } from "../lib/albionItems";
+import { liveLootDisplay, untradableLoot } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import { createCtaSample } from "../lib/zvzExample";
@@ -173,7 +173,7 @@ function LooterDetails({ row, language, onClose }: { row: OfficerRow; language: 
               <span className="min-w-24 shrink-0 text-right font-display text-[15px] font-semibold tabular-nums text-ice">
                 {event.source === "nontradable"
                   ? event.nontradable_silver ? fmt(event.nontradable_silver) : "—"
-                  : event.estimated_unit_value ? fmt(event.quantity * event.estimated_unit_value) : t.officerUnknownValue}
+                  : untradableLoot(event.item_id) ? t.nontradable : event.estimated_unit_value ? fmt(event.quantity * event.estimated_unit_value) : t.officerUnknownValue}
               </span>
             </li>
           );
@@ -184,7 +184,9 @@ function LooterDetails({ row, language, onClose }: { row: OfficerRow; language: 
   );
 }
 
-export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone, onStart }: {
+export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone, allowExample, onFame, onStart }: {
+  allowExample: boolean;
+  onFame: () => void;
   language: Language;
   active: boolean;
   zone: string | null;
@@ -193,7 +195,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   const t = TEXT[language];
   const [activeTab, setActiveTab] = useState<"guild" | "allies" | "external">("guild");
   const [sample, setSample] = useState<{ now: number; scope: ZvzSnapshot["scope"] }>();
-  const demo = useMemo(() => sample && createCtaSample(sample.now, sample.scope), [sample]);
+  const demo = useMemo(() => allowExample && sample ? createCtaSample(sample.now, sample.scope) : undefined, [allowExample, sample]);
   const live = useOfficerLedger(active && !demo);
   const snapshot = demo ?? live.snapshot;
   const offline = !demo && live.offline;
@@ -240,14 +242,15 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
             {demo ? <span role="status" className="bg-black/55 px-2.5 py-1 rounded">{t.localSample}</span> : zone && <span>{zone}</span>}
-            <button type="button" className={demo ? secondary : action + " border-sapphire/60 bg-[#173461]/95 text-ice hover:bg-[#244e89]"} disabled={live.pending}
+            {!demo && <button type="button" className={secondary} onClick={onFame}>{t.sessionFame}</button>}
+            {allowExample && !live.snapshot?.guild_loot.length && !live.snapshot?.external_loot.length && !live.snapshot?.chests_opened && <button type="button" className={demo ? secondary : action + " border-sapphire/60 bg-[#173461]/95 text-ice hover:bg-[#244e89]"} disabled={live.pending}
               title={t.localSample}
               onClick={() => {
                 setActiveTab("guild");
                 setSample(demo ? undefined : { now: Date.now(), scope: "alliance" });
               }}>
               {demo ? t.leaveSample : t.ctaLoad}
-            </button>
+            </button>}
           </div>
         </div>
         <div className="relative grid items-end gap-4 xl:grid-cols-[minmax(0,1fr)_auto]">

@@ -1502,6 +1502,13 @@ async fn cmd_fetch_battle_detail(
 }
 
 #[tauri::command]
+async fn cmd_session_kill_fame(
+    state: State<'_, AppState>, server: AlbionServer, id: String, guild: bool, since: i64,
+) -> Result<std::collections::BTreeMap<String, i64>, String> {
+    state.killboard.session_kill_fame(server, &id, guild, since).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 async fn cmd_fetch_kill_detail(
     state: State<'_, AppState>,
     server: AlbionServer,
@@ -2246,6 +2253,7 @@ pub fn run() {
             cmd_fetch_battles,
             cmd_fetch_battle_detail,
             cmd_fetch_battle_notable_kills,
+            cmd_session_kill_fame,
             cmd_fetch_kill_detail,
             cmd_fetch_supporters,
             cmd_open_external_url,

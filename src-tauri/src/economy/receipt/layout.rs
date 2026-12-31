@@ -375,6 +375,11 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
             svg.text(label, (x, 318), MEDIUM, 21., SOFT, 280);
             svg.write(&format_silver(amount, lang), (x + 340, 318), (DISPLAY, 29., PEARL), 120, "end", true);
         }
+        for (i, entry) in entries.iter().enumerate() {
+            let x = if i == 0 { EDGE } else { frame / 2 };
+            svg.text(&entry.label, (x, 366), MEDIUM, 21., SOFT, 280);
+            svg.write(&format_silver(entry.amount, lang), (x + 340, 366), (DISPLAY, 29., PEARL), 150, "end", true);
+        }
         return;
     }
 
@@ -664,13 +669,13 @@ fn missing_items(svg: &mut Svg, receipt: &Receipt, layout: &Layout, title: &str)
 
 pub(super) fn foreground_svg(receipt: &Receipt) -> Result<(String, Layout), String> {
     if receipt.summary.len() > 32 || FONTS.faces().count() != 5
-        || (receipt.deposit && (receipt.audit || !receipt.payouts.is_empty() || !receipt.summary.is_empty()))
+        || (receipt.deposit && (receipt.audit || !receipt.payouts.is_empty() || receipt.summary.len() > 2))
         || receipt.audit != receipt.headings.is_some()
         || (receipt.audit && receipt.summary.len() > 3)
     {
         return Err("Comprobante no válido".into());
     }
-    let entries: Vec<_> = receipt.summary.iter().filter(|e| e.amount != 0).collect();
+    let entries: Vec<_> = receipt.summary.iter().filter(|e| e.amount != 0 || e.show_zero).collect();
     // Legacy receipts can have a summary without per-player markers.
     let show_pending_footer = !receipt.deposit && !receipt.pending.is_empty()
         && !receipt.payouts.iter().any(|player| !player.pending.is_empty());

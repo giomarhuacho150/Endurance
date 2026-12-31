@@ -720,6 +720,19 @@ fn tracker_syncs_party_and_tracks_combat_damage_healing_and_loot() {
     assert_eq!(tank.looted_items.len(), 1);
     assert_eq!(tank.looted_items[0].item_id, "T8_2H_CLEAVER_HELL");
 
+    use Protocol16Value::{Bool, Long};
+    assert!(eldrin.is_local && !tank.is_local);
+    let local = event(82, [(0, Long(10)), (2, Long(100_000)), (5, Bool(true)), (10, Long(30_000))]);
+    tracker.process_message(&local, 45_100, &catalog, &db);
+    let remote = event(82, [(0, Long(11)), (2, Long(120_000))]);
+    tracker.process_message(&remote, 45_200, &catalog, &db);
+    let updated = tracker.build_combat_loot_update(45_300);
+    let member = |name| updated.party_members.iter().find(|p| p.player_name == name).unwrap();
+    assert_eq!(tracker.build_live_session_payload(45_300).total_fame, 18);
+    assert_eq!(member("IronWall").fame, Some(12));
+    assert_eq!(member("HolyLight").fame, None);
+    assert_eq!(member("HolyLight").estimated_fame, 10);
+
     // PartyDisbanded clears party state
     let disband = encode_albion_event(231, &[]);
     let udp = wrap_reliable_udp(4, 99, &disband);
@@ -1941,7 +1954,7 @@ fn party_lifecycle_uses_confirmed_guids_and_keeps_solo_combat_separate() {
     let solo = tracker.build_live_session_payload(2000);
     assert_eq!(
         (solo.damage_dealt, solo.healing_done, solo.dps),
-        (200, 75, 100)
+        (200, 75, 0)
     );
     let ids = |ids: &[u8]| ByteArray(ids.iter().flat_map(|&id| [id; 16]).collect());
     let joined = event(
@@ -1975,6 +1988,7 @@ fn party_lifecycle_uses_confirmed_guids_and_keeps_solo_combat_separate() {
     let roster = check(&tracker, 3);
     assert!(roster[0].is_leader);
     assert_eq!(roster[2].damage, 200);
+    assert_eq!(tracker.build_live_session_payload(2402).damage_dealt, roster[2].damage);
     let wrong_guid = event(234, [(1, ids(&[9])), (2, String("Luna".into()))]);
     tracker.process_message(&wrong_guid, 2450, &catalog, &db);
     check(&tracker, 3);
@@ -3048,7 +3062,8 @@ fn mid_party_silver_then_order_and_member_updates_do_not_admit_bystanders() {
     }
     let group = tracker.build_combat_loot_update(6);
     assert_eq!(group.party_member_count, 4);
-    assert_eq!(group.party_total_loot_silver, 360);
+    assert_eq!(group.party_total_loot_silver, 361);
+    assert_eq!(tracker.build_live_session_payload(6).estimated_silver, 1);
     assert_eq!(
         tracker.build_live_session_payload(6).loot_bags.bags_opened,
         0
@@ -3056,7 +3071,7 @@ fn mid_party_silver_then_order_and_member_updates_do_not_admit_bystanders() {
     tracker.process_message(&event(231, [(1, Int(42))]), 7, &catalog, &db);
     tracker.process_message(&stranger, 8, &catalog, &db);
     assert!(!tracker.is_in_party());
-    assert_eq!(tracker.build_live_session_payload(9).estimated_silver, 0);
+    assert_eq!(tracker.build_live_session_payload(9).estimated_silver, 1);
 }
 
 #[test]
@@ -3254,7 +3269,7 @@ fn party_direct_silver_pairs_local_notifications_and_keeps_each_fraction_separat
         coins("Luna", 15_000),
         coins("Luna", -50_000),
         coins("Stranger", 500_000),
-        // PartySilverGained is a membership signal, never a second pickup.
+        // PartySilverGained mirrors this same pickup.
         event(237, [(1, Int(123_000))]),
         world_drop("Luna", "Boss", Int(366), 2),
         world_drop("Luna", "Boss", Int(366), 0),
@@ -3966,4 +3981,57 @@ fn only_a_finished_outgoing_trade_labels_the_matching_balance_drop() {
     let spent = tracker.build_live_session_payload(200).silver_spent;
     assert_eq!(spent.trades, 50);
     assert_eq!(spent.other, 100);
+}
+
+#[test]
+fn party_rates_stop_at_last_hit_and_shared_silver_pairs_in_any_order() {
+    use Protocol16Value::{Bool, Int, Long, String, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    let joined = event(230, [(9, StringArray(vec!["eldrinsilver".into(), "Luna".into()]))]);
+    tracker.process_message(&joined, 10, &catalog, &db);
+    let hit = event(6, [(0, Int(300)), (2, Int(-200)), (6, Int(37439))]);
+    for time in [10_000, 12_000] {
+        tracker.process_message(&hit, time, &catalog, &db);
+    }
+    for msg in [
+        event(237, [(1, Long(30_000))]),
+        event(237, [(1, Long(30_000))]),
+        event(278, [(2, String("eldrinsilver".into())), (3, Bool(true)), (5, Long(30_000))]),
+        event(62, [(0, Int(37439)), (3, Long(30_000))]),
+    ] {
+        tracker.process_message(&msg, 20_000, &catalog, &db);
+    }
+    let solo = tracker.build_live_session_payload(60_000);
+    let party = tracker.build_combat_loot_update(60_000);
+    assert_eq!(party.combat_elapsed_ms, 2_000);
+    assert_eq!((solo.damage_dealt, solo.dps), (400, 200));
+    assert_eq!((solo.estimated_silver, party.party_total_loot_silver), (6, 6));
+    tracker.reset_session(70_000);
+    assert_eq!(tracker.build_combat_loot_update(71_000).combat_elapsed_ms, 0);
+}
+
+#[test]
+fn live_feed_keeps_overlap_and_all_pickups_for_audit() {
+    use Protocol16Value::{Int, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    let take = event(62, [(0, Int(37439)), (3, Long(10_000))]);
+    tracker.process_message(&take, 1, &catalog, &db);
+    tracker.process_message(&event(237, [(1, Int(10_000))]), 2, &catalog, &db);
+    assert_eq!(tracker.build_live_session_payload(2).estimated_silver, 1);
+    assert_eq!(tracker.build_combat_loot_update(2).party_total_loot_silver, 1);
+    let drop = world_drop("eldrinsilver", "Boss", Int(366), 1);
+    tracker.process_message(&drop, 3, &catalog, &db);
+    let first = tracker.take_combat_update(4);
+    for i in 1..=160 {
+        tracker.process_message(&drop, i * 2_000, &catalog, &db);
+    }
+    let burst = tracker.take_combat_update(330_000);
+    assert_eq!(burst.party_loot_feed.len(), 161);
+    assert_eq!(burst.party_loot_feed.last(), first.party_loot_feed.first());
+    assert_eq!(tracker.take_combat_update(340_000).party_loot_feed.len(), 150);
+    assert_eq!(tracker.combat_loot_snapshot(340_000, usize::MAX).party_loot_feed.len(), 161);
 }

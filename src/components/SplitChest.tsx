@@ -1,3 +1,4 @@
+import { useChestPages } from "./useChestPages";
 import { exportFolderNotice } from "../lib/tauri";
 import { pickupsSince } from "../lib/partyHistory";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +17,6 @@ import { activityLabel, formatCompactSilver, formatSilver, TEXT } from "../lib/i
 import { api } from "../lib/tauri";
 import {
   addCombatLoss,
-  appendChestPage,
   itemName,
   removeCombatLoss,
   withdrawalLabel,
@@ -67,6 +67,7 @@ export interface SplitChestSnapshot extends PartyAuditSource {
   initialReview?: boolean;
   objectives?: number;
   raw: string;
+  pages?: number;
   filter: AuditWindow;
   feed: PartyLootFeedItem[];
   activity: ActivityProfile;
@@ -113,7 +114,7 @@ interface ChestProps {
   selectedActivity?: ActivityProfile;
   objectives?: number;
   onReturn: () => void;
-  onLoadSample: () => void;
+  onLoadSample?: () => void;
   onSync: (pending: ReceiptMissingPlayer[], bound: NontradableTotal[]) => void;
 }
 
@@ -226,8 +227,7 @@ export const SplitChest = memo(function SplitChest({
   const es = language === "es";
   const paste = useRef<HTMLTextAreaElement>(null);
   const [detail, setDetail] = useState<string>();
-  const [raw, setRaw] = useState(chest.raw);
-  const [appending, setAppending] = useState(false);
+  const { raw, replace, pastePage, pages, warning } = useChestPages(chest.raw, es, chest.pages);
   const [selection, setSelection] = useState<WindowSelection>({ kind: "auto" });
   const [showCustomRange, setShowCustomRange] = useState(false);
   const [customStart, setCustomStart] = useState("");
@@ -344,20 +344,17 @@ export const SplitChest = memo(function SplitChest({
     if (!active || chest.sample) return;
     paste.current?.focus({ preventScroll: true });
     paste.current?.select();
-  }, [active, chest.sample, appending]);
+  }, [active, chest.sample]);
 
   function updateLog(text: string, append = false) {
-    setAppending(false);
-    const next = append ? appendChestPage(raw, text) : text;
-    if (next === raw) return;
+    if (!append) replace(text);
     setReviewTab("all");
     if (!append || selection.kind === "window") {
       setSelection({ kind: "auto" });
       setShowCustomRange(false);
     }
     setResult(undefined);
-    if (!next.trim()) onSync([], personalLoot(chest.members));
-    setRaw(next);
+    if (!text.trim()) onSync([], personalLoot(chest.members));
   }
 
   useEffect(() => {
@@ -368,11 +365,11 @@ export const SplitChest = memo(function SplitChest({
       const text = event.clipboardData?.getData("text/plain");
       if (!text?.trim()) return;
       event.preventDefault();
-      updateLog(text, appending);
+      void pastePage(text).then(next => { if (next) updateLog(next, true); });
     }
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
-  }, [active, raw, detail, chest.sample, appending, selection]);
+  }, [active, raw, detail, chest.sample, selection, pastePage]);
 
   useEffect(() => {
     // Finish a pasted log even if the player immediately returns to the split.
@@ -790,7 +787,7 @@ export const SplitChest = memo(function SplitChest({
             <div key={label}>
               <dt>{label}</dt>
               <dd className="font-display mt-1 text-lg font-semibold text-white">
-                {amount == null ? "—" : formatSilver(amount, language)}
+                {amount == null ? "—" : formatSilver(amount, language) + (es ? " uds." : " units")}
               </dd>
             </div>
           ))}
@@ -810,33 +807,29 @@ export const SplitChest = memo(function SplitChest({
                 onClick={() => updateLog("")}
                 className="text-[11.5px] font-medium text-zinc-300 hover:text-white"
               >
-                {es ? "Limpiar" : "Clear"}
+                {es ? "Limpiar registro" : "Clear log"}
               </button>
             )}
           </div>
+          {!chest.sample && <span>{es ? "Páginas pegadas: " : "Pages pasted: "}{pages}</span>}
+          {warning && <span role="status">{warning}</span>}
           <textarea
             id="chest-log-textarea"
             ref={paste}
             readOnly={chest.sample}
             spellCheck={false}
-            value={appending ? "" : raw}
-            aria-label={appending ? t.pasteNextChestPage : t.chestLogLabel}
+            value={raw}
+            aria-label={t.chestLogLabel}
             aria-describedby={showPageHint ? "chest-page-hint" : undefined}
             rows={5}
             className="wl-input block min-h-32 w-full grow resize-none overflow-y-auto rounded-lg p-2.5 text-xs leading-relaxed"
-            placeholder={appending ? t.pasteNextChestPage : t.chestLogPaste}
-            onChange={(e) => updateLog(e.target.value, appending)}
+            placeholder={t.chestLogPaste}
+            onChange={(e) => updateLog(e.target.value)}
           />
-          {hasLog && !chest.sample && (
-            <button type="button" className="self-start py-1 text-zinc-200 hover:text-white"
-              onClick={() => setAppending(!appending)}>
-              {appending ? t.cancelChestPage : t.appendChestPage}
-            </button>
-          )}
         </div>
         {showPageHint && (
           <p id="chest-page-hint" className="shrink-0 text-xs leading-relaxed text-zinc-300">
-            {t.chestPageHint}
+            {es ? "Pega cada página del cofre con Ctrl+V para acumular los depósitos." : "Paste each chest page with Ctrl+V to accumulate deposits."}
           </p>
         )}
 
@@ -901,7 +894,7 @@ export const SplitChest = memo(function SplitChest({
           </div>
         )}
 
-        {!hasLog && !chest.sample && !totals.quantity && (
+        {onLoadSample && !hasLog && !chest.sample && !totals.quantity && (
           <button type="button" onClick={onLoadSample}
             className="self-start text-xs font-medium text-zinc-200 underline underline-offset-4 hover:text-white">
             {t.roamingSample}

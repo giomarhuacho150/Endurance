@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { compareItemPower, equalShare, fraction, perSecond, computeHourlyRate } from "../src/lib/combatMath.ts";
 import { listenWithSnapshot } from "../src/lib/liveSnapshot.ts";
 import {
+  compareRanking,
   createExampleParty,
   formatPartyHealingCopy,
   formatPartyRankingCopyText,
@@ -46,7 +47,7 @@ test("preview is independent of the capture model and includes five roles and a 
   for (const item of preview.feed) assert.equal(canonicalItemId(item.item_id), item.item_id);
   const local = preview.rows[0].member;
   const [clean] = partyRowsFor([{ ...local, damage: Infinity, healing: -1, estimated_silver: 0 }]);
-  assert.deepEqual([clean.member.damage, clean.member.healing, clean.silver], [0, 0, 0]);
+  assert.deepEqual([clean.member.damage, clean.member.healing, clean.silver], [0, 0, preview.rows[0].silver]);
   assert.ok(local.damage > 0);
 });
 
@@ -243,4 +244,24 @@ test("live session preserves and propagates cross-character/server profileMismat
   assert.equal(mergeSession(merged, paused), merged);
   const resumed = mergeSession(merged, base);
   assert.equal(resumed.profileMismatch, null);
+});
+
+test("14-player loot uses item values plus silver and breaks ties by lowercase name", () => {
+  const members = Array.from({ length: 14 }, (_, i) => ({
+    player_name: i === 0 ? "zulu" : i === 1 ? "Alpha" : "player" + i,
+    damage: 0, healing: 0, direct_silver: i === 0 ? 100 : 0,
+    estimated_silver: 300000,
+    looted_items: i === 1 ? [{ quantity: 2, estimated_unit_value: 50 }] : [],
+  }));
+  const rows = partyRowsFor(members);
+  assert.equal(rows.reduce((sum, row) => sum + row.silver, 0), 200);
+  for (const metric of ["damage", "healing", "damage_taken", "silver"]) {
+    const rank = rows.map(({ member, silver }) => ({
+      name: member.player_name, value: metric === "silver" ? silver : member[metric],
+    }));
+    const sorted = [...rank].sort(compareRanking);
+    assert.deepEqual(rank.reverse().sort(compareRanking), sorted);
+    assert.equal(sorted[0].name, "Alpha");
+    if (metric === "silver") assert.equal(sorted[1].name, "zulu");
+  }
 });

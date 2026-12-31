@@ -1,6 +1,8 @@
 import {
   buildEnchantedItemId,
   canonicalItemId,
+  cleanLootName,
+  untradableLoot,
   isUnlockNotification,
   parseEnchantmentFromItemId,
 } from "./albionItems.ts";
@@ -12,7 +14,6 @@ import type {
   Language,
   LiveCombatPlayer,
 } from "../types/endurance";
-import { boundKind } from "./zvz.ts";
 
 /**
  * Resolves the canonical Albion icon ID for an audited chest/loot row.
@@ -45,7 +46,7 @@ export function lootOverview(members: LiveCombatPlayer[], includeDirect: boolean
   for (const player of members) {
     if (includeDirect) direct += Math.max(0, player.direct_silver || 0);
     for (const item of player.looted_items) {
-      if (item.quantity <= 0 || isUnlockNotification(item.item_id) || boundKind(item.item_id)) continue;
+      if (item.quantity <= 0 || isUnlockNotification(item.item_id) || untradableLoot(item.item_id)) continue;
       quantity += item.quantity;
       if (item.estimated_unit_value > 0) silver += item.quantity * item.estimated_unit_value;
       else unpriced += item.quantity;
@@ -124,7 +125,7 @@ export function auditRows(rows: PlayerReview[], pendingOnly: boolean) {
 }
 
 export function itemName(item: { item_name: string; enchantment: number }) {
-  const name = item.item_name.trim();
+  const name = cleanLootName(item.item_name);
   return item.enchantment && !name.endsWith("." + item.enchantment)
     ? name + " ." + item.enchantment
     : name;

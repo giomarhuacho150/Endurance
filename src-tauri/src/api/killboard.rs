@@ -939,6 +939,50 @@ impl KillboardClient {
         Ok(hits)
     }
 
+    pub async fn session_kill_fame(
+        &self, server: AlbionServer, id: &str, guild: bool, since: i64,
+    ) -> Result<std::collections::BTreeMap<String, i64>, KillboardError> {
+        if id.is_empty() || id.len() > 128 || !id.bytes().all(|c| c.is_ascii_alphanumeric() || b"-_=".contains(&c)) {
+            return Err(KillboardError::UnexpectedResponse("ID inválido".into()));
+        }
+        let base = server.killboard_base_url();
+        let url = if guild { format!("{base}/events") } else { format!("{base}/players/{id}/kills") };
+        let mut totals = std::collections::BTreeMap::<String, i64>::new();
+        let mut seen = std::collections::HashSet::new();
+        for offset in (0..1000).step_by(50) {
+            let start = offset.to_string();
+            let query = [("guildId", id), ("limit", "50"), ("offset", start.as_str())];
+            let response = self.get_with_retry(&url, if guild { &query } else { &[] }).await?;
+            let events: Vec<KillboardEventRaw> = decode_killboard_json(response).await?;
+            let mut last = events.len() < 50;
+            let previous = seen.len();
+            for event in events {
+                let Ok(at) = chrono::DateTime::parse_from_rfc3339(&event.timestamp) else { continue };
+                if at.timestamp_millis() < since {
+                    last = true;
+                    continue;
+                }
+                if !seen.insert(event.event_id) || (guild && event.killer.guild_id != id) { continue; }
+                let mut credited = false;
+                for member in event.group_members {
+                    if let (Some(name), Some(fame)) = (member.name, member.fame) {
+                        if fame > 0 && !name.is_empty() {
+                            let total = totals.entry(name).or_default();
+                            *total = total.saturating_add(fame);
+                            credited = true;
+                        }
+                    }
+                }
+                if !credited && !event.killer.name.is_empty() && event.total_victim_kill_fame > 0 {
+                    let total = totals.entry(event.killer.name).or_default();
+                    *total = total.saturating_add(event.total_victim_kill_fame);
+                }
+            }
+            if !guild || last || previous == seen.len() { break; }
+        }
+        Ok(totals)
+    }
+
     pub async fn fetch_guild_members(
         &self,
         server: AlbionServer,

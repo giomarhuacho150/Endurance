@@ -71,6 +71,7 @@ export interface SplitReceiptData {
   guildTax?: number;
   objectives?: number;
   nontradableToGuild?: number;
+  fixedCosts?: number;
   uncoveredExpenses?: number;
   repairsOrder?: "before_tax" | "after_tax";
   scoutPct?: number;
@@ -105,6 +106,7 @@ interface ExtendedSplitMetadataV2 {
   guildTax?: number;
   objectives?: number;
   nontradableToGuild?: number;
+  fixedCosts?: number;
   uncoveredExpenses?: number;
   repairsOrder?: RepairsOrder;
   scoutPct?: number;
@@ -188,6 +190,7 @@ function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
         roundingDistributed: parsed.roundingDistributed == null ? undefined : silver(parsed.roundingDistributed),
         scoutPct: Number.isFinite(parsed.scoutPct) ? Math.min(100, Math.max(0, parsed.scoutPct)) : undefined,
         repairsOrder: parsed.repairsOrder === "after_tax" ? "after_tax" : "before_tax",
+        fixedCosts: silver(parsed.fixedCosts),
         uncoveredExpenses: parsed.uncoveredExpenses == null ? undefined : silver(parsed.uncoveredExpenses),
         guildTax: parsed.guildTax == null ? undefined : silver(parsed.guildTax),
         objectives: silver(parsed.objectives),
@@ -240,6 +243,7 @@ export function pingRecordToCardData(
     utcStamp: record.utc_stamp,
     totalDeductions: v2?.totalDeductions,
     guildTax: v2?.guildTax,
+    fixedCosts: v2?.fixedCosts,
     uncoveredExpenses: v2?.uncoveredExpenses,
     repairsOrder: v2?.repairsOrder,
     scoutPct: v2?.scoutPct,
@@ -300,6 +304,7 @@ export function buildSavePayload(
     guildOnly: summary.guildOnly, zone: summary.zone,
     objectives: summary.objectives,
     nontradableToGuild: summary.nontradableToGuild,
+    fixedCosts: summary.fixedCosts,
     uncoveredExpenses: summary.uncoveredExpenses,
     repairsOrder: summary.repairsOrder,
     scoutPct: summary.scoutPct,
@@ -382,8 +387,18 @@ export function roundingNote(language: Language) {
 function allocationLabel(data: SplitReceiptData, language: Language, fallback: string) {
   const t = TEXT[language];
   if ((data.activity === "castles" || data.activity === "zvz") && data.guildTax &&
-      data.guildTax === data.gross - data.repair) return t.presetBank;
+      data.guildTax === Math.max(0, data.gross - (data.fixedCosts ?? 0)) - data.repair) return t.presetBank;
   return data.activity === "world_boss" || data.activity === "zvz" ? t.presetReserve : fallback;
+}
+
+function fixedCostLines(data: SplitReceiptData, language: Language) {
+  const costs = data.fixedCosts ?? 0;
+  if (costs <= 0) return [];
+  const es = language === "es";
+  return [
+    { label: es ? "Gastos / costos fijos" : "Fixed costs", amount: -costs },
+    { label: es ? "Bote neto" : "Net pot", amount: Math.max(0, data.gross - costs), showZero: true },
+  ];
 }
 
 export function receiptBreakdown(data: SplitReceiptData, language: Language) {
@@ -398,6 +413,7 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   if (data.repairsOrder === "after_tax") costs.reverse();
   const ledger = [
     { label: es ? "Total del cofre" : "Gross chest", amount: data.gross },
+    ...fixedCostLines(data, language),
     ...costs,
     { label: TEXT[language].boundRetained, amount: -(data.nontradableToGuild ?? 0) },
     {
@@ -463,7 +479,7 @@ export function formatParticipantAdjustment(
 }
 
 export function isGuildDeposit(data: SplitReceiptData) {
-  return data.guildOnly ?? (data.distributable === 0 && !!data.guildTax && data.guildTax === data.gross - data.repair);
+  return data.guildOnly ?? (data.distributable === 0 && !!data.guildTax && data.guildTax === Math.max(0, data.gross - (data.fixedCosts ?? 0)) - data.repair);
 }
 
 function depositSummary(data: SplitReceiptData, language: Language) {
@@ -498,6 +514,7 @@ export function formatReceiptDiscordText(
       [data.guildName, data.server && serverLabel(data.server, language), data.utcStamp].filter(Boolean).join(" · "),
       "**" + TEXT[language].guildDeposit + " · " + money(deposit.amount) + (es ? " plata**" : " silver**"),
       TEXT[language].participantsTitle + " " + money(data.players) + " · " + TEXT[language].openedChests + " " + money(data.objectives ?? 0),
+      ...fixedCostLines(data, language).map(line => line.label + " · " + money(line.amount)),
       deposit.pending,
     ].filter(Boolean).join("\n");
   }
@@ -521,7 +538,7 @@ export function formatReceiptDiscordText(
       ...bonuses,
       ...(data.remainder === undefined ? [] : [remainder]),
       ...(deficit.amount ? [deficit] : []),
-    ].filter(line => line === total || line.amount !== 0).map((line) => {
+    ].filter(line => line === total || "showZero" in line || line.amount !== 0).map((line) => {
       const sign = line === redistributed && line.amount > 0 ? "+" : "";
       return line.label.padEnd(27) + (sign + money(line.amount)).padStart(17);
     }),
@@ -651,7 +668,7 @@ export function computeReceiptLayoutFromData(
   language: Language,
 ): ReceiptLayoutGeometry {
   const spec = receiptSpec(data, language);
-  const nonZeroSummary = spec.summary.filter((entry) => entry.amount !== 0).length;
+  const nonZeroSummary = spec.summary.length;
   return computeReceiptLayout(
     spec.payouts.length,
     nonZeroSummary,
@@ -690,6 +707,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
           ...(Number.isSafeInteger(data.gross) && data.gross !== 0
             ? [{ label: es ? "Cofre" : "Chest", amount: data.gross }]
             : []),
+          ...fixedCostLines(data, language),
           ...adjustments,
         ]
       : [];
@@ -703,7 +721,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
       language, deposit: true, context: [guild || "Endurance", region].filter(Boolean).join(" · "),
       title: deposit.activity, subtitle: deposit.zone, stamp: data.utcStamp,
       folio: data.folioId || generateFolioId(title), players: data.players, base: data.objectives ?? 0,
-      total: deposit.amount, summary: [], payouts: [], pending: "",
+      total: deposit.amount, summary: fixedCostLines(data, language), payouts: [], pending: "",
     };
   }
   return {

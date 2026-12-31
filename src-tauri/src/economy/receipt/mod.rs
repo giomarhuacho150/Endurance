@@ -45,6 +45,8 @@ struct AuditHeadings {
 
 #[derive(Deserialize)]
 struct Entry {
+    #[serde(default, rename = "showZero")]
+    show_zero: bool,
     label: String,
     amount: i64,
 }

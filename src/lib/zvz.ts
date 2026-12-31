@@ -1,4 +1,4 @@
-import { parseItemTier } from "./albionItems.ts";
+import { parseItemTier, untradableLoot } from "./albionItems.ts";
 import type {
   LiveCombatPlayer, LiveLootedItem, NontradableTotal, PartyLootFeedItem, ZvzLoot, ZvzSnapshot,
 } from "../types/endurance";
@@ -62,7 +62,7 @@ export function summarizeLoot(events: ZvzLoot[]) {
     if (item.looted_in_combat) row.combat++;
     if (addBound(row.bound, item)) {
       addBound(bound, item);
-    } else {
+    } else if (!untradableLoot(item.item_id)) {
       const amount = item.estimated_unit_value * item.quantity;
       if (!item.estimated_unit_value) unpriced += item.quantity;
       row.value += amount;
@@ -86,7 +86,7 @@ export function freezeOfficerLoot({ guild_loot }: Pick<ZvzSnapshot, "guild_loot"
     const stacks = new Map<string, LiveLootedItem>();
     for (const event of row.events) {
       const { item_id, name_es, name_en, enchantment, quality, quantity, timestamp_utc } = event;
-      const price = boundKind(item_id) ? 0 : event.estimated_unit_value;
+      const price = untradableLoot(item_id) ? 0 : event.estimated_unit_value;
       const key = JSON.stringify([item_id, enchantment, quality]);
       const prior = stacks.get(key);
       stacks.set(key, {

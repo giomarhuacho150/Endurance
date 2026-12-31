@@ -17,7 +17,7 @@ export function firstPartyPickup(
   return Number.isFinite(earliest) ? earliest : null;
 }
 
-// A party can survive many rotations of the 80-entry capture buffer. Only
+// A party can survive many rotations of the live capture buffer. Only
 // extend it across an observed overlap, and only for the same roster members.
 type PartyHistory = { feed: PartyLootFeedItem[]; first: number | null };
 let history: PartyHistory = { feed: [], first: null };
@@ -52,7 +52,7 @@ export function observeParty(snapshot: CombatLootLiveUpdate): PartyHistory {
     const names = new Set(members.map(m => m.player_name.toLowerCase()));
     const older = history.feed.slice(overlap + 1)
       .filter(event => names.has(event.player_name.toLowerCase()));
-    combined = [...feed, ...older].slice(0, 4096);
+    combined = [...feed, ...older];
   }
   const first = overlap >= 0 && nextRoster === roster
     ? history.first ?? firstPartyPickup(members, combined)
@@ -104,6 +104,7 @@ export function pickupsSince(
 export function sameParty(a: CombatLootLiveUpdate, b: CombatLootLiveUpdate) {
   return a.connected === b.connected && a.in_party === b.in_party &&
     a.zone_name === b.zone_name && a.party_started_at_ms === b.party_started_at_ms &&
+    a.combat_elapsed_ms === b.combat_elapsed_ms &&
     a.party_member_count === b.party_member_count &&
     a.party_total_loot_silver === b.party_total_loot_silver &&
     a.party_members.length === b.party_members.length &&
@@ -112,6 +113,7 @@ export function sameParty(a: CombatLootLiveUpdate, b: CombatLootLiveUpdate) {
       return m.player_id === n.player_id && m.player_name === n.player_name &&
         m.departed === n.departed && m.is_leader === n.is_leader &&
         m.role === n.role && m.weapon_id === n.weapon_id &&
+        m.is_local === n.is_local && m.fame === n.fame && m.estimated_fame === n.estimated_fame &&
         m.damage === n.damage && m.healing === n.healing && m.damage_taken === n.damage_taken &&
         m.direct_silver === n.direct_silver && m.estimated_silver === n.estimated_silver &&
         m.looted_items.length === n.looted_items.length &&

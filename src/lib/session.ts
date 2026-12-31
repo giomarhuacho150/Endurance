@@ -319,7 +319,7 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
       previous.status === next.status && previous.startedAt === next.startedAt &&
       previous.detectedPlayerName === next.detectedPlayerName && previous.zoneName === next.zoneName &&
       sameProfileMismatch(previous.profileMismatch, next.profileMismatch) &&
-      previous.damageTaken === next.damageTaken && previous.damageDealt === next.damageDealt &&
+      previous.damageTaken === next.damageTaken && previous.damageDealt === next.damageDealt && previous.dps === next.dps &&
       previous.healingDone === next.healingDone && previous.totalFame === next.totalFame &&
       previous.dungeonsCompleted === next.dungeonsCompleted && previous.estimatedSilver === next.estimatedSilver &&
       JSON.stringify(previous.chests) === JSON.stringify(next.chests) &&

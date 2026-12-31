@@ -1,7 +1,7 @@
 {
   "name": "endurance",
   "private": true,
-  "version": "0.9.0-beta.1",
+  "version": "0.9.0-beta.2",
   "description": "Cross-platform open-source Albion Online companion (Rust + Tauri v2 + React)",
   "license": "GPL-3.0",
   "packageManager": "pnpm@12.29.0",

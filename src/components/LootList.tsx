@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { TEXT, formatSilver } from "../lib/i18n";
 import type { Language } from "../types/endurance";
 
@@ -9,10 +9,11 @@ function normalize(text: string) {
 }
 
 // Filter before slicing. Only visible rows create elements or request artwork.
-export function LootList<T>({ items, language, className, searchText, children }: {
+export function LootList<T>({ items, language, className, searchText, liveLimit, children }: {
   items: T[];
   language: Language;
   className: string;
+  liveLimit?: number;
   searchText?: (item: T) => string;
   children: (item: T, index: number) => ReactNode;
 }) {
@@ -22,6 +23,18 @@ export function LootList<T>({ items, language, className, searchText, children }
   const key = normalize(query.trim());
   const matches = key && searchText ? items.filter(item => normalize(searchText(item)).includes(key)) : items;
   const remaining = matches.length - limit;
+  const list = useRef<HTMLUListElement>(null);
+  const previousHead = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (!liveLimit || !node) return;
+    const head = node.firstElementChild;
+    const old = previousHead.current;
+    if (node.scrollTop > 0 && head && old && old !== head && old.parentElement === node) {
+      node.scrollTop += old.getBoundingClientRect().top - head.getBoundingClientRect().top;
+    }
+    previousHead.current = head;
+  }, [items, key, liveLimit]);
   return (
     <>
       {searchText && (items.length > PAGE_SIZE || query) && (
@@ -32,12 +45,12 @@ export function LootList<T>({ items, language, className, searchText, children }
             setLimit(PAGE_SIZE);
           }} />
       )}
-      <ul className={"loot-scroll " + className}>
-        {matches.slice(0, limit).map(children)}
+      <ul ref={list} className={"loot-scroll " + className} style={liveLimit ? { overflowAnchor: "none" } : undefined}>
+        {matches.slice(0, liveLimit ?? limit).map(children)}
         {key && !matches.length && <li className="p-3 text-center text-xs text-zinc-300">{t.lootNoMatches}</li>}
-        {remaining > 0 && (
+        {!liveLimit && remaining > 0 && (
           <li>
-            <button type="button" className="w-full py-3 text-xs font-medium text-zinc-200 hover:bg-white/5 hover:text-white"
+            <button type="button" className="w-full py-3 text-xs font-medium text-zinc-200 hover:bg-white/5"
               onClick={() => setLimit(n => n + PAGE_SIZE)}>
               {t.lootShowMore.replace("{count}", formatSilver(remaining, language))}
             </button>

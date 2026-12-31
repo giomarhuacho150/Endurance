@@ -16,13 +16,14 @@ import {
   User,
   Users,
 } from "lucide-react";
-import { equalShare, fraction, perSecond } from "../lib/combatMath";
+import { computeHourlyRate, equalShare, fraction, perSecond } from "../lib/combatMath";
 import { formatSilver, TEXT } from "../lib/i18n";
-import { isUnlockNotification, liveLootDisplay, lootIconLabel } from "../lib/albionItems";
-import { formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
-import { copyToClipboard } from "../lib/tauri";
+import { untradableLoot, isUnlockNotification, liveLootDisplay, lootIconLabel } from "../lib/albionItems";
+import { compareRanking, formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
+import { api, copyToClipboard } from "../lib/tauri";
 import { fallbackShortWeaponName, weaponFamilyKey } from "../lib/weapons";
 import type {
+  AlbionServer,
   Language,
   LiveCombatPlayer,
   PartyLootFeedItem,
@@ -31,7 +32,7 @@ import type {
 import { SlidingIndicator } from "./TopNav";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
-type Metric = "damage" | "healing" | "damage_taken" | "silver";
+type Metric = "damage" | "healing" | "damage_taken" | "silver" | "fame";
 type RoleFilter = "all" | "dps" | "healer" | "tank_support";
 
 interface PartyRow {
@@ -95,15 +96,15 @@ function PlayerLoot({ member, language }: { member: LiveCombatPlayer; language: 
   return (
     <LootList language={language} items={drops} searchText={item => item.name}
       className="max-h-[56vh] divide-y divide-white/[0.08] overflow-y-auto px-5 text-sm tabular-nums">
-      {(item, index) => (
-        <li key={index} className="flex items-center gap-3.5 py-2.5">
+      {item => (
+        <li key={item.item_id + ":" + item.quality} className="flex items-center gap-3.5 py-2.5">
           <AlbionItemIcon itemId={item.icon} quality={item.quality} size={44} alt={item.name} />
           <span className="min-w-0 flex-1 text-[15px] font-medium wrap-anywhere text-zinc-100" title={item.name}>
             {lootIconLabel(item.name, item.icon)}
           </span>
           <span className="shrink-0 text-right text-sm font-medium text-zinc-300 tabular-nums">×{formatSilver(item.quantity, language)}</span>
           <strong className="min-w-28 shrink-0 text-right font-display text-base font-semibold tabular-nums text-ice">
-            {item.value > 0 ? formatSilver(item.value, language) : t.officerUnknownValue}
+            {untradableLoot(item.item_id) ? t.nontradable : item.value > 0 ? formatSilver(item.value, language) : t.officerUnknownValue}
           </strong>
         </li>
       )}
@@ -119,6 +120,9 @@ export function PartyWorkspace({
   feed: rawFeed,
   elapsedMs,
   onSplit,
+  session,
+  pvp,
+  initialMode = "damage",
 }: {
   language: Language;
   rows: PartyRow[];
@@ -126,6 +130,9 @@ export function PartyWorkspace({
   zone: string | null;
   feed: PartyLootFeedItem[];
   elapsedMs: number;
+  session?: { active: boolean; elapsed: number; fame: number; rate: number | null };
+  pvp?: { server?: AlbionServer; guild?: string | null; player?: string; since?: number | null; zvz: boolean };
+  initialMode?: Metric;
   onSplit?: (review: boolean) => void;
 }) {
   const es = language === "es";
@@ -138,13 +145,14 @@ export function PartyWorkspace({
   }, [inspected]);
   const activeRows = rows.filter(row => !row.member.departed);
   const composition = ([
+    ["unknown", ROLE_STYLES.unknown[language]],
     ["tank", t.partyTanks], ["healer", t.partyHealers], ["dps", "DPS"], ["support", t.partySupports],
   ] as const).map(([role, plural]) => ({
-    role, plural, count: activeRows.filter(row => row.member.role === role).length,
+    role, plural, count: activeRows.filter(row => (row.member.role ?? "unknown") === role).length,
   })).filter(group => group.count);
   const share = equalShare(silver, rows.length);
   const fmt = (n: number) => formatSilver(n, language);
-  const [mode, setMode] = useState<Metric>("damage");
+  const [mode, setMode] = useState<Metric>(initialMode);
   const [roleFilter, setRoleFilter] = useState<RoleFilter>("all");
 
   const modes = [
@@ -152,6 +160,7 @@ export function PartyWorkspace({
     { key: "healing", label: es ? "Curación" : "Healing" },
     { key: "damage_taken", label: TEXT[language].partyTaken },
     { key: "silver", label: es ? "Botín" : "Loot" },
+    { key: "fame", label: t.sessionFame },
   ] as const;
 
   const roleFilters: { key: RoleFilter; label: string }[] = [
@@ -187,55 +196,72 @@ export function PartyWorkspace({
     );
   }, [enrichedRows, roleFilter]);
 
-  const ranking = useMemo(() => {
-    return filteredRows
-      .map((row) => {
-        const value = mode === "silver" ? row.silver : row.member[mode] ?? 0;
-        return { ...row, value };
-      })
-      .sort((a, b) => b.value - a.value || b.silver - a.silver);
-  }, [filteredRows, mode]);
-
-  const total = ranking.reduce((sum, row) => sum + row.value, 0);
-  const first = ranking[0]?.value ?? 0;
-  const selected = modes.findIndex((m) => m.key === mode);
-  const partyMembers = useMemo(() => rows.map((r) => r.member), [rows]);
-  const partyDamageTotal = useMemo(
-    () => rows.reduce((sum, r) => sum + Math.max(0, Math.trunc(r.member.damage || 0)), 0),
-    [rows],
-  );
-  const partyHealingTotal = useMemo(
-    () => rows.reduce((sum, r) => sum + Math.max(0, Math.trunc(r.member.healing || 0)), 0),
-    [rows],
-  );
-  const [copiedDamage, setCopiedDamage] = useState(false);
-  const [copiedHealing, setCopiedHealing] = useState(false);
-  const damageCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const healingCopyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const { server, guild, player, since, zvz } = pvp ?? {};
+  const [kills, setKills] = useState<Record<string, number> | null>();
   useEffect(() => {
-    return () => {
-      if (damageCopyTimer.current) clearTimeout(damageCopyTimer.current);
-      if (healingCopyTimer.current) clearTimeout(healingCopyTimer.current);
-    };
-  }, []);
-
-  async function handleCopyPartyMetric(kind: "damage" | "healing") {
-    const text =
-      kind === "healing"
-        ? formatPartyHealingCopy(partyMembers, elapsedMs, language)
-        : formatPartyRankingCopyText(partyMembers, "damage", elapsedMs, language);
-    if (!text) return;
-    if (!(await copyToClipboard(text))) return;
-    if (kind === "damage") {
-      setCopiedDamage(true);
-      if (damageCopyTimer.current) clearTimeout(damageCopyTimer.current);
-      damageCopyTimer.current = setTimeout(() => setCopiedDamage(false), 1800);
-    } else {
-      setCopiedHealing(true);
-      if (healingCopyTimer.current) clearTimeout(healingCopyTimer.current);
-      healingCopyTimer.current = setTimeout(() => setCopiedHealing(false), 1800);
+    setKills(undefined);
+    const id = guild || player;
+    if (mode !== "fame" || !id || !server || !since) return;
+    const fetchKills = () => api.sessionKillFame(server, id, !!guild, since);
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      const result = await fetchKills().catch(() => null);
+      if (stopped) return;
+      setKills(result);
+      timer = setTimeout(refresh, 60_000);
     }
+    void refresh();
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [mode, server, guild, player, since]);
+
+  const ranking = useMemo(() => {
+    const credits = new Map(Object.entries(kills ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+    if (mode !== "fame") return filteredRows.map(row => ({
+      ...row, name: row.member.player_name, estimated: false, rate: null,
+      value: mode === "silver" ? row.silver : row.member[mode] ?? 0,
+    })).sort(compareRanking);
+    const source = [...filteredRows];
+    if (zvz && roleFilter === "all") {
+      const roster = new Set(source.map(row => row.member.player_name.toLowerCase()));
+      for (const name of Object.keys(kills ?? {})) {
+        if (!roster.has(name.toLowerCase())) source.push({
+          member: { player_name: name, player_id: null, weapon_id: null, role: "unknown", is_leader: false,
+            direct_silver: 0, damage: 0, healing: 0, looted_items: [] },
+          silver: 0, quantity: 0, role: "unknown", resolvedWeapon: null, weaponLabel: null,
+        });
+      }
+    }
+    return source.map(row => {
+      const { member } = row;
+      const name = member.player_name;
+      const estimated = !pvp && !member.is_local && member.fame == null;
+      const fame = pvp ? credits.get(name.toLowerCase()) ?? 0
+        : member.is_local ? session?.fame ?? 0 : member.fame ?? member.estimated_fame ?? 0;
+      const rate = member.is_local && !pvp && session ? session.rate : computeHourlyRate(fame, session?.elapsed ?? 0);
+      return { ...row, name, value: fame, estimated, rate: pvp && !fame ? null : rate };
+    }).sort(compareRanking);
+  }, [filteredRows, mode, session, pvp, kills, roleFilter, zvz]);
+
+  const total = mode === "silver" ? silver : ranking.reduce((sum, row) => sum + (row.estimated ? 0 : row.value), 0);
+  const selected = modes.findIndex(m => m.key === mode);
+  const [copied, setCopied] = useState<Metric>();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const fameRate = (rate: number | null) => (rate == null ? "—" : fmt(rate)) + " " + t.sessionRateFame;
+  async function handleCopyPartyMetric() {
+    const members = ranking.map(row => row.member);
+    const text = mode === "healing" ? formatPartyHealingCopy(members, elapsedMs, language)
+      : mode === "damage" ? formatPartyRankingCopyText(members, mode, elapsedMs, language)
+      : ["**Endurance · " + modes[selected].label + "**", "```text",
+          ...ranking.filter(row => row.value > 0).map(({ name, value, estimated, rate }, i) =>
+            (i + 1) + ". " + name + " · " + (estimated ? "Est. " : "") + fmt(value) +
+            (mode === "fame" ? " · " + fameRate(rate) : mode === "silver" ? (es ? " plata" : " silver") : "")),
+          "```"].join("\n");
+    if (!text || !(await copyToClipboard(text))) return;
+    setCopied(mode);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setCopied(undefined), 1800);
   }
   const header =
     "flex min-h-[clamp(52px,6.5vh,66px)] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 2xl:px-5";
@@ -338,7 +364,6 @@ export function PartyWorkspace({
         <section className={panel}>
           <div className={header}>
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className={title}>{es ? "Rendimiento" : "Performance"}</h2>
               <div
                 className="flex items-center gap-1"
                 role="group"
@@ -385,7 +410,16 @@ export function PartyWorkspace({
             </div>
           </div>
 
-          <ol className="flex min-h-0 flex-1 flex-col divide-y divide-white/[0.06] overflow-y-auto px-3 2xl:px-3.5">
+          {mode === "damage" && session?.active && !rows.some(row => row.member.damage > 0) && (
+            <p className="px-4 py-2 text-xs text-zinc-400">{es ? "Acércate al combate para capturar el daño de tu party." : "Move closer to combat to capture party damage."}</p>
+          )}
+          {mode === "fame" && pvp && <p role="status" className="px-4 py-2 text-xs text-zinc-400">
+            {!server || !(guild || player) || !since || kills === null
+              ? es ? "Killboard no disponible" : "Killboard unavailable"
+              : kills === undefined ? es ? "Consultando bajas…" : "Loading kills…"
+              : es ? "Fama de bajas confirmadas · Killboard" : "Confirmed kill fame · Killboard"}
+          </p>}
+          <ol className="loot-scroll flex min-h-0 flex-1 flex-col divide-y divide-white/[0.06] overflow-y-auto px-3 2xl:px-3.5">
             {ranking.length === 0 ? (
               <li className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-[13px] text-zinc-400">
                 <Users size={22} strokeWidth={1.5} />
@@ -399,7 +433,7 @@ export function PartyWorkspace({
                   {
                     member,
                     value,
-                    quantity,
+                    estimated, rate, quantity,
                     resolvedWeapon,
                     weaponLabel,
                     role,
@@ -407,9 +441,9 @@ export function PartyWorkspace({
                   i,
                 ) => {
                   const roleMeta = ROLE_STYLES[role];
-                  const leader = i === 0 && first > 0 && value > 0;
+                  const leader = i === 0 && value > 0;
                   const pct = (fraction(value, total) * 100).toFixed(1);
-                  const ratio = fraction(value, first);
+                  const ratio = fraction(value, mode === "damage_taken" ? total : ranking[0].value);
                   const itemLabel = es
                     ? quantity === 1 ? "objeto" : "objetos"
                     : quantity === 1 ? "item" : "items";
@@ -431,7 +465,7 @@ export function PartyWorkspace({
                   } else {
                     lootBreakdown = es ? "Sin botín" : "No loot";
                   }
-                  const secondaryText = mode === "silver"
+                  const secondaryText = mode === "fame" ? fameRate(rate) : mode === "silver"
                     ? lootBreakdown
                     : fmt(perSecond(value, elapsedMs)) + (mode === "damage_taken" ? " " + TEXT[language].partyPerSecond : mode === "damage" ? " DPS" : " HPS");
 
@@ -441,9 +475,9 @@ export function PartyWorkspace({
                     <>
                       <span
                         aria-hidden
-                        className="absolute left-0 bottom-0 h-0.5 w-full origin-left rounded-full motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                        className="absolute left-0 bottom-0 h-0.5 rounded-full"
                         style={{
-                          transform: `scaleX(${ratio})`,
+                          width: `${ratio * 100}%`,
                           background: roleMeta.color,
                         }}
                       />
@@ -494,16 +528,16 @@ export function PartyWorkspace({
                         <strong
                           className="font-display block text-base leading-tight font-bold text-ice 2xl:text-[17px]"
                         >
-                          {fmt(value)}
+                          {estimated && "Est. "}{mode === "fame" && pvp && !value ? "—" : fmt(value)}
                         </strong>
                         <span className="text-[11px] font-medium text-zinc-300">
-                          {es ? pct.replace(".", ",") : pct}%
+                          {mode === "fame" ? (estimated ? es ? "Estimado" : "Estimated" : "") : (es ? pct.replace(".", ",") : pct) + "%"}
                         </span>
                       </span>
                     </>
                   );
                   return (
-                    <li key={id} className="wl-defer shrink-0 [contain-intrinsic-block-size:auto_64px]">
+                    <li key={id} className="shrink-0">
                       {mode === "silver" ? (
                         <button type="button" aria-haspopup="dialog"
                           title={t.partyLootDetails.replace("{player}", member.player_name)}
@@ -528,11 +562,11 @@ export function PartyWorkspace({
             <div className="flex min-w-0 items-baseline gap-2">
               <span className="text-balance">
                 {es
-                  ? ["Daño total", "Curación total", TEXT.es.partyTakenTotal, "Botín total"][selected]
-                  : ["Total damage", "Total healing", TEXT.en.partyTakenTotal, "Total loot"][selected]}
+                  ? ["Daño total", "Curación total", TEXT.es.partyTakenTotal, "Botín total", "Fama medida"][selected]
+                  : ["Total damage", "Total healing", TEXT.en.partyTakenTotal, "Total loot", "Measured fame"][selected]}
               </span>
               <strong className="font-display text-base text-ice">
-                {fmt(total)}
+                {mode === "fame" && pvp && !kills ? "—" : fmt(total)}
               </strong>
             </div>
 
@@ -540,15 +574,15 @@ export function PartyWorkspace({
               <button
                 type="button"
                 aria-live="polite"
-                disabled={partyDamageTotal <= 0}
-                onClick={() => void handleCopyPartyMetric("damage")}
+                disabled={!ranking.some(row => row.value > 0)}
+                onClick={() => void handleCopyPartyMetric()}
                 className={`endurance-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
-                  copiedDamage
+                  copied === mode
                     ? "border-white/40 bg-white/10 text-zinc-50"
                     : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
                 }`}
               >
-                {copiedDamage ? (
+                {copied === mode ? (
                   <>
                     <Check size={12.5} className="shrink-0 text-zinc-50" />
                     <span>{es ? "Copiado" : "Copied"}</span>
@@ -556,31 +590,7 @@ export function PartyWorkspace({
                 ) : (
                   <>
                     <Copy size={12} className="shrink-0 text-zinc-300" />
-                    <span>{es ? "Copiar Daño" : "Copy Damage"}</span>
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                aria-live="polite"
-                disabled={partyHealingTotal <= 0}
-                onClick={() => void handleCopyPartyMetric("healing")}
-                className={`endurance-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
-                  copiedHealing
-                    ? "border-white/40 bg-white/10 text-zinc-50"
-                    : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
-                }`}
-              >
-                {copiedHealing ? (
-                  <>
-                    <Check size={12.5} className="shrink-0 text-zinc-50" />
-                    <span>{es ? "Copiado" : "Copied"}</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy size={12} className="shrink-0 text-zinc-300" />
-                    <span>{es ? "Copiar Curación" : "Copy Healing"}</span>
+                    <span>{es ? "Copiar " : "Copy "}{modes[selected].label}</span>
                   </>
                 )}
               </button>
@@ -592,7 +602,7 @@ export function PartyWorkspace({
           <div className={header}>
             <h2 className={title}>{es ? "Botín en vivo" : "Live loot"}</h2>
           </div>
-          <LootFeed language={language} items={rawFeed} />
+          <LootFeed language={language} items={rawFeed} hasSilver={silver > 0} />
         </section>
       </div>
     </>
@@ -603,19 +613,20 @@ export function PartyWorkspace({
 const LootFeed = memo(function LootFeed({
   items,
   language,
-}: { items: PartyLootFeedItem[]; language: Language }) {
+  hasSilver,
+}: { items: PartyLootFeedItem[]; language: Language; hasSilver: boolean }) {
   const es = language === "es";
   const fmt = (n: number) => formatSilver(n, language);
-  const feed = items.filter(item => !isUnlockNotification(item.item_id));
+  const feed = useMemo(() => items.filter(item => !isUnlockNotification(item.item_id)), [items]);
   return !feed.length ? (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 text-[13px] text-zinc-400">
       <PackageOpen size={28} strokeWidth={1.5} />
-      {es
+      {hasSilver ? TEXT[language].partyDirectSilver : es
         ? "Esperando el primer objeto del grupo"
         : "Waiting for the first party drop"}
     </div>
   ) : (
-    <LootList items={feed} language={language}
+    <LootList items={feed} language={language} liveLimit={150}
       searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}
       className="min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto">
       {item => {
@@ -628,8 +639,8 @@ const LootFeed = memo(function LootFeed({
           item.timestamp.match(/\d{2}:\d{2}:\d{2}/)?.[0] ?? "—";
         return (
           <li
-            key={item.id}
-            className="wl-defer [contain-intrinsic-block-size:auto_64px] flex min-h-[clamp(60px,7.2vh,74px)] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] 2xl:px-5"
+            key={item.picked_at_ms + ":" + item.id}
+            className="flex min-h-[clamp(60px,7.2vh,74px)] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] 2xl:px-5"
           >
             <AlbionItemIcon
               itemId={icon}
@@ -653,7 +664,7 @@ const LootFeed = memo(function LootFeed({
             </div>
             <div className="text-right">
               <div className="font-display text-[15px] font-semibold text-ice">
-                {fmt(item.total_price)}
+                {untradableLoot(item.item_id) ? TEXT[language].nontradable : item.total_price > 0 ? fmt(item.total_price) : TEXT[language].officerUnknownValue}
               </div>
               <time
                 className="text-[11px] text-zinc-400"

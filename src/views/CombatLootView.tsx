@@ -1,3 +1,5 @@
+import { cleanLootName } from "../lib/albionItems";
+import { useChestPages } from "../components/useChestPages";
 import { firstPartyPickup, observeParty, pickupsSince, sameParty } from "../lib/partyHistory";
 import { useDismissLayer } from "../lib/shortcuts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -64,6 +66,7 @@ import {
   type ReceiptMissingPlayer,
 } from "../lib/splitReceipt";
 import {
+  computeHourlyRate,
   hasLiveSessionActivity,
   loadLiveSession,
   mergeSession,
@@ -123,7 +126,7 @@ type CombatLootSubTab = "solo" | "party" | "zvz";
 type RowFilter = "all" | "missing" | "clear";
 
 function formatLootName(name: string, enchantment: number): string {
-  const clean = name.trimEnd();
+  const clean = cleanLootName(name);
   return enchantment > 0 && !clean.endsWith(`.${enchantment}`)
     ? `${clean} .${enchantment}`
     : clean;
@@ -246,7 +249,10 @@ export function CombatLootView({
         const next = frame.party;
         setParty(prev => prev?.history === next.history && sameParty(prev.live, next.live) ? prev : next);
       }
-      if ((frame.session ?? sessionRef.current).status === "active") setNowMs(Date.now());
+      if ((frame.session ?? sessionRef.current).status === "active") {
+        const now = Date.now();
+        setNowMs(prev => frame.session || now - prev >= 1000 ? now : prev);
+      }
     }
     const stopSession = listenWithSnapshot(
       subscribeLiveSessionUpdates,
@@ -267,7 +273,7 @@ export function CombatLootView({
         if (!event) flush();
       },
     );
-    const timer = setInterval(flush, 850);
+    const timer = setInterval(flush, 250);
     document.addEventListener("visibilitychange", flush);
     return () => {
       clearInterval(timer);
@@ -315,7 +321,9 @@ export function CombatLootView({
   const [manualSinceUtc, setManualSinceUtc] = useState(initialUtcHHMM);
   const [detail, setDetail] = useState<"audit" | "history" | null>(null);
 
-  const [rawChestLog, setRawChestLog] = useState("");
+  const { raw: rawChestLog, replace: setRawChestLog, pastePage, pages, warning } = useChestPages("", isEs);
+  const [zvzFame, setZvzFame] = useState(false);
+  useEffect(() => { if (warning) onNotify(warning); }, [warning, onNotify]);
   const [chestPreview, setChestPreview] = useState<ChestParseResult | null>(
     null,
   );
@@ -387,9 +395,7 @@ export function CombatLootView({
     [liveCombatLoot],
   );
   const partyCount = example?.rows.length ?? liveCombatLoot?.party_member_count ?? 0;
-  const partySilver =
-    liveCombatLoot?.party_total_loot_silver ??
-    partyRows.reduce((sum, row) => sum + row.silver, 0);
+  const partySilver = partyRows.reduce((sum, row) => sum + row.silver, 0);
 
   const partyMembers = useMemo(
     () => partyRows.map(({ member }) => member),
@@ -494,6 +500,7 @@ export function CombatLootView({
       setAuditReport(null);
       return;
     }
+    if (chestModalOpen) return;
     const timer = setTimeout(() => {
       void recomputeContent({
         chestRaw: rawChestLog,
@@ -504,7 +511,7 @@ export function CombatLootView({
     }, 150);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTimeFilter, liveLootSignature]);
+  }, [activeTimeFilter, liveLootSignature, rawChestLog, chestModalOpen]);
 
   useEffect(() => {
     if (!auditReport) return;
@@ -558,20 +565,15 @@ export function CombatLootView({
       const text = e.clipboardData?.getData("text/plain") ?? "";
       if (!text.trim()) return;
       e.preventDefault();
-      setDetail("audit");
-      setRawChestLog(text);
-      void recomputeContent({
-        chestRaw: text,
-        deaths: deathLosses,
-        manualRes: resolutions,
-        filter: activeTimeFilter,
+      void pastePage(text).then(next => {
+        if (next) setDetail("audit");
       });
-      onNotify(isEs ? "Cofre pegado y revisado." : "Chest pasted and checked.");
     }
     window.addEventListener("paste", handleWindowPaste);
     return () => window.removeEventListener("paste", handleWindowPaste);
   }, [
     subTab,
+    pastePage,
     example,
     chestModalOpen,
     studioOpen,
@@ -588,19 +590,7 @@ export function CombatLootView({
     try {
       const text = await navigator.clipboard.readText();
       if (text && text.trim().length > 0) {
-        setDetail("audit");
-        setRawChestLog(text);
-        await recomputeContent({
-          chestRaw: text,
-          deaths: deathLosses,
-          manualRes: resolutions,
-          filter: activeTimeFilter,
-        });
-        onNotify(
-          isEs
-            ? "Cofre pegado desde el portapapeles."
-            : "Chest pasted from clipboard.",
-        );
+        if (await pastePage(text)) setDetail("audit");
         return;
       }
     } catch {
@@ -938,7 +928,7 @@ export function CombatLootView({
         initialReview, members: partyMembers, zone: activeZone,
         feed: partyHistory?.feed ?? [],
         activity,
-        raw: rawChestLog,
+        raw: rawChestLog, pages,
         filter: activeTimeFilter,
         deaths: deathLosses,
         resolutions,
@@ -1013,6 +1003,19 @@ export function CombatLootView({
 
   const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
   const inParty = !!liveCombatLoot?.party_members.length;
+  const allowExample = import.meta.env.DEV && !isSessionActive && !sessionHasData && !liveCombatLoot?.connected && !inParty && !rawChestLog;
+  const zvz = subTab === "zvz";
+  const pvp = zvz || ["zvz", "ganking", "castles"].includes(activity);
+  const metrics = {
+    language, rows: partyRows, silver: partySilver, zone: activeZone,
+    feed: partyHistory?.feed ?? [], elapsedMs: liveCombatLoot?.combat_elapsed_ms ?? 0,
+    session: { active: isSessionActive, elapsed: effectiveElapsedMs, fame: session.totalFame,
+      rate: effectiveElapsedMs === session.elapsedMs && session.famePerHour != null
+        ? session.famePerHour : computeHourlyRate(session.totalFame, effectiveElapsedMs) },
+    pvp: pvp ? { server: server ?? playerSnapshot?.server ?? activeProfile?.server,
+      guild: activeProfile?.guild_id || playerSnapshot?.guild_id, player: playerSnapshot?.player_id,
+      since: (zvz ? null : liveCombatLoot?.party_started_at_ms) ?? session.startedAt, zvz } : undefined,
+  };
   const profileMismatch =
     session.profileMismatch ?? listenerStatus?.profile_mismatch ?? null;
 
@@ -1221,11 +1224,11 @@ export function CombatLootView({
                   : "Join a party to track each player’s damage, healing and loot."}
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-3">
-            <button type="button" onClick={() => setExample(createZvZParty())}
+            {allowExample && <button type="button" onClick={() => setExample(createZvZParty())}
               className="wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]">
               <Users size={15} />
               {t.roamingSample}
-            </button>
+            </button>}
             {(isListenerDisabled || needsPermission) && (
               <button
                 type="button"
@@ -1390,6 +1393,8 @@ export function CombatLootView({
             <h3 className="text-[15px] font-semibold text-zinc-100">
               {isEs ? "Revisión del cofre" : "Chest audit"}
             </h3>
+            <span>{isEs ? "Páginas pegadas: " : "Pages pasted: "}{pages}</span>
+            <button type="button" onClick={handleClearContent}>{isEs ? "Limpiar registro" : "Clear log"}</button>
             <span className="font-display text-sm text-zinc-100">
               {formatSilver(activeChestSilver, language)}{" "}
               {isEs ? "plata" : "silver"}
@@ -1519,7 +1524,7 @@ export function CombatLootView({
                                   alt={item.item_name}
                                 />
                                 <span className="max-w-[140px] truncate font-medium text-zinc-50">
-                                  {item.item_name}
+                                  {cleanLootName(item.item_name)}
                                 </span>
                                 <span className="tabular-nums text-[11.5px] font-semibold text-zinc-300">
                                   ×{item.quantity_looted}
@@ -1546,7 +1551,7 @@ export function CombatLootView({
                                   alt={item.item_name}
                                 />
                                 <span className="max-w-[140px] truncate font-medium text-zinc-100">
-                                  {item.item_name}
+                                  {cleanLootName(item.item_name)}
                                 </span>
                                 <span className="tabular-nums text-[11.5px] font-semibold text-zinc-300">
                                   ×{item.quantity_deposited}
@@ -1936,7 +1941,11 @@ export function CombatLootView({
             {renderPartyHistoryCard()}
           </div>
         ) : subTab === "zvz" ? (
-          <ZvzWorkspace language={language} active={!studioOpen} zone={activeZone} onStart={openOfficerStudio} />
+          zvzFame ? <>
+            <button className="self-start py-2 text-sm" onClick={() => setZvzFame(false)}>← {t.combatTabZvz}</button>
+            <PartyWorkspace {...metrics} initialMode="fame" />
+          </> : <ZvzWorkspace language={language} active={!studioOpen} zone={activeZone}
+            allowExample={allowExample} onFame={() => setZvzFame(true)} onStart={openOfficerStudio} />
         ) : detail === "audit" && auditReport ? (
           <>
             {renderChestControls(false)}
@@ -1966,14 +1975,7 @@ export function CombatLootView({
           </>
         ) : inParty ? (
           <>
-            <PartyWorkspace
-              language={language}
-              rows={partyRows}
-              silver={partySilver}
-              zone={activeZone}
-              feed={partyHistory?.feed ?? []}
-              elapsedMs={liveCombatLoot.party_started_at_ms == null ? 0 :
-                Math.max(nowMs, liveCombatLoot.updated_at_ms) - liveCombatLoot.party_started_at_ms}
+            <PartyWorkspace {...metrics}
               onSplit={(review) => openSplit(true, review)}
             />
             {renderChestControls(false)}
@@ -2046,6 +2048,10 @@ export function CombatLootView({
               </div>
 
               <textarea
+                onPaste={event => {
+                  event.preventDefault();
+                  void pastePage(event.clipboardData.getData("text/plain"));
+                }}
                 value={rawChestLog}
                 onChange={(e) => setRawChestLog(e.target.value)}
                 autoFocus
@@ -2104,6 +2110,7 @@ export function CombatLootView({
           initialParticipantNames={split.names}
           missingPlayers={split.missing}
           onClose={() => setSplit(null)}
+          allowExample={allowExample}
           onClearSample={split.chest.officer ? undefined : () => { setExample(null); setSplit(null); }}
           onSplitSaved={split.chest.sample ? undefined : handleSplitSaved}
         />

@@ -46,6 +46,12 @@ export function isUnlockNotification(id: string): boolean {
   return /^\s*UNIQUE[_\s]+UNLOCK[_\s]+/i.test(id);
 }
 
+export function cleanLootName(name: string) {
+  const clean = name.trim().replace(/[_ ]NONTRADABLE(?=@|$)/i, "");
+  if (!/^[\p{L}\d]+(?:-[\p{L}\d]+)+$/u.test(clean)) return clean;
+  return clean.charAt(0).toUpperCase() + clean.slice(1).replaceAll("-", " ");
+}
+
 // Until the catalog resolves a numeric pickup, use the local package icon.
 // The renderer returns a valid question-mark image for these placeholders.
 export function liveLootDisplay(id: string, name: string, es: boolean) {
@@ -53,7 +59,11 @@ export function liveLootDisplay(id: string, name: string, es: boolean) {
   const key = (id.trim() || name.trim()).toUpperCase().replace(/\s+/g, "_").replace(/_RARITY_(\d+)$/, "_RARITY$1");
   const base = key.replace(/@[0-4]$/, "");
   if (/@MOB_/i.test(id + " " + name)) return { icon: "", name: TEXT[lang].itemUnknown };
-  const localized = LOOT_NAMES[base]?.[lang];
+  const tradable = base.replace(/_NONTRADABLE$/, "");
+  if (tradable === "T8_MOUNTUPGRADE_HORSE_CURSE") return { icon: key, name: es ? "Máscara espectral" : "Spectral Mask" };
+  const map = /^T([678])_RANDOM_DUNGEON_SOLO_TOKEN_D1$/.exec(tradable);
+  if (map) return { icon: key, name: (es ? "Mapa de mazmorra (solo) " : "Dungeon Map (Solo) ") + "T" + map[1] + key.slice(base.length).replace("@", ".") };
+  const localized = LOOT_NAMES[base]?.[lang] ?? LOOT_NAMES[tradable]?.[lang];
   if (localized) return { icon: key, name: localized };
   if (key.endsWith("_SKILLBOOK_NONTRADABLE") && /SKILLBOOK/i.test(name)) {
     return { icon: id, name: TEXT[lang].itemBoundTome };
@@ -61,7 +71,7 @@ export function liveLootDisplay(id: string, name: string, es: boolean) {
   if (/^ITEM_\d+$/i.test(id.trim())) {
     return { icon: "", name: TEXT[lang].itemUnknown };
   }
-  const label = name.trim() || id;
+  const label = cleanLootName(name.trim() || id);
   if (/^overgiven[ _]?tome[ _]?meta$/i.test(label)) {
     return { icon: "", name: LOOT_NAMES.OVERGIVENTOMEMETA[lang] };
   }
@@ -123,6 +133,7 @@ const NON_QUALITY_PREFIXES = [
   "ALCOHOL",
   "HERB_",
   "LOOTCHEST_",
+  "MOUNTUPGRADE_",
   "RANDOM_DUNGEON_",
   "DUNGEON_TOKEN",
   "ROYAL_SIGIL",
@@ -182,6 +193,7 @@ const NON_ENCHANT_PREFIXES = [
   "ALCOHOL",
   "HERB_",
   "LOOTCHEST_",
+  "MOUNTUPGRADE_",
   "RANDOM_DUNGEON_",
   "DUNGEON_TOKEN",
   "ROYAL_SIGIL",
@@ -266,6 +278,7 @@ export function maxEnchantmentForItem(itemId: string): number {
   const tier = parseItemTier(itemId);
   const rest = stripTierPrefix(itemId);
   if (!rest || !tier) return 0;
+  if (tier >= 6 && rest === "RANDOM_DUNGEON_SOLO_TOKEN_D1") return 4;
 
   if (NON_ENCHANT_PREFIXES.some((prefix) => rest.startsWith(prefix))) {
     return 0;

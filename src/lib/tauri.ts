@@ -441,6 +441,9 @@ export const api = {
       battleId,
     }),
 
+  sessionKillFame: (server: AlbionServer, id: string, guild: boolean, since: number) =>
+    invoke<Record<string, number>>("cmd_session_kill_fame", { server, id, guild, since }),
+
   fetchKillDetail: (server: AlbionServer, eventId: number) =>
     invoke<BattleKillDetail>("cmd_fetch_kill_detail", { server, eventId }),
 

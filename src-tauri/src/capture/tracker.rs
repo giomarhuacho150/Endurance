@@ -32,7 +32,8 @@ const MAX_VERIFIED_LOOT_ITEMS: usize = 2_048;
 const MAX_RECENT_BAG_SOURCES: usize = 256;
 const MAX_OWN_CORPSE_ITEMS: usize = 2_048;
 const MAX_PARTY_MEMBER_LOOT_ITEMS: usize = 2_048;
-const MAX_PARTY_LOOT_FEED: usize = 80;
+const LIVE_PARTY_FEED_SIZE: usize = 150;
+
 const DEDUPE_WINDOW_MS: i64 = 1_200;
 const CHEST_LOOT_CONTEXT_MS: i64 = 15_000;
 const BAG_LOOT_CONTEXT_MS: i64 = 12_000;
@@ -267,6 +268,12 @@ fn main_hand_id(raw: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LiveCombatPlayer {
+    #[serde(default)]
+    pub is_local: bool,
+    #[serde(default)]
+    pub fame: Option<i64>,
+    #[serde(default)]
+    pub estimated_fame: i64,
     pub player_id: Option<String>,
     pub is_leader: bool,
     pub player_name: String,
@@ -293,6 +300,8 @@ pub struct CombatLootLiveUpdate {
     pub party_member_count: usize,
     #[serde(default)]
     pub party_started_at_ms: Option<i64>,
+    #[serde(default)]
+    pub combat_elapsed_ms: i64,
     #[serde(default)]
     pub party_total_loot_silver: i64,
     pub zone_name: Option<String>,
@@ -618,6 +627,8 @@ enum Actor {
 
 #[derive(Debug, Clone)]
 struct PartyMemberState {
+    fame_half_units: Option<i64>,
+    shared_base: i64,
     guid: Option<Guid>,
     order: usize,
     is_leader: bool,
@@ -632,12 +643,14 @@ struct PartyMemberState {
 
 impl PartyMemberState {
     fn has_activity(&self) -> bool {
-        self.damage > 0 || self.damage_taken > 0 || self.healing > 0
+        self.fame_half_units.is_some() || self.damage > 0 || self.damage_taken > 0 || self.healing > 0
             || self.silver_units > 0 || !self.looted_items.is_empty()
     }
 
     fn new(name: &str, weapon_id: Option<String>, order: usize) -> Self {
         Self {
+            fame_half_units: None,
+            shared_base: 0,
             guid: None,
             order,
             is_leader: false,
@@ -669,6 +682,37 @@ struct RecentDedupeKey {
     item_id: String,
     quality: u8,
     quantity: i64,
+}
+
+#[derive(Default)]
+struct CombatWindow {
+    first: Option<i64>,
+    last: i64,
+}
+
+impl CombatWindow {
+    fn record(&mut self, now_ms: i64) {
+        self.first.get_or_insert(now_ms);
+        self.last = self.last.max(now_ms);
+    }
+
+    fn elapsed_ms(&self) -> i64 {
+        self.first.map_or(0, |start| self.last.saturating_sub(start))
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SilverSource {
+    Take = 1,
+    Loot = 2,
+    Party = 4,
+}
+
+struct SilverPickup {
+    at_ms: i64,
+    raw: i64,
+    sources: u8,
+    credited_party: bool,
 }
 
 /// Pure, deterministic live session and CombatLoot state aggregator.
@@ -735,6 +779,9 @@ pub struct SessionTracker {
     damage_taken: i64,
     damage_dealt: i64,
     healing_done: i64,
+    personal_combat: CombatWindow,
+    party_combat: CombatWindow,
+    pub(super) prices_changed: bool,
     party_id: Option<i64>,
     last_disbanded_id: Option<i64>,
     party_started_at_ms: Option<i64>,
@@ -745,8 +792,9 @@ pub struct SessionTracker {
     departed: BTreeMap<String, PartyMemberState>,
     party_loot_feed: VecDeque<PartyLootFeedItem>,
     next_party_feed_seq: u64,
+    pending_pickups: usize,
     recent_dedupe: VecDeque<RecentDedupeKey>,
-    recent_silver: VecDeque<(i64, i64, bool)>,
+    recent_silver: VecDeque<SilverPickup>,
     silver_fraction: i64,
     wallet: Wallet,
     zone_tier: Option<u8>,
@@ -811,6 +859,9 @@ impl SessionTracker {
             damage_taken: 0,
             damage_dealt: 0,
             healing_done: 0,
+            personal_combat: CombatWindow::default(),
+            party_combat: CombatWindow::default(),
+            prices_changed: false,
             party_id: None,
             last_disbanded_id: None,
             party_started_at_ms: None,
@@ -821,6 +872,7 @@ impl SessionTracker {
             departed: BTreeMap::new(),
             party_loot_feed: VecDeque::new(),
             next_party_feed_seq: 1,
+            pending_pickups: 0,
             recent_dedupe: VecDeque::new(),
             recent_silver: VecDeque::new(),
             silver_fraction: 0,
@@ -1262,6 +1314,8 @@ impl SessionTracker {
         self.fame_half_units = 0;
         self.damage_taken = 0;
         self.damage_dealt = 0;
+        self.personal_combat = CombatWindow::default();
+        self.party_combat = CombatWindow::default();
         self.healing_done = 0;
         self.chests = ChestCounts::default();
         self.loot_bags = LootBagsSummary::default();
@@ -1287,11 +1341,14 @@ impl SessionTracker {
         self.last_opened_chest = None;
         self.last_opened_bag = None;
         self.party_loot_feed.clear();
+        self.pending_pickups = 0;
         self.departed.clear();
 
         // Keep current party roster names/weapons, but reset their damage, healing, and looted items.
         self.party_started_at_ms = self.is_in_party().then_some(now_ms);
         for member in self.party_members.values_mut() {
+            member.fame_half_units = None;
+            member.shared_base = 0;
             member.damage_taken = 0;
             member.damage = 0;
             member.healing = 0;
@@ -1305,6 +1362,14 @@ impl SessionTracker {
             self.paused_at_ms.unwrap_or(now_ms)
                 .saturating_sub(start).saturating_sub(self.paused_ms).max(0)
         });
+        // Preserve the session counters across joins, but display the same local
+        // damage and time window as the active party ranking.
+        let local = self.party_members.get(&self.local_party_key_and_name().0)
+            .filter(|_| self.is_in_party());
+        let (damage_dealt, combat) = match local {
+            Some(m) => (m.damage, &self.party_combat),
+            None => (self.damage_dealt, &self.personal_combat),
+        };
         LiveSessionPayload {
             server: self.server,
             status: if self.connected && self.profile_mismatch.is_none() {
@@ -1320,9 +1385,9 @@ impl SessionTracker {
             fame_per_hour: (elapsed_ms >= 60_000)
                 .then(|| rate(self.fame_half_units, 3_600_000 / FAME_UNITS, elapsed_ms)),
             damage_taken: self.damage_taken,
-            damage_dealt: self.damage_dealt,
+            damage_dealt,
             healing_done: self.healing_done,
-            dps: rate(self.damage_dealt, 1000, elapsed_ms),
+            dps: rate(damage_dealt, 1000, combat.elapsed_ms()),
             chests: self.chests,
             loot_bags: self.loot_bags,
             highlighted_loot: self.highlighted_loot.clone(),
@@ -1341,6 +1406,17 @@ impl SessionTracker {
     }
 
     pub fn build_combat_loot_update(&self, now_ms: i64) -> CombatLootLiveUpdate {
+        self.combat_loot_snapshot(now_ms, LIVE_PARTY_FEED_SIZE)
+    }
+
+    // Retain every pickup for audit. Send only the live window plus enough
+    // overlap to join bursts larger than the window to the previous snapshot.
+    pub(super) fn take_combat_update(&mut self, now_ms: i64) -> CombatLootLiveUpdate {
+        let count = std::mem::take(&mut self.pending_pickups);
+        self.combat_loot_snapshot(now_ms, LIVE_PARTY_FEED_SIZE.max(count + 1))
+    }
+
+    pub(super) fn combat_loot_snapshot(&self, now_ms: i64, feed_size: usize) -> CombatLootLiveUpdate {
         let mut roster: Vec<_> = self.party_members.values().collect();
         roster.sort_by_key(|m| m.order);
         let (local_key, _, _) = self.local_party_key_and_name();
@@ -1369,6 +1445,9 @@ impl SessionTracker {
                     .or_else(|| if is_local && profile_matches { self.fallback_weapon_hint.clone() } else { None })
                     .filter(|w| !w.is_empty());
                 LiveCombatPlayer {
+                    is_local,
+                    fame: m.fame_half_units.map(|gain| gain / FAME_UNITS),
+                    estimated_fame: m.shared_base / FIX_POINT,
                     player_id: m.guid.map(|id| uuid::Uuid::from_bytes_le(id).to_string()),
                     departed,
                     is_leader: m.is_leader && !departed,
@@ -1395,10 +1474,11 @@ impl SessionTracker {
             in_party: self.is_in_party(),
             party_member_count: self.party_members.len(),
             party_started_at_ms: self.party_started_at_ms,
+            combat_elapsed_ms: self.party_combat.elapsed_ms(),
             party_total_loot_silver,
             zone_name: self.current_zone_name.clone(),
             party_members: members,
-            party_loot_feed: self.party_loot_feed.iter().cloned().collect(),
+            party_loot_feed: self.party_loot_feed.iter().take(feed_size).cloned().collect(),
             updated_at_ms: now_ms,
         }
     }
@@ -1499,16 +1579,23 @@ impl SessionTracker {
                 if self.opcodes.combat_death.event_codes.contains(albion_code) {
                     self.zvz.combat(now_ms, first_str(parameters, &self.opcodes.combat_death.victim_name_keys));
                 }
-                if self.opcodes.health_update.event_codes.contains(albion_code) {
-                    self.handle_health_update(parameters, &mut flags);
-                }
-                if self
-                    .opcodes
-                    .health_update
-                    .batch_event_codes
-                    .contains(albion_code)
-                {
-                    self.handle_health_updates_batch(parameters, &mut flags);
+                let health = &self.opcodes.health_update;
+                let batch = health.batch_event_codes.contains(albion_code);
+                if batch || health.event_codes.contains(albion_code) {
+                    let mut hit = TrackerUpdateFlags::default();
+                    if batch {
+                        self.handle_health_updates_batch(parameters, &mut hit);
+                    } else {
+                        self.handle_health_update(parameters, &mut hit);
+                    }
+                    if hit.session_changed {
+                        self.personal_combat.record(now_ms);
+                        flags.session_changed = true;
+                    }
+                    if hit.combat_loot_changed {
+                        self.party_combat.record(now_ms);
+                        flags.combat_loot_changed = true;
+                    }
                 }
                 if self
                     .opcodes
@@ -1580,7 +1667,7 @@ impl SessionTracker {
                                 .filter(|&(stamp, target)| stamp > 0 && target > 0);
                             if gross > 0 && net >= 0 && self.wallet.take_silver(pickup, gross - net) {
                                 flags.session_changed |= gross > net;
-                                self.record_silver(net, true, now_ms, &mut flags);
+                                self.record_silver(net, SilverSource::Take, now_ms, &mut flags);
                             }
                         }
                     }
@@ -1640,6 +1727,9 @@ impl SessionTracker {
                     .contains(albion_code)
                 {
                     self.handle_party_silver_gained(&mut flags);
+                    if let Some(raw) = first_i64(parameters, &[1]) {
+                        self.record_silver(raw, SilverSource::Party, now_ms, &mut flags);
+                    }
                 }
                 if self
                     .opcodes
@@ -1717,6 +1807,7 @@ impl SessionTracker {
             self.party_started_at_ms.get_or_insert(now_ms);
         } else if self.departed.is_empty() {
             self.party_started_at_ms = None;
+            self.party_combat = CombatWindow::default();
         }
         flags
     }
@@ -2203,13 +2294,6 @@ impl SessionTracker {
         if base <= 0 {
             return;
         }
-        if let Some(id) = first_i64(params, &[cfg.object_id_key]).filter(|id| *id > 0) {
-            if self.local_object_id.is_some_and(|local| local != id) {
-                return;
-            }
-            // This personal notification can arrive before Join on mid-zone startup.
-            self.local_object_id = Some(id);
-        }
         let premium = first_bool(params, &[cfg.premium_key]).unwrap_or(false);
         let satchel = first_i64(params, &[cfg.satchel_key])
             .unwrap_or_default()
@@ -2217,6 +2301,26 @@ impl SessionTracker {
         let gain = base
             .saturating_mul(if premium { 3 } else { 2 })
             .saturating_add(satchel.saturating_mul(2));
+        if let Some(id) = first_i64(params, &[cfg.object_id_key]).filter(|id| *id > 0) {
+            if let Some(Actor::Party(key)) = self.actor_by_id(id) {
+                if let Some(member) = self.party_members.get_mut(&key) {
+                    let total = member.fame_half_units.get_or_insert(0);
+                    *total = total.saturating_add(gain);
+                    flags.combat_loot_changed = true;
+                }
+                return;
+            }
+            if self.local_object_id.is_some_and(|local| local != id) {
+                return;
+            }
+            // This personal notification can arrive before Join on mid-zone startup.
+            self.local_object_id = Some(id);
+        }
+        // Estimate only while the member is present, excluding personal bonuses.
+        for member in self.party_members.values_mut() {
+            member.shared_base = member.shared_base.saturating_add(base);
+        }
+        flags.combat_loot_changed |= self.is_in_party();
         self.fame_half_units = self.fame_half_units.saturating_add(gain);
         flags.session_changed = true;
     }
@@ -2624,23 +2728,30 @@ impl SessionTracker {
         );
     }
 
-    fn record_silver(&mut self, raw: i64, take: bool, now_ms: i64, flags: &mut TrackerUpdateFlags) {
+    fn record_silver(&mut self, raw: i64, source: SilverSource, now_ms: i64, flags: &mut TrackerUpdateFlags) {
         if raw <= 0 {
             return;
         }
-        // Pair TakeSilver with its optional loot notification one-to-one. Equal
-        // consecutive piles from the same feed must still count separately.
+        // A pickup can come from all three feeds, in any order. Match each
+        // source only once per pile so repeated identical drops still count.
+        let bit = source as u8;
+        let in_party = self.is_in_party();
         self.recent_silver
-            .retain(|(ts, _, _)| now_ms.saturating_sub(*ts) <= DEDUPE_WINDOW_MS);
-        if let Some(i) = self
-            .recent_silver
-            .iter()
-            .position(|&(_, value, origin)| value == raw && take != origin)
+            .retain(|p| now_ms.saturating_sub(p.at_ms) <= DEDUPE_WINDOW_MS);
+        if let Some(pickup) = self.recent_silver.iter_mut()
+            .find(|p| p.raw == raw && p.sources & bit == 0)
         {
-            self.recent_silver.remove(i);
+            pickup.sources |= bit;
+            // TakeSilver can arrive before the first evidence of membership.
+            if !pickup.credited_party && matches!(source, SilverSource::Party) {
+                pickup.credited_party = true;
+                self.record_party_silver(Actor::Local, raw, flags);
+            }
             return;
         }
-        self.recent_silver.push_back((now_ms, raw, take));
+        self.recent_silver.push_back(SilverPickup {
+            at_ms: now_ms, raw, sources: bit, credited_party: in_party,
+        });
         // Credit a paired notification only once. Keep the two fractional
         // balances separate when a player joins in the middle of a session.
         self.record_party_silver(Actor::Local, raw, flags);
@@ -2697,7 +2808,7 @@ impl SessionTracker {
         if is_silver {
             let raw = first_i64(params, &cfg.quantity_keys).unwrap_or(0);
             if actor == Actor::Local {
-                self.record_silver(raw, false, now_ms, flags);
+                self.record_silver(raw, SilverSource::Loot, now_ms, flags);
             } else {
                 self.record_party_silver(actor, raw, flags);
             }
@@ -4112,9 +4223,7 @@ impl SessionTracker {
         };
         self.next_party_feed_seq = self.next_party_feed_seq.saturating_add(1);
         self.party_loot_feed.push_front(feed_entry);
-        while self.party_loot_feed.len() > MAX_PARTY_LOOT_FEED {
-            self.party_loot_feed.pop_back();
-        }
+        self.pending_pickups += 1;
         flags.combat_loot_changed = true;
     }
 }

@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::Utc;
 use tauri::{AppHandle, Emitter};
@@ -47,7 +47,9 @@ const DEBUG_LOG_FILENAME: &str = "endurance_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
-const UI_TELEMETRY_EMIT_INTERVAL_MS: i64 = 800;
+const UI_INTERVAL: Duration = Duration::from_millis(250);
+const BUSY_UI_INTERVAL: Duration = Duration::from_millis(500);
+const BUSY_EVENTS_PER_BATCH: usize = 100;
 
 #[derive(Default)]
 struct WorkerSignal {
@@ -243,7 +245,7 @@ impl CaptureManager {
         self.tracker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .build_combat_loot_update(now_ms)
+            .combat_loot_snapshot(now_ms, usize::MAX)
     }
 
     pub fn current_status(&self) -> ListenerStatusPayload {
@@ -373,7 +375,7 @@ impl CaptureManager {
                 let repriced = delay_ms == 0 &&
                     refresh_loot_prices(&manager.tracker, &manager.db, &aodp).await;
                 if upgraded || repriced {
-                    manager.emit_all();
+                    manager.tracker.lock().unwrap_or_else(|e| e.into_inner()).prices_changed = true;
                 }
                 drop(manager);
                 if delay_ms > 0 {
@@ -809,8 +811,10 @@ fn run_capture_loop_with_source(
     let mut generation = tracker.lock().unwrap_or_else(|e| e.into_inner()).generation();
     let mut last_packet_at_ms: Option<i64> = None;
     let mut last_status_emit_ms: i64 = 0;
-    let mut last_telemetry_emit_ms: i64 = 0;
+    let mut last_emit = Instant::now() - UI_INTERVAL;
+    let mut batch_events = 0usize;
     let mut last_farming_flush_ms: i64 = 0;
+    let mut pending_status_snapshot = false;
     let mut pending_session_emit = false;
     let mut pending_combat_emit = false;
 
@@ -877,8 +881,9 @@ fn run_capture_loop_with_source(
                         continue;
                     }
                     last_packet_at_ms = Some(now_ms);
-                    let mut s_changed = false;
-                    let mut c_changed = false;
+                    let repriced = std::mem::take(&mut guard.prices_changed);
+                    let mut s_changed = repriced;
+                    let mut c_changed = repriced;
                     if !guard.is_profile_mismatched() {
                         let connected_changed = guard.set_connected(true, now_ms);
                         s_changed |= connected_changed;
@@ -929,10 +934,10 @@ fn run_capture_loop_with_source(
                     last_farming_flush_ms = now_ms;
                 }
 
-                pending_session_emit |= session_changed;
+                pending_session_emit |= session_changed || combat_changed;
                 pending_combat_emit |= combat_changed;
 
-                let (status_changed, mismatch_changed_now) = {
+                let status_changed = {
                     let current = tracker.lock().unwrap_or_else(|e| e.into_inner());
                     if generation != current.generation() {
                         continue;
@@ -958,65 +963,28 @@ fn run_capture_loop_with_source(
                     st.state = next_state;
                     st.packets_seen = st.packets_seen.saturating_add(1);
                     let events = messages.iter().filter(|m| matches!(m, photon::PhotonMessage::EventData { .. })).count();
+                    batch_events = batch_events.saturating_add(events);
                     st.events_decoded = st.events_decoded.saturating_add(events as u64);
                     st.loot_events = st.loot_events.saturating_add(loot_events);
                     st.last_packet_at_ms = Some(now_ms);
-                    (
-                        player_changed
-                            || mismatch_changed
-                            || prev_state != next_state
-                            || now_ms.saturating_sub(last_status_emit_ms) >= 2_000,
-                        mismatch_changed,
-                    )
+                    pending_session_emit |= mismatch_changed;
+                    player_changed || mismatch_changed || prev_state != next_state
+                        || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
                 };
-
-                // Status heartbeats must not bypass the combat burst limit, except when a
-                // profile mismatch banner appears/changes so the user sees it immediately.
-                let telemetry_due = mismatch_changed_now
-                    || ((pending_session_emit || pending_combat_emit)
-                        && now_ms.saturating_sub(last_telemetry_emit_ms)
-                            >= UI_TELEMETRY_EMIT_INTERVAL_MS);
-
-                if telemetry_due || status_changed {
-                    let snap = build_snapshot_now(&tracker, &status, now_ms);
-                    if (pending_session_emit || mismatch_changed_now) && telemetry_due {
-                        let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
-                        pending_session_emit = false;
-                    }
-                    if pending_combat_emit && telemetry_due {
-                        let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
-                        pending_combat_emit = false;
-                    }
-                    if telemetry_due {
-                        last_telemetry_emit_ms = now_ms;
-                    }
-                    if status_changed {
-                        last_status_emit_ms = now_ms;
-                        let _ = app_handle.emit(EVENT_LISTENER_STATUS, &snap.listener_status);
-                    }
-                    let _ = snapshot_tx.send(snap);
+                if status_changed {
+                    last_status_emit_ms = now_ms;
+                    pending_status_snapshot = true;
+                    let st = status.read().unwrap_or_else(|e| e.into_inner()).clone();
+                    let _ = app_handle.emit(EVENT_LISTENER_STATUS, &st);
                 }
             }
             Ok(None) => {
-                // Idle polls are now much faster than the UI refresh interval.
-                // Keep the same limit even when packets arrive in short bursts.
                 let now_ms = Utc::now().timestamp_millis();
-                if (pending_session_emit || pending_combat_emit)
-                    && now_ms.saturating_sub(last_telemetry_emit_ms)
-                        >= UI_TELEMETRY_EMIT_INTERVAL_MS
-                {
-                    let snap = build_snapshot_now(&tracker, &status, now_ms);
-                    if pending_session_emit {
-                        let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
-                        pending_session_emit = false;
-                    }
-                    if pending_combat_emit {
-                        let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
-                        pending_combat_emit = false;
-                    }
-                    last_telemetry_emit_ms = now_ms;
-                    let _ = snapshot_tx.send(snap);
-                }
+                let repriced = std::mem::take(
+                    &mut tracker.lock().unwrap_or_else(|e| e.into_inner()).prices_changed,
+                );
+                pending_session_emit |= repriced;
+                pending_combat_emit |= repriced;
 
                 // Periodic idle check: transition back to Waiting if Albion stopped sending packets.
                 if let Some(last_ts) = last_packet_at_ms {
@@ -1041,11 +1009,10 @@ fn run_capture_loop_with_source(
                                 .lock()
                                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                                 .set_connected(false, now_ms);
-                            let snap = build_snapshot_now(&tracker, &status, now_ms);
-                            let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
-                            let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
-                            let _ = app_handle.emit(EVENT_LISTENER_STATUS, &snap.listener_status);
-                            let _ = snapshot_tx.send(snap);
+                            pending_session_emit = true;
+                            pending_combat_emit = true;
+                            let st = status.read().unwrap_or_else(|e| e.into_inner()).clone();
+                            let _ = app_handle.emit(EVENT_LISTENER_STATUS, &st);
                         }
                     }
                 }
@@ -1053,6 +1020,26 @@ fn run_capture_loop_with_source(
             Err(err) => {
                 stop_flag.install(None);
                 return Err(err);
+            }
+        }
+
+        // One monotonic gate for packets, trailing idle polls and price corrections.
+        let interval = if batch_events >= BUSY_EVENTS_PER_BATCH { BUSY_UI_INTERVAL } else { UI_INTERVAL };
+        if last_emit.elapsed() >= interval {
+            batch_events = 0;
+            if pending_session_emit || pending_combat_emit || pending_status_snapshot {
+                pending_status_snapshot = false;
+                let snap = build_snapshot_now(&tracker, &status, Utc::now().timestamp_millis());
+                if pending_session_emit {
+                    let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+                    pending_session_emit = false;
+                }
+                if pending_combat_emit {
+                    let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
+                    pending_combat_emit = false;
+                }
+                last_emit = Instant::now();
+                let _ = snapshot_tx.send(snap);
             }
         }
     }
@@ -1133,12 +1120,12 @@ fn build_snapshot_now(
     now_ms: i64,
 ) -> LiveTelemetrySnapshot {
     let (session, combat_loot) = {
-        let guard = tracker
+        let mut guard = tracker
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         (
             guard.build_live_session_payload(now_ms),
-            guard.build_combat_loot_update(now_ms),
+            guard.take_combat_update(now_ms),
         )
     };
     let listener_status = status

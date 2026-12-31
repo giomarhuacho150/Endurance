@@ -72,6 +72,7 @@ fn example(count: usize) -> Receipt {
         ]
         .into_iter()
         .map(|(label, amount)| Entry {
+            show_zero: false,
             label: label.to_string(),
             amount,
         })
@@ -94,7 +95,7 @@ fn audit_example(count: usize) -> Receipt {
         detail: "Objetos pendientes por jugador".into(),
     });
     data.summary = [("Depositado", 45), ("Jugadores con pendientes", 2), ("Vaciado de cofre", 1)]
-        .into_iter().map(|(label, amount)| Entry { label: label.into(), amount }).collect();
+        .into_iter().map(|(label, amount)| Entry { show_zero: false, label: label.into(), amount }).collect();
     data.base = 5;
     data.total = 345_678;
     for player in &mut data.payouts {

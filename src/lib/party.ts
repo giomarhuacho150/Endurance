@@ -3,15 +3,21 @@ import { parseEnchantmentFromItemId, parseItemTier } from "./albionItems.ts";
 import { formatSilver } from "./i18n.ts";
 import type { Language, LiveCombatPlayer, PartyLootFeedItem, PartyRole } from "../types/endurance";
 
+export function compareRanking(a: { name: string; value: number }, b: { name: string; value: number }) {
+  return b.value - a.value || a.name.toLowerCase().localeCompare(b.name.toLowerCase(), "en")
+    || a.name.localeCompare(b.name, "en");
+}
+
 export function partyRowsFor(members: LiveCombatPlayer[]) {
   return members.map((player) => {
     const member = {
       ...player,
       damage: nonNegative(player.damage),
       healing: nonNegative(player.healing),
+      damage_taken: nonNegative(player.damage_taken ?? 0),
     };
     const quantity = member.looted_items.reduce((sum, item) => sum + nonNegative(item.quantity), 0);
-    const silver = member.estimated_silver ?? member.looted_items.reduce(
+    const silver = member.looted_items.reduce(
       (sum, item) => sum + nonNegative(item.quantity) * nonNegative(item.estimated_unit_value),
       nonNegative(member.direct_silver),
     );
@@ -126,15 +132,15 @@ export function formatPartyHealingCopy(
   // copy strictly Healers so Support/DPS/Tank self-heal noise never pollutes the report.
   const dedicatedHealers = positive
     .filter((entry) => entry.role === "healer")
-    .sort((a, b) => b.value - a.value);
+    .sort(compareRanking);
 
   let selected = dedicatedHealers;
   if (selected.length === 0) {
     const partyTotal = positive.reduce((sum, entry) => sum + entry.value, 0);
     const meaningful = positive
       .filter((entry) => fraction(entry.value, partyTotal) >= 0.05)
-      .sort((a, b) => b.value - a.value);
-    selected = meaningful.length > 0 ? meaningful : [...positive].sort((a, b) => b.value - a.value);
+      .sort(compareRanking);
+    selected = meaningful.length > 0 ? meaningful : [...positive].sort(compareRanking);
   }
 
   return formatRankingLines(
@@ -162,7 +168,7 @@ export function formatPartyRankingCopyText(
       value: nonNegative(member.damage),
     }))
     .filter((entry) => entry.name.length > 0 && entry.value > 0)
-    .sort((a, b) => b.value - a.value);
+    .sort(compareRanking);
 
   return formatRankingLines(
     active,

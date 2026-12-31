@@ -335,13 +335,14 @@ function EnduranceClient() {
     const fallback = () => {
       if (!active) return;
       active = false;
+      setCurtain(false);
       setTemporaryStorage("__TAURI_INTERNALS__" in window);
       setBootstrapping(false);
     };
     // Only local data is needed at startup. A late reply must not overwrite
     // a selection made after a stalled IPC call.
     const timer = window.setTimeout(fallback, 8000);
-    void api.bootstrapApp().then((payload) => {
+    void Promise.resolve().then(() => api.bootstrapApp()).then((payload) => {
       if (!active) return;
       if (!usableConfig(payload.config)) return fallback();
       const nextSnaps = { ...(payload.region_snapshots ?? {}) };

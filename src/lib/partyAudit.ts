@@ -1,3 +1,4 @@
+import { auditKey } from "./chestReview.ts";
 import { api } from "./tauri.ts";
 import type { ReceiptMissingPlayer } from "./splitReceipt.ts";
 import type {
@@ -25,15 +26,15 @@ export function auditPendingReturns(
   members: LiveCombatPlayer[],
 ) {
   const returns = new Map<string, ReceiptMissingPlayer>();
-  const party = new Set(members.map((p) => p.player_name.toLowerCase()));
+  const party = new Set(members.map((p) => auditKey(p.player_name)));
   const standalone = report.chest_only || report.merge_summary.total_raw_events === 0;
   for (const player of report.players) {
-    const key = player.player_name.toLowerCase();
+    const key = auditKey(player.player_name);
     if (party.size && !party.has(key)) continue;
     if (!player.total_missing) continue;
     if (standalone) {
       const playerMissingItems = report.items.filter(
-        (i) => i.player_name.toLowerCase() === key && i.quantity_missing > 0,
+        (i) => auditKey(i.player_name) === key && i.quantity_missing > 0,
       );
       if (
         playerMissingItems.length > 0 &&
@@ -52,7 +53,7 @@ export function auditPendingReturns(
   if (!standalone) {
     for (const withdrawal of report.suspicious_withdrawals) {
       if (withdrawal.clearing_sweep) continue;
-      const key = withdrawal.player_name.toLowerCase();
+      const key = auditKey(withdrawal.player_name);
       if (!party.has(key)) continue;
       const row = returns.get(key) ?? {
         playerName: withdrawal.player_name,
@@ -74,13 +75,26 @@ function baseName(name: string, enchantment: number) {
     : name;
 }
 
-export function reviewPartyChest(
+export async function reviewPartyChest(
   parsed: ChestParseResult,
   { members, deaths, resolutions, guild }: PartyAuditSource,
   language: Language,
 ) {
+  if (!parsed.entries.length) return undefined;
   const source = language === "es" ? "En vivo" : "Live";
   const spanish = (parsed.detected_language ?? language) === "es";
+  // Pages can be copied in either language, including without a header.
+  // Use only exact, unambiguous aliases supplied by the live capture.
+  const aliases = new Map<string, string | null>();
+  for (const member of members) {
+    for (const item of member.looted_items) {
+      const target = baseName(spanish ? item.name_es : item.name_en, item.enchantment);
+      for (const name of [item.name_en, item.name_es]) {
+        const key = auditKey(baseName(name, item.enchantment));
+        if (key && target) aliases.set(key, aliases.has(key) && aliases.get(key) !== target ? null : target);
+      }
+    }
+  }
   const events: ExternalLootEvent[] = members.flatMap((member) =>
     member.looted_items.map((item) => ({
       player: member.player_name,
@@ -103,10 +117,10 @@ export function reviewPartyChest(
   );
   return api.runAudit({
     caller_batches: events.length ? [{ caller_name: source, events }] : [],
-    chest_entries: parsed.entries.map((entry) => ({
-      ...entry,
-      item_name: baseName(entry.item_name, entry.enchantment),
-    })),
+    chest_entries: parsed.entries.map(entry => {
+      const name = baseName(entry.item_name, entry.enchantment);
+      return { ...entry, item_name: aliases.get(auditKey(name)) ?? name };
+    }),
     death_losses: deaths,
     resolutions,
     guild_members: guild,

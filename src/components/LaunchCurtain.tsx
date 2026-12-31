@@ -41,7 +41,7 @@ export function LaunchCurtain({ onFinish }: { onFinish: () => void }) {
     // A missing file, suspended animator or failed decoder must never block boot.
     let timer = window.setTimeout(finish, 1800);
     const images = Array.from(root.current?.querySelectorAll("img") ?? []);
-    void Promise.all(images.map(img => img.decode())).then(() => {
+    void Promise.all(images.map(async img => img.decode())).then(() => {
       if (stopped) return;
       clearTimeout(timer);
       setReady(true);

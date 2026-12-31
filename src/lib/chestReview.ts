@@ -55,10 +55,15 @@ export function lootOverview(members: LiveCombatPlayer[], includeDirect: boolean
   return { silver: silver + direct, direct, quantity, unpriced, players: members.length };
 }
 
+export function auditKey(name: string) {
+  return name.normalize("NFD").replace(/[\u0300-\u036f\u200b\ufeff]/g, "")
+    .replace(/[’‘`]/g, "'").trim().replace(/\s+/g, " ").toLowerCase();
+}
+
 function byPlayer<T extends { player_name: string }>(entries: T[]) {
   const groups = new Map<string, T[]>();
   for (const entry of entries) {
-    const key = entry.player_name.toLowerCase();
+    const key = auditKey(entry.player_name);
     const group = groups.get(key);
     if (group) group.push(entry);
     else groups.set(key, [entry]);
@@ -69,9 +74,9 @@ function byPlayer<T extends { player_name: string }>(entries: T[]) {
 export function reviewPlayers(report: AuditReport) {
   const names = new Map<string, string>();
   for (const row of [...report.players, ...report.suspicious_withdrawals])
-    names.set(row.player_name.toLowerCase(), row.player_name);
+    names.set(auditKey(row.player_name), row.player_name);
   const items = byPlayer(report.items);
-  const players = new Map(report.players.map(p => [p.player_name.toLowerCase(), p]));
+  const players = new Map(report.players.map(p => [auditKey(p.player_name), p]));
   const withdrawals = byPlayer(report.suspicious_withdrawals);
   const standalone = report.chest_only || report.merge_summary.total_raw_events === 0;
   return Array.from(names, ([key, name]) => {
@@ -120,8 +125,11 @@ export function reviewPlayers(report: AuditReport) {
 
 export type PlayerReview = ReturnType<typeof reviewPlayers>[number];
 
-export function auditRows(rows: PlayerReview[], pendingOnly: boolean) {
-  return pendingOnly ? rows.filter(row => row.missing + row.pendingWithdrawals > 0) : rows;
+export function auditRows(rows: PlayerReview[], filter: boolean | "delivered") {
+  if (filter === "delivered") {
+    return rows.filter(row => row.deposited > 0 && !row.missing && !row.pendingWithdrawals && !row.clearingOnly);
+  }
+  return filter ? rows.filter(row => row.missing + row.pendingWithdrawals > 0) : rows;
 }
 
 export function itemName(item: { item_name: string; enchantment: number }) {
@@ -185,7 +193,7 @@ export function matchesCombatLoss(
     "player_name" | "item_id" | "item_name" | "enchantment" | "quality"
   >,
 ): boolean {
-  if (loss.player.trim().toLowerCase() !== item.player_name.trim().toLowerCase()) {
+  if (auditKey(loss.player) !== auditKey(item.player_name)) {
     return false;
   }
   if ((loss.enchantment ?? 0) !== (item.enchantment ?? 0)) {
@@ -201,7 +209,7 @@ export function matchesCombatLoss(
   if (lossId && itemId) {
     return lossId === itemId;
   }
-  return loss.item_name.trim().toLowerCase() === item.item_name.trim().toLowerCase();
+  return auditKey(loss.item_name) === auditKey(item.item_name);
 }
 
 export function removeCombatLoss(

@@ -11,12 +11,13 @@ export function useChestPages(initial: string, es: boolean, initialPages?: numbe
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => () => { generation.current++; clearTimeout(timer.current); }, []);
 
-  const replace = useCallback((text: string) => {
+  const replace = useCallback((text: string, pageCount?: number) => {
     generation.current++;
     current.current = text;
     setRaw(text);
     setWarning("");
-    if (!text.trim()) setPages(0);
+    if (pageCount !== undefined) setPages(pageCount);
+    else if (!text.trim()) setPages(0);
   }, []);
 
   const pastePage = useCallback(async (text: string) => {

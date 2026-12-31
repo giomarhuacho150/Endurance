@@ -276,8 +276,24 @@ test("World Boss and ZvZ retain 2000 pickups and render only the live window", a
     optimizeDeps: { noDiscovery: true }, esbuild: { jsx: "automatic" },
   });
   try {
-    const { PartyWorkspace, rankParty } = await vite.ssrLoadModule("/src/components/PartyWorkspace.tsx");
-    const { exampleChest } = await vite.ssrLoadModule("/src/lib/zvzExample.ts");
+    const { PartyWorkspace, rankParty, rankingTotal } = await vite.ssrLoadModule("/src/components/PartyWorkspace.tsx");
+    const { exampleChest, createZvZParty } = await vite.ssrLoadModule("/src/lib/zvzExample.ts");
+    const example = createZvZParty();
+    assert.equal(example.rows.length, 12);
+    assert.ok(rankParty(example.rows, "fame").every(row => row.value > 0 && !row.estimated));
+    const renderFame = pvp => renderToStaticMarkup(createElement(PartyWorkspace, {
+      ...example, language: "es", initialMode: "fame", pvp,
+    }));
+    const fame = renderFame();
+    assert.doesNotMatch(fame, /Est. 0/);
+    const copy = fame.split("<button").find(part => part.split("</button>")[0].includes("Copiar Fama"));
+    assert.ok(copy && !copy.split(">")[0].includes(" disabled="));
+    const healers = example.rows.filter(row => row.member.role === "healer");
+    const subtotal = rankingTotal(rankParty(healers, "silver"));
+    assert.equal(subtotal, healers.reduce((sum, row) => sum + row.silver, 0));
+    assert.ok(subtotal > 0 && subtotal < example.silver);
+    assert.match(renderFame({ zvz: true }), /Inicia una sesión de combate/);
+    assert.match(renderFame({ zvz: true, server: "europe", player: "x", since: 1 }), /Consultando bajas/);
     for (const players of [14, 80]) {
       const party = stressParty(players, 2000);
       const members = party.rows.map(row => row.member);
@@ -287,6 +303,7 @@ test("World Boss and ZvZ retain 2000 pickups and render only the live window", a
         return modes.map(mode => rankParty(rows, mode));
       }
       const rankings = update();
+      assert.ok(rankings[4].every(row => row.value > 0));
       for (const list of rankings) {
         assert.equal(list.length, players);
         assert.ok(list.every(row => Number.isFinite(row.value) && row.value >= 0));

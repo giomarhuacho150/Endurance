@@ -149,6 +149,10 @@ export function rankParty(
   }).sort(compareRanking);
 }
 
+export function rankingTotal(rows: readonly { value: number; estimated: boolean }[]) {
+  return rows.reduce((sum, row) => sum + (row.estimated ? 0 : row.value), 0);
+}
+
 export function PartyWorkspace({
   language,
   rows,
@@ -252,10 +256,12 @@ export function PartyWorkspace({
     return () => { stopped = true; clearTimeout(timer); };
   }, [mode, server, guild, player, since]);
 
-  const ranking = useMemo(() => rankParty(filteredRows, mode, session, pvp, kills, !!zvz && roleFilter === "all"),
-    [filteredRows, mode, session, pvp, kills, roleFilter, zvz]);
+  const ranking = useMemo(() => rankParty(filteredRows, mode,
+    session ?? { active: false, elapsed: elapsedMs, fame: 0, rate: null },
+    pvp, kills, !!zvz && roleFilter === "all"),
+    [filteredRows, mode, session, elapsedMs, pvp, kills, roleFilter, zvz]);
 
-  const total = mode === "silver" ? silver : ranking.reduce((sum, row) => sum + (row.estimated ? 0 : row.value), 0);
+  const total = rankingTotal(ranking);
   const selected = modes.findIndex(m => m.key === mode);
   const [copied, setCopied] = useState<Metric>();
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -274,6 +280,21 @@ export function PartyWorkspace({
     setCopied(mode);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(undefined), 1800);
+  }
+  if (zvz && mode === "fame" && !Object.values(kills ?? {}).some(value => value > 0)) {
+    const message = !since
+      ? es ? "Inicia una sesión de combate para consultar la fama de las bajas." : "Start a combat session to see kill fame."
+      : !server || !(guild || player) || kills === null
+        ? es ? "Killboard no disponible. Comprueba el perfil y la conexión." : "Killboard unavailable. Check your profile and connection."
+        : kills === undefined
+          ? es ? "Consultando bajas en Killboard…" : "Loading kills from Killboard…"
+          : es ? "Aún no hay bajas confirmadas. Killboard se consulta cada minuto." : "No confirmed kills yet. Killboard refreshes every minute.";
+    return (
+      <section role="status" className="endurance-glass mt-4 flex flex-1 flex-col items-center justify-center gap-2 rounded-2xl p-6 text-center">
+        <h2 className="font-display text-xl font-semibold text-white">{t.combatTabZvz} · {t.sessionFame}</h2>
+        <p className="text-sm text-zinc-300">{message}</p>
+      </section>
+    );
   }
   const header =
     "flex min-h-[clamp(52px,6.5vh,66px)] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 2xl:px-5";

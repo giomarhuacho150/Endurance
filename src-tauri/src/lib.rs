@@ -274,7 +274,8 @@ pub struct AddMarketplaceCommentPayload {
     pub message: String,
 }
 
-#[tauri::command]
+// Keep local reads off the GTK loop while the launch curtain is visible.
+#[tauri::command(async)]
 fn bootstrap_app(state: State<'_, AppState>) -> Result<BootstrapPayload, String> {
     let config = state.db.get_app_config().map_err(|e| e.to_string())?;
     let profiles = state.db.list_guild_profiles().map_err(|e| e.to_string())?;
@@ -2149,7 +2150,12 @@ pub fn run() {
                 window.with_webview(|webview| {
                     use gtk::gdk::EventType;
                     use gtk::prelude::WidgetExt;
-                    webview.inner().connect_event_after(|_, event| {
+                    let view = webview.inner();
+                    view.set_hexpand(true);
+                    view.set_vexpand(true);
+                    // Repaint the full allocation after a configure during page load.
+                    view.connect_size_allocate(|view, _| view.queue_draw());
+                    view.connect_event_after(|_, event| {
                         if matches!(event.event_type(), EventType::ButtonRelease | EventType::KeyPress | EventType::TouchEnd) {
                             LAST_INPUT.with(|last| last.set(Some((std::time::Instant::now(), event.time()))));
                         }

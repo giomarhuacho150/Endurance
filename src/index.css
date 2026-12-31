@@ -233,14 +233,6 @@ dialog.bg-surface,
   background-color: var(--endurance-base);
 }
 
-/* Switch opaque backdrops in the same commit as the room. Keep promotion
-   limited to the two paintings, outside the glass cards' backdrop roots. */
-.endurance-cover,
-.endurance-ambient-scene {
-  transform: translateZ(0);
-  will-change: transform;
-}
-
 .endurance-stage[data-home="true"] .endurance-cover {
   z-index: 1;
 }
@@ -536,7 +528,7 @@ dialog.bg-surface,
 
 .server-strips .server-strip[data-active-hover="true"] .server-strip-media {
   opacity: 1;
-  transform: translate3d(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))), 0, 0) scale(1.025);
+  transform: translate3d(calc(-1.5vw + min(1.4vw, var(--strip-offset, 0vw))), 0, 0);
 }
 
 .server-strips .server-strip[data-active-hover="true"] .server-strip-label {
@@ -560,11 +552,11 @@ dialog.bg-surface,
   }
 
   .profile-choice {
-    transition: transform 360ms var(--wl-ease);
+    transition: border-color 360ms var(--wl-ease);
   }
 
   .profile-choice:is(:hover, :focus-visible) {
-    transform: translateY(-4px) scale(1.035);
+    outline: 1px solid #ffffff50;
   }
 }
 
@@ -687,7 +679,6 @@ dialog.bg-surface,
   background: #ffffff;
   box-shadow: 0 1px 4px rgba(4, 10, 22, 0.45);
   transform: translate3d(2px, 0, 0);
-  will-change: transform;
 }
 
 .astra-toggle[aria-checked="true"] .astra-toggle-thumb {
@@ -770,13 +761,9 @@ dialog.bg-surface,
 .weapon-card {
   min-height: clamp(264px, 20vw, 350px);
 }
-@media (prefers-reduced-motion: no-preference) {
-  .show-card:is(:hover, :focus-visible):not(:active) {
-    transform: translateY(-3px);
-  }
-  .show-card:is(:hover, :focus-visible) .show-art {
-    transform: scale(1.05);
-  }
+.show-card:is(:hover, :focus-visible) {
+  outline: 1px solid #ffffff45;
+  outline-offset: -1px;
 }
 
 @media (min-width: 1540px) {
@@ -868,14 +855,12 @@ dialog.bg-surface,
 
 .endurance-hero-content {
   opacity: var(--endurance-hero-opacity, 1);
-  will-change: opacity;
 }
 
 .endurance-horizon {
   height: calc(var(--endurance-hero) + var(--endurance-nav) + var(--endurance-dissolve));
   overflow: hidden;
   opacity: var(--endurance-horizon-opacity, 1);
-  will-change: opacity;
   mask-image: linear-gradient(to bottom, black 38%, #000e 50%, #0008 68%, #0002 86%, transparent);
 }
 
@@ -1119,7 +1104,6 @@ dialog.endurance-scrim::backdrop {
   border: 1.75px solid rgba(255, 255, 255, 0.22);
   border-top-color: #f8fafc;
   border-right-color: rgba(226, 232, 240, 0.72);
-  will-change: transform;
 }
 
 .endurance-update-sweep {
@@ -1135,7 +1119,6 @@ dialog.endurance-scrim::backdrop {
   );
   transform: translate3d(-115%, 0, 0);
   opacity: 0;
-  will-change: transform, opacity;
 }
 
 .endurance-update-dot {
@@ -1144,7 +1127,6 @@ dialog.endurance-scrim::backdrop {
   height: 7px;
   border-radius: 999px;
   background: #e2e8f0;
-  will-change: transform, opacity;
 }
 
 .endurance-update-progress-fill {
@@ -1153,7 +1135,6 @@ dialog.endurance-scrim::backdrop {
   transform-origin: left center;
   border-radius: inherit;
   background: linear-gradient(95deg, #cbd5e1 0%, #e2e8f0 48%, #ffffff 100%);
-  will-change: transform;
 }
 
 .endurance-update-progress-indeterminate {
@@ -1168,7 +1149,6 @@ dialog.endurance-scrim::backdrop {
     transparent 100%
   );
   transform: translate3d(-110%, 0, 0);
-  will-change: transform;
 }
 
 @keyframes endurance-orbit-spin {
@@ -1525,7 +1505,6 @@ dialog.endurance-scrim.endurance-glass-elevated {
 .server-art-stage {
   transform-origin: 50% 50%;
   backface-visibility: hidden;
-  will-change: transform;
 }
 
 .server-strip-center .server-art-stage {
@@ -1597,7 +1576,7 @@ dialog.endurance-scrim.endurance-glass-elevated {
   }
   .endurance-topnav button:enabled:active { transform: scale(0.98); }
   .endurance-press:enabled:active, button.show-card:active { transform: scale(0.98); }
-  .endurance-portrait:hover:not(:active) { transform: scale(1.03); }
+  .endurance-portrait:hover:not(:active) { outline: 1px solid #ffffff50; }
 
   .show-art,
   .endurance-weapon-art,
@@ -1608,7 +1587,7 @@ dialog.endurance-scrim.endurance-glass-elevated {
   }
 
   .endurance-weapon:is(:hover, :focus-visible) .endurance-weapon-art {
-    transform: translateY(-8px) scale(1.06);
+    outline: 1px solid #ffffff30;
   }
 
   .endurance-weapon:not(:hover, :focus-visible) .endurance-weapon-name {

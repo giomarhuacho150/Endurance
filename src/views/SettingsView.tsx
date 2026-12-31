@@ -550,7 +550,7 @@ export function SettingsView({
                   onClick={() => onAmbientChange(theme)}
                   className="endurance-press endurance-sunlight-hover group relative overflow-hidden rounded-xl border border-white/15 bg-white/5 text-left hover:border-white/35 aria-pressed:border-white/40 aria-pressed:bg-white/[0.10]"
                 >
-                  <span className="wl-slide relative block aspect-[16/9] overflow-hidden motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105">
+                  <span className="relative block aspect-[16/9] overflow-hidden">
                     {theme.id === "cover"
                       ? <BannerArt {...cover} />
                       : <CardArt src={theme.src} />}

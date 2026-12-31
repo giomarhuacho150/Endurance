@@ -240,8 +240,8 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
-            {demo ? <span role="status" className="bg-black/55 px-2.5 py-1 rounded">{t.localSample}</span> : zone && <span>{zone}</span>}
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-3 text-xs text-zinc-200">
+            {!demo && zone && <span>{zone}</span>}
             {!demo && <button type="button" className={secondary} onClick={onFame}>{t.sessionFame}</button>}
             {allowExample && !live.snapshot?.guild_loot.length && !live.snapshot?.external_loot.length && !live.snapshot?.chests_opened && <button type="button" className={demo ? secondary : action + " border-sapphire/60 bg-[#173461]/95 text-ice hover:bg-[#244e89]"} disabled={live.pending}
               title={t.localSample}
@@ -253,6 +253,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             </button>}
           </div>
         </div>
+        {demo && <p role="status" className="relative -mt-4 self-end rounded bg-black/55 px-2.5 py-1 text-right text-xs leading-5 text-zinc-200">
+          {t.localSample}
+        </p>}
         <div className="relative grid items-end gap-4 xl:grid-cols-[minmax(0,1fr)_auto]">
           <div className="min-w-0">
             <h2 className="font-display truncate text-[clamp(24px,2.4vw,42px)] leading-tight font-semibold tracking-tight text-white">

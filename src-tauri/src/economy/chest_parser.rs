@@ -151,6 +151,7 @@ pub fn normalize_key(raw: &str) -> String {
     let mut prev_space = true;
     for ch in raw.trim().chars() {
         let mapped = match ch {
+            '\u{0300}'..='\u{036f}' | '\u{200b}' | '\u{feff}' => continue,
             'á' | 'à' | 'ä' | 'â' | 'Á' | 'À' | 'Ä' | 'Â' => 'a',
             'é' | 'è' | 'ë' | 'ê' | 'É' | 'È' | 'Ë' | 'Ê' => 'e',
             'í' | 'ì' | 'ï' | 'î' | 'Í' | 'Ì' | 'Ï' | 'Î' => 'i',
@@ -197,23 +198,12 @@ enum SlashDateOrder {
     MonthFirst,
 }
 
-fn detect_slash_date_order(
-    entries: &[ChestLogEntry],
-    detected_language: Option<Language>,
-) -> SlashDateOrder {
+fn detect_slash_date_order(entries: &[ChestLogEntry]) -> SlashDateOrder {
     let mut day_first_votes = 0usize;
     let mut month_first_votes = 0usize;
-    let mut has_ampm = false;
 
     for entry in entries {
         let cleaned = entry.timestamp.trim().trim_matches('"');
-        if cleaned.ends_with("AM")
-            || cleaned.ends_with("PM")
-            || cleaned.ends_with("am")
-            || cleaned.ends_with("pm")
-        {
-            has_ampm = true;
-        }
         let Some(date_part) = cleaned.split_whitespace().next() else {
             continue;
         };
@@ -236,14 +226,12 @@ fn detect_slash_date_order(
         }
     }
 
-    if month_first_votes > day_first_votes {
-        SlashDateOrder::MonthFirst
-    } else if day_first_votes > month_first_votes {
+    // Albion uses MM/DD even with a Spanish header. Keep legacy DD/MM
+    // exports when the log contains evidence for that order.
+    if day_first_votes > month_first_votes {
         SlashDateOrder::DayFirst
-    } else if has_ampm || detected_language == Some(Language::En) {
-        SlashDateOrder::MonthFirst
     } else {
-        SlashDateOrder::DayFirst
+        SlashDateOrder::MonthFirst
     }
 }
 
@@ -781,7 +769,7 @@ pub fn apply_chest_time_filter(
     filter: &ChestTimeFilter,
 ) -> ChestParseResult {
     let entries = std::mem::take(&mut result.entries);
-    let order = detect_slash_date_order(&entries, result.detected_language);
+    let order = detect_slash_date_order(&entries);
     let stamped: Vec<(ChestLogEntry, Option<NaiveDateTime>)> = entries
         .into_iter()
         .map(|entry| {
@@ -813,7 +801,11 @@ pub fn apply_chest_time_filter(
             }
             None => true,
         })
-        .map(|(mut entry, _)| {
+        .map(|(mut entry, stamp)| {
+            // The audit compares withdrawal timestamps without the original page.
+            if let Some(stamp) = stamp.filter(|_| entry.timestamp.contains('/')) {
+                entry.timestamp = format_utc_second(stamp);
+            }
             entry.clearing_sweep = cleared.contains(&entry.raw_line);
             entry
         })
@@ -901,6 +893,7 @@ fn parse_signed_i64(raw: &str) -> Option<i64> {
         .trim()
         .trim_matches('"')
         .replace([' ', '\u{00a0}'], "")
+        .replace('−', "-")
         .replace(',', "");
     if cleaned.is_empty() {
         return None;
@@ -1055,7 +1048,7 @@ fn parse_chest_rows(raw: &str) -> ChestParseResult {
     let delim = detect_delimiter(&sample);
 
     let first_cols = split_delimited_fields(first_line, delim);
-    let (header_map, start_idx) = match detect_chest_header(&first_cols) {
+    let (mut header_map, start_idx) = match detect_chest_header(&first_cols) {
         Some(map) => (Some(map), 1usize),
         None => (None, 0usize),
     };
@@ -1069,10 +1062,11 @@ fn parse_chest_rows(raw: &str) -> ChestParseResult {
     let mut movements = HashSet::new();
     for &(line_no, line) in non_empty_lines.iter().skip(start_idx) {
         let line = line.trim_start_matches('\u{feff}');
-        if header_map.is_some() && line == first_line {
+        let cols = split_delimited_fields(line, delim);
+        if let Some(header) = detect_chest_header(&cols) {
+            header_map = Some(header);
             continue;
         }
-        let cols = split_delimited_fields(line, delim);
 
         let (timestamp, player, item_name, enchantment, quality, raw_amount, action_str) =
             if let Some(ref map) = header_map {

@@ -326,7 +326,7 @@ const CatalogTile = memo(function CatalogTile({
       onClick={() => selectCatalogItem(item)}
       className="endurance-press endurance-sunlight-hover relative wl-defer [contain-intrinsic-block-size:auto_220px] group flex flex-col items-center gap-2 rounded-lg px-2 py-3 text-center hover:bg-white/[0.04]"
     >
-      <div className="relative wl-slide motion-safe:group-hover:scale-[1.06] motion-safe:group-focus-visible:scale-[1.06]">
+      <div className="relative">
         <AlbionItemIcon
           itemId={previewId}
           quality={quality > 0 ? quality : 1}

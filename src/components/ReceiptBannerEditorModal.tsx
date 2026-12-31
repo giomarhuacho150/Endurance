@@ -333,7 +333,7 @@ export function ReceiptBannerEditorModal({
                           src={url}
                           onLoad={() => markBannerDecoded(url)}
                           onError={() => markBannerFailed(url)}
-                          className={`wl-slide motion-safe:group-hover:[transform:scale(1.05)] ${
+                          className={`${
                             decoded ? "opacity-100" : "opacity-0"
                           }`}
                         />

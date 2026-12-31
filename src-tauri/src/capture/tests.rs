@@ -3737,6 +3737,27 @@ fn heals_follow_the_caster_and_damage_follows_the_target_across_clusters() {
 }
 
 #[test]
+fn departed_member_keeps_shared_fame_until_reset() {
+    use Protocol16Value::{Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    for msg in [
+        local_join(),
+        event(232, [(2, String("FZE".into()))]),
+        event(82, [(2, Long(100_000))]),
+        event(234, [(2, String("FZE".into()))]),
+    ] {
+        tracker.process_message(&msg, 10, &catalog, &db);
+    }
+    let snapshot = tracker.build_combat_loot_update(11);
+    assert!(snapshot.party_members.iter().any(|m|
+        m.departed && m.player_name == "FZE" && m.estimated_fame == 10 && m.fame.is_none()
+    ));
+    tracker.reset_session(12);
+    assert!(tracker.build_combat_loot_update(13).party_members.is_empty());
+}
+
+#[test]
 fn departed_loot_survives_repricing_disband_and_rejoin_until_reset() {
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();

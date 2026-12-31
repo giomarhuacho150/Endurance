@@ -765,10 +765,10 @@ export function auditReceiptSpec(
   guildName: string | undefined,
   objectives: number,
   stamp: string,
-  pendingOnly = false,
+  filter: boolean | "delivered" = false,
 ) {
   const t = TEXT[language];
-  const players = auditRows(reviewPlayers(report), pendingOnly);
+  const players = auditRows(reviewPlayers(report), filter);
   const labels = [t.auditPending, t.auditLosses, t.auditComplete, t.chestClearing];
   const payouts = players.map((row) => {
     // Standalone logs already carry net withdrawals in items. reviewPlayers

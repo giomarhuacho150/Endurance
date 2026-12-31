@@ -28,9 +28,12 @@ export function partyRowsFor(members: LiveCombatPlayer[]) {
 // View-only fixtures. Never dispatch them to the live listener or observeParty.
 export function createExampleParty(now = Date.now(), zvz = false) {
   const members: LiveCombatPlayer[] = [];
+  const fame = [268_430, 271_850, 294_170, 307_520, 262_940, 251_460,
+    282_610, 278_420, 286_730, 255_190, 311_650, 248_380];
   function add(name: string, role: PartyRole, weapon: string, damage: number, healing: number, silver: number, damage_taken: number) {
     members.push({
       player_id: null, player_name: name, is_leader: members.length === 0,
+      fame: zvz ? fame[members.length] : Math.round(fame[members.length] / 7),
       role, weapon_id: weapon, damage, healing, damage_taken, direct_silver: silver, looted_items: [],
     });
   }
@@ -185,7 +188,7 @@ export function stressParty(players: number, count: number, tick = 0) {
   const members: LiveCombatPlayer[] = Array.from({ length: players }, (_, i) => ({
     ...base.rows[i % base.rows.length].member,
     player_name: "Player" + String(i).padStart(2, "0"),
-    is_leader: i === 0, fame: (i % 7) * 1000 + tick, looted_items: [],
+    is_leader: i === 0, fame: (base.rows[i % base.rows.length].member.fame ?? 0) + tick, looted_items: [],
   }));
   const feed = Array.from({ length: count }, (_, i) => {
     const item = base.feed[i % base.feed.length];

@@ -815,6 +815,35 @@ mod tests {
     use crate::economy::chest_parser::{parse_chest_log, parse_external_loot_log};
 
     #[test]
+    fn quoted_albion_pages_match_live_loot_in_the_utc_window() {
+        use crate::economy::chest_parser::{parse_chest_log_filtered, ChestTimeFilter};
+        let chest = parse_chest_log_filtered(
+            include_str!("../../../tests/fixtures/chest.tsv"),
+            &ChestTimeFilter::RangeUtc {
+                start: Some("2026-12-04 05:47:11".into()),
+                end: Some("2026-12-04 05:47:26".into()),
+            },
+        );
+        assert!(chest.warnings.is_empty());
+        assert_eq!((chest.total_deposits, chest.total_withdrawals), (6, 1));
+        assert_eq!(chest.entries[0].timestamp, "2026-12-04 05:47:26");
+        assert_eq!(chest.entries[2].raw_line, 6);
+        let loot = parse_external_loot_log(
+            "timestamp,player,item_name,quantity,enchantment,quality
+2026-12-04 05:40:00,ex0n1xz,Tu\u{301}nica de clerigo del anciano,3,2,4
+2026-12-04 05:41:00,KAELEN,Espada tallada del anciano,1,2,4
+2026-12-04 05:42:00,Miriel,Elder’s Holy Staff,1,2,3", "Live");
+        let report = run_audit(&AuditInput {
+            caller_batches: vec![CallerLootBatch { caller_name: "Live".into(), events: loot.events }],
+            chest_entries: chest.entries, death_losses: vec![], resolutions: vec![],
+            guild_members: vec![], price_overrides: HashMap::new(), dedupe_window_secs: 5,
+        });
+        assert_eq!(report.items.len(), 3);
+        assert!(report.players.iter().all(|p| p.total_looted > 0 && p.total_missing == 0));
+        assert!(report.suspicious_withdrawals.is_empty());
+    }
+
+    #[test]
     fn nontradable_stacks_are_deduplicated_per_player_and_never_owed() {
         let log = "timestamp,player,item_name,quantity,item_id,estimated_value\n\
             2026-12-31 23:56:00,Mara,Bag,2,T4_SILVERBAG_NONTRADABLE,99999\n\

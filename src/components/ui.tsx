@@ -518,7 +518,7 @@ export function CustomizableCard({
                       className={`flex h-4 w-4 items-center justify-center rounded border transition-transform ${
                         selected
                           ? "scale-110 border-white ring-1 ring-white/40"
-                          : "border-white/20 opacity-80 hover:scale-110 hover:opacity-100"
+                          : "border-white/20 opacity-80 hover:border-white hover:opacity-100"
                       }`}
                       style={{ backgroundColor: option.swatch }}
                     >

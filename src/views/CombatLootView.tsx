@@ -1,3 +1,4 @@
+import { auditKey, auditRows, reviewPlayers } from "../lib/chestReview";
 import { cleanLootName } from "../lib/albionItems";
 import { useChestPages } from "../components/useChestPages";
 import { firstPartyPickup, observeParty, pickupsSince, sameParty } from "../lib/partyHistory";
@@ -340,14 +341,28 @@ export function CombatLootView({
   );
 
   const [rowFilter, setRowFilter] = useState<RowFilter>("all");
-  const [chestModalOpen, setChestModalOpen] = useState(false);
+  const [originalChest, setOriginalChest] = useState<{
+    rawChestLog: string; pages: number; timePreset: AuditPeriod; manualSinceUtc: string; sessionUtcHHMM: string;
+  }>();
+  const chestModalOpen = !!originalChest;
+  function openChestModal() {
+    setOriginalChest({ rawChestLog, pages, timePreset, manualSinceUtc, sessionUtcHHMM });
+  }
+  function cancelChestModal() {
+    if (!originalChest) return;
+    setRawChestLog(originalChest.rawChestLog, originalChest.pages);
+    setTimePreset(originalChest.timePreset);
+    setManualSinceUtc(originalChest.manualSinceUtc);
+    setSessionUtcHHMM(originalChest.sessionUtcHHMM);
+    setOriginalChest(undefined);
+  }
   const [split, setSplit] = useState<{
     names: string[];
     silver: number;
     chest: SplitChestSnapshot;
     missing: ReceiptMissingPlayer[];
   } | null>(null);
-  useDismissLayer(chestModalOpen, () => setChestModalOpen(false));
+  useDismissLayer(chestModalOpen, cancelChestModal);
   const studioOpen = split !== null;
   const [busy, setBusy] = useState(false);
   const [resolvingMismatch, setResolvingMismatch] = useState(false);
@@ -469,11 +484,9 @@ export function CombatLootView({
         );
         if (request !== auditRequest.current) return;
         setChestPreview(chestRes);
-        setAuditReport(report);
-        if (report.players.length > 0 && onAuditReady) {
-          const missingPlayers = report.players.filter(
-            (p) => p.total_missing > 0 || p.suspicious_withdrawals_count > 0,
-          ).length;
+        setAuditReport(report ?? null);
+        if (report && report.players.length > 0 && onAuditReady) {
+          const missingPlayers = auditRows(reviewPlayers(report), true).length;
           onAuditReady({
             totalPlayers: report.players.length,
             missingPlayers,
@@ -496,11 +509,13 @@ export function CombatLootView({
   );
 
   useEffect(() => {
+    if (chestModalOpen) return;
     if (!rawChestLog.trim()) {
+      setBusy(false);
+      setChestPreview(null);
       setAuditReport(null);
       return;
     }
-    if (chestModalOpen) return;
     const timer = setTimeout(() => {
       void recomputeContent({
         chestRaw: rawChestLog,
@@ -509,7 +524,10 @@ export function CombatLootView({
         filter: activeTimeFilter,
       });
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      auditRequest.current++;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTimeFilter, liveLootSignature, rawChestLog, chestModalOpen]);
 
@@ -596,18 +614,13 @@ export function CombatLootView({
     } catch {
       /* fallback to paste drawer */
     }
-    setChestModalOpen(true);
+    openChestModal();
   }
 
-  async function handleApplyChestModal() {
-    setChestModalOpen(false);
-    setDetail("audit");
-    await recomputeContent({
-      chestRaw: rawChestLog,
-      deaths: deathLosses,
-      manualRes: resolutions,
-      filter: activeTimeFilter,
-    });
+  function handleApplyChestModal() {
+    // Closing triggers the debounced audit once with the committed values.
+    setOriginalChest(undefined);
+    setDetail(rawChestLog.trim() ? "audit" : null);
   }
 
   function handleClearContent() {
@@ -688,21 +701,21 @@ export function CombatLootView({
 
     if (auditReport) {
       for (const item of auditReport.items) {
-        const key = item.player_name.toLowerCase();
+        const key = auditKey(item.player_name);
         const arr = itemsByPlayer.get(key) ?? [];
         arr.push(item);
         itemsByPlayer.set(key, arr);
       }
 
       for (const w of auditReport.suspicious_withdrawals) {
-        const key = w.player_name.toLowerCase();
+        const key = auditKey(w.player_name);
         const arr = withdrawalsByPlayer.get(key) ?? [];
         arr.push(w);
         withdrawalsByPlayer.set(key, arr);
       }
 
       for (const p of auditReport.players) {
-        const key = p.player_name.toLowerCase();
+        const key = auditKey(p.player_name);
         const items = itemsByPlayer.get(key) ?? [];
         const withdrawals = (withdrawalsByPlayer.get(key) ?? []).filter(w => !w.clearing_sweep);
         const lootedItems = items.filter((i) => i.quantity_looted > 0);
@@ -728,11 +741,17 @@ export function CombatLootView({
     return rows.sort((a, b) => b.missingSilver - a.missingSilver);
   }, [auditReport]);
 
+  const deliveredRows = useMemo(() => {
+    if (!auditReport) return [];
+    const delivered = new Set(auditRows(reviewPlayers(auditReport), "delivered").map(row => row.key));
+    return playerRows.filter(row => delivered.has(auditKey(row.playerName)));
+  }, [auditReport, playerRows]);
+  const withdrawals = auditReport?.suspicious_withdrawals.filter(w => !w.clearing_sweep) ?? [];
   const visibleRows = useMemo(() => {
     if (rowFilter === "missing") return playerRows.filter((r) => r.hasIssue);
-    if (rowFilter === "clear") return playerRows.filter((r) => !r.hasIssue);
+    if (rowFilter === "clear") return deliveredRows;
     return playerRows;
-  }, [playerRows, rowFilter]);
+  }, [playerRows, rowFilter, deliveredRows]);
 
   const activeChestSilver = useMemo(() => {
     if (auditReport) {
@@ -1121,7 +1140,7 @@ export function CombatLootView({
                 {isEs ? "Copiar resumen" : "Copy summary"}
               </button>
             )}
-            {auditReport && detail !== "audit" && (
+            {chestPreview && detail !== "audit" && (
               <button
                 type="button"
                 className="flex items-center gap-1.5 text-xs text-zinc-300 hover:text-white"
@@ -1359,7 +1378,7 @@ export function CombatLootView({
           </div>
         </div>
         <div className="flex items-center gap-3 text-[13px]">
-          {detail === "audit" && auditReport && (
+          {detail === "audit" && chestPreview && (
             <div
               className={`flex items-stretch rounded-lg border border-white/[0.08] bg-white/[0.05] ${height}`}
             >
@@ -1377,7 +1396,7 @@ export function CombatLootView({
               </button>
               <button
                 type="button"
-                onClick={() => setChestModalOpen(true)}
+                onClick={openChestModal}
                 title={
                   isEs
                     ? "Editar cofre y periodo UTC"
@@ -1439,7 +1458,7 @@ export function CombatLootView({
                     ],
                     [
                       "clear",
-                      `${t.allClearLabel} (${playerRows.filter((row) => !row.hasIssue).length})`,
+                      `${isEs ? "Entregados" : "Delivered"} · ${deliveredRows.length}`,
                     ],
                   ] as const
                 ).map(([key, label]) => (
@@ -1484,16 +1503,20 @@ export function CombatLootView({
           </div>
         </div>
 
-        {/* Suspicious Withdrawals Alert inside roster card */}
+        {chestPreview?.entries.length === 0 && (
+          <p role="status" className="p-5 text-sm text-zinc-300">
+            {isEs ? "Sin movimientos válidos. Revisa el registro y la ventana UTC." : "No valid movements. Check the log and UTC window."}
+          </p>
+        )}
         <PersonalLootTotals totals={auditReport?.nontradable_by_player} language={language} />
-        {auditReport && auditReport.suspicious_withdrawals.length > 0 && (
+        {withdrawals.length > 0 && (
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-crimson/28 bg-crimson/10 px-5 py-2.5 text-[12.5px] text-zinc-200">
             <div className="flex items-center gap-2 font-semibold text-crimson">
               <ShieldAlert className="h-4 w-4 shrink-0" />
               <span>{t.suspiciousWithdrawalsTitle}</span>
             </div>
             <div className="flex flex-wrap gap-1.5">
-              {auditReport.suspicious_withdrawals.map((w, idx) => (
+              {withdrawals.map((w, idx) => (
                 <span
                   key={`${w.player_name}-${w.item_name}-${idx}`}
                   className="tabular-nums rounded-md border border-crimson/30 bg-slate-950/40 px-2 py-0.5 text-[12px] text-zinc-100"
@@ -1972,14 +1995,14 @@ export function CombatLootView({
             <PartyWorkspace {...metrics} initialMode="fame" />
           </> : <ZvzWorkspace language={language} active={!studioOpen} zone={activeZone}
             allowExample={allowExample} onFame={() => setZvzFame(true)} onStart={openOfficerStudio} />
-        ) : detail === "audit" && auditReport ? (
+        ) : detail === "audit" && chestPreview ? (
           <>
             {renderChestControls(false)}
             {filterSummary && (
               <button
                 type="button"
                 className="self-start py-3 text-xs text-zinc-400 hover:text-white"
-                onClick={() => setChestModalOpen(true)}
+                onClick={openChestModal}
               >
                 {isEs ? "Periodo UTC" : "UTC window"} ·{" "}
                 {activeTimeFilter.period === "all"
@@ -2028,7 +2051,7 @@ export function CombatLootView({
               </div>
               <button
                 type="button"
-                onClick={() => setChestModalOpen(false)}
+                onClick={cancelChestModal}
                 className="rounded-lg p-1 text-zinc-400 hover:bg-white/[0.06] hover:text-zinc-100"
               >
                 <X className="h-4 w-4" />
@@ -2089,14 +2112,14 @@ export function CombatLootView({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setChestModalOpen(false)}
+                  onClick={cancelChestModal}
                   className="wl-btn-secondary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Cancelar" : "Cancel"}
                 </button>
                 <button
                   type="button"
-                  onClick={() => void handleApplyChestModal()}
+                  onClick={handleApplyChestModal}
                   className="wl-btn-primary rounded-lg px-4 py-2 text-[13px]"
                 >
                   {isEs ? "Aplicar cofre" : "Apply chest"}

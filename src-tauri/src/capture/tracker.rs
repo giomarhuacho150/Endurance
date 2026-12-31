@@ -643,7 +643,7 @@ struct PartyMemberState {
 
 impl PartyMemberState {
     fn has_activity(&self) -> bool {
-        self.fame_half_units.is_some() || self.damage > 0 || self.damage_taken > 0 || self.healing > 0
+        self.fame_half_units.is_some() || self.shared_base > 0 || self.damage > 0 || self.damage_taken > 0 || self.healing > 0
             || self.silver_units > 0 || !self.looted_items.is_empty()
     }
 

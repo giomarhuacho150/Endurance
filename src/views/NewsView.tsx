@@ -578,7 +578,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
             loading="lazy"
             decoding="async"
             onError={onImageError}
-            className="absolute inset-0 h-full w-full object-cover object-center motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-(--wl-ease) motion-safe:group-hover:scale-[1.02] motion-safe:group-focus-visible:scale-[1.02]"
+            className="absolute inset-0 h-full w-full object-cover object-center"
           />
         )}
         {isFallbackArt && (
@@ -654,7 +654,7 @@ const NewsGridCard = memo(function NewsGridCard({
           src={resolvedImg}
           loading="lazy"
           onError={onImageError}
-          className={`show-art motion-safe:group-hover:scale-[1.03] motion-safe:group-focus-visible:scale-[1.03] ${isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""}`}
+          className={`show-art ${isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""}`}
         />
         {isFallbackArt && (
           <div

@@ -22,7 +22,7 @@ import {
   withdrawalLabel,
   lootOverview,
   resolveAuditIconId,
-  auditRows, reviewPlayers,
+  auditKey, auditRows, reviewPlayers,
   type PlayerReview,
 } from "../lib/chestReview";
 import { ChestPlayerDetails } from "./ChestPlayerDetails";
@@ -95,7 +95,7 @@ type WindowSelection =
   | { kind: "window"; id: string; start: string; end: string }
   | { kind: "custom"; start: string; end: string };
 
-type ReviewTab = "missing" | "all";
+type ReviewTab = "missing" | "all" | "delivered";
 
 interface CardThumbnail {
   key: string;
@@ -527,12 +527,13 @@ export const SplitChest = memo(function SplitChest({
 
   const players = useMemo(() => (report ? reviewPlayers(report) : []), [report]);
   const missingPlayers = useMemo(() => auditRows(players, true), [players]);
-  const filteredRoster = reviewTab === "missing" ? missingPlayers : players;
+  const delivered = useMemo(() => auditRows(players, "delivered"), [players]);
+  const filteredRoster = reviewTab === "missing" ? missingPlayers : reviewTab === "delivered" ? delivered : players;
   const visiblePlayers = useMemo(() => {
     const source = filteredRoster;
-    const q = playerQuery.trim().toLowerCase();
+    const q = auditKey(playerQuery);
     if (!q) return source;
-    return source.filter((p) => p.name.toLowerCase().includes(q));
+    return source.filter((p) => p.key.includes(q));
   }, [filteredRoster, playerQuery]);
 
   // Resolve real Albion icons for item-first player cards & opened detail drawer.
@@ -544,10 +545,10 @@ export const SplitChest = memo(function SplitChest({
     const detailItems = detail
       ? [
           ...report.items.filter(
-            (i) => !i.item_id && i.player_name.toLowerCase() === detail,
+            (i) => !i.item_id && auditKey(i.player_name) === detail,
           ),
           ...report.suspicious_withdrawals.filter(
-            (w) => !w.item_id && w.player_name.toLowerCase() === detail,
+            (w) => !w.item_id && auditKey(w.player_name) === detail,
           ),
         ]
       : [];
@@ -627,7 +628,7 @@ export const SplitChest = memo(function SplitChest({
     setExportingAudit(true);
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " · ") + " UTC";
-      const sheet = auditReceiptSpec(report, activity, language, title, chest.guildName, objectives, stamp, reviewTab === "missing");
+      const sheet = auditReceiptSpec(report, activity, language, title, chest.guildName, objectives, stamp, reviewTab === "delivered" ? "delivered" : reviewTab === "missing");
       const folder = await downloadAuditPng(sheet, activity);
       if (latestReport.current === report) setSavedAudit({ report, folder, tab: reviewTab });
     } catch {
@@ -945,12 +946,13 @@ export const SplitChest = memo(function SplitChest({
             <div
               role="group"
               aria-label={es ? "Estado de jugadores" : "Player audit status"}
-              className="flex items-center gap-5 text-[13px]"
+              className="flex flex-wrap items-center gap-x-4 text-[13px]"
             >
               {(
                 [
                   ["all", t.auditAll + " · " + players.length],
                   ["missing", t.pendingOnly + " · " + missingPlayers.length],
+                  ["delivered", (es ? "Entregados" : "Delivered") + " · " + delivered.length],
                 ] as const
               ).map(([tabId, label]) => (
                 <button
@@ -1033,17 +1035,17 @@ export const SplitChest = memo(function SplitChest({
                         ? "Todos los depósitos están al día"
                         : "All deposits accounted for"}
                     </p>
-                    {players.length > 0 && (
+                    {delivered.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
-                          setReviewTab("all");
+                          setReviewTab("delivered");
                         }}
                         className="wl-btn-secondary rounded-lg px-3.5 py-1.5 text-xs"
                       >
                         {es
-                          ? `Ver ${players.length} entregados`
-                          : `View ${players.length} delivered`}
+                          ? `Ver ${delivered.length} entregados`
+                          : `View ${delivered.length} delivered`}
                       </button>
                     )}
                   </>

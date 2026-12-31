@@ -2,6 +2,10 @@
 
 [Descargar desde GitHub Releases](https://github.com/giomarhuacho150/Endurance/releases) · [Reportar un problema](https://github.com/giomarhuacho150/Endurance/issues)
 
+<a href="https://endurance-a87.pages.dev">
+  <img src="https://img.shields.io/badge/Probar%20Versi%C3%B3n%20Web-Abrir%20en%20navegador-10b981?style=for-the-badge" alt="Probar Versión Web" />
+
+</a>
 Endurance registra el botín y los gastos de tus sesiones de Albion Online. En **Individual** puedes revisar Recolección, Pesca, objetos no comerciables, impuestos y saldo neto. En **ZvZ / CTA** el 100 % va al gremio por defecto. También puedes repartir por jugador y filtrar la auditoría con **Solo pendientes**.
 
 Esta beta usa un perfil local nuevo. El historial de versiones anteriores queda en su ubicación original y no se importa automáticamente.

@@ -30,17 +30,20 @@ if (command === "version") {
     assert(Object.hasOwn(suffix, kind));
     const directory = join(root, kind);
     const files = readdirSync(directory).filter(name =>
-      name.toLowerCase().startsWith("pandora") && name.includes(version) && name.endsWith(suffix[kind]),
+      name.toLowerCase().startsWith("endurance") && name.includes(version) && name.endsWith(suffix[kind]),
     );
-    assert.equal(files.length, 1, "Expected one Pandora " + kind + " installer for " + version);
+    assert.equal(files.length, 1, "Expected one Endurance " + kind + " installer for " + version);
     const [file] = files;
     const source = join(directory, file);
     assert(statSync(source).size > 0);
-    copyFileSync(source, join(out, file));
-    console.log(file);
+    // Tauri uses a hyphenated RPM name. Preserve the package metadata inside.
+    const installer = kind === "rpm" ? file.replace(/^Endurance-/, "Endurance_") : file;
+    assert(installer.startsWith("Endurance_"));
+    copyFileSync(source, join(out, installer));
+    console.log(installer);
   }
   if (target.endsWith("-apple-darwin")) {
-    const file = ["Pandora", version, target.split("-")[0]].join("_") + ".app.tar.gz";
-    execFileSync("tar", ["-czf", join(out, file), "-C", join(root, "macos"), "Pandora.app"]);
+    const file = ["Endurance", version, target.split("-")[0]].join("_") + ".app.tar.gz";
+    execFileSync("tar", ["-czf", join(out, file), "-C", join(root, "macos"), "Endurance.app"]);
   }
 }

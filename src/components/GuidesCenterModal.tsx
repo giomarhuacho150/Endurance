@@ -1,15 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, Copy, ExternalLink, X } from "lucide-react";
+import { COMMUNITY_DISCORD_URL } from "../lib/supporters";
 import { TEXT } from "../lib/i18n";
 import { CardArt } from "./BannerArt";
 import { api, copyToClipboard } from "../lib/tauri";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 export type GuideOs = "windows" | "linux" | "macos";
 
 const NPCAP_URL = "https://npcap.com/#download";
-const GITHUB_RELEASES_URL = "https://github.com/giomarhuacho150/Pandora/releases";
+const GITHUB_RELEASES_URL = "https://github.com/giomarhuacho150/Endurance/releases";
 const HERO_TEXT_SHADOW = "0 1px 3px rgba(6,10,18,0.72), 0 2px 10px rgba(6,10,18,0.34)";
 
 const GUIDE_BACKDROPS: Record<GuideOs, string> = {
@@ -111,7 +112,7 @@ function CooldownLinkButton({
       onClick={() => void handleClick()}
       className={
         primary
-          ? "pandora-press pandora-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-ice/40 bg-ice/[0.16] px-4 py-2 text-[13px] font-semibold text-ice hover:border-ice/55 hover:bg-ice/[0.24] hover:text-white disabled:opacity-55"
+          ? "endurance-press endurance-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-ice/40 bg-ice/[0.16] px-4 py-2 text-[13px] font-semibold text-ice hover:border-ice/55 hover:bg-ice/[0.24] hover:text-white disabled:opacity-55"
           : "wl-btn-secondary inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px] disabled:opacity-55"
       }
     >
@@ -165,7 +166,7 @@ function FrostedCommandStrip({
         <button
           type="button"
           onClick={() => void handleCopy()}
-          className="pandora-press inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.06] px-2.5 py-1.5 text-[12px] font-medium text-zinc-100 hover:border-ice/35 hover:bg-white/[0.11] hover:text-ice"
+          className="endurance-press inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.06] px-2.5 py-1.5 text-[12px] font-medium text-zinc-100 hover:border-ice/35 hover:bg-white/[0.11] hover:text-ice"
         >
           {copied ? <Check className="size-3.5 text-ice" /> : <Copy className="size-3.5" />}
           <span>{copied ? (isEs ? "Copiado" : "Copied") : (isEs ? "Copiar" : "Copy")}</span>
@@ -324,13 +325,13 @@ export function GuidesCenterModal({
         if (e.target === e.currentTarget) onClose();
       }}
       aria-label={isEs ? "Centro de Guías" : "Guides Center"}
-      className="pandora-scrim m-auto overflow-visible border-0 bg-transparent p-0 text-white"
+      className="endurance-scrim m-auto overflow-visible border-0 bg-transparent p-0 text-white"
     >
       <div
         ref={shellRef}
         tabIndex={-1}
         data-modal-shell=""
-        className="pandora-glass-elevated relative isolate flex max-h-[min(calc(100vh-48px),960px)] w-[92vw] max-w-4xl flex-col overflow-hidden rounded-2xl focus:outline-none"
+        className="endurance-glass-elevated relative isolate flex max-h-[min(calc(100vh-48px),960px)] w-[92vw] max-w-4xl flex-col overflow-hidden rounded-2xl focus:outline-none"
       >
         {/* Full-bleed diffused Albion backdrop illuminating the frosted editorial sheet */}
         <div
@@ -376,8 +377,8 @@ export function GuidesCenterModal({
                 className="wl-slide pointer-events-none absolute top-1 bottom-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full"
                 style={{
                   transform: `translate3d(${tabIndex * 100}%,0,0)`,
-                  background: "linear-gradient(var(--pandora-ice-glow), var(--pandora-ice-tint))",
-                  boxShadow: "var(--pandora-ice-rim), var(--pandora-ice-halo)",
+                  background: "linear-gradient(var(--endurance-ice-glow), var(--endurance-ice-tint))",
+                  boxShadow: "var(--endurance-ice-rim), var(--endurance-ice-halo)",
                 }}
               />
               {GUIDE_TABS.map((item, idx) => {
@@ -396,7 +397,7 @@ export function GuidesCenterModal({
                     tabIndex={active ? 0 : -1}
                     onClick={() => setUserTab(item.id)}
                     onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                    className={`pandora-press relative z-10 rounded-full py-1.5 font-semibold motion-safe:transition-colors ${
+                    className={`endurance-press relative z-10 rounded-full py-1.5 font-semibold motion-safe:transition-colors ${
                       active ? "text-ice" : "text-slate-200 hover:text-white"
                     }`}
                   >
@@ -410,7 +411,7 @@ export function GuidesCenterModal({
               type="button"
               onClick={onClose}
               aria-label={isEs ? "Cerrar" : "Close"}
-              className="pandora-press pandora-sunlight-hover relative rounded-lg p-1.5 text-zinc-300 hover:text-ice"
+              className="endurance-press endurance-sunlight-hover relative rounded-lg p-1.5 text-zinc-300 hover:text-ice"
             >
               <X className="size-4.5" />
             </button>
@@ -424,7 +425,7 @@ export function GuidesCenterModal({
           id={`guide-panel-${tab}`}
           role="tabpanel"
           aria-labelledby={`guide-tab-${tab}`}
-          className="pandora-swap min-h-0 flex-1 overflow-y-auto overscroll-contain"
+          className="endurance-swap min-h-0 flex-1 overflow-y-auto overscroll-contain"
         >
           {tab === "windows" && (
             <>
@@ -446,8 +447,8 @@ export function GuidesCenterModal({
                   >
                     <p>
                       {isEs
-                        ? "Npcap es el controlador gratuito que permite a Pandora escuchar de forma pasiva los eventos de red de Albion Online en Windows 10 y Windows 11."
-                        : "Npcap is the free driver that lets Pandora passively listen to Albion Online network events on Windows 10 and Windows 11."}
+                        ? "Npcap es el controlador gratuito que permite a Endurance escuchar de forma pasiva los eventos de red de Albion Online en Windows 10 y Windows 11."
+                        : "Npcap is the free driver that lets Endurance passively listen to Albion Online network events on Windows 10 and Windows 11."}
                     </p>
                     <div className="pt-0.5">
                       <CooldownLinkButton
@@ -469,16 +470,17 @@ export function GuidesCenterModal({
 
                   <EditorialStep index="03" title={TEXT[language].smartScreenTitle}>
                     <p>{TEXT[language].smartScreenGuide}</p>
+                    <p>{TEXT[language].smartControl}<br />{TEXT[language].smartControlPath}</p>
                   </EditorialStep>
 
                   <EditorialStep
                     index="04"
-                    title={isEs ? "Permite Pandora en el Firewall para Móvil QR" : "Allow Pandora through Windows Firewall for Mobile QR"}
+                    title={isEs ? "Conecta Móvil QR" : "Connect Mobile QR"}
                   >
                     <p>
                       {isEs
-                        ? "Al activar la pantalla móvil, Windows preguntará si deseas permitir conexiones en redes privadas. Marca «Redes privadas». Si omitiste ese aviso, permite el puerto TCP 47920 de entrada en Windows Defender Firewall dentro de tu red local."
-                        : "When you enable Mobile display, Windows asks whether to allow connections on Private networks. Check «Private networks». If you dismissed that prompt, allow inbound TCP port 47920 in Windows Defender Firewall on your local network."}
+                        ? "Si Windows te lo pregunta, elige «Redes privadas». Si el móvil no se conecta, permite el puerto TCP 47920 en tu red privada."
+                        : "If Windows asks, choose “Private networks”. If your phone can’t connect, allow TCP port 47920 on your private network."}
                     </p>
                   </EditorialStep>
 
@@ -512,7 +514,7 @@ export function GuidesCenterModal({
                 title={isEs ? "Captura pasiva sin ejecutar como root" : "Passive capture without running as root"}
                 lead={
                   isEs
-                    ? "Concede únicamente capacidades de lectura de red a Pandora y mantén toda la interfaz de escritorio sin privilegios."
+                    ? "Concede únicamente capacidades de lectura de red a Endurance y mantén toda la interfaz de escritorio sin privilegios."
                     : "Grant network-read capabilities only and keep the entire desktop interface unprivileged."
                 }
               />
@@ -561,7 +563,7 @@ export function GuidesCenterModal({
                         onNotify={onNotify}
                       />
                     ) : (
-                      <p>{isEs ? "Abre esta guía en Linux para ver la ruta de Pandora." : "Open this guide on Linux to see Pandora’s path."}</p>
+                      <p>{isEs ? "Abre esta guía en Linux para ver la ruta de Endurance." : "Open this guide on Linux to see Endurance’s path."}</p>
                     )}
                     <p className="text-[13px] text-zinc-300">
                       {isEs
@@ -614,18 +616,28 @@ export function GuidesCenterModal({
             <>
               <EditorialHero
                 src={GUIDE_BACKDROPS.macos}
-                badge={isEs ? "Próximamente · Compilación manual" : "Coming soon · Manual build"}
-                title={isEs ? "Soporte para macOS y ChmodBPF" : "macOS support & ChmodBPF"}
-                lead={
-                  isEs
-                    ? "Los instaladores firmados para Apple Silicon e Intel están en camino. Mientras tanto, puedes compilar Pandora desde el código fuente."
-                    : "Signed installers for Apple Silicon and Intel are on the way. In the meantime, you can build Pandora from source."
-                }
+                badge={TEXT[language].macBadge}
+                title={TEXT[language].macInstallTitle}
+                lead={TEXT[language].macLead}
               />
               <div className="px-6 pt-4 pb-10 sm:px-10 sm:pb-12">
                 <ol className="divide-y divide-white/[0.08]">
+                  <EditorialStep index="01" title="GitHub Releases · .dmg">
+                    <p>{TEXT[language].macInstall}</p>
+                  </EditorialStep>
+
+                  <EditorialStep index="02" title={TEXT[language].macFirstTitle}>
+                    <p>{TEXT[language].macFirst}</p>
+                    <FrostedCommandStrip
+                      isEs={isEs}
+                      label="Terminal (macOS)"
+                      command={'xattr -dr com.apple.quarantine "/Applications/Endurance.app"'}
+                      onNotify={onNotify}
+                    />
+                  </EditorialStep>
+
                   <EditorialStep
-                    index="01"
+                    index="03"
                     title={isEs ? "Habilita el acceso BPF (ChmodBPF)" : "Enable BPF capture access (ChmodBPF)"}
                   >
                     <p>
@@ -641,38 +653,20 @@ export function GuidesCenterModal({
                     />
                   </EditorialStep>
 
-                  <EditorialStep
-                    index="02"
-                    title={isEs ? "Compila Pandora desde el código fuente" : "Build Pandora from source"}
-                  >
-                    <p>
-                      {isEs
-                        ? "Con Rust stable, Node.js 22 y pnpm instalados, ejecuta estos comandos en Terminal:"
-                        : "With Rust stable, Node.js 22, and pnpm installed, run these commands in Terminal:"}
-                    </p>
-                    <FrostedCommandStrip
-                      isEs={isEs}
-                      label="Terminal (macOS)"
-                      command={"git clone https://github.com/giomarhuacho150/Pandora.git\ncd Pandora\npnpm install --frozen-lockfile\npnpm tauri build"}
-                      onNotify={onNotify}
-                    />
-                  </EditorialStep>
-
-                  <EditorialStep
-                    index="03"
-                    title={isEs ? "Sigue las versiones publicadas en GitHub" : "Follow releases on GitHub"}
-                  >
-                    <p>
-                      {isEs
-                        ? "Publicaremos los paquetes .dmg y las notas de versión para macOS directamente en el repositorio oficial."
-                        : "Official .dmg bundles and macOS release notes will be published directly on the GitHub Releases page."}
-                    </p>
-                    <div className="pt-0.5">
+                  <EditorialStep index="04" title={TEXT[language].macTestTitle}>
+                    <p>{TEXT[language].macTest}</p>
+                    <div className="flex flex-wrap gap-2 pt-0.5">
                       <CooldownLinkButton
                         primary
                         isEs={isEs}
                         url={GITHUB_RELEASES_URL}
                         label={isEs ? "Abrir GitHub Releases" : "Open GitHub Releases"}
+                        onNotify={onNotify}
+                      />
+                      <CooldownLinkButton
+                        isEs={isEs}
+                        url={COMMUNITY_DISCORD_URL}
+                        label="Discord"
                         onNotify={onNotify}
                       />
                     </div>

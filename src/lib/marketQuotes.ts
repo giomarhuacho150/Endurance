@@ -1,5 +1,5 @@
 import { parseUtcDate } from "./i18n.ts";
-import type { CityPriceQuote, ItemMarketComparison } from "../types/pandora";
+import type { CityPriceQuote, ItemMarketComparison } from "../types/endurance";
 
 export const QUOTE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

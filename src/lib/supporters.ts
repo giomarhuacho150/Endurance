@@ -1,15 +1,15 @@
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 /**
  * ============================================================================
- *  CONFIGURACIÓN DE APOYO COMUNITARIO Y COLABORADORES DE PANDORA
+ *  CONFIGURACIÓN DE APOYO COMUNITARIO Y COLABORADORES DE ENDURANCE
  * ============================================================================
  *
- *  Pandora es una herramienta gratuita y de código abierto. Cualquier apoyo
+ *  Endurance es una herramienta gratuita y de código abierto. Cualquier apoyo
  *  en Silver dentro de Albion Online es 100% voluntario y no desbloquea
  *  funciones ni ventajas.
  *
- *  Para actualizar la sección "Apoyar a Pandora" en Configuración:
+ *  Para actualizar la sección "Apoyar a Endurance" en Configuración:
  *
  *  1. `COMMUNITY_DISCORD_URL` apunta al Discord oficial de la comunidad.
  *     Debe empezar por `https://`.
@@ -25,7 +25,7 @@ import type { Language } from "../types/pandora";
  *     {
  *       name: "NombreDelJugador",
  *       silverAmount: 12500000,
- *       note: "Gracias por mantener Pandora gratis.", // opcional
+ *       note: "Gracias por mantener Endurance gratis.", // opcional
  *       badge: "Comunidad",                          // opcional
  *     }
  * ============================================================================
@@ -49,7 +49,7 @@ export const SUPPORTERS: Supporter[] = [
   // {
   //   name: "Kaelen",
   //   silverAmount: 12500000,
-  //   note: "Gracias por mantener Pandora gratis.",
+  //   note: "Gracias por mantener Endurance gratis.",
   //   badge: "Comunidad",
   // },
   // {

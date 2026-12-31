@@ -4368,9 +4368,9 @@ mod tests {
         assert!(client.read_fresh_cache(Language::En, 4).is_none());
 
         assert!(validate_external_https_url("https://albiononline.com/es/news").is_ok());
-        assert!(validate_external_https_url("https://github.com/giomarhuacho150/Pandora").is_ok());
+        assert!(validate_external_https_url("https://github.com/giomarhuacho150/Endurance").is_ok());
         assert!(
-            validate_external_https_url("https://github.com/giomarhuacho150/Pandora/releases")
+            validate_external_https_url("https://github.com/giomarhuacho150/Endurance/releases")
                 .is_ok()
         );
         assert!(validate_external_https_url("https://discord.gg/example").is_ok());

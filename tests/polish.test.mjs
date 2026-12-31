@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DEFAULT_PROFILE_BANNER, resolvePlayerAvatarFrame } from "../src/lib/avatar.ts";
 import { battleHeadline, representativeOrder } from "../src/lib/battleOrder.ts";
 import { liveLootDisplay, resourceKind, resourceSummary, untradableLoot } from "../src/lib/albionItems.ts";
 import { createIdleLiveSession, mergeSession, normalizeLiveSession, sessionEconomy, computeHourlyRate } from "../src/lib/session.ts";
@@ -8,6 +9,14 @@ import { guildDepositOnly, PRESETS } from "../src/lib/presets.ts";
 import { auditRows, reviewPlayers } from "../src/lib/chestReview.ts";
 import { auditReceiptSpec, buildSavePayload, formatReceiptDiscordText, pingRecordToCardData, receiptSpec } from "../src/lib/splitReceipt.ts";
 import { freezeOfficerLoot, summarizeLoot } from "../src/lib/zvz.ts";
+
+test("fresh profiles use the gothic cover and Arena while saved frames take precedence", () => {
+  assert.equal(DEFAULT_PROFILE_BANNER, "/assets/banners/banner-17.jpg");
+  const config = { player_avatar_frames: { ash: "none", frost: "crystal" } };
+  assert.equal(resolvePlayerAvatarFrame(config, "New"), "arena");
+  assert.equal(resolvePlayerAvatarFrame(config, "Ash"), "none");
+  assert.equal(resolvePlayerAvatarFrame(config, "Frost"), "crystal");
+});
 
 test("mob templates cannot reach officer rows, audit or display labels", () => {
   const events = ["@MOB_KEEPER", " @mob_chest", "CASTLE_CHEST"].map((looted_from, i) => ({
@@ -25,7 +34,7 @@ test("CTA collapses payout controls by default and bank receipts survive history
   const data = {
     title: "CTA", activity: "zvz", guildOnly: true, guildTax: 41500, gross: 42000, repair: 500,
     perPerson: 0, distributable: 0, zone: "Avalanche Ravine", players: 88, objectives: 5,
-    participants: [{ name: "ZeroTransfer", finalPayout: 0 }], folioId: "#PND-4321",
+    participants: [{ name: "ZeroTransfer", finalPayout: 0 }], folioId: "#END-4321",
     missingPlayers: [{ playerName: "Carrier", missingCount: 7, missingSilver: 5100 }],
   };
   for (const language of ["es", "en"]) {
@@ -34,9 +43,9 @@ test("CTA collapses payout controls by default and bank receipts survive history
     assert.deepEqual([spec.deposit, spec.subtitle, spec.players, spec.base, spec.total],
       [true, data.zone, 88, 5, 41500]);
     assert.deepEqual(spec.payouts, []);
-    assert.match(spec.pending, /7/);
+    assert.equal(spec.pending, "");
     const text = formatReceiptDiscordText(saved, language);
-    for (const value of [data.zone, data.folioId, TEXT[language].guildDeposit, spec.title, spec.pending, "88", "5"])
+    for (const value of [data.zone, data.folioId, TEXT[language].guildDeposit, spec.title, TEXT[language].missingLoot, "88", "5"])
       assert.ok(text.includes(value));
     assert.doesNotMatch(text, /ZeroTransfer|payout|pay per player|pago base|pago final/i);
   }

@@ -12,8 +12,8 @@ import {
 } from "lucide-react";
 import {
   GITHUB_REPO_URL,
-  PandoraInfoDialog,
-  type PandoraInfoDialogKind,
+  EnduranceInfoDialog,
+  type EnduranceInfoDialogKind,
 } from "../components/AppFooter";
 import { AstraToggle } from "../components/AstraToggle";
 import { UpdateDialog, type UpdateControls } from "../components/AppUpdates";
@@ -23,7 +23,7 @@ import type { BannerFrame } from "../lib/bannerCatalog";
 import { EndSessionButton } from "../components/CombatLootSession";
 import { GlassSelect } from "../components/GlassSelect";
 import { GuidesCenterModal } from "../components/GuidesCenterModal";
-import { PandoraShieldMark } from "../components/TopNav";
+import { EnduranceShieldMark } from "../components/TopNav";
 import {
   COMMUNITY_DISCORD_URL,
   formatExactSupporterSilver,
@@ -44,7 +44,7 @@ import type {
   NetworkAdapterInfo,
   PermissionDiagnostic,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export const AMBIENT_THEMES = [
   { id: "cover", es: "Igual que mi portada", en: "Match my cover", src: null },
@@ -112,7 +112,7 @@ function ExternalLinkButton({ url, label, isEs, primary, discord, onNotify }: {
       onClick={() => void handleClick()}
       className={`${
         primary
-          ? "pandora-press pandora-sunlight-active relative border border-white/[0.24] bg-white/[0.12] font-semibold text-white hover:border-white/[0.34] hover:bg-white/[0.18]"
+          ? "endurance-press endurance-sunlight-active relative border border-white/[0.24] bg-white/[0.12] font-semibold text-white hover:border-white/[0.34] hover:bg-white/[0.18]"
           : "wl-btn-secondary"
       } inline-flex items-center gap-2 rounded-lg px-4.5 py-2.5 text-[14px] disabled:opacity-55`}
     >
@@ -163,7 +163,7 @@ export function SettingsView({
   const currentPlayerName = playerSnapshot?.name ?? config.player_name ?? null;
 
   const [activeAnchor, setActiveAnchor] = useState<SettingsAnchor>("ambient");
-  const [infoDialog, setInfoDialog] = useState<PandoraInfoDialogKind | null>(
+  const [infoDialog, setInfoDialog] = useState<EnduranceInfoDialogKind | null>(
     null,
   );
   const [guidesOpen, setGuidesOpen] = useState(false);
@@ -353,7 +353,7 @@ export function SettingsView({
             : "Live detection enabled.",
         );
       } else if (updated.error_message) {
-        setCaptureFeedback(isEs ? "Revisa los permisos de Pandora." : "Check Pandora’s permissions.");
+        setCaptureFeedback(isEs ? "Revisa los permisos de Endurance." : "Check Endurance’s permissions.");
       }
     } catch {
       setCaptureFeedback(
@@ -488,8 +488,8 @@ export function SettingsView({
       id: "guide",
       label: isEs ? "Guía y privacidad" : "Guide & privacy",
     },
-    { id: "donations", label: isEs ? "Apoyar a Pandora" : "Support Pandora" },
-    { id: "about", label: isEs ? "Acerca de Pandora" : "About Pandora" },
+    { id: "donations", label: isEs ? "Apoyar a Endurance" : "Support Endurance" },
+    { id: "about", label: isEs ? "Acerca de Endurance" : "About Endurance" },
   ];
 
   return (
@@ -502,7 +502,7 @@ export function SettingsView({
           </div>
           <nav
             aria-label={t.settingsTitle}
-            className="pandora-glass flex gap-1.5 overflow-x-auto rounded-2xl p-2.5 md:sticky md:top-5 md:flex-col md:gap-1"
+            className="endurance-glass flex gap-1.5 overflow-x-auto rounded-2xl p-2.5 md:sticky md:top-5 md:flex-col md:gap-1"
           >
             {navAnchors.map((item) => {
               const active = activeAnchor === item.id;
@@ -512,7 +512,7 @@ export function SettingsView({
                   type="button"
                   aria-current={active ? "location" : undefined}
                   onClick={() => scrollToSection(item.id)}
-                  className={`pandora-press pandora-sunlight-hover relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] ${
+                  className={`endurance-press endurance-sunlight-hover relative whitespace-nowrap rounded-lg border px-3.5 py-2.5 text-left text-[14px] ${
                     active
                       ? "border-white/[0.20] bg-white/[0.10] font-semibold text-ice"
                       : "border-transparent font-medium text-zinc-300 hover:bg-white/[0.05] hover:text-white"
@@ -531,15 +531,15 @@ export function SettingsView({
         </aside>
 
         {/* Right Bounded Content Column (max-w-[1160px]) */}
-        <div className="pandora-glass min-w-0 max-w-[1160px] divide-y divide-white/10 rounded-2xl p-6 sm:p-8 xl:p-10">
+        <div className="endurance-glass min-w-0 max-w-[1160px] divide-y divide-white/10 rounded-2xl p-6 sm:p-8 xl:p-10">
           <section id="settings-ambient" className="pb-9" aria-labelledby="ambient-title">
             <h3 id="ambient-title" className="font-display text-[22px] font-semibold tracking-tight text-white xl:text-[25px]">
               {ambientLabel}
             </h3>
             <p className="mt-1.5 text-[14px] leading-relaxed text-zinc-300">
               {isEs
-                ? "Elige el paisaje que ilumina las vistas de Pandora."
-                : "Choose the landscape backdrop displayed across Pandora."}
+                ? "Elige el paisaje que ilumina las vistas de Endurance."
+                : "Choose the landscape backdrop displayed across Endurance."}
             </p>
             <div className="mt-5 grid grid-cols-2 gap-3.5 lg:grid-cols-4">
               {AMBIENT_THEMES.map((theme) => (
@@ -548,7 +548,7 @@ export function SettingsView({
                   type="button"
                   aria-pressed={theme.id === ambient.id}
                   onClick={() => onAmbientChange(theme)}
-                  className="pandora-press pandora-sunlight-hover group relative overflow-hidden rounded-xl border border-white/15 bg-white/5 text-left hover:border-white/35 aria-pressed:border-white/40 aria-pressed:bg-white/[0.10]"
+                  className="endurance-press endurance-sunlight-hover group relative overflow-hidden rounded-xl border border-white/15 bg-white/5 text-left hover:border-white/35 aria-pressed:border-white/40 aria-pressed:bg-white/[0.10]"
                 >
                   <span className="wl-slide relative block aspect-[16/9] overflow-hidden motion-safe:group-hover:scale-105 motion-safe:group-focus-visible:scale-105">
                     {theme.id === "cover"
@@ -557,7 +557,7 @@ export function SettingsView({
                   </span>
                   <span className="relative flex min-h-12 items-center justify-between gap-1.5 px-3 py-2 text-[12.5px] font-semibold text-white">
                     {theme[language]}
-                    {theme.id === ambient.id && <Check aria-hidden className="pandora-swap size-4 shrink-0 text-zinc-100" />}
+                    {theme.id === ambient.id && <Check aria-hidden className="endurance-swap size-4 shrink-0 text-zinc-100" />}
                   </span>
                 </button>
               ))}
@@ -627,11 +627,11 @@ export function SettingsView({
                   <p className="leading-relaxed text-zinc-300">
                     {diagnostic?.os === "windows" && diagnostic.action_url
                       ? isEs
-                        ? "Instala Npcap para que Pandora pueda detectar tu partida. Después, vuelve a comprobar la conexión."
-                        : "Install Npcap so Pandora can detect your game, then check the connection again."
+                        ? "Instala Npcap para que Endurance pueda detectar tu partida. Después, vuelve a comprobar la conexión."
+                        : "Install Npcap so Endurance can detect your game, then check the connection again."
                       : isEs
-                        ? "Permite que Pandora lea la actividad de red de Albion y vuelve a comprobar la conexión."
-                        : "Allow Pandora to read Albion’s network activity and check the connection again."}
+                        ? "Permite que Endurance lea la actividad de red de Albion y vuelve a comprobar la conexión."
+                        : "Allow Endurance to read Albion’s network activity and check the connection again."}
                   </p>
 
                   {/* Actionable OS-specific primary action */}
@@ -1076,15 +1076,13 @@ export function SettingsView({
                     {isEs ? "Centro de Guías de instalación" : "Installation Guides Center"}
                   </div>
                   <div className="text-[14px] text-zinc-300">
-                    {isEs
-                      ? "Manuales editoriales paso a paso para Windows, Linux y macOS."
-                      : "Step-by-step editorial setup guides for Windows, Linux, and macOS."}
+                    {t.quickGuide}
                   </div>
                 </div>
                 <button
                   type="button"
                   onClick={() => setGuidesOpen(true)}
-                  className="pandora-press pandora-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-white/[0.22] bg-white/[0.11] px-4 py-2.5 text-[13.5px] font-semibold text-white hover:border-white/[0.32] hover:bg-white/[0.17]"
+                  className="endurance-press endurance-sunlight-active relative inline-flex items-center gap-2 rounded-lg border border-white/[0.22] bg-white/[0.11] px-4 py-2.5 text-[13.5px] font-semibold text-white hover:border-white/[0.32] hover:bg-white/[0.17]"
                 >
                   <Monitor className="h-4 w-4" />
                   <span>{isEs ? "Abrir guías" : "Open guides"}</span>
@@ -1112,7 +1110,7 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* 6. APOYAR A PANDORA / COLABORADORES */}
+          {/* 6. APOYAR A ENDURANCE / COLABORADORES */}
           <section id="settings-donations" className="py-7">
             <div className="divide-y divide-white/[0.08] rounded-2xl border border-white/[0.10] bg-white/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
               <div className="flex flex-col gap-5 p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
@@ -1125,7 +1123,7 @@ export function SettingsView({
                     />
                     <div>
                       <h3 className="font-display text-[21px] font-semibold tracking-tight text-white xl:text-[23px]">
-                        {isEs ? "Apoyar a Pandora" : "Support Pandora"}
+                        {isEs ? "Apoyar a Endurance" : "Support Endurance"}
                       </h3>
                       <p className="text-[12.5px] font-medium text-zinc-300">
                         {isEs
@@ -1136,8 +1134,8 @@ export function SettingsView({
                   </div>
                   <p className="max-w-2xl text-[13.5px] leading-relaxed text-zinc-200">
                     {isEs
-                      ? "Pandora es completamente gratuito y todas sus funciones están abiertas para todos. Si quieres apoyar voluntariamente el proyecto con Silver dentro del juego o compartir sugerencias, únete al Discord de la comunidad."
-                      : "Pandora is completely free with every feature open to everyone. If you would like to voluntarily support the project with in-game Silver or share feedback, join the community Discord."}
+                      ? "Endurance es completamente gratuito y todas sus funciones están abiertas para todos. Si quieres apoyar voluntariamente el proyecto con Silver dentro del juego o compartir sugerencias, únete al Discord de la comunidad."
+                      : "Endurance is completely free with every feature open to everyone. If you would like to voluntarily support the project with in-game Silver or share feedback, join the community Discord."}
                   </p>
                 </div>
 
@@ -1253,16 +1251,16 @@ export function SettingsView({
             </div>
           </section>
 
-          {/* 7. Acerca de Pandora */}
+          {/* 7. Acerca de Endurance */}
           <section id="settings-about" className="pt-7">
             <div className="flex flex-col gap-5 rounded-2xl border border-white/[0.10] bg-white/[0.03] p-5 sm:p-6 lg:flex-row lg:items-center lg:justify-between">
               <div className="min-w-0 flex-1 space-y-2.5">
                 <div className="flex items-center gap-3.5">
-                  <PandoraShieldMark size={52} />
+                  <EnduranceShieldMark size={52} />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-baseline gap-2.5">
                       <h3 className="font-display text-2xl font-bold leading-tight tracking-tight text-white xl:text-[26px]">
-                        Pandora
+                        Endurance
                       </h3>
                       <span className="text-[13px] font-medium text-zinc-300">
                         v{version} · GPL-3.0
@@ -1289,11 +1287,11 @@ export function SettingsView({
                       <>
                         <span
                           aria-hidden="true"
-                          className="pandora-update-sweep"
+                          className="endurance-update-sweep"
                         />
                         <span
                           aria-hidden="true"
-                          className="pandora-update-orbit relative z-[1]"
+                          className="endurance-update-orbit relative z-[1]"
                         />
                       </>
                     )}
@@ -1317,12 +1315,12 @@ export function SettingsView({
                   className="max-w-sm text-[13px] leading-relaxed text-zinc-200 empty:hidden lg:text-right"
                 >
                   {updates.status === "current" && (
-                    <span className="pandora-update-check-pop inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/[0.11] px-3 py-1 text-[12.5px] font-medium text-emerald-200 tabular-nums">
+                    <span className="endurance-update-check-pop inline-flex items-center gap-2 rounded-full border border-emerald-400/25 bg-emerald-500/[0.11] px-3 py-1 text-[12.5px] font-medium text-emerald-200 tabular-nums">
                       <span className="inline-flex size-4 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
                         <Check className="h-3 w-3" strokeWidth={2.75} />
                       </span>
                       <span>
-                        Pandora v{version} · {t.updateUpToDate}
+                        Endurance v{version} · {t.updateUpToDate}
                       </span>
                     </span>
                   )}
@@ -1336,7 +1334,7 @@ export function SettingsView({
                       onClick={() => updates.setOpen(true)}
                     >
                       <span
-                        className="pandora-update-dot"
+                        className="endurance-update-dot"
                         aria-hidden="true"
                       />
                       <span>
@@ -1360,7 +1358,7 @@ export function SettingsView({
         onNotify={onNotify}
       />
 
-      <PandoraInfoDialog
+      <EnduranceInfoDialog
         kind={infoDialog}
         language={language}
         onClose={() => setInfoDialog(null)}

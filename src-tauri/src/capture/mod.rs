@@ -39,11 +39,11 @@ use crate::capture::tracker::{
 use crate::core::config::AlbionServer;
 use crate::storage::db::Database;
 
-pub const EVENT_LIVE_SESSION: &str = "pandora://live-session";
-pub const EVENT_COMBAT_LOOT_UPDATE: &str = "pandora://combat-loot-update";
-pub const EVENT_LISTENER_STATUS: &str = "pandora://listener-status";
+pub const EVENT_LIVE_SESSION: &str = "endurance://live-session";
+pub const EVENT_COMBAT_LOOT_UPDATE: &str = "endurance://combat-loot-update";
+pub const EVENT_LISTENER_STATUS: &str = "endurance://listener-status";
 
-const DEBUG_LOG_FILENAME: &str = "pandora_events_debug.log";
+const DEBUG_LOG_FILENAME: &str = "endurance_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
 const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
@@ -98,7 +98,7 @@ struct CaptureControl {
     worker: Option<WorkerHandle>,
 }
 
-/// Manages Pandora's 100% passive UDP Photon listener, Tauri event emission,
+/// Manages Endurance's 100% passive UDP Photon listener, Tauri event emission,
 /// and live snapshot broadcasting (also consumed by the local read-only LAN QR server).
 pub struct CaptureManager {
     app_handle: AppHandle,
@@ -643,7 +643,7 @@ impl CaptureManager {
         let opcodes_config_path = self.opcodes_config_path.clone();
 
         let join = std::thread::Builder::new()
-            .name("pandora-udp-listener".to_string())
+            .name("endurance-udp-listener".to_string())
             .spawn(move || {
                 run_capture_loop(
                     source,

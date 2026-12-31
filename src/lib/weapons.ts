@@ -1,4 +1,4 @@
-import type { Language, PlayerCombatEntry } from "../types/pandora";
+import type { Language, PlayerCombatEntry } from "../types/endurance";
 
 export interface HistoricalWeapon {
   weapon: string;

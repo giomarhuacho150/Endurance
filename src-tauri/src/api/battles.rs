@@ -285,7 +285,7 @@ impl BattlesClient {
     pub fn new() -> Self {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
-            .user_agent("Pandora-Albion-Companion/1.0")
+            .user_agent("Endurance-Albion-Companion/1.0")
             .gzip(true)
             .connect_timeout(Duration::from_secs(6))
             .timeout(Duration::from_secs(12))

@@ -117,7 +117,7 @@ interface PersistedLayoutPrefsV1 {
   sections: Partial<Record<LayoutSectionId, SectionLayoutState>>;
 }
 
-const STORAGE_KEY = "pandora_layout_prefs_v1";
+const STORAGE_KEY = "endurance_layout_prefs_v1";
 const SCHEMA_VERSION = 1 as const;
 
 function readStorageEnvelope(): PersistedLayoutPrefsV1 {

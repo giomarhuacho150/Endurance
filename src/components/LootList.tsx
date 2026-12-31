@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { TEXT, formatSilver } from "../lib/i18n";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 const PAGE_SIZE = 50;
 

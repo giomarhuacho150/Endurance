@@ -420,7 +420,7 @@ mod tests {
         let system = system_directory().unwrap();
         assert!(system.is_absolute());
         for path in [
-            system.join("Npcap").join("missing-pandora-test.dll"),
+            system.join("Npcap").join("missing-endurance-test.dll"),
             system.join("kernel32.dll"),
         ] {
             assert!(matches!(Api::load(&path), Err(Error::DriverMissing(_))));

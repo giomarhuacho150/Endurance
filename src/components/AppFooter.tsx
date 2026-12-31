@@ -3,27 +3,27 @@ import { createPortal } from "react-dom";
 import { ExternalLink, Monitor, ShieldCheck, X } from "lucide-react";
 import { TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
-export const GITHUB_REPO_URL = "https://github.com/giomarhuacho150/Pandora";
+export const GITHUB_REPO_URL = "https://github.com/giomarhuacho150/Endurance";
 
-export type PandoraInfoDialogKind = "windows" | "privacy";
+export type EnduranceInfoDialogKind = "windows" | "privacy";
 
-interface PandoraInfoDialogProps {
-  kind: PandoraInfoDialogKind | null;
+interface EnduranceInfoDialogProps {
+  kind: EnduranceInfoDialogKind | null;
   language: Language;
   onClose: () => void;
   onOpenSettings?: () => void;
   onNotify?: (msg: string) => void;
 }
 
-export function PandoraInfoDialog({
+export function EnduranceInfoDialog({
   kind,
   language,
   onClose,
   onOpenSettings,
   onNotify,
-}: PandoraInfoDialogProps) {
+}: EnduranceInfoDialogProps) {
   const isEs = language === "es";
   const t = TEXT[language];
   const [openingGithub, setOpeningGithub] = useState(false);
@@ -76,19 +76,19 @@ export function PandoraInfoDialog({
   return createPortal(
     <dialog
       ref={dialog}
-      aria-labelledby="pandora-info-title"
+      aria-labelledby="endurance-info-title"
       onCancel={(event) => {
         event.preventDefault();
         onClose();
       }}
-      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4"
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div aria-hidden className="pandora-modal-scrim pointer-events-none fixed inset-0" />
+      <div aria-hidden className="endurance-modal-scrim pointer-events-none fixed inset-0" />
       <div
-        className="pandora-obsidian-shell relative wl-animate-gate flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl text-zinc-200"
+        className="endurance-obsidian-shell relative wl-animate-gate flex max-h-[90vh] w-full max-w-[640px] flex-col overflow-hidden rounded-2xl text-zinc-200"
       >
         <div className="flex items-center justify-between border-b border-white/[0.08] shrink-0 px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -97,7 +97,7 @@ export function PandoraInfoDialog({
             ) : (
               <ShieldCheck className="h-4 w-4 text-zinc-200" />
             )}
-            <h3 id="pandora-info-title" className="font-display text-lg font-semibold tracking-tight text-zinc-100">
+            <h3 id="endurance-info-title" className="font-display text-lg font-semibold tracking-tight text-zinc-100">
               {kind === "windows"
                 ? isEs
                   ? "Guía de Windows"
@@ -128,12 +128,12 @@ export function PandoraInfoDialog({
                   {t.npcapMode}
                 </li>
                 <li>
-                  {t.smartScreenGuide}
+                  {t.smartScreenGuide}<br />{t.smartControl}<br />{t.smartControlPath}
                 </li>
                 <li>
                   {isEs
-                    ? "Si usas Móvil QR en tu red local, permite el puerto TCP local de Pandora en el Firewall de Windows (perfil Privado)."
-                    : "If you use Mobile QR on your LAN, allow Pandora's local TCP port in Windows Defender Firewall (Private network)."}
+                    ? "Si usas Móvil QR en tu red local, permite el puerto TCP local de Endurance en el Firewall de Windows (perfil Privado)."
+                    : "If you use Mobile QR on your LAN, allow Endurance's local TCP port in Windows Defender Firewall (Private network)."}
                 </li>
                 <li>
                   {isEs

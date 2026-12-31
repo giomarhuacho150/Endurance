@@ -28,7 +28,7 @@ import {
   subscribeBannerGalleryState,
   type PlayerShowcasePrefs,
 } from "../lib/profileShowcase";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 interface ProfileBannerEditorModalProps {
   heroRef: RefObject<HTMLElement | null>;

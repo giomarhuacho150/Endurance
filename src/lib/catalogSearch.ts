@@ -1,6 +1,6 @@
 import { parseEnchantmentFromItemId, parseItemTier } from "./albionItems";
 import { api } from "./tauri";
-import type { CatalogItem, Language } from "../types/pandora";
+import type { CatalogItem, Language } from "../types/endurance";
 
 export function normalizeSearchText(raw: string): string {
   return raw

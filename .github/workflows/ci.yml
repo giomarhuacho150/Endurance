@@ -34,4 +34,4 @@ jobs:
         run: |
           pnpm tauri build --debug --no-bundle
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          ./scripts/verify-windows.ps1 ./src-tauri/target/debug/pandora.exe
+          ./scripts/verify-windows.ps1 ./src-tauri/target/debug/endurance.exe

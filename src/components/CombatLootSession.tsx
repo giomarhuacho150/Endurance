@@ -23,7 +23,7 @@ import {
   formatDurationHms,
   type LiveSessionState,
 } from "../lib/session";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 const chests = [
   ["green", "Verde", "Green", "#22c55e"],
@@ -107,7 +107,7 @@ const SessionLoot = memo(function SessionLoot({
   return (
     <section
       aria-labelledby="loot-heading"
-      className="session-loot relative isolate flex min-h-0 flex-col pandora-glass rounded-2xl"
+      className="session-loot relative isolate flex min-h-0 flex-col endurance-glass rounded-2xl"
     >
       <header className="relative isolate flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
         <h2 id="loot-heading" className="sr-only">{t.sessionLoot}</h2>
@@ -130,7 +130,7 @@ const SessionLoot = memo(function SessionLoot({
               type="button"
               aria-pressed={byValue === value}
               onClick={() => setByValue(value)}
-              className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-zinc-50 aria-pressed:text-sapphire"
+              className="relative endurance-press endurance-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-zinc-50 aria-pressed:text-sapphire"
             >
               {value ? t.lootHighestValue : t.lootRecent}
             </button>
@@ -221,7 +221,7 @@ export const CombatLootSession = memo(function CombatLootSession({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col tabular-nums">
-      <section className="pandora-glass mt-3 shrink-0 rounded-2xl px-4 py-2.5">
+      <section className="endurance-glass mt-3 shrink-0 rounded-2xl px-4 py-2.5">
       <dl className="grid grid-cols-3 divide-x divide-white/[0.08]">
         {metrics.map(
           ({
@@ -320,7 +320,7 @@ export const CombatLootSession = memo(function CombatLootSession({
           language={language}
         />
 
-        <aside className="pandora-glass flex h-full min-h-0 flex-col overflow-y-auto rounded-2xl px-4 py-4 2xl:px-5 [@media(max-height:750px)]:py-2">
+        <aside className="endurance-glass flex max-h-full min-h-0 self-start flex-col overflow-y-auto rounded-2xl px-4 py-4 2xl:px-5 [@media(max-height:750px)]:py-2">
           <h3 className="font-display mb-3 text-base font-semibold text-white [@media(max-height:750px)]:mb-1">{t.sessionChestDrops}</h3>
           <dl className="space-y-2 [@media(max-height:750px)]:space-y-0.5">
             {chests.map(([key, spanish, english, color]) => (
@@ -435,7 +435,7 @@ export function EndSessionButton({
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
-        className="m-auto w-[min(420px,92vw)] pandora-glass-elevated rounded-2xl p-5 text-zinc-100 pandora-scrim"
+        className="m-auto w-[min(420px,92vw)] endurance-glass-elevated rounded-2xl p-5 text-zinc-100 endurance-scrim"
       >
         <h2 id={titleId} className="text-lg font-semibold tracking-tight">
           {es ? "¿Terminar sesión?" : "End session?"}

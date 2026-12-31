@@ -81,7 +81,7 @@ pub struct AppState {
 
 const PLAYER_PROFILE_CACHE_KEY: &str = "player_profile_snapshot";
 const SUPPORTERS_REMOTE_URL: &str =
-    "https://raw.githubusercontent.com/giomarhuacho150/Pandora/main/supporters.json";
+    "https://raw.githubusercontent.com/giomarhuacho150/Endurance/main/supporters.json";
 
 fn region_snapshot_cache_key(server: AlbionServer) -> String {
     format!("player_profile_snapshot_{}", server.as_str())
@@ -2073,12 +2073,12 @@ async fn cmd_open_external_url(
 pub fn run() {
     #[cfg(target_os = "linux")]
     {
-        gtk::glib::set_prgname(Some("pandora"));
+        gtk::glib::set_prgname(Some("endurance"));
         if let Err(error) = gtk::init() {
-            eprintln!("No se pudo iniciar el entorno gráfico de Pandora ({error})");
+            eprintln!("No se pudo iniciar el entorno gráfico de Endurance ({error})");
             return;
         }
-        gtk::gdk::set_program_class("pandora");
+        gtk::gdk::set_program_class("endurance");
     }
     match tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
@@ -2097,7 +2097,7 @@ pub fn run() {
                 .path()
                 .app_config_dir()
                 .unwrap_or_else(|_| app_data_dir.clone());
-            let db_path = app_data_dir.join("pandora.sqlite");
+            let db_path = app_data_dir.join("endurance.sqlite");
             let (db, temporary_storage) = Database::open_or_temporary(&db_path)?;
             let db = Arc::new(db);
             let catalog = Arc::new(ItemCatalog::open(&app_data_dir));
@@ -2132,7 +2132,7 @@ pub fn run() {
             capture.start_loot_pricing(Arc::clone(&aodp));
             let lan_qr = LanQrManager::new(app.handle().clone(), Arc::clone(&capture));
             let public_http = reqwest::Client::builder()
-                .user_agent(concat!("Pandora-Albion-Companion/", env!("CARGO_PKG_VERSION")))
+                .user_agent(concat!("Endurance-Albion-Companion/", env!("CARGO_PKG_VERSION")))
                 .connect_timeout(std::time::Duration::from_secs(4))
                 .timeout(std::time::Duration::from_secs(4))
                 .build()
@@ -2263,7 +2263,7 @@ pub fn run() {
             }
         }),
         Err(err) => {
-            eprintln!("Error al iniciar Pandora: {err}");
+            eprintln!("Error al iniciar Endurance: {err}");
         }
     }
 }

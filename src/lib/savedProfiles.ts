@@ -2,7 +2,7 @@ import type {
   AlbionServer,
   AppConfig,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export interface SavedPlayerProfile {
   key: string; // `${server}:${playerId}`
@@ -16,7 +16,7 @@ export interface SavedPlayerProfile {
   lastUsedAtMs: number;
 }
 
-const STORAGE_KEY = "pandora_saved_profiles_v1";
+const STORAGE_KEY = "endurance_saved_profiles_v1";
 
 export function makeProfileKey(server: AlbionServer, playerId: string): string {
   return `${server}:${playerId.trim()}`;

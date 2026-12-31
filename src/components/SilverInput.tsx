@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from "react";
 import { formatSilver } from "../lib/i18n";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 const MAX_SILVER_DIGITS = 12;
 

@@ -31,12 +31,12 @@ if (!(Test-Path "$env:SystemRoot\System32\Npcap\wpcap.dll")) {
     for ($i = 0; $i -lt 80; $i++) {
       if ($app.WaitForExit(250)) { throw "Startup failed ($($app.ExitCode))" }
       $app.Refresh()
-      if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'Pandora') { break }
+      if ($app.MainWindowHandle -ne 0 -and $app.MainWindowTitle -eq 'Endurance') { break }
     }
-    if ($app.MainWindowTitle -ne 'Pandora' -or $app.WaitForExit(4500)) {
-      throw 'Pandora did not keep its window open without Npcap'
+    if ($app.MainWindowTitle -ne 'Endurance' -or $app.WaitForExit(4500)) {
+      throw 'Endurance did not keep its window open without Npcap'
     }
-    Write-Host 'Pandora opened without Npcap.'
+    Write-Host 'Endurance opened without Npcap.'
   } finally {
     if (!$app.HasExited) {
       $null = $app.CloseMainWindow()

@@ -8,7 +8,7 @@ import type {
   BattleKillDetail,
   BattleSideSummary,
   Language,
-} from "../types/pandora";
+} from "../types/endurance";
 import { formatGuildAlliance, KillDuel } from "./LoadoutPanel";
 
 // Render the same ranked side used by the selected battle and its POV search.
@@ -113,17 +113,17 @@ export function KillInspector({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-zinc-100 tabular-nums"
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-zinc-100 tabular-nums"
     >
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+        className="endurance-modal-scrim pointer-events-none fixed inset-0"
       />
       <div
         ref={shellRef}
         tabIndex={-1}
         data-modal-shell=""
-        className="pandora-obsidian-shell pandora-duel relative z-10 flex max-h-[calc(100vh-40px)] w-[928px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-2xl focus:outline-none"
+        className="endurance-obsidian-shell endurance-duel relative z-10 flex max-h-[calc(100vh-40px)] w-[928px] max-w-[calc(100vw-48px)] flex-col overflow-hidden rounded-2xl focus:outline-none"
       >
         <header className="flex shrink-0 items-center gap-3 border-b border-white/[0.10] bg-white/[0.025] px-5 py-3.5">
           <img
@@ -154,7 +154,7 @@ export function KillInspector({
           )}
           <button
             type="button"
-            className="pandora-sunlight-hover relative ml-auto rounded-md p-1.5 text-slate-200 hover:text-ice"
+            className="endurance-sunlight-hover relative ml-auto rounded-md p-1.5 text-slate-200 hover:text-ice"
             aria-label={es ? "Cerrar" : "Close"}
             onClick={onClose}
           >

@@ -18,7 +18,7 @@ import {
   subscribeBannerGalleryState,
 } from "../lib/profileShowcase";
 import { activityBanners, type SplitReceiptData } from "../lib/splitReceipt";
-import type { ActivityProfile, Language } from "../types/pandora";
+import type { ActivityProfile, Language } from "../types/endurance";
 
 interface ReceiptBannerEditorModalProps {
   open: boolean;
@@ -169,13 +169,13 @@ export function ReceiptBannerEditorModal({
       onMouseDown={(e) => {
         if (!saving && e.target === e.currentTarget) onClose();
       }}
-      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-5 text-zinc-100 tabular-nums"
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-5 text-zinc-100 tabular-nums"
     >
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+        className="endurance-modal-scrim pointer-events-none fixed inset-0"
       />
-      <div className="pandora-obsidian-shell relative z-10 flex max-h-[calc(100vh-40px)] w-[calc(100vw-48px)] max-w-[1040px] flex-col overflow-hidden rounded-2xl">
+      <div className="endurance-obsidian-shell relative z-10 flex max-h-[calc(100vh-40px)] w-[calc(100vw-48px)] max-w-[1040px] flex-col overflow-hidden rounded-2xl">
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-white/[0.10] bg-white/[0.03] px-5 py-3.5">
           <div className="flex items-center gap-2.5">

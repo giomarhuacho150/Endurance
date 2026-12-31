@@ -4,11 +4,12 @@ import { createPortal } from "react-dom";
 import { Check, RotateCcw, X } from "lucide-react";
 import {
   ALBION_BARE_AVATARS,
+  DEFAULT_AVATAR_FRAME,
   AVATAR_FRAMES,
   deterministicAlbionAvatar,
 } from "../lib/avatar";
 import { PlayerAvatar } from "./PlayerAvatar";
-import type { AvatarFrameId, Language } from "../types/pandora";
+import type { AvatarFrameId, Language } from "../types/endurance";
 
 interface AvatarPickerModalProps {
   open: boolean;
@@ -72,13 +73,13 @@ export function AvatarPickerModal({
       {/* Keep backdrop blur on a static sibling so hovering grid items never resamples it on WebKitGTK */}
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none absolute inset-0"
+        className="endurance-modal-scrim pointer-events-none absolute inset-0"
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-label={isEs ? "Avatar y marco" : "Avatar & frame"}
-        className="pandora-obsidian-shell relative z-10 isolate flex max-h-[90vh] w-full max-w-[800px] flex-col overflow-hidden rounded-2xl"
+        className="endurance-obsidian-shell relative z-10 isolate flex max-h-[90vh] w-full max-w-[800px] flex-col overflow-hidden rounded-2xl"
       >
         {/* Header with Live Combined Avatar + Official Albion Ring Preview */}
         <div className="flex items-center justify-between gap-4 border-b border-white/[0.09] bg-white/[0.03] px-5 py-4">
@@ -215,7 +216,7 @@ export function AvatarPickerModal({
         {/* Footer actions */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-white/[0.09] bg-white/[0.03] px-5 py-3.5">
           <div>
-            {(hasSelectedPortrait || currentFrame !== "none") && (
+            {(hasSelectedPortrait || currentFrame !== DEFAULT_AVATAR_FRAME) && (
               <button
                 type="button"
                 disabled={busy}
@@ -231,7 +232,7 @@ export function AvatarPickerModal({
           <button
             type="button"
             onClick={onClose}
-            className="pandora-press pandora-sunlight-active relative rounded-lg border border-ice/35 bg-ice/15 px-5 py-2 text-[13.5px] font-semibold text-ice hover:bg-ice/22"
+            className="endurance-press endurance-sunlight-active relative rounded-lg border border-ice/35 bg-ice/15 px-5 py-2 text-[13.5px] font-semibold text-ice hover:bg-ice/22"
           >
             {isEs ? "Listo" : "Done"}
           </button>

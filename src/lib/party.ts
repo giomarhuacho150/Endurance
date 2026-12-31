@@ -1,7 +1,7 @@
 import { fraction, nonNegative, perSecond } from "./combatMath.ts";
 import { parseEnchantmentFromItemId, parseItemTier } from "./albionItems.ts";
 import { formatSilver } from "./i18n.ts";
-import type { Language, LiveCombatPlayer, PartyLootFeedItem, PartyRole } from "../types/pandora";
+import type { Language, LiveCombatPlayer, PartyLootFeedItem, PartyRole } from "../types/endurance";
 
 export function partyRowsFor(members: LiveCombatPlayer[]) {
   return members.map((player) => {

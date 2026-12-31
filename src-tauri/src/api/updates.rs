@@ -1,7 +1,7 @@
 //! GitHub Releases SemVer update checker and verified installer downloader.
 //! Never execute downloaded assets or trust arbitrary URLs supplied by a response:
 //! every release and installer URL is reconstructed deterministically against
-//! Pandora's official GitHub Releases namespace, and redirects are restricted to
+//! Endurance's official GitHub Releases namespace, and redirects are restricted to
 //! GitHub's official release-asset hosts.
 use reqwest::{header, redirect, Client, Url};
 use semver::Version;
@@ -13,11 +13,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use tauri::{Emitter, Manager};
 
-const LATEST: &str = "https://api.github.com/repos/giomarhuacho150/Pandora/releases/latest";
-const RELEASE_BASE: &str = "https://github.com/giomarhuacho150/Pandora/releases";
+const RECENT: &str = "https://api.github.com/repos/giomarhuacho150/Endurance/releases?per_page=10";
+const LATEST: &str = "https://api.github.com/repos/giomarhuacho150/Endurance/releases/latest";
+const RELEASE_BASE: &str = "https://github.com/giomarhuacho150/Endurance/releases";
 const CURRENT: &str = env!("CARGO_PKG_VERSION");
 const MAX_INSTALLER_BYTES: u64 = 256 * 1024 * 1024;
-pub const UPDATE_PROGRESS_EVENT: &str = "pandora://update-download-progress";
+pub const UPDATE_PROGRESS_EVENT: &str = "endurance://update-download-progress";
 
 #[derive(Deserialize)]
 struct ReleaseAsset {
@@ -110,7 +111,7 @@ fn is_safe_asset_name(name: &str) -> bool {
         && trimmed.len() <= 128
         && !trimmed.contains("..")
         && !trimmed.ends_with('.')
-        && trimmed.to_ascii_lowercase().starts_with("pandora")
+        && trimmed.to_ascii_lowercase().starts_with("endurance")
         && trimmed
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
@@ -234,21 +235,38 @@ fn compare_for_platform(
     target_os: &str,
     target_arch: &str,
 ) -> Option<UpdateCheck> {
-    let release: Release = serde_json::from_slice(data).ok()?;
-    let tag = release.tag_name;
-    if !is_safe_release_tag(&tag) || release.draft || release.prerelease {
-        return None;
-    }
-    let version = parse_semver(&tag)?;
-    if !version.pre.is_empty() {
-        return None;
-    }
     let installed = parse_semver(current)?;
+    let (version, release) = if data.trim_ascii_start().starts_with(b"[") {
+        // GitHub sorts by creation date, not SemVer precedence.
+        let releases: Vec<Release> = serde_json::from_slice(data).ok()?;
+        releases
+            .into_iter()
+            .filter(|r| !r.draft && is_safe_release_tag(&r.tag_name))
+            .filter_map(|r| Some((parse_semver(&r.tag_name)?, r)))
+            .max_by(|a, b| a.0.cmp_precedence(&b.0))?
+    } else {
+        let release: Release = serde_json::from_slice(data).ok()?;
+        let version = parse_semver(&release.tag_name)?;
+        if !is_safe_release_tag(&release.tag_name)
+            || release.draft
+            || release.prerelease
+            || !version.pre.is_empty()
+        {
+            return None;
+        }
+        (version, release)
+    };
+    let tag = release.tag_name;
     let available = version.cmp_precedence(&installed).is_gt().then(|| {
         let asset = select_platform_asset(&release.assets, target_os, target_arch, &tag);
         let published_at = release
             .published_at
-            .map(|s| s.chars().filter(|c| !c.is_control()).take(40).collect::<String>())
+            .map(|s| {
+                s.chars()
+                    .filter(|c| !c.is_control())
+                    .take(40)
+                    .collect::<String>()
+            })
             .filter(|s| !s.is_empty());
         Update {
             version: version.to_string(),
@@ -357,22 +375,36 @@ fn pick_download_destination(
 // A successful check with no update is a separate state in Settings.
 pub async fn check() -> Option<UpdateCheck> {
     let http = Client::builder()
-        .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect::Policy::none())
         .timeout(Duration::from_secs(6))
         .build()
         .ok()?;
-    let response = http
-        .get(LATEST)
-        .header(header::ACCEPT, "application/vnd.github+json")
-        .send()
-        .await
-        .ok()?;
+    let fetch = |url: &'static str| {
+        http.get(url)
+            .header(header::ACCEPT, "application/vnd.github+json")
+            .send()
+    };
+    let response = if parse_semver(CURRENT)?.pre.as_str().starts_with("beta.") {
+        fetch(RECENT).await.ok()?
+    } else {
+        let latest = fetch(LATEST).await.ok()?;
+        if latest.status() == reqwest::StatusCode::NOT_FOUND {
+            fetch(RECENT).await.ok()?
+        } else {
+            latest
+        }
+    };
     let bytes = super::http::json_bytes(response, 512 * 1024).await.ok()?;
-    compare_for_platform(&bytes, CURRENT, std::env::consts::OS, std::env::consts::ARCH)
+    compare_for_platform(
+        &bytes,
+        CURRENT,
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+    )
 }
 
-/// Streams a validated Pandora release installer directly from GitHub Releases into the
+/// Streams a validated Endurance release installer directly from GitHub Releases into the
 /// user's Downloads folder (falling back to Desktop or Home) while emitting progress events.
 /// Never executes the downloaded file.
 pub async fn download_asset(
@@ -380,7 +412,7 @@ pub async fn download_asset(
     tag: &str,
     asset_name: &str,
 ) -> Result<UpdateDownloadResult, String> {
-    if !is_safe_release_tag(tag) || parse_semver(tag).is_none_or(|v| !v.pre.is_empty()) {
+    if !is_safe_release_tag(tag) || parse_semver(tag).is_none() {
         return Err("Versión de descarga no válida.".into());
     }
     if !is_safe_asset_name(asset_name) {
@@ -403,7 +435,7 @@ pub async fn download_asset(
     });
 
     let http = Client::builder()
-        .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
         .redirect(policy)
         .connect_timeout(Duration::from_secs(12))
         .timeout(Duration::from_secs(300))
@@ -536,22 +568,62 @@ mod tests {
     }
 
     #[test]
+    fn recent_releases_ignore_drafts_and_compare_beta_numbers() {
+        let data = br#"[
+            {"tag_name":"v1.0.0","draft":true,"prerelease":false},
+            {"tag_name":"nightly","draft":false,"prerelease":true},
+            {"tag_name":"v0.9.0-beta.2","draft":false,"prerelease":true},
+            {"tag_name":"v0.9.0-beta.10","draft":false,"prerelease":true,
+             "assets":[{"name":"Endurance_0.9.0-beta.10_x64-setup.exe"}]}
+        ]"#;
+        for current in ["0.9.0-beta.2", "0.8.0"] {
+            let update = compare_for_platform(data, current, "windows", "x86_64")
+                .unwrap()
+                .available
+                .unwrap();
+            assert_eq!(update.version, "0.9.0-beta.10");
+            assert!(update
+                .asset
+                .unwrap()
+                .url
+                .ends_with("/v0.9.0-beta.10/Endurance_0.9.0-beta.10_x64-setup.exe"));
+        }
+        assert!(compare(data, "0.9.0-beta.10").unwrap().available.is_none());
+        assert!(compare(data, "0.9.0").unwrap().available.is_none());
+    }
+
+    #[test]
     fn semver_comparison_handles_patch_major_equal_and_prereleases() {
         assert_eq!(compare_semver("0.9.1", "0.9.0"), Some(Ordering::Greater));
         assert_eq!(compare_semver("v0.9.1", "0.9.0"), Some(Ordering::Greater));
         assert_eq!(compare_semver("1.0.0", "0.9.0"), Some(Ordering::Greater));
         assert_eq!(compare_semver("0.9.0", "0.9.0"), Some(Ordering::Equal));
-        assert_eq!(compare_semver("v0.9.0+build.4", "0.9.0"), Some(Ordering::Equal));
+        assert_eq!(
+            compare_semver("v0.9.0+build.4", "0.9.0"),
+            Some(Ordering::Equal)
+        );
         assert_eq!(compare_semver("0.8.9", "0.9.0"), Some(Ordering::Less));
-        assert_eq!(compare_semver("0.9.0-beta.1", "0.9.0"), Some(Ordering::Less));
-        assert_eq!(compare_semver("0.9.0", "0.9.0-rc.1"), Some(Ordering::Greater));
-        assert_eq!(compare_semver("0.9.1-rc.1", "0.9.0"), Some(Ordering::Greater));
-        assert_eq!(compare_semver("0.9.0-beta.10", "0.9.0-beta.2"), Some(Ordering::Greater));
+        assert_eq!(
+            compare_semver("0.9.0-beta.1", "0.9.0"),
+            Some(Ordering::Less)
+        );
+        assert_eq!(
+            compare_semver("0.9.0", "0.9.0-rc.1"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_semver("0.9.1-rc.1", "0.9.0"),
+            Some(Ordering::Greater)
+        );
+        assert_eq!(
+            compare_semver("0.9.0-beta.10", "0.9.0-beta.2"),
+            Some(Ordering::Greater)
+        );
         assert_eq!(compare_semver("not-a-version", "0.9.0"), None);
     }
 
     #[test]
-    fn compares_precedence_and_only_links_to_pandora() {
+    fn compares_precedence_and_only_links_to_endurance() {
         let patch = compare(&release("v0.9.1"), "0.9.0")
             .unwrap()
             .available
@@ -560,7 +632,7 @@ mod tests {
         assert_eq!(patch.tag, "v0.9.1");
         assert_eq!(
             patch.url,
-            "https://github.com/giomarhuacho150/Pandora/releases/tag/v0.9.1"
+            "https://github.com/giomarhuacho150/Endurance/releases/tag/v0.9.1"
         );
         assert_eq!(patch.highlights, ["Cambios", "Uno", "Dos"]);
 
@@ -587,11 +659,11 @@ mod tests {
     #[test]
     fn selects_platform_installer_asset_safely() {
         let assets = serde_json::json!([
-            { "name": "Pandora_0.9.1_x64-setup.exe", "size": 24_000_000, "browser_download_url": "https://evil.example/x.exe" },
-            { "name": "Pandora_0.9.1_amd64.AppImage", "size": 31_000_000 },
-            { "name": "Pandora_0.9.1_amd64.deb", "size": 28_000_000 },
-            { "name": "Pandora_0.9.1_aarch64.dmg", "size": 26_000_000 },
-            { "name": "../Pandora_0.9.1_evil.exe", "size": 1234 },
+            { "name": "Endurance_0.9.1_x64-setup.exe", "size": 24_000_000, "browser_download_url": "https://evil.example/x.exe" },
+            { "name": "Endurance_0.9.1_amd64.AppImage", "size": 31_000_000 },
+            { "name": "Endurance_0.9.1_amd64.deb", "size": 28_000_000 },
+            { "name": "Endurance_0.9.1_aarch64.dmg", "size": 26_000_000 },
+            { "name": "../Endurance_0.9.1_evil.exe", "size": 1234 },
             { "name": "OtherApp_0.9.1_amd64.AppImage", "size": 1234 }
         ]);
         let body = release_with_assets("v0.9.1", assets);
@@ -602,11 +674,11 @@ mod tests {
             .unwrap()
             .asset
             .unwrap();
-        assert_eq!(win.name, "Pandora_0.9.1_x64-setup.exe");
+        assert_eq!(win.name, "Endurance_0.9.1_x64-setup.exe");
         assert_eq!(win.platform, "windows");
         assert_eq!(
             win.url,
-            "https://github.com/giomarhuacho150/Pandora/releases/download/v0.9.1/Pandora_0.9.1_x64-setup.exe"
+            "https://github.com/giomarhuacho150/Endurance/releases/download/v0.9.1/Endurance_0.9.1_x64-setup.exe"
         );
 
         let linux = compare_for_platform(&body, "0.9.0", "linux", "x86_64")
@@ -615,7 +687,7 @@ mod tests {
             .unwrap()
             .asset
             .unwrap();
-        assert_eq!(linux.name, "Pandora_0.9.1_amd64.AppImage");
+        assert_eq!(linux.name, "Endurance_0.9.1_amd64.AppImage");
         assert_eq!(linux.platform, "linux");
 
         let mac = compare_for_platform(&body, "0.9.0", "macos", "aarch64")
@@ -624,17 +696,20 @@ mod tests {
             .unwrap()
             .asset
             .unwrap();
-        assert_eq!(mac.name, "Pandora_0.9.1_aarch64.dmg");
+        assert_eq!(mac.name, "Endurance_0.9.1_aarch64.dmg");
         assert_eq!(mac.platform, "macos");
     }
 
     #[test]
     fn restricts_download_redirect_hosts_and_rejects_bad_tags() {
         assert!(is_allowed_github_download_host(
-            &Url::parse("https://github.com/giomarhuacho150/Pandora/releases/download/v0.9.1/Pandora.AppImage").unwrap()
+            &Url::parse("https://github.com/giomarhuacho150/Endurance/releases/download/v0.9.1/Endurance.AppImage").unwrap()
         ));
         assert!(is_allowed_github_download_host(
-            &Url::parse("https://objects.githubusercontent.com/github-production-release-asset/123").unwrap()
+            &Url::parse(
+                "https://objects.githubusercontent.com/github-production-release-asset/123"
+            )
+            .unwrap()
         ));
         assert!(is_allowed_github_download_host(
             &Url::parse("https://release-assets.githubusercontent.com/asset/123").unwrap()
@@ -643,10 +718,17 @@ mod tests {
             &Url::parse("http://github.com/a").unwrap()
         ));
         assert!(!is_allowed_github_download_host(
-            &Url::parse("https://evil.example/Pandora.exe").unwrap()
+            &Url::parse("https://evil.example/Endurance.exe").unwrap()
         ));
 
-        for tag in ["v1", "vv2.3.4", "0.9.1-beta.1", "2.0.0-beta.1", "1.02.3", "2.3.4/../../x"] {
+        for tag in [
+            "v1",
+            "vv2.3.4",
+            "0.9.1-beta.1",
+            "2.0.0-beta.1",
+            "1.02.3",
+            "2.3.4/../../x",
+        ] {
             assert!(compare(&release(tag), CURRENT).is_none());
         }
         for body in [

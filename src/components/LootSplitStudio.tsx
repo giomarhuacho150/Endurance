@@ -59,9 +59,9 @@ import type {
   SplitInput,
   SplitParticipantRole,
   SplitResult,
-} from "../types/pandora";
+} from "../types/endurance";
 
-const step = "pandora-press rounded-md p-1.5 hover:bg-white/10 disabled:opacity-35";
+const step = "endurance-press rounded-md p-1.5 hover:bg-white/10 disabled:opacity-35";
 
 function ObjectiveCounter({ count, language, onChange }: {
   count: number;
@@ -829,30 +829,30 @@ function StudioDraft({
           onClose();
         }
       }}
-      className="pandora-studio pandora-modal-dialog fixed inset-0 m-0 h-screen max-h-none w-screen max-w-none overflow-hidden border-0 bg-transparent px-6 py-5 text-zinc-100 tabular-nums"
+      className="endurance-studio endurance-modal-dialog fixed inset-0 m-0 h-screen max-h-none w-screen max-w-none overflow-hidden border-0 bg-transparent px-6 py-5 text-zinc-100 tabular-nums"
     >
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+        className="endurance-modal-scrim pointer-events-none fixed inset-0"
       />
       <div className="studio-workspace relative z-10 flex flex-col">
         <style>{`
-          .pandora-studio {
+          .endurance-studio {
             --color-inset: rgba(8, 12, 20, 0.34);
             --color-elevated: rgba(18, 24, 38, 0.48);
             --color-surface: rgba(14, 19, 30, 0.38);
           }
-          .pandora-studio > div > header > [aria-hidden] {
+          .endurance-studio > div > header > [aria-hidden] {
             opacity: 0.34;
           }
-          .pandora-studio .wl-input:focus {
+          .endurance-studio .wl-input:focus {
             border-color: rgba(241, 245, 249, 0.42);
-            box-shadow: var(--pandora-ice-halo);
+            box-shadow: var(--endurance-ice-halo);
           }
-          .pandora-studio :is([role="group"], #studio-panel-1) button[aria-pressed="true"] {
+          .endurance-studio :is([role="group"], #studio-panel-1) button[aria-pressed="true"] {
             color: #ffffff;
-            background: var(--pandora-ice-tint);
-            box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+            background: var(--endurance-ice-tint);
+            box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
           }
           #studio-panel-1 > section {
             border-radius: 1rem;
@@ -868,7 +868,7 @@ function StudioDraft({
             text-wrap: balance;
           }
         `}</style>
-        <header className="pandora-glass relative isolate flex shrink-0 items-center gap-4 rounded-2xl px-5 py-3 2xl:px-7 2xl:py-4">
+        <header className="endurance-glass relative isolate flex shrink-0 items-center gap-4 rounded-2xl px-5 py-3 2xl:px-7 2xl:py-4">
           {!review && <ActivityBackdrop activity={studioActivity} />}
           <h1
             id="split-title"
@@ -908,7 +908,7 @@ function StudioDraft({
                 aria-controls={"studio-panel-" + index}
                 disabled={busy}
                 onClick={() => setReview(!!index)}
-                className="pandora-press relative rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:text-white aria-selected:text-white"
+                className="endurance-press relative rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:text-white aria-selected:text-white"
               >
                 {label}
               </button>
@@ -922,7 +922,7 @@ function StudioDraft({
           </span>
           {!guildOnly && <button type="button" onClick={autoSplit} disabled={!roster.length || !chestSilver || busy}
             title={t.quickSplitHint}
-            className="auto-split pandora-press shrink-0 rounded-lg bg-ice px-4 py-2 text-[13px] font-bold text-zinc-950 hover:bg-white disabled:opacity-40">
+            className="auto-split endurance-press shrink-0 rounded-lg bg-ice px-4 py-2 text-[13px] font-bold text-zinc-950 hover:bg-white disabled:opacity-40">
             {t.quickSplit}
           </button>}
           {sample ? (
@@ -942,7 +942,7 @@ function StudioDraft({
           )}
           <button
             type="button"
-            className="relative pandora-sunlight-hover rounded-md p-1.5 text-slate-300"
+            className="relative endurance-sunlight-hover rounded-md p-1.5 text-slate-300"
             aria-label={es ? "Cerrar" : "Close"}
             disabled={busy}
             onClick={onClose}
@@ -971,7 +971,7 @@ function StudioDraft({
             disabled={busy}
             className="flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto -m-2 p-2 2xl:gap-5"
           >
-            <section className="pandora-glass shrink-0 rounded-2xl px-5 py-4 2xl:p-6">
+            <section className="endurance-glass shrink-0 rounded-2xl px-5 py-4 2xl:p-6">
               <div className="grid grid-cols-2 items-start gap-5">
                 <div className={field}>
                   <h2 className="font-display text-base font-semibold text-zinc-100">1. {t.activityPicker}</h2>
@@ -1130,7 +1130,7 @@ function StudioDraft({
                     <div className="relative grid h-11 grid-cols-2 rounded-lg border border-white/[0.08] bg-white/[0.06] p-0.5">
                       <span
                         aria-hidden
-                        className="pandora-sunlight-active absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                        className="endurance-sunlight-active absolute inset-y-0.5 left-0.5 w-[calc(50%-2px)] rounded-md motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
                         style={{
                           transform:
                             repairsOrder === "before_tax"
@@ -1160,13 +1160,13 @@ function StudioDraft({
                 </div>
               </div>
             </section>
-            {!guildOnly && <section className="pandora-glass flex min-h-[320px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
+            {!guildOnly && <section className="endurance-glass flex min-h-[320px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-3 2xl:pt-5">
                 <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
                   3. {t.splitPeople}
                   <span className="text-sm text-zinc-400">{included}</span>
                 </h2>
-                <button type="button" className="pandora-press text-xs font-medium text-zinc-300 hover:text-white"
+                <button type="button" className="endurance-press text-xs font-medium text-zinc-300 hover:text-white"
                   onClick={() => setByCount(!byCount)}>{byCount ? t.rosterByName : t.rosterByCount}</button>
               </div>
               {newMembers.length > 0 ? (
@@ -1379,7 +1379,7 @@ function StudioDraft({
               </div>
             </section>}
           </fieldset>
-          <aside className="pandora-glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl">
+          <aside className="endurance-glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3 2xl:px-7">
               <div className="flex items-center gap-2 text-[13.5px] font-semibold text-zinc-100">
                 <ReceiptText size={16} className="text-zinc-300" />
@@ -1387,7 +1387,7 @@ function StudioDraft({
                   {guildOnly ? "3." : "4."} {t.splitProof}
                 </span>
               </div>
-              {!sample && <button
+              <button
                 type="button"
                 onMouseEnter={() => preloadBannerGallery()}
                 onFocus={() => preloadBannerGallery()}
@@ -1395,11 +1395,11 @@ function StudioDraft({
                   preloadBannerGallery();
                   setReceiptBgModalOpen(true);
                 }}
-                className="bg-white/[0.06] pandora-sunlight-hover pandora-press relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-zinc-200 hover:text-white"
+                className="bg-white/[0.06] endurance-sunlight-hover endurance-press relative inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-medium text-zinc-200 hover:text-white"
               >
                 <ImageIcon className="h-3.5 w-3.5 text-zinc-300" />
                 <span>{es ? "Editar fondo" : "Edit background"}</span>
-              </button>}
+              </button>
             </div>
             <div
               className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto p-4 2xl:p-5"
@@ -1454,10 +1454,10 @@ function StudioDraft({
                       disabled={!valid || busy || done}
                       onClick={() => void exportReceipt(kind)}
                       className={"flex min-h-10 flex-1 items-center justify-center rounded-lg px-2 py-1 text-xs font-semibold 2xl:text-[13px] " +
-                        (done ? "border border-emerald-400/35 bg-emerald-500/16 text-emerald-100" : png ? "relative pandora-press pandora-sunlight-active border border-white/[0.22] bg-white/[0.12] text-white disabled:opacity-45" : "wl-btn-secondary")}
+                        (done ? "border border-emerald-400/35 bg-emerald-500/16 text-emerald-100" : png ? "relative endurance-press endurance-sunlight-active border border-white/[0.22] bg-white/[0.12] text-white disabled:opacity-45" : "wl-btn-secondary")}
                     >
                       <span key={String(done)} className="wl-animate-fade flex items-center justify-center gap-1.5">
-                        {done ? <>{confirmation}<Check size={16} className="pandora-swap shrink-0 text-zinc-100" /></>
+                        {done ? <>{confirmation}<Check size={16} className="endurance-swap shrink-0 text-zinc-100" /></>
                           : <><Icon size={15} className="shrink-0" />{png && exporting === kind ? t.auditGenerating : label}</>}
                       </span>
                     </button>
@@ -1475,9 +1475,9 @@ function StudioDraft({
         data={previewWithBg}
         value={receiptBg}
         onSave={(next) => {
-          if (!saveReceiptBackground(next)) throw new Error("storage");
+          if (!sample && !saveReceiptBackground(next)) throw new Error("storage");
           setReceiptBg(next);
-          setNotice(es ? "Fondo del comprobante guardado." : "Receipt background saved.");
+          if (!sample) setNotice(es ? "Fondo del comprobante guardado." : "Receipt background saved.");
         }}
         onClose={() => setReceiptBgModalOpen(false)}
       />

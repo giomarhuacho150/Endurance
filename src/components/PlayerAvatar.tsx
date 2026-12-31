@@ -6,7 +6,7 @@ import {
   normalizeAvatarFrame,
   playerInitials,
 } from "../lib/avatar";
-import type { AvatarFrameId } from "../types/pandora";
+import type { AvatarFrameId } from "../types/endurance";
 
 interface PlayerAvatarProps {
   src: string | null | undefined;

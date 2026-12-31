@@ -11,7 +11,7 @@ import {
   type PlayerReview,
 } from "../lib/chestReview";
 import { formatSilver, qualityLabel, TEXT } from "../lib/i18n";
-import type { AuditItemRecord, Language } from "../types/pandora";
+import type { AuditItemRecord, Language } from "../types/endurance";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
 function itemSummary(item: AuditItemRecord, language: Language) {
@@ -194,7 +194,7 @@ export function ChestPlayerDetails({
             </div>
             <p className="mt-1 text-[13.5px] text-zinc-300">{summary}</p>
           </div>
-          <button type="button" className="pandora-press pandora-sunlight-hover relative rounded-lg p-2 text-zinc-300 hover:text-white" onClick={onClose}
+          <button type="button" className="endurance-press endurance-sunlight-hover relative rounded-lg p-2 text-zinc-300 hover:text-white" onClick={onClose}
             aria-label={es ? "Cerrar detalle" : "Close details"}><X size={20} /></button>
         </header>
         <LootList language={language} items={items} className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto overscroll-contain px-6">
@@ -268,7 +268,7 @@ export function ChestPlayerDetails({
             aria-live="polite"
             disabled={pngState !== "idle"}
             onClick={() => void handleDownloadPng()}
-            className={`pandora-press inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-semibold motion-safe:transition-colors disabled:opacity-60 ${
+            className={`endurance-press inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 font-semibold motion-safe:transition-colors disabled:opacity-60 ${
               pngState === "saved"
                 ? "border-emerald-400/40 bg-emerald-500/18 text-emerald-200 shadow-[inset_0_1px_0_rgba(167,243,208,0.22)]"
                 : "border-white/[0.12] bg-white/[0.06] text-slate-100 hover:border-white/[0.20] hover:bg-white/[0.11] hover:text-white"
@@ -277,7 +277,7 @@ export function ChestPlayerDetails({
             <span key={pngState} className="wl-animate-fade inline-flex items-center gap-2">
               {pngState === "saved" ? (
                 <>
-                  <Check size={15} className="pandora-swap shrink-0 text-emerald-300" />
+                  <Check size={15} className="endurance-swap shrink-0 text-emerald-300" />
                   {savedLabel}
                 </>
               ) : (

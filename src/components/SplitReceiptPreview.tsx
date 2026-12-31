@@ -12,7 +12,7 @@ import {
 } from "../lib/splitReceipt";
 import { copyReceiptImage, downloadReceiptPng, previewReceipt, type ReceiptPreview } from "../lib/receiptPng";
 import { copyToClipboard } from "../lib/tauri";
-import type { ActivityProfile, Language } from "../types/pandora";
+import type { ActivityProfile, Language } from "../types/endurance";
 
 export function ActivityBackdrop({ activity }: { activity: ActivityProfile }) {
   return (
@@ -126,7 +126,7 @@ export function SplitSummaryCard({
       {card(false)}
       {!editor && (
         <dialog ref={enlarged} aria-label={t.receiptTitle}
-          className="pandora-scrim m-auto max-h-[94vh] overflow-auto rounded-xl bg-transparent p-0 text-white"
+          className="endurance-scrim m-auto max-h-[94vh] overflow-auto rounded-xl bg-transparent p-0 text-white"
           style={{ width: "min(94vw, " + (layout && layout.columns > 1 ? layout.width : 880) + "px)" }}
           onCancel={e => e.stopPropagation()}
           onClose={() => setZoomed(false)}

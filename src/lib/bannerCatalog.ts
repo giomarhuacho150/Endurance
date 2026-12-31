@@ -1,4 +1,4 @@
-import type { ActivityProfile } from "../types/pandora";
+import type { ActivityProfile } from "../types/endurance";
 
 export const CENTER_FRAME = { x: 50, y: 50, zoom: 1 };
 export type BannerFrame = typeof CENTER_FRAME;
@@ -175,7 +175,7 @@ export interface ReceiptBackgroundPref {
   hasCustomBanner?: boolean;
 }
 
-const RECEIPT_BG_STORAGE_KEY = "pandora_receipt_background_v1";
+const RECEIPT_BG_STORAGE_KEY = "endurance_receipt_background_v1";
 
 export function defaultActivityFrame(activity: ActivityProfile): BannerFrame {
   return activity === "world_boss" ? { x: 40, y: 50, zoom: 1 } : CENTER_FRAME;

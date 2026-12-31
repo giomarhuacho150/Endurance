@@ -3,7 +3,7 @@ import { CardArt } from "./BannerArt";
 import { LAUNCH_ART } from "../lib/bannerCatalog";
 import { TEXT } from "../lib/i18n";
 import { useDismissLayer } from "../lib/shortcuts";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 interface Props {
   language?: Language;
@@ -41,9 +41,9 @@ function Recovery({ language, onHome, onClose, retry, resetKey }: Props & { retr
   useDismissLayer(!!onClose, () => onClose?.());
   return (
     <div className={"isolate grid place-items-center p-5 text-white " +
-      (onClose ? "pandora-modal-scrim fixed inset-0 z-[90]" : onHome ? "relative min-h-72 flex-1" : "relative min-h-screen bg-slate-900")}>
+      (onClose ? "endurance-modal-scrim fixed inset-0 z-[90]" : onHome ? "relative min-h-72 flex-1" : "relative min-h-screen bg-slate-900")}>
       {!onHome && !onClose && <CardArt src={LAUNCH_ART[0].src} className="-z-10 opacity-60" />}
-      <section role="alert" className="pandora-obsidian-shell rounded-2xl p-7 text-center">
+      <section role="alert" className="endurance-obsidian-shell rounded-2xl p-7 text-center">
         <h2 className="font-display mb-6 text-xl font-semibold">
           {t.viewError}
         </h2>

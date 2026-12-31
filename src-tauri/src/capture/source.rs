@@ -203,7 +203,7 @@ pub fn ensure_pcap_runtime_available() -> Result<(), CaptureSourceError> {
     }
 }
 
-/// Returns `true` when Pandora is running inside a read-only Linux `.AppImage` mount.
+/// Returns `true` when Endurance is running inside a read-only Linux `.AppImage` mount.
 pub fn is_running_in_appimage() -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -553,8 +553,8 @@ pub fn build_permission_diagnostic_for_env(
             )
         } else {
             (
-                "Ejecuta este comando una sola vez y reinicia Pandora para detectar la partida automáticamente sin abrir como administrador.",
-                "Run this command once and restart Pandora so it can detect your game automatically without running as root.",
+                "Ejecuta este comando una sola vez y reinicia Endurance para detectar la partida automáticamente sin abrir como administrador.",
+                "Run this command once and restart Endurance so it can detect your game automatically without running as root.",
             )
         };
         PermissionDiagnostic {
@@ -575,8 +575,8 @@ pub fn build_permission_diagnostic_for_env(
             needs_permission,
             title_es: "Instalar Npcap en Windows".to_string(),
             title_en: "Install Npcap on Windows".to_string(),
-            summary_es: "Instala Npcap para detectar combate y botín en vivo. Después, vuelve a activar la detección. El resto de Pandora funciona sin Npcap.".to_string(),
-            summary_en: "Install Npcap for live combat and loot tracking, then enable detection again. The rest of Pandora works without Npcap.".to_string(),
+            summary_es: "Instala Npcap para detectar combate y botín en vivo. Después, vuelve a activar la detección. El resto de Endurance funciona sin Npcap.".to_string(),
+            summary_en: "Install Npcap for live combat and loot tracking, then enable detection again. The rest of Endurance works without Npcap.".to_string(),
             command_hint: Some("https://npcap.com/#download".to_string()),
             is_appimage: false,
             can_elevate_now: false,
@@ -588,8 +588,8 @@ pub fn build_permission_diagnostic_for_env(
             needs_permission,
             title_es: "Activar permiso BPF en macOS".to_string(),
             title_en: "Enable BPF permission on macOS".to_string(),
-            summary_es: "Instala ChmodBPF (incluido con Wireshark) o concede acceso de lectura a los dispositivos BPF y reinicia Pandora.".to_string(),
-            summary_en: "Install ChmodBPF (included with Wireshark) or grant read permission to BPF devices, then restart Pandora.".to_string(),
+            summary_es: "Instala ChmodBPF (incluido con Wireshark) o concede acceso de lectura a los dispositivos BPF y reinicia Endurance.".to_string(),
+            summary_en: "Install ChmodBPF (included with Wireshark) or grant read permission to BPF devices, then restart Endurance.".to_string(),
             command_hint: Some("sudo chgrp admin /dev/bpf* && sudo chmod g+r /dev/bpf*".to_string()),
             is_appimage: false,
             can_elevate_now: false,
@@ -601,9 +601,9 @@ pub fn build_permission_diagnostic_for_env(
             needs_permission,
             title_es: "Permiso de red necesario".to_string(),
             title_en: "Network permission required".to_string(),
-            summary_es: "Concede permiso de lectura de red a Pandora y reinicia la aplicación."
+            summary_es: "Concede permiso de lectura de red a Endurance y reinicia la aplicación."
                 .to_string(),
-            summary_en: "Grant passive network read permission to Pandora and restart the app."
+            summary_en: "Grant passive network read permission to Endurance and restart the app."
                 .to_string(),
             command_hint: None,
             is_appimage: false,

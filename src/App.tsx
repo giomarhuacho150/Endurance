@@ -11,6 +11,7 @@ import { TopNav, type ActiveTab } from "./components/TopNav";
 import { WelcomeGate } from "./components/WelcomeGate";
 import {
   ALBION_BARE_AVATARS,
+  DEFAULT_AVATAR_FRAME,
   normalizeAvatarKey,
   resolveCustomPlayerAvatar,
   resolvePlayerAvatar,
@@ -50,7 +51,7 @@ import type {
   ListenerConnectionState,
   PlayerProfileSnapshot,
   RegionPlayerSession,
-} from "./types/pandora";
+} from "./types/endurance";
 import {
   loadPlayerShowcase,
   subscribeShowcaseChange,
@@ -134,10 +135,10 @@ function withOfficialAvatars(config: AppConfig): AppConfig {
   };
 }
 
-const AMBIENT_KEY = "pandora.ambientTheme";
+const AMBIENT_KEY = "endurance.ambientTheme";
 
 function readAmbientTheme() {
-  const fallback = AMBIENT_THEMES[0];
+  const fallback = AMBIENT_THEMES.find(theme => theme.id === "avalon")!;
   try {
     const saved = localStorage.getItem(AMBIENT_KEY);
     return AMBIENT_THEMES.find((theme) => theme.id === saved) ?? fallback;
@@ -168,12 +169,12 @@ function usePlayerCover(player: string): Cover {
 
 const HomePainting = memo(function HomePainting({ cover }: { cover: Cover }) {
   return (
-    <div className="pandora-cover absolute inset-0">
-      <div className="pandora-afterlight absolute -inset-10">
+    <div className="endurance-cover absolute inset-0">
+      <div className="endurance-afterlight absolute -inset-10">
         <BannerArt {...cover} />
       </div>
-      <div className="pandora-horizon absolute inset-x-0 top-0">
-        <div className="pandora-breathe absolute inset-0">
+      <div className="endurance-horizon absolute inset-x-0 top-0">
+        <div className="endurance-breathe absolute inset-0">
           <BannerArt {...cover} />
         </div>
       </div>
@@ -196,10 +197,10 @@ const UnifiedStage = memo(function UnifiedStage({
     <div
       aria-hidden="true"
       data-home={isHome}
-      className={`${HERO_DIMENSIONS} pandora-stage pointer-events-none fixed inset-0 -z-10 overflow-hidden`}
+      className={`${HERO_DIMENSIONS} endurance-stage pointer-events-none fixed inset-0 -z-10 overflow-hidden`}
     >
       <HomePainting cover={cover} />
-      <div className="pandora-ambient-scene absolute inset-0">
+      <div className="endurance-ambient-scene absolute inset-0">
         <div className="wl-ambient-layer">
           <BannerArt {...cover} />
           {AMBIENT_THEMES.map(({ id, src }, index) => src && (
@@ -216,10 +217,10 @@ const UnifiedStage = memo(function UnifiedStage({
 });
 
 export default function App() {
-  return <ErrorBoundary><PandoraClient /></ErrorBoundary>;
+  return <ErrorBoundary><EnduranceClient /></ErrorBoundary>;
 }
 
-function PandoraClient() {
+function EnduranceClient() {
   const [curtain, setCurtain] = useState(firstLaunchOfVersion);
   const finishCurtain = useCallback(() => setCurtain(false), []);
   const updates = useAppUpdates();
@@ -690,11 +691,11 @@ function PandoraClient() {
     }
     const isCurrentActive =
       normalizeAvatarKey(activePlayerName) === key;
-    if (avatarValue === null) saveLocalAvatarFrame(playerName, "none");
+    if (avatarValue === null) saveLocalAvatarFrame(playerName, DEFAULT_AVATAR_FRAME);
     await handleSaveConfig({
       ...config,
       player_avatar_frames: avatarValue === null
-        ? { ...config.player_avatar_frames, [key]: "none" }
+        ? { ...config.player_avatar_frames, [key]: DEFAULT_AVATAR_FRAME }
         : config.player_avatar_frames,
       player_avatar: isCurrentActive ? avatarValue : config.player_avatar,
       player_avatars: nextAvatars,
@@ -717,15 +718,9 @@ function PandoraClient() {
     const key = normalizeAvatarKey(playerName);
     if (!key) return;
     saveLocalAvatarFrame(playerName, frame);
-    const nextFrames = { ...(config.player_avatar_frames ?? {}) };
-    if (frame === "none") {
-      delete nextFrames[key];
-    } else {
-      nextFrames[key] = frame;
-    }
     await handleSaveConfig({
       ...config,
-      player_avatar_frames: nextFrames,
+      player_avatar_frames: { ...config.player_avatar_frames, [key]: frame },
     });
   }
 
@@ -1016,7 +1011,7 @@ function PandoraClient() {
     resetKey: useMemo(() => Symbol(), [activeTab, activeServer, activePlayerId, config.language]),
     onHome: () => setActiveTab("home"),
   };
-  const homeRoomClass = "pandora-room w-full flex-1 px-5 pt-5 pb-8 empty:hidden xl:px-7";
+  const homeRoomClass = "endurance-room w-full flex-1 px-5 pt-5 pb-8 empty:hidden xl:px-7";
   const roomClass = homeRoomClass + " mx-auto min-w-0 max-w-[1680px]";
   const mainRef = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -1220,10 +1215,10 @@ function PandoraClient() {
         </ErrorBoundary>
       )}
       {temporaryStorage && (
-        <div role="alert" className="pandora-glass-elevated fixed inset-x-4 bottom-4 z-[80] mx-auto flex w-fit max-w-[90vw] items-center gap-4 rounded-xl px-4 py-3 text-sm">
+        <div role="alert" className="endurance-glass-elevated fixed inset-x-4 bottom-4 z-[80] mx-auto flex w-fit max-w-[90vw] items-center gap-4 rounded-xl px-4 py-3 text-sm">
           {config.language === "es"
             ? "Almacenamiento local no disponible. Los cambios de esta sesión pueden perderse al cerrar."
-            : "Local storage unavailable. Changes may be lost when Pandora closes."}
+            : "Local storage unavailable. Changes may be lost when Endurance closes."}
           <button type="button" className="shrink-0 text-ice" onClick={() => setTemporaryStorage(false)}>
             {config.language === "es" ? "Entendido" : "Dismiss"}
           </button>

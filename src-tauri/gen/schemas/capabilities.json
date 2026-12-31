@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default Pandora desktop capability","local":true,"windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}}
+{"default":{"identifier":"default","description":"Default Endurance desktop capability","local":true,"windows":["main"],"permissions":["core:event:allow-listen","core:event:allow-unlisten"]}}

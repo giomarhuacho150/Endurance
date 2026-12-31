@@ -1,5 +1,5 @@
 import { api } from "../lib/tauri";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 export interface SupporterEntry {
   name: string;
@@ -17,7 +17,7 @@ export interface SupportersData {
 }
 
 export const SUPPORTERS_REMOTE_URL =
-  "https://raw.githubusercontent.com/giomarhuacho150/Pandora/main/supporters.json";
+  "https://raw.githubusercontent.com/giomarhuacho150/Endurance/main/supporters.json";
 
 export const DEFAULT_SUPPORTERS_DATA: SupportersData = {
   recipient: "",

@@ -1,5 +1,5 @@
 import { formatSilver, TEXT } from "../lib/i18n";
-import type { Language, NontradableTotal } from "../types/pandora";
+import type { Language, NontradableTotal } from "../types/endurance";
 
 export function PersonalLootTotals({ totals, language }: {
   totals?: NontradableTotal[];

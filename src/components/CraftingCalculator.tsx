@@ -48,7 +48,7 @@ import type {
   CraftingRecipe,
   ItemMarketComparison,
   Language,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export interface CraftingInitialItem {
   quality?: number;
@@ -140,8 +140,8 @@ function cityIcon(city: string) {
   return `/assets/icons/portal-${city.toLowerCase().replace(" ", "-")}.png`;
 }
 
-const CRAFTING_RECENTS_STORAGE_KEY = "pandora.crafting.recents.v1";
-const CRAFTING_PREFS_STORAGE_KEY = "pandora.crafting.prefs.v1";
+const CRAFTING_RECENTS_STORAGE_KEY = "endurance.crafting.recents.v1";
+const CRAFTING_PREFS_STORAGE_KEY = "endurance.crafting.prefs.v1";
 const MAX_RECENT_CRAFT_ITEMS = 8;
 
 interface CraftingPrefs {
@@ -285,7 +285,7 @@ function saveRecentCrafts(items: RecentCraftItem[]): void {
 }
 
 const craftAction =
-  "pandora-press pandora-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-ice focus-visible:text-ice disabled:opacity-50";
+  "endurance-press endurance-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-ice focus-visible:text-ice disabled:opacity-50";
 const field =
   "flex min-w-0 flex-col gap-1 text-xs font-medium text-zinc-400 2xl:gap-1.5";
 const control =
@@ -293,15 +293,15 @@ const control =
 const segment =
   "craft-segment relative flex min-w-0 items-center gap-0.5 rounded-lg border border-white/10 bg-white/[0.04] p-0.5";
 const choice = (selected: boolean) =>
-  `pandora-press relative flex-1 self-stretch rounded-md px-2 py-1 text-[13px] font-semibold enabled:hover:text-ice focus-visible:text-ice disabled:opacity-30 ${
+  `endurance-press relative flex-1 self-stretch rounded-md px-2 py-1 text-[13px] font-semibold enabled:hover:text-ice focus-visible:text-ice disabled:opacity-30 ${
     selected
       ? "text-ice"
       : "text-zinc-300 hover:bg-white/[0.05]"
   }`;
 const workspace =
-  "space-y-5 tabular-nums [--color-inset:var(--pandora-glass)] [--color-elevated:var(--pandora-elevated)] [&_[role=combobox]]:bg-(--pandora-glass) [&_button:hover]:text-ice [&_:focus-visible]:outline-ice";
+  "space-y-5 tabular-nums [--color-inset:var(--endurance-glass)] [--color-elevated:var(--endurance-elevated)] [&_[role=combobox]]:bg-(--endurance-glass) [&_button:hover]:text-ice [&_:focus-visible]:outline-ice";
 const panel =
-  "pandora-glass min-w-0 overflow-hidden rounded-xl";
+  "endurance-glass min-w-0 overflow-hidden rounded-xl";
 const heading = "font-display text-[16px] font-semibold 2xl:text-[19px]";
 
 function integer(value: string, max: number, min = 0) {
@@ -1071,7 +1071,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               left: dropdownRect.left,
               width: dropdownRect.width,
             }}
-            className="pandora-glass-elevated tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
+            className="endurance-glass-elevated tabular-nums z-[90] max-h-80 overflow-y-auto rounded-xl p-1.5"
           >
             {!searchQuery.trim() ? (
               <>
@@ -1353,7 +1353,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     setSellPriceOverride(null);
                     setQuality(q);
                   }}
-                  className={`pandora-press relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-2 text-[12px] font-semibold transition-colors disabled:opacity-35 ${
+                  className={`endurance-press relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-2 text-[12px] font-semibold transition-colors disabled:opacity-35 ${
                     selected
                       ? "bg-white/[0.12] text-ice shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
                       : knownEmpty
@@ -1412,7 +1412,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               <button
                 type="button"
                 aria-label={tr("Restar", "Decrease")}
-                className="pandora-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
+                className="endurance-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
                 disabled={craftsQty <= 1}
                 onClick={() => setCraftsQty(craftsQty - 1)}
               >
@@ -1435,7 +1435,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               <button
                 type="button"
                 aria-label={tr("Sumar", "Increase")}
-                className="pandora-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
+                className="endurance-sunlight-hover relative rounded-md p-2 text-zinc-300 hover:text-ice"
                 disabled={craftsQty >= 9999}
                 onClick={() => setCraftsQty(craftsQty + 1)}
               >
@@ -1471,7 +1471,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
           <div className="flex flex-col items-end gap-1">
             <button
               type="button"
-              className="pandora-press relative border border-white/[0.16] bg-white/[0.09] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.20)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px]"
+              className="endurance-press relative border border-white/[0.16] bg-white/[0.09] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.20)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex h-9 items-center gap-2 rounded-lg px-4 text-[13px]"
               disabled={!recipe || recipeLoading || fetchingPrices || !!cooldownRemaining}
               onClick={() => recipe && void fetchBatchedPrices(recipe, server, true)}
             >
@@ -1873,7 +1873,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                 return (
                   <button type="button" key={c.city} onClick={() => setMarket(c.city)}
                     aria-pressed={sellPriceOverride === null && c.city === effectiveSellCity}
-                    className={"pandora-sunlight-hover pandora-press relative flex w-full items-center gap-2.5 rounded-lg px-2.5 aria-pressed:text-ice " +
+                    className={"endurance-sunlight-hover endurance-press relative flex w-full items-center gap-2.5 rounded-lg px-2.5 aria-pressed:text-ice " +
                       (sellPriceOverride === null && c.city === effectiveSellCity ? "bg-white/[0.09] shadow-[inset_0_0_0_1px_rgba(244,244,247,0.28)] " : "") +
                       (i === 0 && hasQuote
                         ? "bg-white/[0.06] py-3 text-base font-semibold text-white"
@@ -1944,7 +1944,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
         <div className="flex items-center border-t border-white/[0.08] py-1 text-xs">
           <button
             type="button"
-            className="pandora-press text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
+            className="endurance-press text-zinc-400 hover:text-white flex h-9 shrink-0 items-center gap-2 rounded-lg px-3"
             aria-controls="craft-settings"
             aria-expanded={expanded}
             onClick={() => setExpanded(!expanded)}
@@ -1962,7 +1962,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
         <div
           id="craft-settings"
           hidden={!expanded}
-          className="pandora-swap mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
+          className="endurance-swap mb-4 space-y-2 border-y border-white/[0.08] py-2.5 2xl:space-y-5 2xl:py-5"
         >
           <div className="grid grid-cols-3 gap-4 2xl:gap-6">
             <label className={field + " group"}>

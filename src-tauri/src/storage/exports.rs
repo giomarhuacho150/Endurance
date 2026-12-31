@@ -39,9 +39,9 @@ pub(crate) fn save_png(dir: &Path, folio: Option<&str>, bytes: &[u8]) -> io::Res
     let stem = match folio {
         Some(raw) => {
             let digits: String = raw.chars().filter(char::is_ascii_digit).take(12).collect();
-            format!("Pandora-PND-{}", if digits.is_empty() { "0000" } else { &digits })
+            format!("Endurance-END-{}", if digits.is_empty() { "0000" } else { &digits })
         }
-        None => format!("Pandora-{}", uuid::Uuid::new_v4()),
+        None => format!("Endurance-{}", uuid::Uuid::new_v4()),
     };
     for n in 0..1000 {
         let suffix = if n == 0 { String::new() } else { format!(" ({n})") };
@@ -84,15 +84,15 @@ mod tests {
             ("home", Some(root.clone())),
         ];
         assert_eq!(save_first_writable(dirs(), Some("CON. "), b"a").unwrap(), "desktop");
-        assert_eq!(std::fs::read(desktop.join("Pandora-PND-0000.png")).unwrap(), b"a");
+        assert_eq!(std::fs::read(desktop.join("Endurance-END-0000.png")).unwrap(), b"a");
         std::fs::create_dir_all(&custom).unwrap();
         let dirty = r#"../../CON:<>"|?*\/PRN..0055 . "#;
         assert_eq!(save_first_writable(dirs(), Some(dirty), b"b").unwrap(), "downloads");
-        assert_eq!(std::fs::read(custom.join("Pandora-PND-0055.png")).unwrap(), b"b");
+        assert_eq!(std::fs::read(custom.join("Endurance-END-0055.png")).unwrap(), b"b");
         assert_eq!(save_png(&custom, Some("NUL0055"), b"c").unwrap(),
-            custom.join("Pandora-PND-0055 (1).png"));
+            custom.join("Endurance-END-0055 (1).png"));
         let long = save_png(&custom, Some(&"9".repeat(10000)), b"d").unwrap();
-        assert_eq!(long.file_name().unwrap(), "Pandora-PND-999999999999.png");
+        assert_eq!(long.file_name().unwrap(), "Endurance-END-999999999999.png");
         let fallback = [("downloads", Some(long)), ("desktop", None), ("home", Some(root.clone()))];
         assert_eq!(save_first_writable(fallback, None, b"e").unwrap(), "home");
         std::fs::remove_dir_all(root).unwrap();

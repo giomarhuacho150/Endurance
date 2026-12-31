@@ -1,4 +1,4 @@
-name: Prepare Pandora
+name: Prepare Endurance
 description: Set up the pinned frontend toolchain and native build dependencies
 inputs:
   target:

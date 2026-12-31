@@ -308,9 +308,9 @@ impl ItemCatalog {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
             .user_agent(concat!(
-                "Pandora/",
+                "Endurance/",
                 env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/giomarhuacho150/Pandora)"
+                " (+https://github.com/giomarhuacho150/Endurance)"
             ))
             .timeout(Duration::from_secs(25))
             .build()
@@ -354,7 +354,7 @@ impl ItemCatalog {
     pub fn new_in_memory(items: Vec<CatalogItem>, source: CatalogSource) -> Self {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
-            .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());
@@ -381,7 +381,7 @@ impl ItemCatalog {
     ) -> Self {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
-            .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
             .timeout(Duration::from_secs(25))
             .build()
             .unwrap_or_else(|_| Client::new());

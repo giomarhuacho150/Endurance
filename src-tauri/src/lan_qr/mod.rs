@@ -31,7 +31,7 @@ use crate::lan_qr::qr::{
     constant_time_eq, lan_ipv4_candidates, generate_ephemeral_token, render_qr_svg,
 };
 
-pub const EVENT_LAN_QR_STATUS: &str = "pandora://lan-qr-status";
+pub const EVENT_LAN_QR_STATUS: &str = "endurance://lan-qr-status";
 pub const DEFAULT_LAN_PORT: u16 = 47920;
 
 /// Binds to `preferred_port` first so users only need a one-time firewall rule,
@@ -162,7 +162,7 @@ pub fn build_lan_router(state: Arc<LanServerState>) -> Router {
 fn unauthorized_response() -> Response {
     let mut resp = (
         StatusCode::UNAUTHORIZED,
-        Html("<!doctype html><html><body style='background:linear-gradient(165deg,#101829,#0a101c);color:#f8fafc;min-height:100vh;margin:0;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:32px;text-align:center'><div style='background:rgba(16,22,34,0.52);border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:28px 32px;max-width:380px'><h2 style='margin:0 0 8px;font-size:19px'>Enlace expirado o inválido</h2><p style='margin:0;color:#cbd5e1;font-size:14px;line-height:1.5'>Escanea el nuevo código QR desde Pandora en tu PC.</p></div></body></html>"),
+        Html("<!doctype html><html><body style='background:linear-gradient(165deg,#101829,#0a101c);color:#f8fafc;min-height:100vh;margin:0;display:grid;place-items:center;font-family:-apple-system,BlinkMacSystemFont,sans-serif;padding:32px;text-align:center'><div style='background:rgba(16,22,34,0.52);border:1px solid rgba(255,255,255,0.14);border-radius:18px;padding:28px 32px;max-width:380px'><h2 style='margin:0 0 8px;font-size:19px'>Enlace expirado o inválido</h2><p style='margin:0;color:#cbd5e1;font-size:14px;line-height:1.5'>Escanea el nuevo código QR desde Endurance en tu PC.</p></div></body></html>"),
     )
         .into_response();
     apply_security_headers(&mut resp);
@@ -335,7 +335,7 @@ struct RunningServer {
     snapshot_tx: broadcast::Sender<LiveTelemetrySnapshot>,
 }
 
-/// Manages the lifecycle of Pandora's strictly local, read-only LAN QR second-screen server.
+/// Manages the lifecycle of Endurance's strictly local, read-only LAN QR second-screen server.
 pub struct LanQrManager {
     lifecycle: tokio::sync::Mutex<()>,
     app_handle: AppHandle,
@@ -798,7 +798,7 @@ mod tests {
         assert!(ok_index.contains("referrer-policy: no-referrer"));
         assert!(ok_index.contains("script-src 'nonce-"));
         assert!(!ok_index.contains("onerror=\""));
-        assert!(ok_index.contains("Pandora"));
+        assert!(ok_index.contains("Endurance"));
         assert!(ok_index.contains("backdrop-filter: blur(22px)"));
         assert!(ok_index.contains("@media (min-width: 768px)"));
 

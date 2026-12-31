@@ -27,7 +27,7 @@ import type {
   LiveCombatPlayer,
   PartyLootFeedItem,
   PartyRole,
-} from "../types/pandora";
+} from "../types/endurance";
 import { SlidingIndicator } from "./TopNav";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
@@ -240,7 +240,7 @@ export function PartyWorkspace({
   const header =
     "flex min-h-[clamp(52px,6.5vh,66px)] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] px-4 py-2.5 2xl:px-5";
   const panel =
-    "flex min-h-0 flex-col pandora-glass loot-surface rounded-2xl tabular-nums";
+    "flex min-h-0 flex-col endurance-glass loot-surface rounded-2xl tabular-nums";
   const title = "font-display text-[17px] font-semibold 2xl:text-[18px]";
   const label = "flex items-center gap-1.5 text-xs font-medium text-zinc-400";
   const figure =
@@ -279,7 +279,7 @@ export function PartyWorkspace({
           </>}
         </div>
       </dialog>
-      <section className="pandora-glass my-4 flex shrink-0 flex-wrap items-center gap-4 rounded-2xl px-5 py-3.5 tabular-nums">
+      <section className="endurance-glass my-4 flex shrink-0 flex-wrap items-center gap-4 rounded-2xl px-5 py-3.5 tabular-nums">
         <dl className="grid min-w-0 flex-[1_1_37rem] grid-cols-[1fr_1fr_minmax(19rem,1.4fr)] items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(10px,1.4vw,28px)] [&>div:first-child]:pl-1">
           <div>
             <dt className={label}>
@@ -322,12 +322,12 @@ export function PartyWorkspace({
             {zone || TEXT[language].zoneWaiting}
           </span>
         </span>
-        {onSplit && <button type="button" className="pandora-press text-[13px] font-medium text-zinc-300 hover:text-white"
+        {onSplit && <button type="button" className="endurance-press text-[13px] font-medium text-zinc-300 hover:text-white"
           onClick={() => onSplit(true)}>{TEXT[language].officerReview}</button>}
         {onSplit && <button
           type="button"
           onClick={() => onSplit(false)}
-          className="relative pandora-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/35 hover:bg-white/[0.14] hover:text-zinc-50 font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
+          className="relative endurance-press border border-white/[0.16] bg-white/[0.10] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/35 hover:bg-white/[0.14] hover:text-zinc-50 font-semibold inline-flex h-11 shrink-0 items-center gap-2 rounded-lg px-5 2xl:px-6"
         >
           <Coins size={17} />
           {es ? "Repartir Loot" : "Split loot"}
@@ -377,7 +377,7 @@ export function PartyWorkspace({
                   type="button"
                   aria-pressed={mode === key}
                   onClick={() => setMode(key)}
-                  className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-zinc-50 aria-pressed:text-zinc-50 2xl:px-3.5"
+                  className="relative endurance-press endurance-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-slate-300 hover:text-zinc-50 aria-pressed:text-zinc-50 2xl:px-3.5"
                 >
                   {label}
                 </button>
@@ -542,7 +542,7 @@ export function PartyWorkspace({
                 aria-live="polite"
                 disabled={partyDamageTotal <= 0}
                 onClick={() => void handleCopyPartyMetric("damage")}
-                className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`endurance-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
                   copiedDamage
                     ? "border-white/40 bg-white/10 text-zinc-50"
                     : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"
@@ -566,7 +566,7 @@ export function PartyWorkspace({
                 aria-live="polite"
                 disabled={partyHealingTotal <= 0}
                 onClick={() => void handleCopyPartyMetric("healing")}
-                className={`pandora-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
+                className={`endurance-press inline-flex h-7.5 items-center gap-1.5 rounded-lg border px-2.5 text-[11.5px] font-semibold disabled:cursor-not-allowed disabled:opacity-40 ${
                   copiedHealing
                     ? "border-white/40 bg-white/10 text-zinc-50"
                     : "border-white/[0.10] bg-white/[0.05] text-zinc-200 hover:border-white/[0.20] hover:bg-white/[0.10] hover:text-white"

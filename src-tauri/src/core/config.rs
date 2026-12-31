@@ -261,7 +261,7 @@ impl AppConfig {
         for (raw_name, raw_frame) in self.player_avatar_frames {
             let key = normalize_player_avatar_key(&raw_name);
             let frame = raw_frame.trim().to_ascii_lowercase();
-            if key.is_empty() || frame.is_empty() || frame == "none" {
+            if key.is_empty() || frame.is_empty() {
                 continue;
             }
             if is_valid_avatar_frame(&frame) {
@@ -639,7 +639,7 @@ mod tests {
             cfg.player_avatar_frames.get("mage").map(String::as_str),
             Some("crucible")
         );
-        assert!(!cfg.player_avatar_frames.contains_key("shadow"));
+        assert_eq!(cfg.player_avatar_frames.get("shadow").map(String::as_str), Some("none"));
         assert!(!cfg.player_avatar_frames.contains_key("hacker"));
     }
 }

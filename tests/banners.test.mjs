@@ -116,7 +116,7 @@ test("receiptSpec promotes guild name cleanly into context headline", () => {
   );
   assert.equal(withGuild.context, "MANDATORY · América");
   const withoutGuild = receiptSpec({ ...base, server: "europe" }, "es");
-  assert.equal(withoutGuild.context, "Pandora · Europa");
+  assert.equal(withoutGuild.context, "Endurance · Europa");
 });
 
 test("receipt layout preserves 1–20 players, balances 2–4 columns and stays watermark-safe", () => {

@@ -126,7 +126,7 @@ export async function downloadAuditCard(card: AuditCardData) {
     line(row.detail, 94, y + 48, "600 14px " + ui, "#D4D4D8", 590);
   });
   line(
-    "Pandora   ·   " +
+    "Endurance   ·   " +
       new Date().toISOString().slice(0, 16).replace("T", " ") +
       " UTC",
     32,
@@ -144,7 +144,7 @@ export async function downloadAuditCard(card: AuditCardData) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download =
-    "pandora-" + card.player.replace(/[^\w-]/g, "_").slice(0, 64) + ".png";
+    "endurance-" + card.player.replace(/[^\w-]/g, "_").slice(0, 64) + ".png";
   document.body.appendChild(link);
   link.click();
   link.remove();

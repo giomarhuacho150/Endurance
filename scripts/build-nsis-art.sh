@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NSIS displays these BMPs at native size (164x314 sidebar, 150x57 right header).
-# Supersample at 6x from official logo-free Albion painting crops + crisp Pandora
+# Supersample at 6x from official logo-free Albion painting crops + crisp Endurance
 # emblem, then downsample once into 24-bit uncompressed BGR24 BMP3 with zero banding,
 # zero neon halos, and zero flat-black box seams on Windows MUI2 wizard pages.
 set -euo pipefail

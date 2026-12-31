@@ -5,7 +5,7 @@ El archivo `recipes.json.gz` contiene datos numéricos e identificadores T4–T8
 Para regenerarlo, guarda el JSON localmente y ejecuta desde la raíz del proyecto
 
 ```sh
-PANDORA_ITEMS_JSON=/ruta/items.json cargo test --offline --manifest-path src-tauri/Cargo.toml rebuild_embedded_recipes -- --ignored --nocapture
+ENDURANCE_ITEMS_JSON=/ruta/items.json cargo test --offline --manifest-path src-tauri/Cargo.toml rebuild_embedded_recipes -- --ignored --nocapture
 ```
 
 La prueba de mantenimiento escribe únicamente el catálogo comprimido y requiere una ruta explícita.

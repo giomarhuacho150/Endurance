@@ -1,4 +1,4 @@
-import type { AppConfig, AvatarFrameId } from "../types/pandora";
+import type { AppConfig, AvatarFrameId } from "../types/endurance";
 
 const ALLOWED_AVATAR_MIME = new Set(["image/png", "image/jpeg", "image/webp"]);
 const ALLOWED_BANNER_MIME = new Set([
@@ -11,7 +11,7 @@ const MAX_AVATAR_DIMENSION = 160;
 const MAX_BANNER_WIDTH = 1600;
 const MAX_BANNER_HEIGHT = 640;
 const MAX_GIF_BANNER_BYTES = 4_000_000;
-const LOCAL_FRAMES_STORAGE_KEY = "pandora_avatar_frames_v1";
+const LOCAL_FRAMES_STORAGE_KEY = "endurance_avatar_frames_v1";
 
 export interface AvatarFrameMeta {
   id: AvatarFrameId;
@@ -129,7 +129,8 @@ export const ALBION_BARE_AVATARS: readonly string[] = [
 
 export const ALBION_AVATARS: readonly string[] = ALBION_BARE_AVATARS;
 
-export const DEFAULT_PROFILE_BANNER = "/assets/default-banner.jpg";
+export const DEFAULT_AVATAR_FRAME: AvatarFrameId = "arena";
+export const DEFAULT_PROFILE_BANNER = "/assets/banners/banner-17.jpg";
 
 export function isBuiltinAlbionAvatar(src: string | null | undefined): boolean {
   if (!src) return false;
@@ -166,8 +167,7 @@ function readLocalAvatarFrames(): Record<string, AvatarFrameId> {
     const out: Record<string, AvatarFrameId> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v === "string") {
-        const frame = normalizeAvatarFrame(v);
-        if (frame !== "none") out[k] = frame;
+        if (VALID_FRAME_IDS.has(v.trim().toLowerCase())) out[k] = normalizeAvatarFrame(v);
       }
     }
     return out;
@@ -184,11 +184,7 @@ export function saveLocalAvatarFrame(
   if (!key) return;
   try {
     const current = readLocalAvatarFrames();
-    if (frame === "none") {
-      delete current[key];
-    } else {
-      current[key] = frame;
-    }
+    current[key] = frame;
     localStorage.setItem(LOCAL_FRAMES_STORAGE_KEY, JSON.stringify(current));
   } catch {
     /* ignore storage quota issues */
@@ -206,7 +202,7 @@ export function resolvePlayerAvatarFrame(
     return normalizeAvatarFrame(fromConfig);
   }
   const localMap = readLocalAvatarFrames();
-  return localMap[key] ?? "none";
+  return localMap[key] ?? DEFAULT_AVATAR_FRAME;
 }
 
 /**

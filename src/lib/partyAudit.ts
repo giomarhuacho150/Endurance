@@ -9,7 +9,7 @@ import type {
   Language,
   LiveCombatPlayer,
   ManualResolution,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export interface PartyAuditSource {
   members: LiveCombatPlayer[];

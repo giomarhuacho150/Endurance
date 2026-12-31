@@ -11,7 +11,7 @@ import type {
   DeathLossEntry,
   Language,
   LiveCombatPlayer,
-} from "../types/pandora";
+} from "../types/endurance";
 import { boundKind } from "./zvz.ts";
 
 /**

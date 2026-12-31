@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Pandora",
-  "version": "0.9.0",
-  "identifier": "com.giomarhuacho.pandora",
+  "productName": "Endurance",
+  "version": "0.9.0-beta.1",
+  "identifier": "com.giomarhuacho.endurance",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Pandora",
+        "title": "Endurance",
         "width": 1220,
         "height": 630,
         "minWidth": 1024,
@@ -30,8 +30,8 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "publisher": "Pandora",
-    "copyright": "Copyright © 2026 Pandora Contributors",
+    "publisher": "Endurance",
+    "copyright": "Copyright © 2026 Endurance Contributors",
     "category": "Game",
     "icon": [
       "icons/32x32.png",
@@ -44,18 +44,18 @@
     ],
     "license": "GPL-3.0",
     "shortDescription": "Albion Online companion for combat, loot and trade",
-    "longDescription": "Track combat and loot, share party payouts, review battles and compare market prices and crafting costs in Albion Online. Pandora keeps your history on this device.",
+    "longDescription": "Track combat and loot, share party payouts, review battles and compare market prices and crafting costs in Albion Online. Endurance keeps your history on this device.",
     "linux": {
       "deb": {
-        "desktopTemplate": "linux/pandora.desktop",
+        "desktopTemplate": "linux/endurance.desktop",
         "depends": ["libpcap0.8"]
       },
       "rpm": {
-        "desktopTemplate": "linux/pandora.desktop",
+        "desktopTemplate": "linux/endurance.desktop",
         "depends": ["libpcap"]
       },
       "pacman": {
-        "desktopTemplate": "linux/pandora.desktop",
+        "desktopTemplate": "linux/endurance.desktop",
         "depends": ["libpcap"]
       },
       "appimage": {

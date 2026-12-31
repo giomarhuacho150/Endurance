@@ -1,5 +1,5 @@
 import type { SplitParticipantInputRow } from "./splitReceipt";
-import type { ActivityProfile, SplitParticipantRole } from "../types/pandora";
+import type { ActivityProfile, SplitParticipantRole } from "../types/endurance";
 
 export const ACTIVITIES = [
   "tracking", "ganking", "avalonian", "world_boss", "castles", "zvz", "static_dungeon",

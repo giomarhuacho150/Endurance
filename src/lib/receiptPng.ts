@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getBannerSafeArea, resolveReceiptBanner } from "./bannerCatalog";
 import { activityBanners, type auditReceiptSpec, receiptSpec, type ReceiptLayoutGeometry, type SplitReceiptData } from "./splitReceipt";
-import type { ActivityProfile, Language } from "../types/pandora";
+import type { ActivityProfile, Language } from "../types/endurance";
 
 export interface ReceiptPreview {
   png: string;

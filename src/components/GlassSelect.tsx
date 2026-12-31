@@ -104,7 +104,7 @@ export function GlassSelect<T extends string | number>({
         aria-activedescendant={open ? id + "-" + active : undefined}
         disabled={disabled || firstEnabled() === -1}
         title={title}
-        className={`pandora-press flex min-h-10 items-center gap-2.5 rounded-lg border border-white/[0.15] bg-white/[0.07] px-3 py-1.5 text-left text-[13px] font-medium text-white tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/[0.24] hover:bg-white/[0.11] focus-visible:outline-white/80 aria-expanded:border-white/40 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
+        className={`endurance-press flex min-h-10 items-center gap-2.5 rounded-lg border border-white/[0.15] bg-white/[0.07] px-3 py-1.5 text-left text-[13px] font-medium text-white tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-white/[0.24] hover:bg-white/[0.11] focus-visible:outline-white/80 aria-expanded:border-white/40 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}
         onClick={() => {
           if (open) close();
           else {
@@ -165,7 +165,7 @@ export function GlassSelect<T extends string | number>({
             // Keep keyboard focus on the combobox while allowing scrollbar drags.
             if (event.target !== event.currentTarget) event.preventDefault();
           }}
-          className="fixed inset-auto z-50 m-0 overflow-y-auto overscroll-contain rounded-xl border border-white/[0.18] bg-[rgba(24,31,46,0.52)] backdrop-blur-2xl backdrop-saturate-150 p-1.5 text-[13px] font-medium text-white tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_20px_48px_rgba(6,10,18,0.34)] in-[dialog]:bg-[rgba(26,33,48,0.74)] pandora-options"
+          className="fixed inset-auto z-50 m-0 overflow-y-auto overscroll-contain rounded-xl border border-white/[0.18] bg-[rgba(24,31,46,0.52)] backdrop-blur-2xl backdrop-saturate-150 p-1.5 text-[13px] font-medium text-white tabular-nums shadow-[inset_0_1px_0_rgba(255,255,255,0.24),0_20px_48px_rgba(6,10,18,0.34)] in-[dialog]:bg-[rgba(26,33,48,0.74)] endurance-options"
         >
           {options.map((option, i) => (
             <div
@@ -174,7 +174,7 @@ export function GlassSelect<T extends string | number>({
               id={id + "-" + i}
               aria-selected={i === selected}
               aria-disabled={option.disabled || undefined}
-              className={`pandora-sunlight-hover relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 ${
+              className={`endurance-sunlight-hover relative flex items-center gap-2.5 rounded-lg px-2.5 py-2 ${
                 option.disabled
                   ? "cursor-not-allowed opacity-40"
                   : `cursor-pointer hover:bg-white/[0.11] ${i === selected ? "bg-white/[0.14] text-white" : active === i ? "bg-white/[0.08]" : ""}`

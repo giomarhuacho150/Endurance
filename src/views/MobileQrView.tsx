@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { AstraToggle } from "../components/AstraToggle";
-import { PandoraShieldMark } from "../components/TopNav";
+import { EnduranceShieldMark } from "../components/TopNav";
 import { SilverIcon } from "../components/icons/SilverIcon";
 import { FameIcon } from "../components/icons/FameIcon";
 import { fraction, nonNegative, perSecond } from "../lib/combatMath";
@@ -39,7 +39,7 @@ import type {
   Language,
   MobileViewMode,
   PartyRole,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface MobileQrViewProps {
   language: Language;
@@ -110,7 +110,7 @@ const ModeSwitch = memo(function ModeSwitch({
             key={id}
             type="button"
             aria-pressed={mode === id}
-            className={`pandora-press relative min-w-0 rounded-full text-center font-semibold whitespace-nowrap text-zinc-300 hover:text-white aria-pressed:text-ice ${compact ? "py-1" : "py-1.5"}`}
+            className={`endurance-press relative min-w-0 rounded-full text-center font-semibold whitespace-nowrap text-zinc-300 hover:text-white aria-pressed:text-ice ${compact ? "py-1" : "py-1.5"}`}
             onClick={() => onChange(id)}
           >
             {label}
@@ -382,7 +382,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   return (
     <div className="[&_:focus-visible]:outline-ice flex tabular-nums py-[clamp(12px,4vh,56px)] items-center justify-center">
       <div className="grid w-full max-w-[1480px] grid-cols-1 items-center gap-y-6 gap-x-8 xl:gap-x-10 lg:grid-cols-[minmax(0,1.08fr)_minmax(0,1.12fr)]">
-        <section className="pandora-glass rounded-2xl px-[clamp(22px,2.1vw,40px)] [text-shadow:0_1px_2px_rgba(4,8,16,0.40)]">
+        <section className="endurance-glass rounded-2xl px-[clamp(22px,2.1vw,40px)] [text-shadow:0_1px_2px_rgba(4,8,16,0.40)]">
           <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] py-4 2xl:py-5">
             <div>
               <h2 className="font-display text-[22px] font-semibold 2xl:text-[26px]">
@@ -416,7 +416,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               <img
                 className="mobile-preview aspect-square w-[clamp(176px,16vw,264px)] shrink-0 rounded-xl bg-white p-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] [image-rendering:pixelated]"
                 src={qrImageSrc}
-                alt={isEs ? "Código QR de Pandora" : "Pandora QR code"}
+                alt={isEs ? "Código QR de Endurance" : "Endurance QR code"}
               />
             ) : (
               <div className="relative grid aspect-square w-[clamp(176px,16vw,264px)] shrink-0 place-items-center rounded-xl border border-white/[0.14] bg-white/[0.05] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]">
@@ -458,7 +458,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                     type="button"
                     aria-label={copyLabel}
                     title={copyLabel}
-                    className="pandora-press pandora-sunlight-hover relative border border-white/[0.12] bg-white/[0.06] text-zinc-200 hover:text-white inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
+                    className="endurance-press endurance-sunlight-hover relative border border-white/[0.12] bg-white/[0.06] text-zinc-200 hover:text-white inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs"
                     onClick={handleCopyUrl}
                   >
                     {copiedUrl ? <Check size={14} /> : <Copy size={14} />}
@@ -525,7 +525,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
             />
           </button>
           {helpOpen && (
-            <div className="pandora-swap space-y-3 pb-5 text-xs leading-relaxed text-zinc-300">
+            <div className="endurance-swap space-y-3 pb-5 text-xs leading-relaxed text-zinc-300">
               <p>
                 {isEs
                   ? "Comprueba que ambos dispositivos estén en la misma red Wi-Fi. Si no se conectan, desactiva la pantalla móvil y vuelve a activarla para crear otro enlace."
@@ -540,7 +540,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
           <div
             role="group"
             aria-label={isEs ? "Tamaño de vista previa" : "Preview device"}
-            className="pandora-glass relative grid w-[204px] grid-cols-2 rounded-full p-1 text-xs"
+            className="endurance-glass relative grid w-[204px] grid-cols-2 rounded-full p-1 text-xs"
           >
             <span
               aria-hidden
@@ -553,7 +553,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               type="button"
               aria-pressed={previewDevice === "phone"}
               onClick={() => setPreviewDevice("phone")}
-              className="pandora-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
+              className="endurance-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
             >
               <Smartphone size={13} />
               {isEs ? "Móvil" : "Phone"}
@@ -562,7 +562,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               type="button"
               aria-pressed={previewDevice === "tablet"}
               onClick={() => setPreviewDevice("tablet")}
-              className="pandora-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
+              className="endurance-press relative z-10 flex items-center justify-center gap-1.5 rounded-full py-1.5 font-semibold text-zinc-300 hover:text-white aria-pressed:text-ice"
             >
               <Tablet size={13} />
               {isEs ? "Tablet" : "Tablet"}
@@ -570,7 +570,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
           </div>
 
           {previewDevice === "phone" ? (
-            <div key="phone" className="companion-phone pandora-glass mobile-preview">
+            <div key="phone" className="companion-phone endurance-glass mobile-preview">
               <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.44),rgba(12,17,28,0.50))] px-[7%] pb-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
                 <div
                   aria-hidden
@@ -587,9 +587,9 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                   </span>
                 </div>
                 <div className="flex h-[9%] shrink-0 items-center gap-2">
-                  <PandoraShieldMark size={24} />
+                  <EnduranceShieldMark size={24} />
                   <span className="font-display text-[16px] font-bold">
-                    Pandora
+                    Endurance
                   </span>
                   <span className="ml-auto flex items-center gap-1.5 text-[10px] text-zinc-300">
                     <span
@@ -735,15 +735,15 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               </div>
             </div>
           ) : (
-            <div key="tablet" className="companion-tablet pandora-glass mobile-preview">
+            <div key="tablet" className="companion-tablet endurance-glass mobile-preview">
               <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.46),rgba(12,17,28,0.52))] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
                 {/* Landscape Tablet Header */}
                 <div className="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-white/[0.045] px-3 py-2">
                   <div className="flex min-w-0 items-center gap-2">
-                    <PandoraShieldMark size={20} />
+                    <EnduranceShieldMark size={20} />
                     <div className="min-w-0">
                       <div className="font-display text-[13px] font-bold leading-none text-white">
-                        Pandora
+                        Endurance
                       </div>
                       <div className="mt-0.5 truncate text-[9.5px] text-zinc-300">
                         {zone || (isEs ? "Esperando zona" : "Waiting for zone")}

@@ -30,7 +30,7 @@ import { PlayerAvatar } from "../components/PlayerAvatar";
 import { ProfileBannerEditorModal } from "../components/ProfileBannerEditorModal";
 import { SlidingIndicator } from "../components/TopNav";
 import { InlineEmptyState } from "../components/ui";
-import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
+import { DEFAULT_PROFILE_BANNER, resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import {
   formatCompactFame,
   formatCompactSilver,
@@ -59,7 +59,7 @@ import type {
   Language,
   PlayerCombatEntry,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface HomeViewProps {
   language: Language;
@@ -88,11 +88,11 @@ export const HOME_ART = {
   farming: "/assets/banners/banner-26.jpg",
 } as const;
 
-export const DEFAULT_HOME_COVER = "/assets/banners/banner-19.jpg";
+export const DEFAULT_HOME_COVER = DEFAULT_PROFILE_BANNER;
 
 // Keep the fixed painting and the crop editor's measured hero in sync.
 export const HERO_DIMENSIONS =
-  "[--pandora-hero:clamp(312px,38vh,444px)] [--pandora-dissolve:136px]";
+  "[--endurance-hero:clamp(312px,38vh,444px)] [--endurance-dissolve:136px]";
 
 function friendlyWeaponLabel(
   weaponId: string | null | undefined,
@@ -161,10 +161,10 @@ export function HomeView({
         Math.min(1, 1 - Math.max(0, progress - 0.15) / 0.72),
       );
       shell.style.setProperty(
-        "--pandora-horizon-opacity",
+        "--endurance-horizon-opacity",
         horizonOpacity.toFixed(4),
       );
-      hero.style.setProperty("--pandora-hero-opacity", heroOpacity.toFixed(4));
+      hero.style.setProperty("--endurance-hero-opacity", heroOpacity.toFixed(4));
     };
 
     const onScroll = () => {
@@ -180,8 +180,8 @@ export function HomeView({
       if (rafId) window.cancelAnimationFrame(rafId);
       scroller.removeEventListener("scroll", onScroll);
       resizeObserver.disconnect();
-      shell.style.removeProperty("--pandora-horizon-opacity");
-      hero.style.removeProperty("--pandora-hero-opacity");
+      shell.style.removeProperty("--endurance-horizon-opacity");
+      hero.style.removeProperty("--endurance-hero-opacity");
     };
   }, []);
 
@@ -567,12 +567,12 @@ export function HomeView({
   ] as const;
 
   return (
-    <div className="pandora-home relative w-full">
+    <div className="endurance-home relative w-full">
       <section
         ref={heroRef}
-        className={`${HERO_DIMENSIONS} pandora-hero relative -mx-5 xl:-mx-7`}
+        className={`${HERO_DIMENSIONS} endurance-hero relative -mx-5 xl:-mx-7`}
       >
-        <div className="pandora-hero-content relative flex min-h-[var(--pandora-hero)] items-end px-5 pt-14 pb-6 xl:px-7">
+        <div className="endurance-hero-content relative flex min-h-[var(--endurance-hero)] items-end px-5 pt-14 pb-6 xl:px-7">
           <button
             type="button"
             onMouseEnter={() => preloadBannerGallery()}
@@ -583,7 +583,7 @@ export function HomeView({
             }}
             title={isEs ? "Editar portada" : "Edit banner"}
             aria-label={isEs ? "Editar portada" : "Edit banner"}
-            className="pandora-glass pandora-sunlight-hover pandora-press absolute top-4 right-5 z-10 inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs font-medium text-zinc-200 hover:text-ice xl:right-7"
+            className="endurance-glass endurance-sunlight-hover endurance-press absolute top-4 right-5 z-10 inline-flex h-8 items-center gap-2 rounded-full px-3 text-xs font-medium text-zinc-200 hover:text-ice xl:right-7"
           >
             <ImageIcon className="h-3 w-3 text-zinc-300" />
             <span>{isEs ? "Editar portada" : "Edit banner"}</span>
@@ -599,7 +599,7 @@ export function HomeView({
                 title={
                   isEs ? "Cambiar avatar y marco" : "Change avatar & frame"
                 }
-                className="pandora-portrait pandora-press group relative size-[clamp(144px,13vw,210px)] shrink-0 rounded-full"
+                className="endurance-portrait endurance-press group relative size-[clamp(144px,13vw,210px)] shrink-0 rounded-full"
               >
                 <PlayerAvatar
                   src={avatarSrc}
@@ -658,7 +658,7 @@ export function HomeView({
                         type="button"
                         onClick={() => void handleCopyDiscord()}
                         title={isEs ? "Copiar Discord" : "Copy Discord"}
-                        className="inline-flex items-center gap-1.5 pandora-glass pandora-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
+                        className="inline-flex items-center gap-1.5 endurance-glass endurance-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
                       >
                         <MessageCircle className="h-3 w-3 text-slate-200" />
                         <span>{showcase.discord}</span>
@@ -668,7 +668,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={handleOpenTwitch}
-                        className="inline-flex items-center gap-1.5 pandora-glass pandora-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
+                        className="inline-flex items-center gap-1.5 endurance-glass endurance-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
                       >
                         <Tv className="h-3 w-3 text-slate-200" />
                         <span>{showcase.twitch}</span>
@@ -678,7 +678,7 @@ export function HomeView({
                       <button
                         type="button"
                         onClick={() => void handleSocialAction()}
-                        className="inline-flex items-center gap-1.5 pandora-glass pandora-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
+                        className="inline-flex items-center gap-1.5 endurance-glass endurance-sunlight-hover relative rounded px-2.5 py-0.5 text-zinc-100 hover:text-ice"
                       >
                         <AtSign className="h-3 w-3 text-slate-200" />
                         <span>{showcase.social}</span>
@@ -709,7 +709,7 @@ export function HomeView({
       <div className="relative space-y-6">
         <nav
           aria-label={isEs ? "Perfil" : "Profile"}
-          className="pandora-glass relative flex w-fit max-w-full gap-1 rounded-full p-1"
+          className="endurance-glass relative flex w-fit max-w-full gap-1 rounded-full p-1"
         >
           <SlidingIndicator active={subTab} />
           {tabs.map(({ id, label }) => (
@@ -718,7 +718,7 @@ export function HomeView({
               key={id}
               aria-pressed={id === subTab}
               onClick={() => setSubTab(id)}
-              className="pandora-press relative flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-semibold text-slate-100 hover:text-ice aria-pressed:text-ice xl:px-6"
+              className="endurance-press relative flex items-center gap-2 rounded-full px-4 py-2.5 text-[13px] font-semibold text-slate-100 hover:text-ice aria-pressed:text-ice xl:px-6"
             >
               {label}
             </button>
@@ -730,7 +730,7 @@ export function HomeView({
             <Progression disciplines={disciplines} language={language} />
           </Activity>
           {subTab === "profit" ? (
-            <div className="pandora-monthly">
+            <div className="endurance-monthly">
               <MonthlyProfit
                 key={activeServer + displayName}
                 server={activeServer}
@@ -741,7 +741,7 @@ export function HomeView({
           ) : subTab === "combats" ? (
             <div className="space-y-5 pb-4">
               {topWeapons.length > 0 && (
-                <section className="pandora-enter stagger-2">
+                <section className="endurance-enter stagger-2">
                   <h2 className="font-display text-xl font-semibold text-white xl:text-2xl">
                     {isEs ? "Armas más usadas" : "Most used weapons"}
                   </h2>
@@ -753,7 +753,7 @@ export function HomeView({
                           key={weapon.familyKey}
                           tabIndex={0}
                           aria-label={name}
-                          className="pandora-weapon relative isolate flex min-w-0 w-24 justify-center xl:w-28 pt-3 pb-9"
+                          className="endurance-weapon relative isolate flex min-w-0 w-24 justify-center xl:w-28 pt-3 pb-9"
                         >
                           <AlbionItemIcon
                             itemId={weapon.sampleItemId}
@@ -761,9 +761,9 @@ export function HomeView({
                             size={112}
                             alt={name}
                             fallbackIcon={Swords}
-                            className="pandora-weapon-art h-24! w-24! max-w-full rounded-none! border-0! bg-transparent! drop-shadow-[0_6px_14px_rgba(0,0,0,0.28)] xl:h-28! xl:w-28! [&>span]:hidden"
+                            className="endurance-weapon-art h-24! w-24! max-w-full rounded-none! border-0! bg-transparent! drop-shadow-[0_6px_14px_rgba(0,0,0,0.28)] xl:h-28! xl:w-28! [&>span]:hidden"
                           />
-                          <span aria-hidden className="pandora-weapon-name absolute -inset-x-3 bottom-1 z-10 flex h-9 items-center justify-center text-center text-xs leading-tight font-semibold text-ice xl:text-sm">
+                          <span aria-hidden className="endurance-weapon-name absolute -inset-x-3 bottom-1 z-10 flex h-9 items-center justify-center text-center text-xs leading-tight font-semibold text-ice xl:text-sm">
                             {name}
                           </span>
                         </li>
@@ -781,7 +781,7 @@ export function HomeView({
                 <div className="grid grid-cols-1 items-start gap-5 min-[1120px]:grid-cols-[clamp(352px,30%,480px)_minmax(0,1fr)]">
                   {/* LEFT COLUMN: Clean Selectable List */}
                   <div
-                    className="pandora-glass flex flex-col overflow-hidden rounded-2xl"
+                    className="endurance-glass flex flex-col overflow-hidden rounded-2xl"
                   >
                     <div className="space-y-2.5 border-b border-white/[0.08] p-3.5">
                       <div className="relative flex items-center rounded-full bg-white/5 p-1">
@@ -798,7 +798,7 @@ export function HomeView({
                             type="button"
                             onClick={() => setPvpFilter(key)}
                             aria-pressed={pvpFilter === key}
-                            className="pandora-press relative grow whitespace-nowrap rounded-full px-1 py-2 text-xs font-semibold text-slate-100 hover:text-ice aria-pressed:text-ice"
+                            className="endurance-press relative grow whitespace-nowrap rounded-full px-1 py-2 text-xs font-semibold text-slate-100 hover:text-ice aria-pressed:text-ice"
                           >
                             {label}
                           </button>
@@ -913,7 +913,7 @@ export function HomeView({
                               type="button"
                               onClick={() => setSelectedCombatId(combat.event_id)}
                               aria-pressed={isSelected}
-                              className={`pandora-sunlight-hover relative isolate flex w-full items-center gap-3 px-4 py-3 text-left ${isSelected ? "pandora-sunlight-active" : ""}`}
+                              className={`endurance-sunlight-hover relative isolate flex w-full items-center gap-3 px-4 py-3 text-left ${isSelected ? "endurance-sunlight-active" : ""}`}
                             >
                               <span
                                 aria-hidden
@@ -1004,7 +1004,7 @@ export function HomeView({
                   </div>
 
                   {/* RIGHT COLUMN: Full Combat & Inventory Inspector (sized cleanly to content) */}
-                  <div className="pandora-glass min-h-[clamp(480px,62vh,640px)] self-start overflow-hidden rounded-2xl">
+                  <div className="endurance-glass min-h-[clamp(480px,62vh,640px)] self-start overflow-hidden rounded-2xl">
                     {!activeCombat || !inspectorDetails ? (
                       <div className="flex items-center justify-center px-6 py-12 text-center text-[13.5px] text-slate-200">
                         {isEs
@@ -1012,7 +1012,7 @@ export function HomeView({
                           : "Select a fight to inspect full loadouts and victim inventory."}
                       </div>
                     ) : (
-                      <div key={activeCombat.event_id} className="pandora-duel pandora-swap">
+                      <div key={activeCombat.event_id} className="endurance-duel endurance-swap">
                         <div className="flex items-center gap-2 border-b border-white/[0.08] px-5 py-4 text-xs text-slate-300">
                           <time title={inspectorDetails.timeInfo.exactUtc}>
                             {inspectorDetails.timeInfo.label}

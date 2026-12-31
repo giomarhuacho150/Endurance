@@ -42,11 +42,11 @@ pub fn run() -> ExitCode {
         [] => None,
         [flag, name] if flag == "--adapter" => Some(name.as_str()),
         [flag] if flag == "--help" => {
-            eprintln!("Usage: pandora --debug-capture [--adapter any]");
+            eprintln!("Usage: endurance --debug-capture [--adapter any]");
             return ExitCode::SUCCESS;
         }
         _ => {
-            eprintln!("Usage: pandora --debug-capture [--adapter any]");
+            eprintln!("Usage: endurance --debug-capture [--adapter any]");
             return ExitCode::from(2);
         }
     };

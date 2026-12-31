@@ -248,9 +248,9 @@ impl RecipeCatalog {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
             .user_agent(concat!(
-                "Pandora/",
+                "Endurance/",
                 env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/giomarhuacho150/Pandora)"
+                " (+https://github.com/giomarhuacho150/Endurance)"
             ))
             .gzip(true)
             .connect_timeout(Duration::from_secs(10))
@@ -281,7 +281,7 @@ impl RecipeCatalog {
     pub fn new_in_memory() -> Self {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
-            .user_agent(concat!("Pandora/", env!("CARGO_PKG_VERSION")))
+            .user_agent(concat!("Endurance/", env!("CARGO_PKG_VERSION")))
             .gzip(true)
             .timeout(Duration::from_secs(30))
             .build()
@@ -1392,8 +1392,8 @@ mod tests {
     #[ignore = "maintainer tool, consumes a local ao-bin-dumps items.json"]
     fn rebuild_embedded_recipes() {
         use std::collections::BTreeMap;
-        let Some(input) = std::env::var_os("PANDORA_ITEMS_JSON") else {
-            eprintln!("Set PANDORA_ITEMS_JSON to rebuild the local recipe snapshot");
+        let Some(input) = std::env::var_os("ENDURANCE_ITEMS_JSON") else {
+            eprintln!("Set ENDURANCE_ITEMS_JSON to rebuild the local recipe snapshot");
             return;
         };
         let body = std::fs::read_to_string(input).unwrap();

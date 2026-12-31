@@ -28,7 +28,7 @@ import type {
   Language,
   MarketHistoryResponse,
   PriceHistoryPoint,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export type MarketTimeframe = "24H" | "7D" | "30D";
 
@@ -654,7 +654,7 @@ export function MarketPriceChart({
                 type="button"
                 onClick={() => onChangeTimeframe(tf.id)}
                 aria-pressed={timeframe === tf.id}
-                className={`pandora-press pandora-sunlight-hover relative tabular-nums rounded-md px-2 py-1 text-[11.5px] font-semibold ${
+                className={`endurance-press endurance-sunlight-hover relative tabular-nums rounded-md px-2 py-1 text-[11.5px] font-semibold ${
                   timeframe === tf.id
                     ? "bg-zinc-100 text-zinc-950"
                     : "text-zinc-300 hover:text-white"

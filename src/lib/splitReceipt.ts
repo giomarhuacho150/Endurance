@@ -14,9 +14,9 @@ import type {
   RepairsOrder,
   SavePingSplitPayload,
   SplitParticipantRole,
-} from "../types/pandora";
+} from "../types/endurance";
 
-export type { SplitParticipantRole } from "../types/pandora";
+export type { SplitParticipantRole } from "../types/endurance";
 export type PenaltyKind = "none" | "percent" | "fixed";
 export type FineDestinationMode = "redistribute" | "guild_bank";
 
@@ -348,12 +348,12 @@ export function generateFolioId(seed?: string): string {
       hash = Math.imul(hash, 16777619) >>> 0;
     }
     const num = String((hash % 9000) + 1000);
-    return `#PND-${num}`;
+    return `#END-${num}`;
   }
   const now = new Date();
   const hh = String(now.getUTCHours()).padStart(2, "0");
   const mm = String(now.getUTCMinutes()).padStart(2, "0");
-  return `#PND-${hh}${mm}`;
+  return `#END-${hh}${mm}`;
 }
 
 export function participantRoleLabel(
@@ -494,7 +494,7 @@ export function formatReceiptDiscordText(
   if (isGuildDeposit(data)) {
     const deposit = depositSummary(data, language);
     return [
-      ["**Pandora", deposit.activity, deposit.zone, (data.folioId ?? generateFolioId(title)) + "**"].filter(Boolean).join(" · "),
+      ["**Endurance", deposit.activity, deposit.zone, (data.folioId ?? generateFolioId(title)) + "**"].filter(Boolean).join(" · "),
       [data.guildName, data.server && serverLabel(data.server, language), data.utcStamp].filter(Boolean).join(" · "),
       "**" + TEXT[language].guildDeposit + " · " + money(deposit.amount) + (es ? " plata**" : " silver**"),
       TEXT[language].participantsTitle + " " + money(data.players) + " · " + TEXT[language].openedChests + " " + money(data.objectives ?? 0),
@@ -504,7 +504,7 @@ export function formatReceiptDiscordText(
   const { ledger, bonuses, redistributed, total, remainder, deficit } =
     receiptBreakdown(data, language);
   const lines = [
-    `**Pandora · ${title} · ${data.folioId ?? generateFolioId(title)}**`,
+    `**Endurance · ${title} · ${data.folioId ?? generateFolioId(title)}**`,
     [
       data.guildName,
       data.server && serverLabel(data.server, language),
@@ -700,15 +700,15 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
   if (isGuildDeposit(data)) {
     const deposit = depositSummary(data, language);
     return {
-      language, deposit: true, context: [guild || "Pandora", region].filter(Boolean).join(" · "),
+      language, deposit: true, context: [guild || "Endurance", region].filter(Boolean).join(" · "),
       title: deposit.activity, subtitle: deposit.zone, stamp: data.utcStamp,
       folio: data.folioId || generateFolioId(title), players: data.players, base: data.objectives ?? 0,
-      total: deposit.amount, summary: [], payouts: [], pending: deposit.pending,
+      total: deposit.amount, summary: [], payouts: [], pending: "",
     };
   }
   return {
     language,
-    context: [guild || "Pandora", region].filter(Boolean).join(" · "),
+    context: [guild || "Endurance", region].filter(Boolean).join(" · "),
     title,
     stamp: data.utcStamp,
     subtitle: objectiveSubtitle(data.activity, data.objectives, language),
@@ -775,7 +775,7 @@ export function auditReceiptSpec(
       items: t.auditItemUnits, silver: t.pendingSilver, detail: t.auditMissingDetail,
       pending: t.auditPendingItems, players: t.participantsTitle,
     },
-    context: guildName?.trim() || "Pandora",
+    context: guildName?.trim() || "Endurance",
     title: title || activityLabel(activity, language),
     subtitle: objectiveSubtitle(activity, objectives, language),
     stamp, folio: generateFolioId(title + stamp),

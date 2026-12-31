@@ -10,7 +10,7 @@ fn main() {
     println!("cargo:rerun-if-changed=icons/nsis-header.bmp");
     println!("cargo:rerun-if-changed=icons/nsis-sidebar.bmp");
     println!("cargo:rerun-if-changed=windows/hooks.nsh");
-    println!("cargo:rerun-if-changed=linux/pandora.desktop");
+    println!("cargo:rerun-if-changed=linux/endurance.desktop");
 
     tauri_build::build()
 }

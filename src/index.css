@@ -21,20 +21,20 @@
     color-scheme: dark;
     accent-color: var(--color-ice);
     /* Hielo y Luz · restrained neutral alabaster & pearl-silver glass */
-    --pandora-base: #0d1017;
-    --pandora-ice-tint: rgba(241, 245, 249, 0.10);
-    --pandora-ice-glow: rgba(248, 250, 252, 0.16);
-    --pandora-ice-rim: inset 0 0 0 1px rgba(241, 245, 249, 0.24);
-    --pandora-ice-halo: 0 2px 10px rgba(226, 232, 240, 0.08);
-    --pandora-glass: rgba(16, 20, 30, 0.32);
-    --pandora-elevated: rgba(16, 20, 30, 0.40);
-    --pandora-frost: blur(22px) saturate(140%);
-    --pandora-edge: rgba(255, 255, 255, 0.12);
-    --pandora-depth: inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    --endurance-base: #0d1017;
+    --endurance-ice-tint: rgba(241, 245, 249, 0.10);
+    --endurance-ice-glow: rgba(248, 250, 252, 0.16);
+    --endurance-ice-rim: inset 0 0 0 1px rgba(241, 245, 249, 0.24);
+    --endurance-ice-halo: 0 2px 10px rgba(226, 232, 240, 0.08);
+    --endurance-glass: rgba(16, 20, 30, 0.32);
+    --endurance-elevated: rgba(16, 20, 30, 0.40);
+    --endurance-frost: blur(22px) saturate(140%);
+    --endurance-edge: rgba(255, 255, 255, 0.12);
+    --endurance-depth: inset 0 1px 0 rgba(255, 255, 255, 0.18),
       0 12px 36px rgba(6, 8, 14, 0.16);
-    --pandora-nav: 54px;
-    --pandora-dissolve: 100px;
-    --pandora-hero: clamp(284px, 34vh, 400px);
+    --endurance-nav: 54px;
+    --endurance-dissolve: 100px;
+    --endurance-hero: clamp(284px, 34vh, 400px);
     --wl-frame: var(--color-canvas);
     --wl-canvas: var(--color-canvas);
     --wl-surface: rgba(16, 20, 30, 0.34);
@@ -228,22 +228,22 @@ dialog.bg-surface,
   --color-inset: rgba(16, 20, 30, 0.26);
 }
 
-.pandora-stage {
+.endurance-stage {
   contain: strict;
-  background-color: var(--pandora-base);
+  background-color: var(--endurance-base);
 }
 
 /* Keep the opaque cover underneath. Only composite the ambient painting,
    even when navigation reverses mid-transition. Never fade the glass cards. */
-.pandora-stage[data-home="true"] .pandora-ambient-scene {
+.endurance-stage[data-home="true"] .endurance-ambient-scene {
   opacity: 0;
 }
 
-.pandora-stage[data-home="false"] .pandora-breathe {
+.endurance-stage[data-home="false"] .endurance-breathe {
   animation-play-state: paused;
 }
 
-.pandora-ambient-scene {
+.endurance-ambient-scene {
   opacity: 1;
   will-change: opacity;
 }
@@ -265,19 +265,19 @@ dialog.bg-surface,
     filter: blur(6px) saturate(1.22) brightness(0.95);
     transform: scale(2.08);
   }
-  .pandora-stage[data-home="false"] .pandora-cover {
+  .endurance-stage[data-home="false"] .endurance-cover {
     opacity: 0;
   }
 }
 
 @media (min-width: 2200px) and (prefers-reduced-motion: no-preference) {
-  .pandora-stage[data-home="false"] .pandora-cover {
+  .endurance-stage[data-home="false"] .endurance-cover {
     transition: opacity 0s linear 550ms;
   }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pandora-ambient-scene {
+  .endurance-ambient-scene {
     transition: opacity 550ms cubic-bezier(0.22, 1, 0.36, 1);
   }
 
@@ -286,7 +286,7 @@ dialog.bg-surface,
   }
 }
 
-.pandora-ambient-scene::after {
+.endurance-ambient-scene::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -614,9 +614,9 @@ dialog.bg-surface,
   aspect-ratio: 0.495;
   padding: 3px;
   border-radius: 44px;
-  background: var(--pandora-glass);
-  -webkit-backdrop-filter: var(--pandora-frost);
-  backdrop-filter: var(--pandora-frost);
+  background: var(--endurance-glass);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.26),
@@ -646,9 +646,9 @@ dialog.bg-surface,
   aspect-ratio: 16 / 10.4;
   padding: 3px;
   border-radius: 28px;
-  background: var(--pandora-glass);
-  -webkit-backdrop-filter: var(--pandora-frost);
-  backdrop-filter: var(--pandora-frost);
+  background: var(--endurance-glass);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
   box-shadow:
     inset 0 0 0 1px rgba(255, 255, 255, 0.22),
     inset 0 1px 0 rgba(255, 255, 255, 0.28),
@@ -752,7 +752,7 @@ dialog.bg-surface,
   overflow-wrap: anywhere;
   padding: 6px 10px;
   font-size: 12px;
-  animation: pandora-readout 320ms var(--wl-ease) backwards;
+  animation: endurance-readout 320ms var(--wl-ease) backwards;
 }
 .gear-quantity {
   position: absolute;
@@ -792,29 +792,29 @@ dialog.bg-surface,
 
 /* Hielo y Luz · stage and surfaces */
 .wl-shell {
-  background-color: var(--pandora-base);
+  background-color: var(--endurance-base);
 }
 
 /* Bound the working surface only. The art and modal scrim cover the monitor. */
-.pandora-studio[open] {
+.endurance-studio[open] {
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
 }
 
-.pandora-studio > .studio-workspace {
+.endurance-studio > .studio-workspace {
   width: min(100%, 1640px);
   height: min(100%, 1120px);
   min-width: 0;
   min-height: 0;
 }
 
-.pandora-studio .overflow-y-auto {
+.endurance-studio .overflow-y-auto {
   overscroll-behavior: contain;
 }
 
 @media (max-height: 700px), (max-width: 1100px) {
-  .pandora-studio[open] {
+  .endurance-studio[open] {
     padding: 12px 16px;
   }
   .studio-workspace > header {
@@ -834,16 +834,16 @@ dialog.bg-surface,
   }
 }
 
-.pandora-cover {
+.endurance-cover {
   background: linear-gradient(160deg, #8099ae, #384c66 65%, #536781);
 }
 
-.pandora-afterlight {
+.endurance-afterlight {
   filter: blur(16px) saturate(1.25);
 }
 
 /* The tint sits above the diffused painting, below the sharp hero crop. */
-.pandora-afterlight::after {
+.endurance-afterlight::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -857,62 +857,62 @@ dialog.bg-surface,
 
 /* Let the editor measure the entire crop, including the area behind the
    header and the dissolve below the identity row. */
-.pandora-hero {
-  margin-top: calc(-1.25rem - var(--pandora-nav));
-  padding-top: var(--pandora-nav);
-  padding-bottom: var(--pandora-dissolve);
-  margin-bottom: calc(-1 * var(--pandora-dissolve));
+.endurance-hero {
+  margin-top: calc(-1.25rem - var(--endurance-nav));
+  padding-top: var(--endurance-nav);
+  padding-bottom: var(--endurance-dissolve);
+  margin-bottom: calc(-1 * var(--endurance-dissolve));
 }
 
-.pandora-hero-content {
-  opacity: var(--pandora-hero-opacity, 1);
+.endurance-hero-content {
+  opacity: var(--endurance-hero-opacity, 1);
   will-change: opacity;
 }
 
-.pandora-horizon {
-  height: calc(var(--pandora-hero) + var(--pandora-nav) + var(--pandora-dissolve));
+.endurance-horizon {
+  height: calc(var(--endurance-hero) + var(--endurance-nav) + var(--endurance-dissolve));
   overflow: hidden;
-  opacity: var(--pandora-horizon-opacity, 1);
+  opacity: var(--endurance-horizon-opacity, 1);
   will-change: opacity;
   mask-image: linear-gradient(to bottom, black 38%, #000e 50%, #0008 68%, #0002 86%, transparent);
 }
 
-.pandora-horizon::after {
+.endurance-horizon::after {
   content: "";
   position: absolute;
   inset: 0;
   background: linear-gradient(transparent 22%, rgba(10, 17, 30, 0.32) 75%);
 }
 
-.pandora-home {
+.endurance-home {
   text-shadow: 0 1px 3px rgba(6, 10, 18, 0.72), 0 2px 10px rgba(6, 10, 18, 0.32);
 }
 
-.pandora-glass,
-.pandora-glass-elevated,
-.pandora-studio #studio-panel-1 > section {
-  background: var(--pandora-glass);
-  border: 1px solid var(--pandora-edge);
-  box-shadow: var(--pandora-depth);
-  -webkit-backdrop-filter: var(--pandora-frost);
-  backdrop-filter: var(--pandora-frost);
+.endurance-glass,
+.endurance-glass-elevated,
+.endurance-studio #studio-panel-1 > section {
+  background: var(--endurance-glass);
+  border: 1px solid var(--endurance-edge);
+  box-shadow: var(--endurance-depth);
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
 }
 
-.pandora-glass-elevated {
-  background: var(--pandora-elevated);
+.endurance-glass-elevated {
+  background: var(--endurance-elevated);
 }
 
-.pandora-modal-scrim,
-.pandora-scrim:not(dialog),
-dialog.pandora-scrim::backdrop,
-dialog.pandora-duel::backdrop,
+.endurance-modal-scrim,
+.endurance-scrim:not(dialog),
+dialog.endurance-scrim::backdrop,
+dialog.endurance-duel::backdrop,
 .wl-modal-backdrop {
   background: rgba(10, 14, 22, 0.28);
   -webkit-backdrop-filter: blur(20px) saturate(140%);
   backdrop-filter: blur(20px) saturate(140%);
 }
 
-dialog.pandora-modal-dialog::backdrop {
+dialog.endurance-modal-dialog::backdrop {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -921,18 +921,18 @@ dialog.pandora-modal-dialog::backdrop {
 /* Native dialogs occupy a separate top layer. WebKitGTK cannot reliably
    sample the workspace from there. Keep its painting, scroll and state,
    and omit underlying text without filtering the navigation layer. */
-body:has(dialog:is(.pandora-modal-dialog, .pandora-scrim):modal) .wl-shell > :is(main, header),
-.pandora-studio:has(dialog:modal) > .studio-workspace {
+body:has(dialog:is(.endurance-modal-dialog, .endurance-scrim):modal) .wl-shell > :is(main, header),
+.endurance-studio:has(dialog:modal) > .studio-workspace {
   opacity: 0;
 }
 
-dialog.pandora-modal-dialog > .pandora-modal-scrim,
-dialog.pandora-scrim::backdrop {
+dialog.endurance-modal-dialog > .endurance-modal-scrim,
+dialog.endurance-scrim::backdrop {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-.pandora-obsidian-shell {
+.endurance-obsidian-shell {
   background: linear-gradient(
     180deg,
     rgba(16, 21, 33, 0.50) 0%,
@@ -971,33 +971,33 @@ dialog.pandora-scrim::backdrop {
   backdrop-filter: none !important;
 }
 
-.pandora-duel {
+.endurance-duel {
   text-shadow: 0 1px 2px rgba(4, 8, 16, 0.42);
 }
 
-.pandora-duel .gear-slot {
+.endurance-duel .gear-slot {
   background: rgba(255, 255, 255, 0.05);
 }
 
-.pandora-duel [role="group"] {
+.endurance-duel [role="group"] {
   background: rgba(8, 12, 20, 0.18);
 }
 
-.pandora-duel button:is(:hover, :focus-visible),
-.pandora-studio button:enabled:hover:not(.auto-split),
+.endurance-duel button:is(:hover, :focus-visible),
+.endurance-studio button:enabled:hover:not(.auto-split),
 .combat-loot .wl-btn-secondary:enabled:hover {
   color: #ffffff;
 }
 
-.pandora-duel button[aria-expanded="true"] {
+.endurance-duel button[aria-expanded="true"] {
   color: #f8fafc;
 }
 
-:is(.pandora-duel, .combat-loot) :focus-visible {
+:is(.endurance-duel, .combat-loot) :focus-visible {
   outline-color: rgba(226, 232, 240, 0.82);
 }
 
-.pandora-topwash {
+.endurance-topwash {
   background: linear-gradient(
     180deg,
     rgba(8, 12, 22, 0.78) 0%,
@@ -1008,17 +1008,17 @@ dialog.pandora-scrim::backdrop {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
-.pandora-topnav {
+.endurance-topnav {
   isolation: isolate;
   text-shadow: 0 1px 3px rgba(4, 9, 18, 0.78), 0 2px 10px rgba(4, 9, 18, 0.42);
 }
 
-.pandora-topnav :focus-visible,
-.pandora-home :focus-visible {
+.endurance-topnav :focus-visible,
+.endurance-home :focus-visible {
   outline-color: rgba(241, 245, 249, 0.85);
 }
 
-.pandora-indicator {
+.endurance-indicator {
   position: absolute;
   pointer-events: none;
   left: 0;
@@ -1027,16 +1027,16 @@ dialog.pandora-scrim::backdrop {
   width: 100px;
   transform-origin: left center;
   border-radius: 999px;
-  background: linear-gradient(var(--pandora-ice-glow), var(--pandora-ice-tint));
-  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+  background: linear-gradient(var(--endurance-ice-glow), var(--endurance-ice-tint));
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
 }
 
-.pandora-home .pandora-indicator {
-  background: linear-gradient(var(--pandora-ice-glow), var(--pandora-ice-tint));
-  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+.endurance-home .endurance-indicator {
+  background: linear-gradient(var(--endurance-ice-glow), var(--endurance-ice-tint));
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
 }
 
-.pandora-underline {
+.endurance-underline {
   top: auto;
   bottom: 6px;
   height: 2px;
@@ -1050,7 +1050,7 @@ dialog.pandora-scrim::backdrop {
 }
 
 /* Translate a full-width blue layer so its edge and the light move together. */
-.pandora-fame-track {
+.endurance-fame-track {
   position: relative;
   height: 12px;
   overflow: hidden;
@@ -1059,14 +1059,14 @@ dialog.pandora-scrim::backdrop {
   box-shadow: inset 0 1px 0 #ffffff36;
 }
 
-.pandora-fame-fill {
+.endurance-fame-fill {
   position: relative;
   height: 100%;
   background: linear-gradient(90deg, #275bce, var(--color-sapphire-deep) 82%, var(--color-sapphire));
   box-shadow: inset 0 1px 0 #ffffff45;
 }
 
-.pandora-fame-clash {
+.endurance-fame-clash {
   position: absolute;
   inset-block: 0;
   right: -1px;
@@ -1077,20 +1077,20 @@ dialog.pandora-scrim::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pandora-fame-fill {
+  .endurance-fame-fill {
     transition: transform 360ms var(--wl-ease);
   }
-  .pandora-fame-clash {
+  .endurance-fame-clash {
     opacity: 0.84;
     transition: transform 320ms var(--wl-ease), opacity 320ms var(--wl-ease);
   }
-  .pandora-fame-track:hover .pandora-fame-clash {
+  .endurance-fame-track:hover .endurance-fame-clash {
     transform: skewX(-14deg) scaleX(1.6);
     opacity: 1;
   }
 }
 
-@keyframes pandora-update-sweep {
+@keyframes endurance-update-sweep {
   0% {
     opacity: 0;
     transform: translate3d(-110%, 0, 0);
@@ -1109,7 +1109,7 @@ dialog.pandora-scrim::backdrop {
 
 /* Update flow micro-animations: strictly GPU transform + opacity inside
    overflow:hidden (zero animated backdrop-filter or box-shadow). */
-.pandora-update-orbit {
+.endurance-update-orbit {
   display: inline-block;
   width: 15px;
   height: 15px;
@@ -1120,7 +1120,7 @@ dialog.pandora-scrim::backdrop {
   will-change: transform;
 }
 
-.pandora-update-sweep {
+.endurance-update-sweep {
   position: absolute;
   inset: 0;
   pointer-events: none;
@@ -1136,7 +1136,7 @@ dialog.pandora-scrim::backdrop {
   will-change: transform, opacity;
 }
 
-.pandora-update-dot {
+.endurance-update-dot {
   display: inline-block;
   width: 7px;
   height: 7px;
@@ -1145,7 +1145,7 @@ dialog.pandora-scrim::backdrop {
   will-change: transform, opacity;
 }
 
-.pandora-update-progress-fill {
+.endurance-update-progress-fill {
   height: 100%;
   width: 100%;
   transform-origin: left center;
@@ -1154,7 +1154,7 @@ dialog.pandora-scrim::backdrop {
   will-change: transform;
 }
 
-.pandora-update-progress-indeterminate {
+.endurance-update-progress-indeterminate {
   position: absolute;
   inset: 0;
   width: 48%;
@@ -1169,13 +1169,13 @@ dialog.pandora-scrim::backdrop {
   will-change: transform;
 }
 
-@keyframes pandora-orbit-spin {
+@keyframes endurance-orbit-spin {
   to {
     transform: rotate(360deg);
   }
 }
 
-@keyframes pandora-update-check-reveal {
+@keyframes endurance-update-check-reveal {
   0% {
     opacity: 0;
     transform: scale(0.72);
@@ -1190,7 +1190,7 @@ dialog.pandora-scrim::backdrop {
   }
 }
 
-@keyframes pandora-update-dot-pulse {
+@keyframes endurance-update-dot-pulse {
   0%, 100% {
     opacity: 0.45;
     transform: scale(0.84);
@@ -1201,7 +1201,7 @@ dialog.pandora-scrim::backdrop {
   }
 }
 
-@keyframes pandora-version-glide {
+@keyframes endurance-version-glide {
   0%, 100% {
     opacity: 0.72;
     transform: translate3d(-1.5px, 0, 0);
@@ -1212,7 +1212,7 @@ dialog.pandora-scrim::backdrop {
   }
 }
 
-@keyframes pandora-progress-slide {
+@keyframes endurance-progress-slide {
   0% {
     transform: translate3d(-110%, 0, 0);
   }
@@ -1222,37 +1222,37 @@ dialog.pandora-scrim::backdrop {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pandora-update-orbit {
-    animation: pandora-orbit-spin 0.9s linear infinite;
+  .endurance-update-orbit {
+    animation: endurance-orbit-spin 0.9s linear infinite;
   }
-  .pandora-update-sweep {
-    animation: pandora-update-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  .endurance-update-sweep {
+    animation: endurance-update-sweep 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   }
-  .pandora-update-cta .pandora-update-sweep {
-    animation: pandora-update-sweep 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  .endurance-update-cta .endurance-update-sweep {
+    animation: endurance-update-sweep 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   }
-  .pandora-update-check-pop {
-    animation: pandora-update-check-reveal 360ms var(--wl-ease) backwards;
+  .endurance-update-check-pop {
+    animation: endurance-update-check-reveal 360ms var(--wl-ease) backwards;
   }
-  .pandora-update-dot {
-    animation: pandora-update-dot-pulse 2.4s ease-in-out infinite;
+  .endurance-update-dot {
+    animation: endurance-update-dot-pulse 2.4s ease-in-out infinite;
   }
-  .pandora-version-arrow {
-    animation: pandora-version-glide 2.2s ease-in-out infinite;
+  .endurance-version-arrow {
+    animation: endurance-version-glide 2.2s ease-in-out infinite;
   }
-  .pandora-update-progress-fill {
+  .endurance-update-progress-fill {
     transition: transform 240ms var(--wl-ease);
   }
-  .pandora-update-progress-indeterminate {
-    animation: pandora-progress-slide 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  .endurance-update-progress-indeterminate {
+    animation: endurance-progress-slide 1.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
   }
 }
 
-.pandora-portrait {
+.endurance-portrait {
   filter: drop-shadow(0 -1px 1px #f4f4f7cc) drop-shadow(0 10px 20px #0009);
 }
 
-.pandora-weapon::after {
+.endurance-weapon::after {
   content: "";
   position: absolute;
   z-index: -1;
@@ -1262,76 +1262,76 @@ dialog.pandora-scrim::backdrop {
   opacity: 0;
 }
 
-.pandora-weapon-name {
+.endurance-weapon-name {
   opacity: 0;
   text-shadow: 0 2px 6px black;
 }
 
-.pandora-weapon:is(:hover, :focus-visible)::after,
-.pandora-weapon:is(:hover, :focus-visible) .pandora-weapon-name {
+.endurance-weapon:is(:hover, :focus-visible)::after,
+.endurance-weapon:is(:hover, :focus-visible) .endurance-weapon-name {
   opacity: 1;
 }
 
 /* Fade a painted rim without changing the box dimensions or glass filter. */
-:is(.pandora-sunlight-hover, .pandora-sunlight-active)::after {
+:is(.endurance-sunlight-hover, .endurance-sunlight-active)::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: inherit;
   pointer-events: none;
-  background: linear-gradient(125deg, var(--pandora-ice-tint), transparent 72%);
-  box-shadow: var(--pandora-ice-rim), inset 0 0 24px var(--pandora-ice-tint),
-    var(--pandora-ice-halo);
+  background: linear-gradient(125deg, var(--endurance-ice-tint), transparent 72%);
+  box-shadow: var(--endurance-ice-rim), inset 0 0 24px var(--endurance-ice-tint),
+    var(--endurance-ice-halo);
   opacity: 0;
 }
 
-.pandora-sunlight-hover:where(:not(:disabled):is(:hover, :focus-visible))::after {
+.endurance-sunlight-hover:where(:not(:disabled):is(:hover, :focus-visible))::after {
   background: linear-gradient(125deg, rgba(255, 255, 255, 0.07), transparent 72%);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
   opacity: 0.9;
 }
 
-.pandora-sunlight-active::after,
-.pandora-sunlight-hover:enabled:active::after {
-  background: linear-gradient(125deg, var(--pandora-ice-tint), transparent 74%);
-  box-shadow: var(--pandora-ice-rim), var(--pandora-ice-halo);
+.endurance-sunlight-active::after,
+.endurance-sunlight-hover:enabled:active::after {
+  background: linear-gradient(125deg, var(--endurance-ice-tint), transparent 74%);
+  box-shadow: var(--endurance-ice-rim), var(--endurance-ice-halo);
   opacity: 1;
 }
 
-.pandora-topnav [aria-current="page"],
-.pandora-home .pandora-indicator ~ button[aria-pressed="true"] {
-  text-shadow: 0 1px 3px #101929, 0 0 12px var(--pandora-ice-glow);
+.endurance-topnav [aria-current="page"],
+.endurance-home .endurance-indicator ~ button[aria-pressed="true"] {
+  text-shadow: 0 1px 3px #101929, 0 0 12px var(--endurance-ice-glow);
 }
 
-.pandora-monthly dl dd {
+.endurance-monthly dl dd {
   color: white;
 }
 
-.pandora-duel .duel-grid {
+.endurance-duel .duel-grid {
   --wl-surface: transparent;
   grid-template-columns: minmax(0, 1fr) clamp(220px, 18vw, 310px) minmax(0, 1fr);
 }
 
-.pandora-duel .duel-grid > div {
+.endurance-duel .duel-grid > div {
   padding: clamp(20px, 2vw, 36px) clamp(10px, 1.15vw, 24px);
 }
 
-.pandora-duel .duel-grid > .border-x,
-.pandora-duel .duel-grid .bg-elevated {
+.endurance-duel .duel-grid > .border-x,
+.endurance-duel .duel-grid .bg-elevated {
   background: transparent;
 }
 
-.pandora-duel .duel-grid > div > strong {
+.endurance-duel .duel-grid > div > strong {
   color: white;
   font-size: clamp(26px, 2.25vw, 40px);
 }
 
-.pandora-duel .duel-grid .font-display.flex {
+.endurance-duel .duel-grid .font-display.flex {
   font-size: clamp(16px, 1.22vw, 22px);
 }
 
 /* Keep the icon and participant count on one normal text line in both inspectors. */
-.pandora-duel .duel-grid > .border-x > div.flex.text-xs {
+.endurance-duel .duel-grid > .border-x > div.flex.text-xs {
   display: block;
   flex: none;
   align-self: center;
@@ -1343,13 +1343,13 @@ dialog.pandora-scrim::backdrop {
   background: rgba(255, 255, 255, 0.07);
 }
 
-.pandora-duel .duel-grid > .border-x > div.flex.text-xs > svg {
+.endurance-duel .duel-grid > .border-x > div.flex.text-xs > svg {
   display: inline-block;
   vertical-align: middle;
   margin-inline-end: 0.5rem;
 }
 
-.pandora-duel [role="group"] {
+.endurance-duel [role="group"] {
   padding-block: 16px;
   gap: 12px;
   background: rgba(8, 12, 20, 0.18);
@@ -1364,27 +1364,27 @@ dialog.pandora-scrim::backdrop {
 
 /* A scrim or a parent panel already samples the scene. Children retain
    their translucent fills and rims without another WebKit backdrop pass. */
-.pandora-studio .pandora-options {
+.endurance-studio .endurance-options {
   z-index: 100;
   background: rgba(14, 16, 22, 0.98);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.38);
 }
 
-.pandora-options {
-  -webkit-backdrop-filter: var(--pandora-frost);
-  backdrop-filter: var(--pandora-frost);
+.endurance-options {
+  -webkit-backdrop-filter: var(--endurance-frost);
+  backdrop-filter: var(--endurance-frost);
 }
 
-:is(.pandora-glass, .pandora-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
-    .wl-modal-backdrop, .pandora-scrim, .pandora-modal-scrim, .pandora-obsidian-shell, .pandora-studio, .bg-surface.border)
-  :is(.pandora-glass, .pandora-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
-      .bg-surface.border, .pandora-options, #studio-panel-1 > section),
-dialog.pandora-scrim,
-dialog.pandora-modal-dialog,
+:is(.endurance-glass, .endurance-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+    .wl-modal-backdrop, .endurance-scrim, .endurance-modal-scrim, .endurance-obsidian-shell, .endurance-studio, .bg-surface.border)
+  :is(.endurance-glass, .endurance-glass-elevated, .wl-panel, .wl-card, .wl-modal-surface,
+      .bg-surface.border, .endurance-options, #studio-panel-1 > section),
+dialog.endurance-scrim,
+dialog.endurance-modal-dialog,
 .chest-player-dialog,
 .chest-player-card,
-.pandora-obsidian-shell,
+.endurance-obsidian-shell,
 .show-card,
 .session-loot {
   -webkit-backdrop-filter: none !important;
@@ -1408,8 +1408,8 @@ dialog.pandora-modal-dialog,
 /* Semitransparent frosted obsidian glass over the static outer scrim:
    lets active wallpaper color and light breathe through smoothly while
    keeping inputs, silver figures, and copy crisp over bright snow and sky. */
-.pandora-scrim .pandora-glass-elevated,
-dialog.pandora-scrim.pandora-glass-elevated {
+.endurance-scrim .endurance-glass-elevated,
+dialog.endurance-scrim.endurance-glass-elevated {
   background: linear-gradient(
     180deg,
     rgba(16, 21, 33, 0.50) 0%,
@@ -1437,7 +1437,7 @@ dialog.pandora-scrim.pandora-glass-elevated {
 }
 
 .session-loot::before {
-  background: var(--pandora-glass);
+  background: var(--endurance-glass);
   content: "";
   position: absolute;
   inset: 0;
@@ -1451,12 +1451,12 @@ dialog.pandora-scrim.pandora-glass-elevated {
   background: rgba(26, 31, 44, 0.28);
 }
 
-.session-loot .pandora-indicator {
-  box-shadow: var(--pandora-ice-rim);
+.session-loot .endurance-indicator {
+  box-shadow: var(--endurance-ice-rim);
 }
 
-.market-tabs .pandora-underline { bottom: 0; }
-.craft-segment .pandora-indicator {
+.market-tabs .endurance-underline { bottom: 0; }
+.craft-segment .endurance-indicator {
   inset-block: 2px;
   border-radius: 6px;
 }
@@ -1465,15 +1465,15 @@ dialog.pandora-scrim.pandora-glass-elevated {
   content-visibility: auto;
   contain-intrinsic-size: auto 360px;
   background: linear-gradient(150deg, #171f30b8, #10141ea8);
-  border: 1px solid var(--pandora-edge);
+  border: 1px solid var(--endurance-edge);
   box-shadow: inset 0 1px 0 #ffffff1a;
 }
 
 /* Paint each row highlight on the cells so table layout stays untouched. */
-.pandora-rows td {
+.endurance-rows td {
   position: relative;
 }
-.pandora-rows td::before {
+.endurance-rows td::before {
   content: "";
   position: absolute;
   inset: 0;
@@ -1481,39 +1481,39 @@ dialog.pandora-scrim.pandora-glass-elevated {
   background: rgba(255,255,255,0.055);
   opacity: 0;
 }
-.pandora-rows tr:is(:hover, :focus-within) td::before { opacity: 1; }
+.endurance-rows tr:is(:hover, :focus-within) td::before { opacity: 1; }
 
 /* Keep WebKitGTK from creating temporary backdrop roots over glass surfaces. */
-:is(.pandora-enter, .pandora-swap, .wl-animate-card, .wl-animate-fade, .wl-animate-gate):is(
-  .pandora-glass,
-  .pandora-glass-elevated,
-  .pandora-obsidian-shell,
+:is(.endurance-enter, .endurance-swap, .wl-animate-card, .wl-animate-fade, .wl-animate-gate):is(
+  .endurance-glass,
+  .endurance-glass-elevated,
+  .endurance-obsidian-shell,
   .wl-modal-surface,
   .wl-panel,
   .wl-card,
   .bg-surface,
-  :has(.pandora-glass, .pandora-glass-elevated, .pandora-obsidian-shell, .wl-panel, .wl-card, .wl-modal-surface, .bg-surface.border)
+  :has(.endurance-glass, .endurance-glass-elevated, .endurance-obsidian-shell, .wl-panel, .wl-card, .wl-modal-surface, .bg-surface.border)
 ) {
   animation: none !important;
 }
 
 /* Transient entrances use backwards fill so glass regains its backdrop root. */
-@keyframes pandora-readout {
+@keyframes endurance-readout {
   from { opacity: 0.68; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes pandora-enter {
+@keyframes endurance-enter {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-@keyframes pandora-swap {
+@keyframes endurance-swap {
   from { opacity: 0; transform: translateY(6px); }
   to { opacity: 1; transform: translateY(0); }
 }
 
-.pandora-breathe,
+.endurance-breathe,
 .server-art-stage {
   transform-origin: 50% 50%;
   backface-visibility: hidden;
@@ -1531,7 +1531,7 @@ dialog.pandora-scrim.pandora-glass-elevated {
 /* Watermark-safe GPU Ken Burns drift: children are already hard-clipped to
    their logo-free safeHeight box, and |pan%| < (scale - 1) / 2 * 100% at every
    keyframe so edges and watermarks can never enter view on any viewport. */
-@keyframes pandora-breathe {
+@keyframes endurance-breathe {
   0% {
     transform: translate3d(-1.35%, -0.65%, 0) scale(1.036);
   }
@@ -1544,42 +1544,42 @@ dialog.pandora-scrim.pandora-glass-elevated {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .pandora-rows td::before {
+  .endurance-rows td::before {
     transition: opacity 320ms var(--wl-ease);
   }
 
-  .pandora-topnav button:is(:hover, :focus-visible) .lucide-settings {
+  .endurance-topnav button:is(:hover, :focus-visible) .lucide-settings {
     transform: rotate(22deg);
   }
 
   /* Only the changing readout moves, with the same timing as both pills. */
   .mobile-preview,
-  :is(.pandora-scrim, .wl-modal-backdrop) :is(h1, h2),
-  .pandora-topnav :is(.wl-modal-surface, .pandora-glass-elevated) > :first-child {
-    animation: pandora-readout 360ms var(--wl-ease) backwards;
+  :is(.endurance-scrim, .wl-modal-backdrop) :is(h1, h2),
+  .endurance-topnav :is(.wl-modal-surface, .endurance-glass-elevated) > :first-child {
+    animation: endurance-readout 360ms var(--wl-ease) backwards;
   }
 
-  .pandora-enter {
-    animation: pandora-enter 450ms var(--wl-ease) backwards;
+  .endurance-enter {
+    animation: endurance-enter 450ms var(--wl-ease) backwards;
   }
 
   .stagger-2 { animation-delay: 60ms; }
 
-  .pandora-swap {
-    animation: pandora-swap 400ms var(--wl-ease) backwards;
+  .endurance-swap {
+    animation: endurance-swap 400ms var(--wl-ease) backwards;
   }
 
-  .pandora-breathe,
+  .endurance-breathe,
   .server-art-stage {
-    animation: pandora-breathe 18s ease-in-out infinite alternate;
+    animation: endurance-breathe 18s ease-in-out infinite alternate;
   }
 
-  .pandora-indicator {
+  .endurance-indicator {
     transition: transform 420ms var(--wl-ease);
   }
 
-  .pandora-topnav button,
-  .pandora-press,
+  .endurance-topnav button,
+  .endurance-press,
   .show-card {
     transition: transform 360ms var(--wl-ease);
   }
@@ -1587,23 +1587,23 @@ dialog.pandora-scrim.pandora-glass-elevated {
   :is(.wl-btn-primary, .wl-btn-secondary):enabled:hover:not(:active) {
     transform: translateY(-1px);
   }
-  .pandora-topnav button:enabled:active { transform: scale(0.98); }
-  .pandora-press:enabled:active, button.show-card:active { transform: scale(0.98); }
-  .pandora-portrait:hover:not(:active) { transform: scale(1.03); }
+  .endurance-topnav button:enabled:active { transform: scale(0.98); }
+  .endurance-press:enabled:active, button.show-card:active { transform: scale(0.98); }
+  .endurance-portrait:hover:not(:active) { transform: scale(1.03); }
 
   .show-art,
-  .pandora-weapon-art,
-  .pandora-weapon-name,
-  .pandora-weapon::after,
-  :is(.pandora-sunlight-hover, .pandora-sunlight-active)::after {
+  .endurance-weapon-art,
+  .endurance-weapon-name,
+  .endurance-weapon::after,
+  :is(.endurance-sunlight-hover, .endurance-sunlight-active)::after {
     transition: transform 420ms var(--wl-ease), scale 420ms var(--wl-ease), opacity 360ms var(--wl-ease);
   }
 
-  .pandora-weapon:is(:hover, :focus-visible) .pandora-weapon-art {
+  .endurance-weapon:is(:hover, :focus-visible) .endurance-weapon-art {
     transform: translateY(-8px) scale(1.06);
   }
 
-  .pandora-weapon:not(:hover, :focus-visible) .pandora-weapon-name {
+  .endurance-weapon:not(:hover, :focus-visible) .endurance-weapon-name {
     transform: translateY(4px);
   }
 }

@@ -53,7 +53,7 @@ fn example(count: usize) -> Receipt {
         context: "Boreal · Europa".into(),
         title: "Mazmorra avaloniana".into(),
         stamp: "2026-12-29 · 21:38 UTC".into(),
-        folio: "#PND-8042".into(),
+        folio: "#END-8042".into(),
         base: 1_245_800,
         players: count as u32,
         subtitle: String::new(),
@@ -191,7 +191,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
             "missing receipt palette color {rgb:?}");
     }
 
-    if let Some(output) = std::env::var_os("PANDORA_RECEIPT_PROOFS") {
+    if let Some(output) = std::env::var_os("ENDURANCE_RECEIPT_PROOFS") {
         let dir = Path::new(&output);
         std::fs::create_dir_all(dir).unwrap();
         save_png(dir, Some(&data.folio), &png).unwrap();
@@ -242,7 +242,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
         }
     }
 
-    let dir = std::env::temp_dir().join(format!("pandora-test-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("endurance-test-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).unwrap();
     let first = save_png(&dir, Some(&data.folio), &png).unwrap();
     let next = save_png(&dir, Some(&data.folio), &second).unwrap();
@@ -252,7 +252,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
 
     // Lock the borderless role and adjustment labels on Windows and Linux.
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(crc32fast::hash(&png), 0x7c98_73e2, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
+    assert_eq!(crc32fast::hash(&png), 0x3f71_b294, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
 }
 
 #[test]
@@ -498,9 +498,10 @@ fn guild_deposit_renders_without_payout_headings_or_zero_rows() {
     receipt.pending = "Faltantes · 2".into();
     let (svg, layout) = layout::foreground_svg(&receipt).unwrap();
     assert_eq!(layout.rows, 0);
-    for text in ["Depósito", "4.490.000", "Cofres abiertos", "Avalanche Ravine", "Faltantes"] {
+    for text in ["Depósito", "4.490.000", "Cofres abiertos", "Avalanche Ravine"] {
         assert!(svg.contains(text), "{text}");
     }
+    assert!(!svg.contains("Faltantes"));
     assert!(!svg.contains("Pago base") && !svg.contains("Total de pagos"));
     assert!(layout::foreground(&receipt).is_ok());
 }

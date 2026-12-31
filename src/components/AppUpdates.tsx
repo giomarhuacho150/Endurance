@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import { listen } from "@tauri-apps/api/event";
 import { ArrowRight, ArrowUpRight, Check, Download, X } from "lucide-react";
 import { version as installedVersion } from "../../package.json";
-import pandoraLogoWebp from "../assets/pandora-logo.webp";
+import enduranceLogoWebp from "../assets/endurance-logo.webp";
 import { TEXT } from "../lib/i18n";
 import { formatInstallerBytes } from "../lib/semver";
 import {
@@ -12,11 +12,11 @@ import {
   type AppUpdateDownloadProgress,
   type AppUpdateDownloadResult,
 } from "../lib/tauri";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 type CheckStatus = "idle" | "checking" | "current" | "unavailable" | "available";
 
-const UPDATE_PROGRESS_EVENT = "pandora://update-download-progress";
+const UPDATE_PROGRESS_EVENT = "endurance://update-download-progress";
 
 function isValidAsset(asset: unknown): asset is AppUpdateAsset {
   if (!asset || typeof asset !== "object") return false;
@@ -144,7 +144,7 @@ export function UpdatePill({
         title={title}
         onClick={() => setOpen(true)}
       >
-        <span className="pandora-update-dot shrink-0" aria-hidden="true" />
+        <span className="endurance-update-dot shrink-0" aria-hidden="true" />
         <span className="truncate">v{update.version}</span>
       </button>
       <button
@@ -295,10 +295,10 @@ export function UpdateDialog({
         onClose();
       }}
       aria-labelledby="update-heading"
-      className="pandora-modal-dialog m-0 h-screen max-h-none w-screen max-w-none bg-transparent p-0 text-white"
+      className="endurance-modal-dialog m-0 h-screen max-h-none w-screen max-w-none bg-transparent p-0 text-white"
     >
       <div
-        className="pandora-modal-scrim flex h-full w-full items-center justify-center p-4 sm:p-6"
+        className="endurance-modal-scrim flex h-full w-full items-center justify-center p-4 sm:p-6"
         onClick={(event) => {
           if (event.target === event.currentTarget) onClose();
         }}
@@ -307,7 +307,7 @@ export function UpdateDialog({
           ref={shellRef}
           data-modal-shell
           tabIndex={-1}
-          className="pandora-obsidian-shell relative flex max-h-[min(86vh,700px)] w-[min(92vw,540px)] flex-col overflow-hidden rounded-3xl p-7 text-white sm:p-8"
+          className="endurance-obsidian-shell relative flex max-h-[min(86vh,700px)] w-[min(92vw,540px)] flex-col overflow-hidden rounded-3xl p-7 text-white sm:p-8"
           onClick={(event) => event.stopPropagation()}
         >
           <span
@@ -319,8 +319,8 @@ export function UpdateDialog({
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="size-12 shrink-0 overflow-hidden rounded-xl border border-white/[0.18] bg-white/[0.06] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]">
                 <img
-                  src={pandoraLogoWebp}
-                  alt="Pandora"
+                  src={enduranceLogoWebp}
+                  alt="Endurance"
                   draggable={false}
                   className="h-full w-full object-cover"
                 />
@@ -352,7 +352,7 @@ export function UpdateDialog({
               <span className="text-zinc-300">v{installedVersion}</span>
               <ArrowRight
                 size={14}
-                className="pandora-version-arrow text-zinc-200"
+                className="endurance-version-arrow text-zinc-200"
                 aria-hidden="true"
               />
               <span className="text-white">v{update.version}</span>
@@ -390,7 +390,7 @@ export function UpdateDialog({
           {(downloading || downloaded) && (
             <div className="mt-5 border-t border-white/[0.08] pt-4">
               {downloaded ? (
-                <div className="pandora-update-check-pop flex items-start gap-3 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.10] px-4 py-3">
+                <div className="endurance-update-check-pop flex items-start gap-3 rounded-xl border border-emerald-400/25 bg-emerald-500/[0.10] px-4 py-3">
                   <span className="mt-0.5 inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-400/20 text-emerald-300">
                     <Check size={13} strokeWidth={2.6} />
                   </span>
@@ -411,7 +411,7 @@ export function UpdateDialog({
                   <div className="flex items-center justify-between gap-3 text-[12.5px] tabular-nums">
                     <span className="inline-flex items-center gap-2 font-medium text-zinc-100">
                       <span
-                        className="pandora-update-orbit"
+                        className="endurance-update-orbit"
                         aria-hidden="true"
                       />
                       {t.updateDownloading}
@@ -425,19 +425,19 @@ export function UpdateDialog({
                         : ""}
                     </span>
                   </div>
-                  <div className="pandora-fame-track h-2 w-full rounded-full">
+                  <div className="endurance-fame-track h-2 w-full rounded-full">
                     {progressRatio !== null ? (
                       <div
-                        className="pandora-update-progress-fill relative overflow-hidden"
+                        className="endurance-update-progress-fill relative overflow-hidden"
                         style={{ transform: `scaleX(${progressRatio})` }}
                       >
                         <span
                           aria-hidden="true"
-                          className="pandora-fame-sheen"
+                          className="endurance-fame-sheen"
                         />
                       </div>
                     ) : (
-                      <div className="pandora-update-progress-indeterminate" />
+                      <div className="endurance-update-progress-indeterminate" />
                     )}
                   </div>
                 </div>
@@ -452,9 +452,9 @@ export function UpdateDialog({
                   type="button"
                   disabled={downloading || openingRelease || (import.meta.env.DEV && preview)}
                   onClick={() => void startDownload()}
-                  className="pandora-update-cta pandora-press relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-zinc-100 px-5 py-2.5 text-[13.5px] font-semibold text-slate-950 hover:bg-white disabled:opacity-55"
+                  className="endurance-update-cta endurance-press relative inline-flex items-center gap-2 overflow-hidden rounded-full bg-zinc-100 px-5 py-2.5 text-[13.5px] font-semibold text-slate-950 hover:bg-white disabled:opacity-55"
                 >
-                  <span aria-hidden="true" className="pandora-update-sweep" />
+                  <span aria-hidden="true" className="endurance-update-sweep" />
                   {directAsset ? (
                     <Download size={15} className="relative z-[1]" />
                   ) : (

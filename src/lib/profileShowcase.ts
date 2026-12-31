@@ -24,7 +24,7 @@ interface PersistedShowcaseV1 {
   players: Record<string, PlayerShowcasePrefs>;
 }
 
-const STORAGE_KEY = "pandora_profile_showcase_v1";
+const STORAGE_KEY = "endurance_profile_showcase_v1";
 
 const EMPTY_PREFS: PlayerShowcasePrefs = {
   frame: CENTER_FRAME,

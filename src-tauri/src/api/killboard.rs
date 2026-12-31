@@ -820,9 +820,9 @@ impl KillboardClient {
         let http = Client::builder()
             .default_headers(super::http::json_headers())
             .user_agent(concat!(
-                "Pandora/",
+                "Endurance/",
                 env!("CARGO_PKG_VERSION"),
-                " (+https://github.com/giomarhuacho150/Pandora)"
+                " (+https://github.com/giomarhuacho150/Endurance)"
             ))
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(25))
@@ -970,7 +970,7 @@ impl KillboardClient {
             .map(str::trim)
             .filter(|s| {
                 !s.is_empty()
-                    && !s.eq_ignore_ascii_case("Pandora Guild")
+                    && !s.eq_ignore_ascii_case("Endurance Guild")
                     && !s.eq_ignore_ascii_case("WhiteLedger Guild")
             });
         if clean_gid.is_none() && clean_gname.is_none() {

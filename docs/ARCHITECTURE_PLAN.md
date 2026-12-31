@@ -1,4 +1,4 @@
-# Pandora architecture and change boundaries
+# Endurance architecture and change boundaries
 
 Keep visual work on `feat/aaa-polish` separate from data contracts. Presentation changes should preserve the following behavior.
 
@@ -6,12 +6,12 @@ Keep visual work on `feat/aaa-polish` separate from data contracts. Presentation
 
 | Area | Authority | Consumers |
 | --- | --- | --- |
-| Desktop | `src-tauri/src/lib.rs` registers Tauri commands. `core/` owns config, profiles and locale. `storage/db.rs` owns SQLite. | `src/App.tsx`, `src/lib/tauri.ts`, `src/types/pandora.ts` |
+| Desktop | `src-tauri/src/lib.rs` registers Tauri commands. `core/` owns config, profiles and locale. `storage/db.rs` owns SQLite. | `src/App.tsx`, `src/lib/tauri.ts`, `src/types/endurance.ts` |
 | Live session | `capture/source.rs` and `helper.rs` read UDP. `photon.rs` decodes. `opcodes.rs` maps messages. `tracker.rs` reconciles state. `capture/mod.rs` emits and refreshes prices. | `lib/session.ts`, `CombatLootView`, `CombatLootSession`, read-only `lan_qr/` |
 | Market and game data | `api/catalog.rs` resolves IDs and names. `api/aodp.rs` batches market quotes. `api/recipes.rs` computes crafting reports. `battles.rs`, `killboard.rs` and `news.rs` handle public data. | Market, crafting, battle and home views |
 | Guild economy | `economy/chest_parser.rs`, `audit_engine.rs`, `split_engine.rs` and `discord_fmt.rs` | `LootSplitWizard`, `SplitsView` and `lib/splitReceipt.ts` render results and export receipts. |
 
-Live events are `pandora://live-session` (camelCase), `pandora://combat-loot-update` (snake_case) and `pandora://listener-status`. Keep Serde, TypeScript, LAN snapshots and tests aligned. Confirm ending a session before resetting counters. Retain the connection and roster, clear pending prices and flush farming deltas.
+Live events are `endurance://live-session` (camelCase), `endurance://combat-loot-update` (snake_case) and `endurance://listener-status`. Keep Serde, TypeScript, LAN snapshots and tests aligned. Confirm ending a session before resetting counters. Retain the connection and roster, clear pending prices and flush farming deltas.
 
 ## Capture and privacy
 

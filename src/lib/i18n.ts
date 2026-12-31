@@ -1,4 +1,4 @@
-import type { ActivityProfile, AlbionServer, Language } from "../types/pandora";
+import type { ActivityProfile, AlbionServer, Language } from "../types/endurance";
 
 export function formatSilver(amount: number, lang: Language): string {
   const safe = Math.trunc(Number.isFinite(amount) ? amount : 0);
@@ -247,7 +247,7 @@ export function formatSplitDiscordHeader(
   const actLabel = activityLabel(activity, lang);
   const cleanTitle = contentTitle.trim();
   if (!cleanTitle) {
-    return `**Pandora · ${actLabel}**`;
+    return `**Endurance · ${actLabel}**`;
   }
 
   const normTitle = normalizeForCompare(cleanTitle);
@@ -265,9 +265,9 @@ export function formatSplitDiscordHeader(
   });
 
   if (alreadyIncluded) {
-    return `**Pandora · ${cleanTitle}**`;
+    return `**Endurance · ${cleanTitle}**`;
   }
-  return `**Pandora · ${cleanTitle}** (${actLabel})`;
+  return `**Endurance · ${cleanTitle}** (${actLabel})`;
 }
 
 export function activityLabel(activity: ActivityProfile, lang: Language): string {
@@ -665,20 +665,31 @@ export const TEXT = {
     privacyTitle: "Privacidad y cumplimiento de Albion Online",
     privacySummary: "La detección es pasiva y tu historial se guarda en este equipo.",
     privacyTrafficTitle: "Lectura pasiva de UDP",
-    privacyTraffic: "Al activar la detección, Pandora solo escucha los paquetes UDP de Albion que recibe tu equipo. No modifica ni inyecta paquetes.",
+    privacyTraffic: "Al activar la detección, Endurance solo escucha los paquetes UDP de Albion que recibe tu equipo. No modifica ni inyecta paquetes.",
     privacyClientTitle: "El cliente de juego",
-    privacyClient: "Pandora no lee la memoria del cliente ni inyecta DLL o código en el juego. Tampoco superpone información sobre la partida.",
+    privacyClient: "Endurance no lee la memoria del cliente ni inyecta DLL o código en el juego. Tampoco superpone información sobre la partida.",
     privacyPlayTitle: "Juego limpio",
-    privacyPlay: "No hay radar ni detección de jugadores fuera de pantalla. Pandora no ejecuta macros, simula pulsaciones ni automatiza acciones.",
+    privacyPlay: "No hay radar ni detección de jugadores fuera de pantalla. Endurance no ejecuta macros, simula pulsaciones ni automatiza acciones.",
     privacyLocalTitle: "Historial local",
-    privacyLocal: "El historial se guarda en una base de datos SQLite local. No necesitas una cuenta de Pandora y no se envía telemetría.",
+    privacyLocal: "El historial se guarda en una base de datos SQLite local. No necesitas una cuenta de Endurance y no se envía telemetría.",
     privacyNetworkTitle: "Conexiones",
-    privacyNetwork: "Pandora consulta fuentes públicas para perfiles, precios, noticias y actualizaciones. Si activas Móvil QR, compartes la sesión en tu red local mediante el enlace del QR.",
+    privacyNetwork: "Endurance consulta fuentes públicas para perfiles, precios, noticias y actualizaciones. Si activas Móvil QR, compartes la sesión en tu red local mediante el enlace del QR.",
     privacySourceTitle: "Código abierto · GPL-3.0",
     privacySource: "Puedes revisar en GitHub cómo se leen los eventos, se calculan los repartos y se guardan los datos.",
     npcapMode: "Durante la instalación, marca «Install Npcap in WinPcap API-compatible Mode». Esta opción sustituye WinPcap si ya está instalado. Si restringes el acceso a administradores, necesitarás autorización para iniciar la detección.",
-    smartScreenTitle: "Primer inicio de Pandora",
-    smartScreenGuide: "Windows SmartScreen puede mostrar un aviso en versiones de código abierto sin firma. Comprueba que has descargado Pandora desde el repositorio oficial. Solo si confías en el archivo, elige «Más información» → «Ejecutar de todas formas».",
+    smartScreenTitle: "Primer inicio de Endurance",
+    smartScreenGuide: "Si SmartScreen muestra un aviso, verifica el instalador oficial de Endurance. Si confías en él, elige Más información → Ejecutar de todas formas.",
+    smartControl: "En instalaciones limpias de Windows 11, el Control inteligente de aplicaciones puede bloquear el .exe sin firma sin ofrecer excepciones.",
+    smartControlPath: "Para desactivarlo en todo el equipo, ve a Seguridad de Windows → Control de aplicaciones y navegador → Configuración de Control inteligente de aplicaciones → Desactivado. Defender sigue activo.",
+    macBadge: "Beta experimental · Buscamos testers",
+    macLead: "Endurance para Apple Silicon e Intel. Esta beta aún no está firmada.",
+    macInstallTitle: "Instala Endurance",
+    macInstall: "Descarga el .dmg de GitHub Releases (aarch64 para Apple Silicon o x64 para Intel). Ábrelo y arrastra Endurance a /Applications.",
+    macFirstTitle: "Primer inicio con Gatekeeper",
+    macFirst: "Si Gatekeeper bloquea la beta, verifica primero el SHA-256. Solo si confías en el archivo, quita la cuarentena en Terminal y abre Endurance.",
+    macTestTitle: "Cuéntanos cómo te fue",
+    macTest: "Los paquetes se compilan en CI y aún no se han probado en un Mac físico. Cuéntanos en GitHub o Discord si funcionan la captura y Móvil QR. Indica tu chip y versión de macOS.",
+    quickGuide: "En Individual, abre Recolección o Pesca y revisa los objetos no comerciables, la plata gastada, los impuestos y el saldo neto. En ZvZ / CTA, el 100 % va al gremio por defecto. Puedes elegir reparto individual y filtrar la auditoría con «Solo pendientes».",
     activityPicker: "Actividad",
     activityCustom: "Personalizada",
     trackingWorkflow: "Reparto igual. Las bolsas de plata quedan separadas del cofre.",
@@ -803,7 +814,7 @@ export const TEXT = {
     captureMismatchSeparate: "Iniciar sesión separada",
     captureMismatchSwitched: "Perfil cambiado a {target}.",
     captureMismatchSeparated: "Sesión separada iniciada para {target}.",
-    captureAutoStartHint: "Cuando está activada, Pandora inicia la captura automáticamente al abrir la app.",
+    captureAutoStartHint: "Cuando está activada, Endurance inicia la captura automáticamente al abrir la app.",
     combatNav: "Combate y botín",
     combatTabZvz: "ZvZ",
     sessionFame: "Fama",
@@ -909,7 +920,7 @@ export const TEXT = {
     updateCheckBtn: "Buscar actualizaciones",
     updateChecking: "Buscando actualizaciones…",
     updateUpToDate: "Estás al día",
-    updateUnavailable: "Actualizaciones en pausa. Puede que aún no haya una versión pública o que estés sin conexión. Puedes seguir usando Pandora.",
+    updateUnavailable: "Actualizaciones en pausa. Puede que aún no haya una versión pública o que estés sin conexión. Puedes seguir usando Endurance.",
     updateDismissPill: "Ocultar aviso",
     updateLater: "Más tarde",
     updateChooseOnGitHub: "Elige el instalador para tu sistema en GitHub.",
@@ -1141,20 +1152,31 @@ export const TEXT = {
     privacyTitle: "Privacy & Albion Online compliance",
     privacySummary: "Detection is passive and your history stays on this device.",
     privacyTrafficTitle: "Passive UDP capture",
-    privacyTraffic: "When detection is enabled, Pandora only listens to Albion UDP packets received by your computer. It never modifies or injects packets.",
+    privacyTraffic: "When detection is enabled, Endurance only listens to Albion UDP packets received by your computer. It never modifies or injects packets.",
     privacyClientTitle: "Game client",
-    privacyClient: "Pandora never reads client memory, injects DLLs or code into the game, or draws overlays on the game.",
+    privacyClient: "Endurance never reads client memory, injects DLLs or code into the game, or draws overlays on the game.",
     privacyPlayTitle: "Fair play",
-    privacyPlay: "There is no radar or off-screen player detection. Pandora does not run macros, simulate input or automate gameplay.",
+    privacyPlay: "There is no radar or off-screen player detection. Endurance does not run macros, simulate input or automate gameplay.",
     privacyLocalTitle: "Local history",
-    privacyLocal: "History is stored in a local SQLite database. No Pandora account is required and no telemetry is sent.",
+    privacyLocal: "History is stored in a local SQLite database. No Endurance account is required and no telemetry is sent.",
     privacyNetworkTitle: "Connections",
-    privacyNetwork: "Pandora uses public sources for profiles, prices, news and updates. If you enable Mobile QR, you share session data on your local network through the QR link.",
+    privacyNetwork: "Endurance uses public sources for profiles, prices, news and updates. If you enable Mobile QR, you share session data on your local network through the QR link.",
     privacySourceTitle: "Open source · GPL-3.0",
-    privacySource: "You can review how Pandora reads events, calculates payouts and stores data on GitHub.",
+    privacySource: "You can review how Endurance reads events, calculates payouts and stores data on GitHub.",
     npcapMode: "During setup, check “Install Npcap in WinPcap API-compatible Mode”. This option replaces WinPcap if installed. Restricting access to administrators requires approval to start detection.",
-    smartScreenTitle: "Starting Pandora for the first time",
-    smartScreenGuide: "Windows SmartScreen may show a notice for unsigned open-source builds. Check that you downloaded Pandora from the official repository. Only if you trust the file, choose “More info” → “Run anyway”.",
+    smartScreenTitle: "Starting Endurance for the first time",
+    smartScreenGuide: "If SmartScreen warns you, verify the official Endurance installer. If you trust it, choose More info → Run anyway.",
+    smartControl: "On a clean Windows 11 install, Smart App Control may block the unsigned .exe with no option to run it.",
+    smartControlPath: "To turn it off system-wide, go to Windows Security → App & browser control → Smart App Control settings → Off. Defender stays active.",
+    macBadge: "Experimental beta · Looking for testers",
+    macLead: "Endurance for Apple Silicon and Intel. This beta is unsigned.",
+    macInstallTitle: "Install Endurance",
+    macInstall: "Download the .dmg from GitHub Releases (aarch64 for Apple Silicon or x64 for Intel). Open it and drag Endurance to /Applications.",
+    macFirstTitle: "First launch with Gatekeeper",
+    macFirst: "If Gatekeeper blocks the beta, verify its SHA-256 first. Only if you trust the file, remove quarantine in Terminal and open Endurance.",
+    macTestTitle: "Share your results",
+    macTest: "CI builds these packages. We haven’t tested them on a physical Mac yet. Tell us on GitHub or Discord whether capture and Mobile QR work. Include your chip and macOS version.",
+    quickGuide: "In Solo, open Gathering or Fishing and check untradable items, Silver Spent, Taxes and Net balance. ZvZ / CTA defaults to a 100% guild deposit. Switch to individual split if needed and use Pending only to audit outstanding deposits.",
     activityPicker: "Activity",
     activityCustom: "Custom",
     trackingWorkflow: "Equal split. Silver bags stay separate from the chest.",
@@ -1279,7 +1301,7 @@ export const TEXT = {
     captureMismatchSeparate: "Start separate session",
     captureMismatchSwitched: "Switched profile to {target}.",
     captureMismatchSeparated: "Started separate session for {target}.",
-    captureAutoStartHint: "When enabled, Pandora starts passive capture automatically on launch.",
+    captureAutoStartHint: "When enabled, Endurance starts passive capture automatically on launch.",
     combatNav: "Combat and loot",
     combatTabZvz: "ZvZ",
     sessionFame: "Fame",
@@ -1385,7 +1407,7 @@ export const TEXT = {
     updateCheckBtn: "Check for updates",
     updateChecking: "Checking for updates…",
     updateUpToDate: "You're up to date",
-    updateUnavailable: "Updates are paused. A public release may not be available yet, or you may be offline. You can keep using Pandora.",
+    updateUnavailable: "Updates are paused. A public release may not be available yet, or you may be offline. You can keep using Endurance.",
     updateDismissPill: "Dismiss update",
     updateLater: "Later",
     updateChooseOnGitHub: "Choose the installer for your system on GitHub.",

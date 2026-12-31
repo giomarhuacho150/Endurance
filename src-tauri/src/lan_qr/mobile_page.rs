@@ -1,7 +1,7 @@
 use crate::core::i18n::Language;
 
 /// Builds the self-contained, strictly read-only, responsive "Hielo y Luz" glass
-/// second-screen web app served by Pandora's local LAN QR server.
+/// second-screen web app served by Endurance's local LAN QR server.
 /// Automatically adapts between a thumb-friendly 1-column mobile companion (< 768px)
 /// and a full 2-column tablet / second-monitor dashboard (>= 768px or landscape).
 /// Preserves desktop-synced view modes (`solo`, `party`, `loot`), SSE/snapshot APIs,
@@ -13,8 +13,8 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
         Language::En => "en",
     };
     let page_title = match language {
-        Language::Es => "Pandora · Segunda pantalla",
-        Language::En => "Pandora · Second screen",
+        Language::Es => "Endurance · Segunda pantalla",
+        Language::En => "Endurance · Second screen",
     };
 
     format!(
@@ -538,7 +538,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
           </svg>
         </div>
         <div class="brand-text">
-          <div class="brand-title">Pandora</div>
+          <div class="brand-title">Endurance</div>
           <div id="zone-line" class="brand-sub">—</div>
         </div>
       </div>
@@ -713,7 +713,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
         purple: "Morado",
         gold: "Dorado",
         zoneFallback: "Red local · Solo lectura",
-        footer: "Solo lectura · Pandora · Segunda pantalla",
+        footer: "Solo lectura · Endurance · Segunda pantalla",
         wakeOn: "Pantalla activa",
         wakeOff: ""
       }} : {{
@@ -756,7 +756,7 @@ pub fn render_mobile_html(token: &str, language: Language, nonce: &str) -> Strin
         purple: "Purple",
         gold: "Gold",
         zoneFallback: "Local Wi-Fi · Read-only",
-        footer: "Read-only · Pandora · Second screen",
+        footer: "Read-only · Endurance · Second screen",
         wakeOn: "Screen awake",
         wakeOff: ""
       }};

@@ -17,7 +17,7 @@ import {
   Trash2,
   User,
 } from "lucide-react";
-import pandoraLogoWebp from "../assets/pandora-logo.webp";
+import enduranceLogoWebp from "../assets/endurance-logo.webp";
 import { PlayerAvatar } from "./PlayerAvatar";
 import { UpdatePill, type UpdateControls } from "./AppUpdates";
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
@@ -31,7 +31,7 @@ import type {
   AppConfig,
   Language,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export type ActiveTab =
   | "home"
@@ -65,15 +65,15 @@ interface NavItem {
   label: string;
 }
 
-export function PandoraShieldMark({ size = 34 }: { size?: number }) {
+export function EnduranceShieldMark({ size = 34 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
       className="shrink-0 overflow-hidden rounded-md border border-white/[0.08] bg-surface"
     >
       <img
-        src={pandoraLogoWebp}
-        alt="Pandora"
+        src={enduranceLogoWebp}
+        alt="Endurance"
         draggable={false}
         className="h-full w-full object-cover"
       />
@@ -139,7 +139,7 @@ export function SlidingIndicator({ active, underline = false }: {
     <span
       ref={ref}
       aria-hidden
-      className={`pandora-indicator ${underline ? "pandora-underline" : ""}`}
+      className={`endurance-indicator ${underline ? "endurance-underline" : ""}`}
     />
   );
 }
@@ -225,13 +225,13 @@ export const TopNav = memo(function TopNav({
   );
 
   return (
-    <header className="pandora-topnav relative isolate z-30 flex h-[var(--pandora-nav)] w-full shrink-0 items-stretch justify-between gap-3 overflow-visible px-5 xl:gap-4 xl:px-7">
+    <header className="endurance-topnav relative isolate z-30 flex h-[var(--endurance-nav)] w-full shrink-0 items-stretch justify-between gap-3 overflow-visible px-5 xl:gap-4 xl:px-7">
       {/* Isolated translucent obsidian-glass header wash without dynamic backdrop-filter thrashing. */}
       <div
         aria-hidden
-        className="pandora-topwash pointer-events-none absolute inset-x-0 top-0 -z-10 h-[76px]"
+        className="endurance-topwash pointer-events-none absolute inset-x-0 top-0 -z-10 h-[76px]"
       />
-      {/* LEFT: Pandora Mark + Primary Navigation Tabs */}
+      {/* LEFT: Endurance Mark + Primary Navigation Tabs */}
       <div className="flex min-w-0 flex-1 items-stretch gap-1 xl:gap-2">
         <button
           type="button"
@@ -240,7 +240,7 @@ export const TopNav = memo(function TopNav({
         >
           {/* The native frame owns the app icon. Keep just the wordmark here. */}
           <span className="font-display text-[18px] font-bold text-white xl:text-[20px]">
-            Pandora
+            Endurance
           </span>
         </button>
 
@@ -312,7 +312,7 @@ export const TopNav = memo(function TopNav({
           </button>
 
           {bellOpen && (
-            <div className="pandora-glass-elevated absolute top-[48px] right-0 z-50 w-[340px] min-w-[300px] max-w-[92vw] overflow-hidden rounded-2xl border border-white/[0.15] bg-[rgba(14,18,28,0.78)] shadow-[inset_0_1px_0_rgba(255,255,255,0.20),0_20px_48px_rgba(6,8,14,0.48)]">
+            <div className="endurance-glass-elevated absolute top-[48px] right-0 z-50 w-[340px] min-w-[300px] max-w-[92vw] overflow-hidden rounded-2xl border border-white/[0.15] bg-[rgba(14,18,28,0.78)] shadow-[inset_0_1px_0_rgba(255,255,255,0.20),0_20px_48px_rgba(6,8,14,0.48)]">
               <div className="flex items-center justify-between border-b border-white/[0.10] bg-white/[0.04] px-4 py-3.5">
                 <div className="flex items-center gap-2">
                   <span className="font-display text-[14.5px] font-semibold tracking-tight text-white">

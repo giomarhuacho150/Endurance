@@ -179,11 +179,11 @@ pub fn run_capture_helper_cli() -> ExitCode {
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty() && !value.eq_ignore_ascii_case("auto"));
 
-    // Watch stdin for EOF so the helper terminates cleanly whenever Pandora closes.
+    // Watch stdin for EOF so the helper terminates cleanly whenever Endurance closes.
     let stop_flag = Arc::new(AtomicBool::new(false));
     let watchdog_stop = Arc::clone(&stop_flag);
     let _ = std::thread::Builder::new()
-        .name("pandora-helper-stdin-watchdog".to_string())
+        .name("endurance-helper-stdin-watchdog".to_string())
         .spawn(move || {
             let mut stdin = io::stdin().lock();
             let mut sink = [0u8; 64];
@@ -451,12 +451,12 @@ impl Drop for HelperPacketSource {
     }
 }
 
-/// On native (non-AppImage) Linux installations, invokes `pkexec setcap` once so Pandora
+/// On native (non-AppImage) Linux installations, invokes `pkexec setcap` once so Endurance
 /// gains permanent passive `cap_net_raw` without ever running as root.
 #[cfg(target_os = "linux")]
 pub fn grant_linux_native_setcap() -> Result<(), String> {
     let exe = std::env::current_exe()
-        .map_err(|e| format!("No se pudo ubicar el ejecutable de Pandora ({e})"))?;
+        .map_err(|e| format!("No se pudo ubicar el ejecutable de Endurance ({e})"))?;
     let setcap_bin = if std::path::Path::new("/usr/bin/setcap").exists() {
         "/usr/bin/setcap"
     } else if std::path::Path::new("/sbin/setcap").exists() {

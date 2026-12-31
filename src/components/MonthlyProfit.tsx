@@ -4,13 +4,13 @@ import { CardArt } from "./BannerArt";
 import { shiftMonth, utcMonth } from "../lib/farmingMonth";
 import { api } from "../lib/tauri";
 import { formatSilver, TEXT } from "../lib/i18n";
-import type { AlbionServer, FarmingMonth, Language } from "../types/pandora";
+import type { AlbionServer, FarmingMonth, Language } from "../types/endurance";
 
 const monthlyGlass =
-  "pandora-glass pandora-sunlight-hover relative rounded-2xl tabular-nums";
+  "endurance-glass endurance-sunlight-hover relative rounded-2xl tabular-nums";
 
 const monthButton =
-  "pandora-press pandora-sunlight-hover relative grid size-9 place-items-center rounded-xl text-slate-200 enabled:hover:text-ice disabled:opacity-35";
+  "endurance-press endurance-sunlight-hover relative grid size-9 place-items-center rounded-xl text-slate-200 enabled:hover:text-ice disabled:opacity-35";
 
 const metricCard =
   `${monthlyGlass} show-card isolate flex min-h-[clamp(300px,34vh,420px)] min-w-0 flex-col justify-end overflow-hidden p-6 2xl:p-7`;
@@ -125,7 +125,7 @@ export function MonthlyProfit({
   return (
     <section className="space-y-5 tabular-nums">
       <header className="flex items-center justify-between gap-5">
-        <div className={`${monthlyGlass} ${month !== today ? "pandora-sunlight-active text-ice" : ""} flex items-center gap-1 p-1`}>
+        <div className={`${monthlyGlass} ${month !== today ? "endurance-sunlight-active text-ice" : ""} flex items-center gap-1 p-1`}>
           <button
             type="button"
             className={monthButton}
@@ -134,7 +134,7 @@ export function MonthlyProfit({
           >
             <ChevronLeft size={17} />
           </button>
-          <h2 key={month} className="pandora-swap font-display w-36 text-center text-base font-semibold tracking-[-0.02em] capitalize xl:w-40 xl:text-lg">
+          <h2 key={month} className="endurance-swap font-display w-36 text-center text-base font-semibold tracking-[-0.02em] capitalize xl:w-40 xl:text-lg">
             {monthLabel}
           </h2>
           <button

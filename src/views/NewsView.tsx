@@ -18,12 +18,12 @@ import type {
   AlbionNewsResponse,
   Language,
   NewsBodyBlock,
-} from "../types/pandora";
+} from "../types/endurance";
 
 const skeleton =
   "news-card rounded-xl before:block before:h-3/5 before:rounded-t-xl before:bg-white/[0.06] motion-safe:before:animate-pulse after:mx-5 after:mt-5 after:block after:h-3 after:w-2/3 after:rounded after:bg-white/10";
 const newsAction =
-  "pandora-press pandora-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-white focus-visible:text-ice disabled:opacity-50";
+  "endurance-press endurance-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-white focus-visible:text-ice disabled:opacity-50";
 
 const NEWS_FALLBACK_BANNERS: readonly string[] = [
   "/assets/banners/banner-04.jpg",
@@ -335,20 +335,20 @@ function NewsArticleReaderModal({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-white [&_:focus-visible]:outline-ice"
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-white [&_:focus-visible]:outline-ice"
     >
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+        className="endurance-modal-scrim pointer-events-none fixed inset-0"
       />
       <div
-        className={`pandora-obsidian-shell relative z-10 flex max-h-[min(88vh,1040px)] w-[92vw] flex-col overflow-hidden rounded-2xl ${
+        className={`endurance-obsidian-shell relative z-10 flex max-h-[min(88vh,1040px)] w-[92vw] flex-col overflow-hidden rounded-2xl ${
           isCompactUnavailable ? "max-w-xl" : "max-w-4xl"
         }`}
       >
         {/* Sticky Reader Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.10] bg-white/[0.03] px-5 py-3.5">
-          <div className="pandora-swap flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-300">
+          <div className="endurance-swap flex min-w-0 flex-wrap items-center gap-2 text-[12px] text-zinc-300">
             {categoryBadge && (
               <span className="rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 font-medium text-zinc-200">
                 {categoryBadge}
@@ -382,7 +382,7 @@ function NewsArticleReaderModal({
               type="button"
               onClick={onClose}
               aria-label={t.close}
-              className="pandora-press pandora-sunlight-hover relative rounded-md p-1.5 text-zinc-300 hover:text-ice focus-visible:text-ice"
+              className="endurance-press endurance-sunlight-hover relative rounded-md p-1.5 text-zinc-300 hover:text-ice focus-visible:text-ice"
             >
               <X className="h-4 w-4" />
             </button>
@@ -432,7 +432,7 @@ function NewsArticleReaderModal({
                     type="button"
                     disabled={articleLink.busy}
                     onClick={() => void articleLink.open()}
-                    className="pandora-press pandora-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                    className="endurance-press endurance-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                   >
                     <span>
                       {t.newsReadFull}
@@ -450,7 +450,7 @@ function NewsArticleReaderModal({
                   type="button"
                   disabled={articleLink.busy}
                   onClick={() => void articleLink.open()}
-                  className="pandora-press pandora-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
+                  className="endurance-press endurance-sunlight-active relative bg-ice/10 font-semibold text-ice hover:bg-ice/15 disabled:opacity-50 inline-flex items-center gap-2 rounded-lg px-4 py-2 text-[13px]"
                 >
                   <span>
                     {t.newsReadFull}
@@ -514,7 +514,7 @@ function NewsArticleReaderModal({
                     type="button"
                     disabled={articleLink.busy}
                     onClick={() => void articleLink.open()}
-                    className="pandora-press pandora-sunlight-active relative inline-flex shrink-0 items-center gap-2 rounded-lg border border-ice/35 bg-ice/[0.14] px-4 py-2 text-[13px] font-semibold text-ice hover:bg-ice/[0.22] disabled:opacity-50"
+                    className="endurance-press endurance-sunlight-active relative inline-flex shrink-0 items-center gap-2 rounded-lg border border-ice/35 bg-ice/[0.14] px-4 py-2 text-[13px] font-semibold text-ice hover:bg-ice/[0.22] disabled:opacity-50"
                   >
                     <span>
                       {articleLink.busy ? t.browserOpening : t.newsContinue}
@@ -561,7 +561,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="news-card pandora-sunlight-hover pandora-press relative focus-visible:outline-ice group grid w-full grid-cols-1 overflow-hidden rounded-xl text-left lg:grid-cols-12"
+      className="news-card endurance-sunlight-hover endurance-press relative focus-visible:outline-ice group grid w-full grid-cols-1 overflow-hidden rounded-xl text-left lg:grid-cols-12"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-white/[0.03] lg:col-span-7 lg:aspect-auto lg:h-full lg:min-h-[300px] xl:min-h-[340px]">
         {isFallbackArt ? (
@@ -652,7 +652,7 @@ const NewsGridCard = memo(function NewsGridCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="group flex flex-col overflow-hidden news-card pandora-sunlight-hover pandora-press relative focus-visible:outline-ice rounded-xl text-left"
+      className="group flex flex-col overflow-hidden news-card endurance-sunlight-hover endurance-press relative focus-visible:outline-ice rounded-xl text-left"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-white/[0.04]">
         <CardArt

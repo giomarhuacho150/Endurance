@@ -28,7 +28,7 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
 
     match lang {
         Language::Es => {
-            lines.push(format!("## Pandora — Split: **{title}**"));
+            lines.push(format!("## Endurance — Split: **{title}**"));
             lines.push(format!("> Actividad: `{activity}`"));
             lines.push(String::new());
             lines.push("```text".to_string());
@@ -127,7 +127,7 @@ pub fn format_split_discord(result: &SplitResult, lang: Language) -> String {
             lines.push("```".to_string());
         }
         Language::En => {
-            lines.push(format!("## Pandora — Split: **{title}**"));
+            lines.push(format!("## Endurance — Split: **{title}**"));
             lines.push(format!("> Activity: `{activity}`"));
             lines.push(String::new());
             lines.push("```text".to_string());
@@ -257,7 +257,7 @@ pub fn format_audit_discord(report: &AuditReport, title: &str, lang: Language) -
 
     match lang {
         Language::Es => {
-            lines.push(format!("## Pandora — Anti-Ratas: **{header_title}**"));
+            lines.push(format!("## Endurance — Anti-Ratas: **{header_title}**"));
             lines.push(format!(
                 "- Depositados: **{}** | Perdidos al morir: **{}** | Resueltos: **{}** | Faltantes: **{}**",
                 report.counts_by_status.deposited,
@@ -282,7 +282,7 @@ pub fn format_audit_discord(report: &AuditReport, title: &str, lang: Language) -
             }
         }
         Language::En => {
-            lines.push(format!("## Pandora — Anti-Rats: **{header_title}**"));
+            lines.push(format!("## Endurance — Anti-Rats: **{header_title}**"));
             lines.push(format!(
                 "- Deposited: **{}** | Lost on death: **{}** | Resolved: **{}** | Missing: **{}**",
                 report.counts_by_status.deposited,

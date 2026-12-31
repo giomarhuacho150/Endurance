@@ -4,7 +4,7 @@ import emblem from "../../src-tauri/icons/128x128@2x.png";
 import { LAUNCH_ART } from "../lib/bannerCatalog";
 import { CardArt } from "./BannerArt";
 
-const KEY = "pandora_launch_curtain_v1";
+const KEY = "endurance_launch_curtain_v1";
 const DURATION = 3500;
 
 export function firstLaunchOfVersion(): boolean {
@@ -73,7 +73,7 @@ export function LaunchCurtain({ onFinish }: { onFinish: () => void }) {
         <img src={emblem} width={96} height={96} alt="" draggable={false}
           className="rounded-full ring-1 ring-white/45 shadow-[0_16px_40px_rgba(4,9,20,0.55)]" />
         <span className="font-display text-[clamp(42px,4.8vw,66px)] leading-none font-semibold tracking-[-0.045em] text-white [text-shadow:0_2px_18px_rgba(6,12,24,0.72)]">
-          Pandora
+          Endurance
         </span>
       </div>
       <div className="launch-beam absolute inset-x-0 bottom-0 h-[2px] origin-left" />

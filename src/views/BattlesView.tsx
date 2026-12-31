@@ -53,7 +53,7 @@ import type {
   BattleSummaryItem,
   Language,
   PlayerProfileSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface BattlesViewProps {
   language: Language;
@@ -617,7 +617,7 @@ export function BattlesView({
       {/* Edge-to-Edge Master-Detail Tactical Layout */}
       <div className="flex flex-col items-start gap-4 2xl:gap-6 lg:flex-row">
         {/* LEFT COLUMN (360–410px): Scope Tabs + Search + Refresh + Scrollable Battle List */}
-        <aside className="flex w-full shrink-0 flex-col overflow-visible rounded-2xl pandora-glass lg:sticky lg:top-0 lg:h-[calc(100vh-106px)] lg:w-[360px] xl:w-[410px]">
+        <aside className="flex w-full shrink-0 flex-col overflow-visible rounded-2xl endurance-glass lg:sticky lg:top-0 lg:h-[calc(100vh-106px)] lg:w-[360px] xl:w-[410px]">
           {/* Scope Tabs, Search & Refresh */}
           <div className="space-y-2.5 border-b border-white/[0.08] p-3.5">
             <div className="relative grid grid-cols-3 gap-1 rounded-full bg-white/[0.05] p-1">
@@ -630,7 +630,7 @@ export function BattlesView({
                     type="button"
                     onClick={() => setScope(tab.id)}
                     aria-pressed={active}
-                    className="pandora-press pandora-sunlight-hover relative rounded-full px-1 py-1.5 text-[12px] font-semibold text-zinc-300 hover:text-white aria-pressed:text-white"
+                    className="endurance-press endurance-sunlight-hover relative rounded-full px-1 py-1.5 text-[12px] font-semibold text-zinc-300 hover:text-white aria-pressed:text-white"
                   >
                     {tab.label}
                   </button>
@@ -771,7 +771,7 @@ export function BattlesView({
                 type="button"
                 disabled={listLoading}
                 onClick={() => void loadBattles("next")}
-                className="pandora-press flex w-full items-center justify-center gap-2 py-4 text-[13px] font-semibold text-slate-200 hover:bg-white/5 hover:text-white disabled:opacity-60"
+                className="endurance-press flex w-full items-center justify-center gap-2 py-4 text-[13px] font-semibold text-slate-200 hover:bg-white/5 hover:text-white disabled:opacity-60"
               >
                 <ArrowDown size={14} aria-hidden />
                 {loading === "next" ? t.battleLoadingMore : t.battleLoadMore}
@@ -786,7 +786,7 @@ export function BattlesView({
           {detailStatusBanner && (
             <div
               role="status"
-              className="flex flex-wrap items-center justify-between gap-3 rounded-lg pandora-glass-elevated px-4 py-2.5 text-[12.5px] text-zinc-200"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg endurance-glass-elevated px-4 py-2.5 text-[12.5px] text-zinc-200"
             >
               <div className="flex items-center gap-2.5">
                 {detailStatusBanner.retrying ? (
@@ -815,7 +815,7 @@ export function BattlesView({
               {isEs ? "Cargando batalla…" : "Loading battle…"}
             </p>
           ) : !detail && detailError ? (
-            <section className="pandora-glass rounded-2xl space-y-3 p-6">
+            <section className="endurance-glass rounded-2xl space-y-3 p-6">
               <div className="flex items-center gap-2 text-[13.5px] text-zinc-200">
                 <AlertCircle className="h-4 w-4 text-zinc-400" />
                 <span>{detailError}</span>
@@ -829,7 +829,7 @@ export function BattlesView({
               </button>
             </section>
           ) : !detail ? (
-            <section className="pandora-glass rounded-2xl flex min-h-[260px] flex-col items-center justify-center gap-2 p-8 text-center">
+            <section className="endurance-glass rounded-2xl flex min-h-[260px] flex-col items-center justify-center gap-2 p-8 text-center">
               <Shield className="h-7 w-7 text-zinc-400" />
               <div className="text-[14.5px] font-medium text-zinc-300">
                 {query.trim()
@@ -856,7 +856,7 @@ export function BattlesView({
             </section>
           ) : (
             <div className="space-y-3 2xl:space-y-5" aria-busy={detailLoading}>
-              <section className="pandora-glass-elevated overflow-hidden rounded-2xl tabular-nums">
+              <section className="endurance-glass-elevated overflow-hidden rounded-2xl tabular-nums">
                 <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-white/[0.08] px-5 py-3 text-xs text-zinc-300">
                   <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
                     {battleStart && (
@@ -911,7 +911,7 @@ export function BattlesView({
                 <div className="px-4 py-3">
                   {sideA && sideB ? (
                     <>
-                      <div key={detail.id} className="pandora-swap relative grid grid-cols-2 items-end gap-16">
+                      <div key={detail.id} className="endurance-swap relative grid grid-cols-2 items-end gap-16">
                         <span className="font-display absolute bottom-0 left-1/2 flex -translate-x-1/2 flex-col items-center leading-tight">
                           <img
                             src="/assets/icons/albion/icon_module_attack.png"
@@ -938,9 +938,9 @@ export function BattlesView({
                               {100 - fameShare}%
                             </span>
                           </div>
-                          <div aria-hidden className="pandora-fame-track">
-                            <div className="pandora-fame-fill" style={{ transform: `translateX(${fameShare - 100}%)` }}>
-                              {fameShare > 0 && fameShare < 100 && <span className="pandora-fame-clash" />}
+                          <div aria-hidden className="endurance-fame-track">
+                            <div className="endurance-fame-fill" style={{ transform: `translateX(${fameShare - 100}%)` }}>
+                              {fameShare > 0 && fameShare < 100 && <span className="endurance-fame-clash" />}
                             </div>
                           </div>
                         </div>
@@ -1052,7 +1052,7 @@ export function BattlesView({
                 </div>
               </section>
 
-              <section className="pandora-glass rounded-2xl min-w-0 overflow-hidden">
+              <section className="endurance-glass rounded-2xl min-w-0 overflow-hidden">
                 <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
                   <Shield size={16} />
                   {isEs ? "Gremios y alianzas" : "Guilds & alliances"}
@@ -1126,7 +1126,7 @@ export function BattlesView({
                 )}
               </section>
 
-              <section className="pandora-glass rounded-2xl overflow-hidden">
+              <section className="endurance-glass rounded-2xl overflow-hidden">
                 <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
                   <img
                     src="/assets/icons/albion/icon_module_attack.png"
@@ -1189,7 +1189,7 @@ export function BattlesView({
                 )}
               </section>
 
-              <section className="pandora-glass rounded-2xl overflow-hidden">
+              <section className="endurance-glass rounded-2xl overflow-hidden">
                 <h3 className="font-display flex items-center gap-2 border-b border-white/[0.08] px-4 py-3 text-base font-semibold text-zinc-100">
                   <Trophy size={16} />
                   {isEs ? "Destacados" : "Top players"}
@@ -1341,8 +1341,8 @@ const BattleRow = memo(function BattleRow({
       type="button"
       onClick={() => setSelectedBattleId(battle.id)}
       aria-pressed={selected}
-      className={`pandora-press pandora-sunlight-hover wl-defer [contain-intrinsic-block-size:auto_84px] relative flex w-full flex-col gap-1.5 px-4 py-3.5 text-left 2xl:px-5 2xl:py-4 ${
-        selected ? "pandora-sunlight-active bg-white/[0.07]" : ""
+      className={`endurance-press endurance-sunlight-hover wl-defer [contain-intrinsic-block-size:auto_84px] relative flex w-full flex-col gap-1.5 px-4 py-3.5 text-left 2xl:px-5 2xl:py-4 ${
+        selected ? "endurance-sunlight-active bg-white/[0.07]" : ""
       }`}
     >
       <span
@@ -1432,7 +1432,7 @@ const KillRow = memo(function KillRow({
         ev.victim_name
       }
       onClick={() => setInspecting(ev.event_id)}
-      className="wl-defer [contain-intrinsic-block-size:auto_60px] pandora-sunlight-hover relative pandora-press group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
+      className="wl-defer [contain-intrinsic-block-size:auto_60px] endurance-sunlight-hover relative endurance-press group flex w-full cursor-pointer items-center justify-between gap-2 px-3 py-2.5 text-left focus-visible:outline-offset-[-2px] motion-safe:hover:[transform:translateY(-1px)] 2xl:gap-3 2xl:px-4"
     >
       {/* Killer and victim */}
       <div className="flex min-w-0 flex-1 items-center gap-2">

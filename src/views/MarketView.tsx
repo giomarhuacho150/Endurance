@@ -69,7 +69,7 @@ import type {
   MarketBrowseBranch,
   MarketHistoryResponse,
   MarketQueryResponse,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface MarketViewProps {
   language: Language;
@@ -118,7 +118,7 @@ interface FilterPillOption {
 }
 
 const detailAction =
-  "pandora-press pandora-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:border-white/[0.18] hover:text-white focus-visible:text-ice disabled:opacity-50";
+  "endurance-press endurance-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:border-white/[0.18] hover:text-white focus-visible:text-ice disabled:opacity-50";
 const TIERS = [4, 5, 6, 7, 8] as const;
 const QUALITIES = [0, 1, 2, 3, 4, 5] as const;
 const MAX_PINNED_ITEMS = 6;
@@ -324,7 +324,7 @@ const CatalogTile = memo(function CatalogTile({
     <button
       type="button"
       onClick={() => selectCatalogItem(item)}
-      className="pandora-press pandora-sunlight-hover relative wl-defer [contain-intrinsic-block-size:auto_220px] group flex flex-col items-center gap-2 rounded-lg px-2 py-3 text-center hover:bg-white/[0.04]"
+      className="endurance-press endurance-sunlight-hover relative wl-defer [contain-intrinsic-block-size:auto_220px] group flex flex-col items-center gap-2 rounded-lg px-2 py-3 text-center hover:bg-white/[0.04]"
     >
       <div className="relative wl-slide motion-safe:group-hover:scale-[1.06] motion-safe:group-focus-visible:scale-[1.06]">
         <AlbionItemIcon
@@ -1670,7 +1670,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
         <>
           {/* Compact Search & Filter Bar */}
           <div className={`space-y-2.5 border-b border-white/[0.08] pb-3 ${focusedItem
-            ? "[--color-inset:var(--pandora-glass)] [--color-elevated:var(--pandora-elevated)] [&_[role=combobox]]:bg-(--pandora-glass) [&_button:hover]:text-white [&_button:focus-visible]:outline-ice"
+            ? "[--color-inset:var(--endurance-glass)] [--color-elevated:var(--endurance-elevated)] [&_[role=combobox]]:bg-(--endurance-glass) [&_button:hover]:text-white [&_button:focus-visible]:outline-ice"
             : ""}`}>
             <div className="flex flex-wrap items-center gap-2">
               <div ref={searchBoxRef} className="relative w-full max-w-[420px] min-w-0 flex-[1_1_360px]">
@@ -1835,9 +1835,9 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                   return (
                     <div
                       key={item.itemId}
-                      className={`pandora-sunlight-hover relative inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border py-0.5 pr-1.5 pl-1 text-[12px] font-medium transition-colors ${
+                      className={`endurance-sunlight-hover relative inline-flex min-w-0 max-w-full items-center gap-1.5 rounded-lg border py-0.5 pr-1.5 pl-1 text-[12px] font-medium transition-colors ${
                         isFocused
-                          ? "pandora-sunlight-active border-transparent text-ice"
+                          ? "endurance-sunlight-active border-transparent text-ice"
                           : "border-white/[0.08] bg-white/[0.04] text-zinc-300 hover:text-white"
                       }`}
                     >
@@ -1886,7 +1886,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         key={fam.id}
                         type="button"
                         onClick={() => setWeaponFamily(fam.id)}
-                        className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                        className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                           active
                             ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                             : "border-transparent bg-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -1912,7 +1912,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           key={mat.id}
                           type="button"
                           onClick={() => setArmorMaterial(mat.id)}
-                          className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                          className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                             active
                               ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                               : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -1935,7 +1935,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           key={slot.id}
                           type="button"
                           onClick={() => setArmorSlot(slot.id)}
-                          className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                          className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                             active
                               ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                               : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -1958,7 +1958,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         key={acc.id}
                         type="button"
                         onClick={() => setAccessoryKind(acc.id)}
-                        className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                        className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                           active
                             ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                             : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -1980,7 +1980,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         key={resOpt.id}
                         type="button"
                         onClick={() => setResourceKind(resOpt.id)}
-                        className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                        className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                           active
                             ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                             : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -2002,7 +2002,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                         key={kind.id}
                         type="button"
                         onClick={() => setConsumableKind(kind.id)}
-                        className={`pandora-press pandora-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
+                        className={`endurance-press endurance-sunlight-hover relative rounded-full border px-4 py-2 text-[13px] font-medium ${
                           active
                             ? "border-white/20 bg-white/[0.14] font-semibold text-white"
                             : "border-transparent text-zinc-400 hover:bg-white/[0.05] hover:text-zinc-100"
@@ -2212,7 +2212,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
             /* Active Item Star Hero + Quotes & Auto-Loaded Interactive Chart */
             <div key={effectiveItemId} className="space-y-4">
               {/* Unified Hero Item Card */}
-              <section className="pandora-glass overflow-hidden rounded-xl">
+              <section className="endurance-glass overflow-hidden rounded-xl">
                 <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3">
                   <div className="flex min-w-0 flex-[1_1_360px] items-center gap-3">
                     <div className="relative flex h-16 w-16 shrink-0 items-center justify-center bg-radial from-white/[0.12] to-transparent to-70% p-1">
@@ -2300,7 +2300,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                       onClick={togglePinCurrent}
                       className={`${detailAction} inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[12.5px] ${
                         isCurrentPinned
-                          ? "pandora-sunlight-active text-ice!"
+                          ? "endurance-sunlight-active text-ice!"
                           : ""
                       }`}
                     >
@@ -2336,7 +2336,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                           true,
                         );
                       }}
-                      className="pandora-press relative border border-white/[0.16] bg-white/[0.10] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px]"
+                      className="endurance-press relative border border-white/[0.16] bg-white/[0.10] font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:border-ice/35 hover:bg-white/[0.14] hover:text-ice focus-visible:outline-ice disabled:opacity-50 inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12.5px]"
                     >
                       <RefreshCw
                         className={`h-3.5 w-3.5 ${loading ? "motion-safe:animate-spin" : ""}`}
@@ -2469,7 +2469,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
               {/* Quotes Table + Auto-Loaded Interactive Price History Chart */}
               <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
                 {/* City Quotes */}
-                <section className="pandora-glass min-w-0 overflow-hidden rounded-xl">
+                <section className="endurance-glass min-w-0 overflow-hidden rounded-xl">
                   <div className="flex items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-3.5">
                     <div className="flex items-center gap-2.5">
                       <h3 className="font-display text-[15px] font-semibold tracking-tight text-zinc-50">
@@ -2668,11 +2668,11 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
 
                 {/* Auto-Loaded Interactive Price History Chart */}
                 <section
-                  className="pandora-glass min-w-0 overflow-hidden rounded-xl
-                    [--color-canvas:transparent] [--color-inset:var(--pandora-glass)] [--color-elevated:var(--pandora-elevated)]
+                  className="endurance-glass min-w-0 overflow-hidden rounded-xl
+                    [--color-canvas:transparent] [--color-inset:var(--endurance-glass)] [--color-elevated:var(--endurance-elevated)]
                     [&_h3]:font-display [&_button:hover]:bg-white/[0.07] [&_button:hover]:text-white
                     [&_:focus-visible]:outline-ice [&_button.bg-zinc-100]:bg-white/[0.12] [&_button.bg-zinc-100]:text-ice
-                    [&_button.bg-zinc-100]:[box-shadow:var(--pandora-ice-rim)]"
+                    [&_button.bg-zinc-100]:[box-shadow:var(--endurance-ice-rim)]"
                 >
                   <MarketPriceChart
                     language={language}

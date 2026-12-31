@@ -1,5 +1,5 @@
 import { parseUtcDate } from "./i18n.ts";
-import type { BattleGuildStat, BattleSideSummary, BattlePage, BattleScope, BattleSummaryItem } from "../types/pandora";
+import type { BattleGuildStat, BattleSideSummary, BattlePage, BattleScope, BattleSummaryItem } from "../types/endurance";
 
 type DatedBattle = Pick<BattleSummaryItem, "id" | "start_time" | "end_time" | "total_fame">;
 export type ZvzOrder = "fame" | "recent";

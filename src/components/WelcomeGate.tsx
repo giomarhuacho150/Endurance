@@ -17,7 +17,7 @@ import {
 import { resolvePlayerAvatar, resolvePlayerAvatarFrame } from "../lib/avatar";
 import { serverLabel, TEXT } from "../lib/i18n";
 import type { SavedPlayerProfile } from "../lib/savedProfiles";
-import type { AlbionServer, AppConfig, Language } from "../types/pandora";
+import type { AlbionServer, AppConfig, Language } from "../types/endurance";
 
 interface WelcomeGateProps {
   language: Language;
@@ -177,7 +177,7 @@ export function WelcomeGate({
       <button
         type="button"
         disabled={verifying}
-        className="pandora-press absolute top-5 left-6 flex items-center gap-2 rounded-full bg-canvas/45 px-3 py-2 text-[13px] font-medium text-white hover:bg-canvas/60"
+        className="endurance-press absolute top-5 left-6 flex items-center gap-2 rounded-full bg-canvas/45 px-3 py-2 text-[13px] font-medium text-white hover:bg-canvas/60"
         onClick={() => setStep("server")}
       >
         <ArrowLeft size={16} />
@@ -263,14 +263,14 @@ export function WelcomeGate({
         >
           <div
             aria-hidden="true"
-            className="pandora-modal-scrim pointer-events-none absolute inset-0"
+            className="endurance-modal-scrim pointer-events-none absolute inset-0"
           />
           <form
             role="dialog"
             aria-modal="true"
             aria-labelledby="link-character-title"
             onSubmit={handleSubmitAddAccount}
-            className="pandora-obsidian-shell relative z-10 flex w-full max-w-[440px] flex-col gap-5 overflow-hidden rounded-2xl p-6 text-white sm:p-7"
+            className="endurance-obsidian-shell relative z-10 flex w-full max-w-[440px] flex-col gap-5 overflow-hidden rounded-2xl p-6 text-white sm:p-7"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
@@ -289,7 +289,7 @@ export function WelcomeGate({
                 type="button"
                 disabled={verifying}
                 aria-label={isEs ? "Cerrar" : "Close"}
-                className="pandora-press -mt-0.5 -mr-1 flex size-8 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
+                className="endurance-press -mt-0.5 -mr-1 flex size-8 items-center justify-center rounded-lg text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-40"
                 onClick={() => setAddingAccount(false)}
               >
                 <X size={16} />
@@ -332,7 +332,7 @@ export function WelcomeGate({
                 type="button"
                 disabled={verifying}
                 onClick={() => setAddingAccount(false)}
-                className="pandora-press inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 text-[13.5px] font-medium text-zinc-200 hover:border-white/[0.22] hover:bg-white/[0.10] hover:text-white disabled:opacity-40"
+                className="endurance-press inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] px-4 text-[13.5px] font-medium text-zinc-200 hover:border-white/[0.22] hover:bg-white/[0.10] hover:text-white disabled:opacity-40"
               >
                 <ArrowLeft size={15} />
                 {isEs ? "Volver" : "Back"}

@@ -1,4 +1,4 @@
-import type { CombatLootLiveUpdate, LiveCombatPlayer, PartyLootFeedItem } from "../types/pandora";
+import type { CombatLootLiveUpdate, LiveCombatPlayer, PartyLootFeedItem } from "../types/endurance";
 
 export function firstPartyPickup(
   members: LiveCombatPlayer[],

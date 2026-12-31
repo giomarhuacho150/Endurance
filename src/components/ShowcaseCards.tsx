@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { formatCompactFame, formatSilver } from "../lib/i18n";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 import { CardArt } from "./BannerArt";
 import { useDismissLayer } from "../lib/shortcuts";
 
@@ -33,7 +33,7 @@ export const Progression = memo(function Progression({
             type="button"
             aria-expanded={open}
             onClick={() => setSelected(open ? null : art)}
-            className={`pandora-glass pandora-sunlight-hover ${open ? "pandora-sunlight-active" : ""} show-card flex min-w-0 flex-col justify-end text-left ${
+            className={`endurance-glass endurance-sunlight-hover ${open ? "endurance-sunlight-active" : ""} show-card flex min-w-0 flex-col justify-end text-left ${
               hero
                 ? "col-span-2 h-[clamp(224px,19vw,300px)] p-5 2xl:p-6"
                 : "h-[clamp(192px,15vw,252px)] p-4 2xl:p-5"
@@ -45,7 +45,7 @@ export const Progression = memo(function Progression({
               className="absolute inset-0 bg-linear-to-t from-[#0b101b]/75 via-[#0e1524]/25 via-45% to-transparent"
             />
             {open && (
-              <span className="pandora-swap absolute inset-x-0 top-0 bg-linear-to-b from-[#0b101b]/70 via-[#0b101b]/30 to-transparent px-4 pt-4 pb-8 text-sm font-semibold text-ice">
+              <span className="endurance-swap absolute inset-x-0 top-0 bg-linear-to-b from-[#0b101b]/70 via-[#0b101b]/30 to-transparent px-4 pt-4 pb-8 text-sm font-semibold text-ice">
                 {value == null
                   ? es ? "Sin datos de fama" : "No fame data"
                   : `${formatSilver(value, language)} ${es ? "de fama" : "fame"}`}

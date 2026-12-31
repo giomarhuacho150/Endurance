@@ -119,7 +119,7 @@ impl GuildContext {
                 }
         }) {
             context.id = context.id.or(p.guild_id);
-            if !matches!(p.name.as_str(), "Pandora Guild" | "WhiteLedger Guild") {
+            if !matches!(p.name.as_str(), "Endurance Guild" | "WhiteLedger Guild") {
                 context.name = context.name.or_else(|| clean(Some(&p.name)));
             }
             context.alliance = context

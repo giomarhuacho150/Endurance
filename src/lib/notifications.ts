@@ -1,5 +1,5 @@
 import type { ActiveTab } from "../components/TopNav";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 export type NotificationCategory = "capture" | "loot" | "audit";
 
@@ -13,7 +13,7 @@ export interface AppNotification {
   targetTab?: ActiveTab;
 }
 
-const STORAGE_KEY = "pandora_notifications_v2";
+const STORAGE_KEY = "endurance_notifications_v2";
 const MAX_NOTIFICATIONS = 24;
 const VALID_CATEGORIES = new Set<string>(["capture", "loot", "audit"]);
 

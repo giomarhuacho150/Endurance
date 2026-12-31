@@ -1070,6 +1070,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
 
 [[package]]
+name = "endurance"
+version = "0.9.0-beta.1"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "crc32fast",
+ "csv",
+ "flate2",
+ "gtk",
+ "jpeg-decoder",
+ "libloading 0.8.9",
+ "local-ip-address",
+ "pcap",
+ "qrcode",
+ "reqwest 0.12.28",
+ "resvg",
+ "rusqlite",
+ "rustybuzz",
+ "semver",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+ "tauri-plugin-single-instance",
+ "thiserror 2.0.24",
+ "tokio",
+ "tokio-stream",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "enumflags2"
 version = "0.7.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2700,39 +2733,6 @@ checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
 dependencies = [
  "futures-core",
  "pin-project-lite",
-]
-
-[[package]]
-name = "pandora"
-version = "0.9.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chrono",
- "crc32fast",
- "csv",
- "flate2",
- "gtk",
- "jpeg-decoder",
- "libloading 0.8.9",
- "local-ip-address",
- "pcap",
- "qrcode",
- "reqwest 0.12.28",
- "resvg",
- "rusqlite",
- "rustybuzz",
- "semver",
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "tauri-plugin-single-instance",
- "thiserror 2.0.24",
- "tokio",
- "tokio-stream",
- "uuid",
- "windows-sys 0.61.2",
 ]
 
 [[package]]

@@ -50,12 +50,12 @@ jobs:
       - name: Verify the Windows application without Npcap
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./scripts/verify-windows.ps1 ./src-tauri/target/${{ matrix.target }}/release/pandora.exe
+        run: ./scripts/verify-windows.ps1 ./src-tauri/target/${{ matrix.target }}/release/endurance.exe
       - name: Collect and verify all installers
         run: node scripts/release.mjs stage ${{ matrix.target }} ${{ matrix.bundles }}
       - uses: actions/upload-artifact@v4
         with:
-          name: pandora-${{ matrix.target }}
+          name: Endurance_${{ matrix.target }}
           path: release-files/
           if-no-files-found: error
           compression-level: 0
@@ -73,7 +73,7 @@ jobs:
           package-manager-cache: false
       - uses: actions/download-artifact@v4
         with:
-          pattern: pandora-*
+          pattern: Endurance_*
           merge-multiple: true
           path: release-files
       - name: Generate and verify checksums
@@ -87,10 +87,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag=$(node scripts/release.mjs version)
+          prerelease=false
+          if [[ "$tag" == *-* ]]; then prerelease=true; fi
           if gh release view "$tag" > /dev/null 2>&1; then
             test "$(gh release view "$tag" --json isDraft --jq '.isDraft')" = true
+            gh release edit "$tag" --prerelease="$prerelease"
             gh release upload "$tag" release-files/* --clobber
           else
-            gh release create "$tag" release-files/* --draft --target "$GITHUB_SHA" \
-              --title "Pandora $tag" --notes "Pandora para Windows, Linux y macOS. GPL-3.0."
+            gh release create "$tag" release-files/* --draft --prerelease="$prerelease" --target "$GITHUB_SHA" \
+              --title "Endurance $tag" --notes "Endurance para Windows y Linux. Beta experimental para macOS. Esta versión usa un perfil local nuevo. Verifica tu descarga con SHA256SUMS.txt. GPL-3.0."
           fi

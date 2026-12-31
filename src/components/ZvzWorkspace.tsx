@@ -6,7 +6,7 @@ import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import { createCtaSample } from "../lib/zvzExample";
 import { summarizeLoot, type OfficerRow } from "../lib/zvz";
-import type { Language, ZvzControls, ZvzSnapshot } from "../types/pandora";
+import type { Language, ZvzControls, ZvzSnapshot } from "../types/endurance";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { BannerArt } from "./BannerArt";
 
@@ -92,8 +92,8 @@ function useOfficerLedger(active: boolean) {
   return { snapshot, pending, change: request, offline };
 }
 
-const tab = "pandora-press border-b-2 border-transparent py-2 text-[13px] font-medium text-zinc-300 hover:text-white aria-pressed:border-sapphire-deep aria-pressed:text-sapphire";
-const action = "pandora-press rounded-lg border px-4 py-2.5 text-[13px] font-semibold disabled:opacity-50";
+const tab = "endurance-press border-b-2 border-transparent py-2 text-[13px] font-medium text-zinc-300 hover:text-white aria-pressed:border-sapphire-deep aria-pressed:text-sapphire";
+const action = "endurance-press rounded-lg border px-4 py-2.5 text-[13px] font-semibold disabled:opacity-50";
 const primary = action + " border-white/50 bg-zinc-100 text-zinc-950 hover:bg-white";
 const secondary = action + " border-white/25 bg-white/[0.07] text-zinc-100 hover:bg-white/[0.14]";
 const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6.5rem_minmax(0,1.6fr)_minmax(8.5rem,0.95fr)_minmax(8.5rem,0.95fr)_16px] items-center gap-4";
@@ -221,7 +221,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   }
 
   return (
-    <section className="pandora-glass loot-surface mt-4 min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] rounded-2xl tabular-nums">
+    <section className="endurance-glass loot-surface mt-4 min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] rounded-2xl tabular-nums">
       <header className="relative isolate flex min-h-[clamp(200px,28vh,360px)] flex-col justify-between gap-6 overflow-hidden px-6 pb-6 pt-3 xl:px-9 2xl:pb-9">
         <BannerArt src="/assets/banners/banner-39.jpg" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />

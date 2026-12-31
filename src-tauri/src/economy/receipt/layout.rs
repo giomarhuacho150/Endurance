@@ -330,7 +330,7 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
         _ => (receipt.context.trim(), ""),
     };
     let guild_headline = if raw_guild.is_empty() {
-        "Pandora"
+        "Endurance"
     } else {
         raw_guild
     };
@@ -672,7 +672,7 @@ pub(super) fn foreground_svg(receipt: &Receipt) -> Result<(String, Layout), Stri
     }
     let entries: Vec<_> = receipt.summary.iter().filter(|e| e.amount != 0).collect();
     // Legacy receipts can have a summary without per-player markers.
-    let show_pending_footer = !receipt.pending.is_empty()
+    let show_pending_footer = !receipt.deposit && !receipt.pending.is_empty()
         && !receipt.payouts.iter().any(|player| !player.pending.is_empty());
     let mut layout = Layout::new(
         u32::try_from(receipt.payouts.len()).map_err(|_| "PNG")?,

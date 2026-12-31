@@ -8,7 +8,7 @@ import type {
   AlbionServer,
   Language,
   RegionPlayerSession,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface DiagonalServerSelectorProps {
   language: Language;
@@ -102,7 +102,7 @@ export function DiagonalServerSelector({
   return (
     <div className="flex h-full w-full flex-col bg-canvas">
       {!onboardingMode && (
-        <div className="pandora-swap flex items-center justify-between px-5 py-3.5 sm:px-7">
+        <div className="endurance-swap flex items-center justify-between px-5 py-3.5 sm:px-7">
           <h2 className="text-[16px] font-semibold tracking-tight text-zinc-100">
             {isEs ? "Seleccionar servidor" : "Select region"}
           </h2>

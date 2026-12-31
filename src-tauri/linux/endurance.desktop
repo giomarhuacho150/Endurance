@@ -6,5 +6,5 @@ Exec={{exec}}{{exec_arg}}
 Icon={{icon}}
 Terminal=false
 Categories=Game;Utility;
-StartupWMClass=pandora
+StartupWMClass=endurance
 StartupNotify=true

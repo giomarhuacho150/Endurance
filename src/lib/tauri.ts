@@ -60,7 +60,7 @@ import type {
   SplitInput,
   TranslateNewsResult,
   VerifiedLocalPlayer,
-} from "../types/pandora";
+} from "../types/endurance";
 import type { HistoricalWeapon } from "./weapons";
 import type { LiveSessionState } from "./session";
 

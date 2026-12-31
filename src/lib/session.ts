@@ -8,7 +8,7 @@ import type {
   LanQrStatus,
   ListenerStatusPayload,
   ProfileMismatchInfo,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export type ChestRarity = "green" | "blue" | "purple" | "gold";
 export type LiveSessionStatus = "waiting" | "active";
@@ -70,11 +70,11 @@ export interface LiveSessionState {
   profileMismatch?: ProfileMismatchInfo | null;
 }
 
-const STORAGE_KEY = "pandora_live_session_v2";
-const LIVE_SESSION_EVENT = "pandora://live-session";
-const COMBAT_LOOT_EVENT = "pandora://combat-loot-update";
-const LISTENER_STATUS_EVENT = "pandora://listener-status";
-const LAN_QR_STATUS_EVENT = "pandora://lan-qr-status";
+const STORAGE_KEY = "endurance_live_session_v2";
+const LIVE_SESSION_EVENT = "endurance://live-session";
+const COMBAT_LOOT_EVENT = "endurance://combat-loot-update";
+const LISTENER_STATUS_EVENT = "endurance://listener-status";
+const LAN_QR_STATUS_EVENT = "endurance://lan-qr-status";
 
 export function createIdleLiveSession(): LiveSessionState {
   return {

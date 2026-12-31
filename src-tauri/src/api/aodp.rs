@@ -30,7 +30,7 @@ pub(crate) const MAX_CATALOG_SLICE_ITEMS: usize = 40;
 pub(crate) const MAX_CATALOG_SLICE_IDS_CHARS: usize = 1600;
 const LIVE_FETCH_DEDUPE_WINDOW: Duration = Duration::from_secs(5);
 const LIVE_ERROR_DEDUPE_WINDOW: Duration = Duration::from_secs(2);
-const AODP_USER_AGENT: &str = "Pandora-Albion-Companion/1.0";
+const AODP_USER_AGENT: &str = "Endurance-Albion-Companion/1.0";
 pub const EMPTY_MARKET_MESSAGE: &str = "Sin cotizaciones recientes en este servidor";
 
 pub const MARKET_CITIES: &[&str] = &[

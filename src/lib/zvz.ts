@@ -1,7 +1,7 @@
 import { parseItemTier } from "./albionItems.ts";
 import type {
   LiveCombatPlayer, LiveLootedItem, NontradableTotal, PartyLootFeedItem, ZvzLoot, ZvzSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 export function boundKind(id: string) {
   const clean = id.trim().split("@", 1)[0].toUpperCase();

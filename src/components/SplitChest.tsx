@@ -43,7 +43,7 @@ import type {
   Language,
   PartyLootFeedItem,
   NontradableTotal,
-} from "../types/pandora";
+} from "../types/endurance";
 import {
   auditPendingReturns,
   chestLogIsStale,
@@ -855,7 +855,7 @@ export const SplitChest = memo(function SplitChest({
                 type="button"
                 aria-expanded={showCustomRange}
                 onClick={handleToggleCustomRange}
-                className={`pandora-press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
+                className={`endurance-press inline-flex h-9 shrink-0 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium transition-colors ${
                   showCustomRange || selection.kind === "custom"
                     ? "bg-white/[0.12] text-white"
                     : "text-zinc-300 hover:bg-white/[0.07] hover:text-white"
@@ -923,7 +923,7 @@ export const SplitChest = memo(function SplitChest({
             )}
           </div>
           {report && players.length > 0 && (
-            <button type="button" className="pandora-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
+            <button type="button" className="endurance-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
               aria-live="polite" disabled={exportingAudit || !!savedFolder || !filteredRoster.length} onClick={() => void exportSheet()}>
               {savedFolder ? <>{t.auditSaved}<Check size={15} /></> : <>
                 <Download size={15} />{exportingAudit ? t.auditGenerating : t.officerAuditPng}
@@ -1013,8 +1013,8 @@ export const SplitChest = memo(function SplitChest({
             </h3>
             <p className="max-w-80 leading-relaxed text-zinc-300">
               {es
-                ? "Pega el registro del cofre de Albion con Ctrl+V. Pandora detectará automáticamente la ventana de depósitos del contenido."
-                : "Paste the Albion chest log with Ctrl+V. Pandora automatically isolates the content deposit window."}
+                ? "Pega el registro del cofre de Albion con Ctrl+V. Endurance detectará automáticamente la ventana de depósitos del contenido."
+                : "Paste the Albion chest log with Ctrl+V. Endurance automatically isolates the content deposit window."}
             </p>
           </div>
         ) : (
@@ -1102,7 +1102,7 @@ export const SplitChest = memo(function SplitChest({
                               setNotice("");
                               setDetail(row.key);
                             }}
-                            className="pandora-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left focus-visible:bg-white/[0.06]"
+                            className="endurance-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left focus-visible:bg-white/[0.06]"
                           >
                             <div className="flex items-center justify-between gap-3">
                               <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">

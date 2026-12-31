@@ -24,7 +24,7 @@ import type {
   KillAssist,
   KillGroupMember,
   VictimInventoryItem,
-} from "../types/pandora";
+} from "../types/endurance";
 
 const borders = [
   "rgba(255,255,255,0.08)",

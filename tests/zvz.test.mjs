@@ -202,6 +202,7 @@ test("CTA sample shares 68 guild looters and 12 allies, tradable pot and 3 objec
   for (const language of ["es", "en"]) {
     const { names, silver, chest } = ctaChest(language, snapshot, true);
     const split = ctaChest(language, snapshot, false);
+    assert.equal(split.chest.zone, undefined);
     assert.deepEqual(names, split.names);
     assert.equal(silver, guild.value);
     assert.equal(split.silver, silver);

@@ -2010,8 +2010,8 @@ mod tests {
 
     #[test]
     fn corrupted_database_falls_back_without_replacing_user_data() {
-        let file = std::env::temp_dir().join(format!("pandora-{}.sqlite", Uuid::new_v4()));
-        let bytes = b"invalid SQLite header for Pandora test";
+        let file = std::env::temp_dir().join(format!("endurance-{}.sqlite", Uuid::new_v4()));
+        let bytes = b"invalid SQLite header for Endurance test";
         std::fs::write(&file, bytes).unwrap();
         let (db, temporary) = Database::open_or_temporary(&file).unwrap();
         assert!(temporary);
@@ -2044,7 +2044,7 @@ mod tests {
         let db = Database::open_in_memory().expect("in-memory sqlite should open");
         let profiles = db.list_guild_profiles().expect("list profiles");
         assert_eq!(profiles.len(), 1);
-        assert_eq!(profiles[0].name, "Pandora Guild");
+        assert_eq!(profiles[0].name, "Endurance Guild");
 
         let entry = PriceCacheEntry {
             server: AlbionServer::Europe,
@@ -2087,7 +2087,7 @@ mod tests {
             distributable_silver: 15_670_000,
             per_person_silver: 1_567_000,
             missing_players_json: r#"[{"playerName":"DpsZed","missingCount":1,"missingSilver":3200000}]"#.to_string(),
-            discord_markdown: "**Pandora · World Boss · 20:00 UTC**".to_string(),
+            discord_markdown: "**Endurance · World Boss · 20:00 UTC**".to_string(),
             created_at: "2026-12-26T20:00:00Z".to_string(),
         };
 
@@ -2109,7 +2109,7 @@ mod tests {
             distributable_silver: 40_000_000,
             per_person_silver: 2_000_000,
             missing_players_json: "[]".to_string(),
-            discord_markdown: "**Pandora · Ava 8.2 · 22:00 UTC** (Avaloniana)".to_string(),
+            discord_markdown: "**Endurance · Ava 8.2 · 22:00 UTC** (Avaloniana)".to_string(),
             created_at: "2026-12-26T22:00:00Z".to_string(),
         };
 
@@ -2131,7 +2131,7 @@ mod tests {
             distributable_silver: 29_000_000,
             per_person_silver: 1_160_000,
             missing_players_json: "[]".to_string(),
-            discord_markdown: "**Pandora · CTA Castillo**".to_string(),
+            discord_markdown: "**Endurance · CTA Castillo**".to_string(),
             created_at: "2026-12-26T23:00:00Z".to_string(),
         };
 
@@ -2188,7 +2188,7 @@ mod tests {
     #[test]
     fn unicode_database_exit_does_not_wait_on_queries_or_other_wal_readers() {
         let root = std::env::temp_dir().join(format!("José-潘-{}", Uuid::new_v4()));
-        let path = root.join("pandora.sqlite");
+        let path = root.join("endurance.sqlite");
         let db = Database::open(&path).unwrap();
         let held = db.connection().unwrap();
         db.close_on_exit(); // Would deadlock on a blocking connection lock.
@@ -2204,14 +2204,14 @@ mod tests {
         let db = Database::open(&path).unwrap();
         assert_eq!(db.get_setting_raw("perfil").unwrap().as_deref(), Some("José"));
         db.close_on_exit();
-        assert!(!root.join("pandora.sqlite-wal").exists());
+        assert!(!root.join("endurance.sqlite-wal").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
     fn sqlite_enables_wal_and_busy_timeout_on_disk() {
         let tmp = std::env::temp_dir().join(format!(
-            "pandora_wal_test_{}.sqlite",
+            "endurance_wal_test_{}.sqlite",
             Uuid::new_v4()
         ));
         let db = Database::open(&tmp).expect("open disk sqlite");
@@ -2250,7 +2250,7 @@ mod tests {
             net_distributable_silver: 9_750_000,
             input_json: "{}".to_string(),
             result_json: "{}".to_string(),
-            discord_markdown: "**Pandora**".to_string(),
+            discord_markdown: "**Endurance**".to_string(),
             created_at: "2026-12-26T18:00:00Z".to_string(),
         };
         db.save_split_record(&rec).expect("save split record");

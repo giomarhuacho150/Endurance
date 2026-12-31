@@ -4255,7 +4255,7 @@ pub fn classify_chest_rarity(
     }
 }
 
-/// Formats a single decoded Photon message for the opt-in `pandora_events_debug.log` file.
+/// Formats a single decoded Photon message for the opt-in `endurance_events_debug.log` file.
 pub fn format_debug_log_line(
     msg: &PhotonMessage,
     ignored_event_codes: &[i32],

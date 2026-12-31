@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 import { TEXT } from "./i18n";
 import { api } from "./tauri";
 

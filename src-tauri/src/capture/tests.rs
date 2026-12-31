@@ -735,7 +735,7 @@ fn tracker_syncs_party_and_tracks_combat_damage_healing_and_loot() {
 #[test]
 fn external_photon_events_json_override_and_debug_logger_filtering_work() {
     let tmp_dir = std::env::temp_dir().join(format!(
-        "pandora_opcodes_test_{}",
+        "endurance_opcodes_test_{}",
         uuid::Uuid::new_v4()
     ));
     std::fs::create_dir_all(&tmp_dir).expect("create temp dir");
@@ -916,8 +916,8 @@ fn permission_diagnostics_handle_linux_appimage_native_and_windows_wpcap_cleanly
     let appimage_diag = build_permission_diagnostic_for_env(
         "linux",
         true,
-        "/tmp/.mount_Pandor123/usr/bin/pandora",
-        Some("/home/user/Downloads/Pandora_1.0.0_amd64.AppImage"),
+        "/tmp/.mount_Endura123/usr/bin/endurance",
+        Some("/home/user/Downloads/Endurance_1.0.0_amd64.AppImage"),
         true,
     );
     assert!(appimage_diag.is_appimage);
@@ -931,7 +931,7 @@ fn permission_diagnostics_handle_linux_appimage_native_and_windows_wpcap_cleanly
     let native_diag = build_permission_diagnostic_for_env(
         "linux",
         true,
-        "/usr/bin/pandora",
+        "/usr/bin/endurance",
         None,
         true,
     );
@@ -941,13 +941,13 @@ fn permission_diagnostics_handle_linux_appimage_native_and_windows_wpcap_cleanly
         .command_hint
         .as_deref()
         .unwrap_or("")
-        .contains("setcap cap_net_raw,cap_net_admin=eip \"/usr/bin/pandora\""));
+        .contains("setcap cap_net_raw,cap_net_admin=eip \"/usr/bin/endurance\""));
 
     // 3. Windows provides clean Npcap download guidance & URL
     let win_diag = build_permission_diagnostic_for_env(
         "windows",
         true,
-        r"C:\Program Files\Pandora\Pandora.exe",
+        r"C:\Program Files\Endurance\Endurance.exe",
         None,
         false,
     );
@@ -3383,10 +3383,10 @@ fn setup_guide_requires_a_real_path_and_escapes_shell_syntax() {
     let hint = |path| guide("linux", true, path, None, false).command_hint;
     assert!(hint("").is_none());
     assert!(hint("/bad\npath").is_none());
-    let special = "/opt/my games/$HOME/\"quote\"/`id`/pandora";
+    let special = "/opt/my games/$HOME/\"quote\"/`id`/endurance";
     assert_eq!(
         hint(special).as_deref(),
-        Some(r#"sudo setcap cap_net_raw,cap_net_admin=eip "/opt/my games/\$HOME/\"quote\"/\`id\`/pandora""#)
+        Some(r#"sudo setcap cap_net_raw,cap_net_admin=eip "/opt/my games/\$HOME/\"quote\"/\`id\`/endurance""#)
     );
     let appimage = guide("linux", true, "/tmp/.mount_X/usr/bin/custom-name", Some("/tmp/My Game.AppImage"), false);
     assert!(appimage.command_hint.unwrap().ends_with("\"squashfs-root/usr/bin/custom-name\""));

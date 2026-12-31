@@ -42,15 +42,15 @@ test("SemVer comparison handles patch, major, equal, prerelease, and invalid ver
   assert.equal(formatInstallerBytes(24 * 1024 * 1024, "en"), "24.0 MB");
 });
 
-test("version is aligned to 0.9.0 across package.json, Cargo.toml, and tauri.conf.json", () => {
+test("version is aligned to 0.9.0-beta.1 across package.json, Cargo.toml, and tauri.conf.json", () => {
   const pkg = JSON.parse(readFileSync("package.json", "utf8"));
   const tauri = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf8"));
   const cargo = readFileSync("src-tauri/Cargo.toml", "utf8");
   const cargoVersion = cargo.match(/^version\s*=\s*"([^"]+)"/m)?.[1];
 
-  assert.equal(pkg.version, "0.9.0");
-  assert.equal(tauri.version, "0.9.0");
-  assert.equal(cargoVersion, "0.9.0");
+  assert.equal(pkg.version, "0.9.0-beta.1");
+  assert.equal(tauri.version, "0.9.0-beta.1");
+  assert.equal(cargoVersion, "0.9.0-beta.1");
 });
 
 test("official female avatars, Albion UI icons, and CombatLoot item icons resolve cleanly", () => {

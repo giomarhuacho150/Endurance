@@ -18,7 +18,7 @@ import {
   type CardTint,
 } from "../lib/layoutPrefs";
 import { SlidingIndicator } from "./TopNav";
-import type { Language } from "../types/pandora";
+import type { Language } from "../types/endurance";
 
 export function PageHeader({
   title,
@@ -87,7 +87,7 @@ export function SubTabBar<T extends string>({
               role="tab"
               aria-selected={active}
               onClick={() => onChange(tab.id)}
-              className={`pandora-press group relative inline-flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-[13.5px] ${
+              className={`endurance-press group relative inline-flex shrink-0 items-center gap-2 px-3.5 py-2.5 text-[13.5px] ${
                 active
                   ? "font-semibold text-white"
                   : "font-medium text-zinc-400 hover:bg-white/[0.03] hover:text-zinc-200"

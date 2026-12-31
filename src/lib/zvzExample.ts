@@ -1,7 +1,7 @@
 import { createExampleParty } from "./party.ts";
 import { boundKind, freezeOfficerLoot } from "./zvz.ts";
 import { LOOT_NAMES } from "./i18n.ts";
-import type { Language, PartyLootFeedItem, ZvzLoot, ZvzSnapshot } from "../types/pandora";
+import type { Language, PartyLootFeedItem, ZvzLoot, ZvzSnapshot } from "../types/endurance";
 import type { SplitChestSnapshot } from "../components/SplitChest";
 
 export function createZvZParty(now = Date.now()) {
@@ -111,7 +111,7 @@ export function ctaChest(language: Language, snapshot: ZvzSnapshot, initialRevie
   const { members, feed, names, silver } = freezeOfficerLoot(snapshot);
   const chest: SplitChestSnapshot = {
     ...sampleLog(language, feed, true), activity: "zvz", initialReview, members,
-    officer: true, zone: "Avalanche Ravine", objectives: snapshot.chests_opened, guild: names,
+    officer: true, objectives: snapshot.chests_opened, guild: names,
   };
   return { names, silver, chest, missing: [] };
 }

@@ -92,7 +92,7 @@ import type {
   PlayerProfileSnapshot,
   SuspiciousWithdrawal,
   ZvzSnapshot,
-} from "../types/pandora";
+} from "../types/endurance";
 
 interface CombatLootViewProps {
   language: Language;
@@ -1209,7 +1209,7 @@ export function CombatLootView({
           studioOpen ? "pointer-events-none opacity-0" : "opacity-100"
         }`}
       >
-        <section className="pandora-glass relative flex flex-col justify-end overflow-hidden rounded-2xl p-[clamp(24px,3vw,60px)]">
+        <section className="endurance-glass relative flex flex-col justify-end overflow-hidden rounded-2xl p-[clamp(24px,3vw,60px)]">
           {!studioOpen && (
             <div className="absolute inset-px overflow-hidden rounded-[inherit] opacity-80 saturate-50">
               <BannerArt src="/assets/banners/wallpaper-crystal-league.jpg" />
@@ -1265,7 +1265,7 @@ export function CombatLootView({
       <section
         className={
           expanded
-            ? "pandora-glass flex flex-col justify-center gap-7 rounded-2xl px-6 py-5 2xl:px-10"
+            ? "endurance-glass flex flex-col justify-center gap-7 rounded-2xl px-6 py-5 2xl:px-10"
             : "flex shrink-0 items-center gap-3 pt-4"
         }
       >
@@ -1428,9 +1428,9 @@ export function CombatLootView({
                     key={key}
                     type="button"
                     onClick={() => setRowFilter(key)}
-                    className={`relative pandora-sunlight-hover tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold ${
+                    className={`relative endurance-sunlight-hover tabular-nums rounded-md px-2.5 py-1 text-[12px] font-semibold ${
                       rowFilter === key
-                        ? "pandora-sunlight-active text-zinc-50"
+                        ? "endurance-sunlight-active text-zinc-50"
                         : "text-zinc-300 hover:text-zinc-50"
                     }`}
                   >
@@ -1666,7 +1666,7 @@ export function CombatLootView({
   function renderPartyHistoryCard() {
     return (
       <div className="flex min-h-0 flex-1 flex-col gap-4">
-        <div className="pandora-glass shrink-0 space-y-3 rounded-2xl p-4">
+        <div className="endurance-glass shrink-0 space-y-3 rounded-2xl p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <History className="h-4 w-4 text-zinc-400" />
@@ -1698,7 +1698,7 @@ export function CombatLootView({
                 type="button"
                 aria-pressed={pingFilter === filter}
                 onClick={() => setPingFilter(filter)}
-                className={`pandora-press relative pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white aria-pressed:text-zinc-50 ${pingFilter === filter ? "pandora-sunlight-active" : ""}`}
+                className={`endurance-press relative endurance-sunlight-hover rounded-full px-3 py-1.5 text-xs font-semibold text-zinc-300 hover:text-white aria-pressed:text-zinc-50 ${pingFilter === filter ? "endurance-sunlight-active" : ""}`}
               >
                 {filter === "all" ? (isEs ? "Todos" : "All") : activityLabel(filter, language)}
               </button>
@@ -1708,7 +1708,7 @@ export function CombatLootView({
 
         {filteredPings.length === 0 ? (
           <InlineEmptyState
-            className="pandora-glass min-h-32 justify-center! rounded-2xl"
+            className="endurance-glass min-h-32 justify-center! rounded-2xl"
             message={
               pingHistory.length === 0
                 ? isEs
@@ -1746,7 +1746,7 @@ export function CombatLootView({
               return (
                 <article
                   key={ping.id}
-                  className="pandora-glass flex min-w-0 flex-col gap-4 rounded-2xl p-5"
+                  className="endurance-glass flex min-w-0 flex-col gap-4 rounded-2xl p-5"
                 >
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -1839,7 +1839,7 @@ export function CombatLootView({
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <nav
           aria-label={t.combatNav}
-          className="pandora-glass relative isolate grid min-w-[300px] grid-cols-3 items-center rounded-full p-1"
+          className="endurance-glass relative isolate grid min-w-[300px] grid-cols-3 items-center rounded-full p-1"
         >
           <span
             aria-hidden="true"
@@ -1860,7 +1860,7 @@ export function CombatLootView({
                 setSubTab(id);
                 setDetail(null);
               }}
-              className="pandora-press relative z-10 flex items-center justify-center gap-2 rounded-full px-5 py-2 text-[13px] font-semibold whitespace-nowrap text-slate-300 motion-safe:transition-colors hover:text-white aria-pressed:text-white xl:px-6"
+              className="endurance-press relative z-10 flex items-center justify-center gap-2 rounded-full px-5 py-2 text-[13px] font-semibold whitespace-nowrap text-slate-300 motion-safe:transition-colors hover:text-white aria-pressed:text-white xl:px-6"
             >
               {label}
               {id === "party" && partyCount > 0 && (
@@ -1871,7 +1871,7 @@ export function CombatLootView({
         </nav>
         {example ? (
           <button type="button" onClick={() => setExample(null)}
-            className="pandora-press inline-flex items-center gap-1.5 rounded-full border border-white/[0.16] bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-zinc-100 hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white">
+            className="endurance-press inline-flex items-center gap-1.5 rounded-full border border-white/[0.16] bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-zinc-100 hover:border-white/[0.24] hover:bg-white/[0.12] hover:text-white">
             <X size={14} /> {isEs ? "Salir de ejemplo" : "Exit example"}
           </button>
         ) : renderLiveStatusCluster(subTab !== "party")}
@@ -1880,7 +1880,7 @@ export function CombatLootView({
       {profileMismatch && (
         <div
           role="status"
-          className="pandora-glass mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.07] px-4 py-2.5 text-[13px] text-zinc-100"
+          className="endurance-glass mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.07] px-4 py-2.5 text-[13px] text-zinc-100"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" aria-hidden />
@@ -1973,7 +1973,7 @@ export function CombatLootView({
               </button>
             )}
             <div className="min-h-0 overflow-y-auto">
-              <section className="pandora-glass rounded-2xl">{renderChestAudit()}</section>
+              <section className="endurance-glass rounded-2xl">{renderChestAudit()}</section>
             </div>
           </>
         ) : inParty ? (
@@ -2000,9 +2000,9 @@ export function CombatLootView({
         <div
           role="dialog"
           aria-modal="true"
-          className="pandora-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
+          className="endurance-scrim fixed inset-0 z-50 flex items-center justify-center p-4"
         >
-          <div className="pandora-glass-elevated w-full max-w-[600px] overflow-hidden rounded-xl">
+          <div className="endurance-glass-elevated w-full max-w-[600px] overflow-hidden rounded-xl">
             <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <ClipboardPaste className="h-4 w-4 text-zinc-400" />
@@ -2032,9 +2032,9 @@ export function CombatLootView({
                       key={key}
                       type="button"
                       onClick={() => setTimePreset(key)}
-                      className={`relative pandora-sunlight-hover rounded-md px-2.5 py-1 text-[12px] font-medium ${
+                      className={`relative endurance-sunlight-hover rounded-md px-2.5 py-1 text-[12px] font-medium ${
                         activeTimeFilter.period === key
-                          ? "pandora-sunlight-active font-semibold text-zinc-50"
+                          ? "endurance-sunlight-active font-semibold text-zinc-50"
                           : "text-zinc-300 hover:bg-white/[0.07] hover:text-zinc-50"
                       }`}
                     >
@@ -2156,13 +2156,13 @@ function SavedReceiptModal({
       onClick={(event) => {
         if (!editing && event.target === event.currentTarget) onClose();
       }}
-      className="pandora-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-zinc-100"
+      className="endurance-modal-dialog fixed inset-0 m-0 flex h-screen max-h-none w-screen max-w-none items-center justify-center border-0 bg-transparent p-4 text-zinc-100"
     >
       <div
         aria-hidden="true"
-        className="pandora-modal-scrim pointer-events-none fixed inset-0"
+        className="endurance-modal-scrim pointer-events-none fixed inset-0"
       />
-      <div className="pandora-obsidian-shell relative z-10 flex max-h-[92vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-2xl">
+      <div className="endurance-obsidian-shell relative z-10 flex max-h-[92vh] w-[min(640px,92vw)] flex-col overflow-hidden rounded-2xl">
         <header className="flex shrink-0 items-center gap-2 border-b border-white/10 bg-white/[0.03] px-5 py-3">
           <Coins className="size-4 text-zinc-400" />
           <h2 id="saved-receipt-title" className="flex-1 text-sm font-semibold">

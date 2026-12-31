@@ -362,6 +362,22 @@ fn heading_and_ledger(svg: &mut Svg, receipt: &Receipt, entries: &[&super::Entry
     }
     svg.rule(EDGE, 134, frame - 2 * EDGE, 1, 0.22);
 
+    if receipt.deposit {
+        svg.text(if es { "Depósito en el banco del gremio" } else { "Guild bank deposit" },
+            (EDGE, 174), MEDIUM, 22., SOFT, frame - 2 * EDGE);
+        svg.write(&format_silver(receipt.total, lang), (EDGE, 230), (MONEY, 64., PEARL),
+            frame - 2 * EDGE, "start", true);
+        svg.rule(EDGE, 276, frame - 2 * EDGE, 1, 0.18);
+        for (x, label, amount) in [
+            (EDGE, if es { "Participantes" } else { "Participants" }, i64::from(receipt.players)),
+            (frame / 2, if es { "Cofres abiertos" } else { "Chests opened" }, receipt.base),
+        ] {
+            svg.text(label, (x, 318), MEDIUM, 21., SOFT, 280);
+            svg.write(&format_silver(amount, lang), (x + 340, 318), (DISPLAY, 29., PEARL), 120, "end", true);
+        }
+        return;
+    }
+
     // Tier 1 Hero KPI: Refined Base pay per player scale + Participants on the right,
     // backed by a subtle translucent obsidian glass strip for snow/sky readability.
     let hero_w = frame - 2 * EDGE;
@@ -648,6 +664,7 @@ fn missing_items(svg: &mut Svg, receipt: &Receipt, layout: &Layout, title: &str)
 
 pub(super) fn foreground_svg(receipt: &Receipt) -> Result<(String, Layout), String> {
     if receipt.summary.len() > 32 || FONTS.faces().count() != 5
+        || (receipt.deposit && (receipt.audit || !receipt.payouts.is_empty() || !receipt.summary.is_empty()))
         || receipt.audit != receipt.headings.is_some()
         || (receipt.audit && receipt.summary.len() > 3)
     {

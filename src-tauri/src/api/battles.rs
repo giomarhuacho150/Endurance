@@ -2198,6 +2198,18 @@ mod tests {
     }
 
     #[test]
+    fn mudos_representative_matches_on_feed_and_detail() {
+        let raw = r#"{"id":28,"guilds":{
+            "a":{"name":"VATOS LOCOS","alliance":"MUDOS","players":28,"kills":9,"killFame":2690000},
+            "b":{"name":"EL WEBO MIO","alliance":"MUDOS","players":28,"kills":18,"killFame":4490000}
+        }}"#;
+        let list = parse_battles_list_json(&format!("[{raw}]"), None).unwrap();
+        let detail = parse_battle_detail_json(raw, AlbionServer::Americas).unwrap();
+        assert_eq!(detail.matchup_label, "[MUDOS] EL WEBO MIO");
+        assert_eq!(list[0].side_a, detail.side_a);
+    }
+
+    #[test]
     fn alliance_headline_prioritizes_players_then_kills_then_fame_then_name() {
         let raw = r#"{"id":29,"guilds":{
             "a":{"name":"Small","alliance":"A","players":27,"kills":50,"killFame":900},

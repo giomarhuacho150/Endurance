@@ -124,6 +124,31 @@ struct RawAoWorldCluster {
     unique_name: Option<String>,
     #[serde(rename = "DisplayString", default)]
     display_string: Option<String>,
+    #[serde(rename = "Tier", alias = "tier", alias = "@tier", default, deserialize_with = "deserialize_optional_string")]
+    tier: Option<String>,
+}
+
+// String entries keep pre-tier world caches readable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum WorldZone {
+    Name(String),
+    Tiered { name: String, tier: u8 },
+}
+
+impl WorldZone {
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Name(name) | Self::Tiered { name, .. } => name,
+        }
+    }
+}
+
+fn cluster_tier(token: &str) -> Option<u8> {
+    token.split(['_', '@', '-']).find_map(|part| match part.as_bytes() {
+        [b'T' | b't', n @ b'1'..=b'8'] => Some(n - b'0'),
+        _ => None,
+    })
 }
 
 fn deserialize_optional_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
@@ -169,7 +194,7 @@ struct CatalogInner {
     by_id: HashMap<String, usize>,
     by_name: HashMap<String, Option<usize>>,
     by_index: HashMap<i32, String>,
-    world_zones: HashMap<String, String>,
+    world_zones: HashMap<String, WorldZone>,
     source: CatalogSource,
     updated_at: Option<i64>,
 }
@@ -178,7 +203,7 @@ impl CatalogInner {
     fn from_items(
         items: Vec<CatalogItem>,
         by_index: HashMap<i32, String>,
-        world_zones: HashMap<String, String>,
+        world_zones: HashMap<String, WorldZone>,
         source: CatalogSource,
         updated_at: Option<i64>,
     ) -> Self {
@@ -390,7 +415,15 @@ impl ItemCatalog {
             .world_zones
             .get(key)
             .or_else(|| guard.world_zones.get(&key.to_ascii_uppercase()))
-            .cloned()
+            .map(|zone| zone.name().to_owned())
+    }
+
+    pub fn resolve_cluster_tier(&self, id: &str) -> Option<u8> {
+        let guard = self.inner.read().unwrap_or_else(|e| e.into_inner());
+        match guard.world_zones.get(&id.trim().to_ascii_uppercase()) {
+            Some(WorldZone::Tiered { tier, .. }) if (1..=8).contains(tier) => Some(*tier),
+            _ => cluster_tier(id),
+        }
     }
 
     /// Resolves a numeric Albion item index (as sent over live game network packets) to its UniqueName.
@@ -1162,6 +1195,7 @@ pub fn is_tradable_catalog_item(item_id: &str, name_en: &str, name_es: &str) -> 
 
 pub const ENCHANTABLE_RESOURCE_STEMS: &[&str] = &[
     "ORE",
+    "ROCK",
     "WOOD",
     "FIBER",
     "HIDE",
@@ -1430,7 +1464,6 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
         "VANITY_",
         "SKIN_",
         "UNIQUE_GVGTOKEN_",
-        "ROCK",
         "STONEBLOCK",
         "CARROT",
         "BEAN",
@@ -1488,7 +1521,7 @@ fn is_non_enchantable_misc(rest: &str) -> bool {
 
 /// Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
 /// - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
-///   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+///   runes/souls/relics, stone blocks, tomes, journals, and T1–T3 gear/resources/potions.
 /// - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
 /// - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
 pub fn item_max_enchantment(item_id: &str) -> u8 {
@@ -1509,7 +1542,7 @@ pub fn item_max_enchantment(item_id: &str) -> u8 {
 }
 
 /// Returns `false` for mounts, repair/tracking kits (`TOOL_`), gatherer gear, journals, books, tomes,
-/// artifacts, stone (`ROCK`/`STONEBLOCK`), runes/souls/relics, and other non-enchantable Albion items.
+/// artifacts, stone blocks, runes/souls/relics, and other non-enchantable Albion items.
 pub fn item_supports_enchantment(item_id: &str) -> bool {
     item_max_enchantment(item_id) > 0
 }
@@ -2005,14 +2038,14 @@ fn save_index_cache_file(path: &Path, map: &HashMap<i32, String>) -> std::io::Re
     Ok(())
 }
 
-fn load_world_zones_cache_file(path: &Path) -> Option<HashMap<String, String>> {
+fn load_world_zones_cache_file(path: &Path) -> Option<HashMap<String, WorldZone>> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
 fn save_world_zones_cache_file(
     path: &Path,
-    map: &HashMap<String, String>,
+    map: &HashMap<String, WorldZone>,
 ) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -2026,7 +2059,7 @@ fn save_world_zones_cache_file(
 }
 
 /// Parses Albion Online `formatted/world.json` from ao-bin-dumps into a cluster ID -> display name map.
-pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, serde_json::Error> {
+pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, WorldZone>, serde_json::Error> {
     let raw_clusters: Vec<RawAoWorldCluster> = serde_json::from_str(raw_json)?;
     let mut map = HashMap::with_capacity(raw_clusters.len());
     for cluster in raw_clusters {
@@ -2050,7 +2083,15 @@ pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, se
                     .filter(|s| !s.is_empty())
             });
         if let Some(name) = label {
-            map.insert(index, name.to_string());
+            let tier = cluster.tier.as_deref()
+                .and_then(|s| s.trim().trim_start_matches(['t', 'T']).parse::<u8>().ok())
+                .filter(|t| (1..=8).contains(t))
+                .or_else(|| cluster.unique_name.as_deref().and_then(cluster_tier));
+            let zone = match tier {
+                Some(tier) => WorldZone::Tiered { name: name.into(), tier },
+                None => WorldZone::Name(name.into()),
+            };
+            map.insert(index, zone);
         }
     }
     Ok(map)
@@ -2058,7 +2099,7 @@ pub fn parse_ao_world_json(raw_json: &str) -> Result<HashMap<String, String>, se
 
 /// Offline world cluster fallback for cities, portals, and common zones before the full
 /// remote `world.json` finishes syncing.
-pub fn bundled_fallback_world_zones() -> HashMap<String, String> {
+pub fn bundled_fallback_world_zones() -> HashMap<String, WorldZone> {
     HashMap::from([
         ("0000".to_string(), "Swamp Cross".to_string()),
         ("0007".to_string(), "Thetford".to_string()),
@@ -2084,7 +2125,7 @@ pub fn bundled_fallback_world_zones() -> HashMap<String, String> {
         ("4317".to_string(), "Unhallowed Cloister".to_string()),
         ("5000".to_string(), "Brecilien".to_string()),
         ("5003".to_string(), "Brecilien".to_string()),
-    ])
+    ]).into_iter().map(|(id, name)| (id, WorldZone::Name(name))).collect()
 }
 
 /// Small offline index fallback for starter resources & artifact drops before the full remote
@@ -2572,7 +2613,7 @@ mod tests {
         assert!(!item_supports_enchantment("T8_JOURNAL_WARRIOR_EMPTY"));
         assert!(!item_supports_enchantment("T4_SKILLBOOK_STANDARD"));
         assert!(!item_supports_enchantment("T8_ARTEFACT_2H_CLEAVER_HELL"));
-        assert!(!item_supports_enchantment("T8_ROCK"));
+        assert!(item_supports_enchantment("T8_ROCK"));
         assert!(!item_supports_enchantment("T8_STONEBLOCK"));
         assert!(!item_supports_enchantment("T8_RUNE"));
         assert!(!item_supports_enchantment("T8_SOUL"));
@@ -2644,7 +2685,7 @@ mod tests {
         // Non-enchantable items strip enchantment completely
         assert_eq!(build_enchanted_item_id("T6_MOUNT_DIREWOLF", 2), "T6_MOUNT_DIREWOLF");
         assert_eq!(build_enchanted_item_id("T8_2H_TOOL_TRACKING", 3), "T8_2H_TOOL_TRACKING");
-        assert_eq!(build_enchanted_item_id("T6_ROCK", 1), "T6_ROCK");
+        assert_eq!(build_enchanted_item_id("T6_ROCK", 1), "T6_ROCK_LEVEL1@1");
         assert_eq!(build_enchanted_item_id("T6_STONEBLOCK", 2), "T6_STONEBLOCK");
         assert_eq!(build_enchanted_item_id("T3_ORE", 1), "T3_ORE");
 

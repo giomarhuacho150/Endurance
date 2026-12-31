@@ -279,7 +279,10 @@ pub struct HarvestFinishedMapping {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default = "default_take_silver")]
 pub struct TakeSilverMapping {
+    pub timestamp_key: u8,
+    pub target_key: u8,
     pub event_codes: Vec<i32>,
     pub object_id_keys: Vec<u8>,
     pub amount_keys: Vec<u8>,
@@ -289,6 +292,8 @@ pub struct TakeSilverMapping {
 // Existing override files predate TakeSilver.
 fn default_take_silver() -> TakeSilverMapping {
     TakeSilverMapping {
+        timestamp_key: 1,
+        target_key: 2,
         event_codes: vec![62],
         object_id_keys: vec![0],
         amount_keys: vec![3],
@@ -404,6 +409,50 @@ pub struct SimpleEventMapping {
     pub event_codes: Vec<i32>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SilverSpentMapping {
+    pub balance_events: Vec<i32>,
+    pub actor_key: u8,
+    pub balance_key: u8,
+    pub join_balance_key: u8,
+    pub building_events: Vec<i32>,
+    pub action_key: u8,
+    pub repair_actions: Vec<i64>,
+    pub station_actions: Vec<i64>,
+    pub purchase_ops: Vec<i32>,
+    pub buy_order_list_ops: Vec<i32>,
+    pub orders_key: u8,
+    pub instant_sale_ops: Vec<i32>,
+    pub order_id_key: u8,
+    pub sale_quantity_key: u8,
+    pub trade_update_events: Vec<i32>,
+    pub trade_id_key: u8,
+    pub trade_local_key: u8,
+    pub trade_partner_key: u8,
+    pub trade_events: Vec<i32>,
+    pub tax_ops: Vec<i32>,
+    pub other_ops: Vec<i32>,
+}
+
+impl Default for SilverSpentMapping {
+    fn default() -> Self {
+        Self {
+            balance_events: vec![81], actor_key: 0, balance_key: 1, join_balance_key: 33,
+            building_events: vec![66], action_key: 4, repair_actions: vec![2], station_actions: vec![1],
+            purchase_ops: vec![80, 83, 261, 459],
+            buy_order_list_ops: vec![82], orders_key: 0,
+            instant_sale_ops: vec![315], order_id_key: 1, sale_quantity_key: 4,
+            trade_update_events: vec![178],
+            trade_id_key: 0,
+            trade_local_key: 2,
+            trade_partner_key: 4,
+            trade_events: vec![179],
+            tax_ops: vec![79, 85, 88, 489], other_ops: vec![201],
+        }
+    }
+}
+
 /// Externalizable mapping of Albion Online Photon event/operation codes and parameter keys.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PhotonEventsConfig {
@@ -431,6 +480,8 @@ pub struct PhotonEventsConfig {
     pub harvest_finished: HarvestFinishedMapping,
     #[serde(default = "default_take_silver")]
     pub take_silver: TakeSilverMapping,
+    #[serde(default)]
+    pub silver_spent: SilverSpentMapping,
     pub other_grabbed_loot: OtherGrabbedLootMapping,
     pub new_loot: NewLootMapping,
     pub attach_item_container: AttachItemContainerMapping,
@@ -467,6 +518,7 @@ impl Default for PhotonEventsConfig {
             inventory_batch: default_inventory_batch(),
             harvest_finished: HarvestFinishedMapping::default(),
             take_silver: default_take_silver(),
+            silver_spent: SilverSpentMapping::default(),
             other_grabbed_loot: OtherGrabbedLootMapping::default(),
             new_loot: NewLootMapping::default(),
             attach_item_container: AttachItemContainerMapping::default(),

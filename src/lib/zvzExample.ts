@@ -111,7 +111,7 @@ export function ctaChest(language: Language, snapshot: ZvzSnapshot, initialRevie
   const { members, feed, names, silver } = freezeOfficerLoot(snapshot);
   const chest: SplitChestSnapshot = {
     ...sampleLog(language, feed, true), activity: "zvz", initialReview, members,
-    officer: true, objectives: snapshot.chests_opened, guild: names,
+    officer: true, zone: "Avalanche Ravine", objectives: snapshot.chests_opened, guild: names,
   };
   return { names, silver, chest, missing: [] };
 }

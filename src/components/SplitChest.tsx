@@ -22,7 +22,7 @@ import {
   withdrawalLabel,
   lootOverview,
   resolveAuditIconId,
-  reviewPlayers,
+  auditRows, reviewPlayers,
   type PlayerReview,
 } from "../lib/chestReview";
 import { ChestPlayerDetails } from "./ChestPlayerDetails";
@@ -57,11 +57,11 @@ import {
 } from "../lib/partyAudit";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { GlassSelect } from "./GlassSelect";
-import { SlidingIndicator } from "./TopNav";
 
 export interface SplitChestSnapshot extends PartyAuditSource {
   sample?: boolean;
   officer?: boolean;
+  zone?: string | null;
   activeParty?: string[];
   guildName?: string;
   initialReview?: boolean;
@@ -94,7 +94,7 @@ type WindowSelection =
   | { kind: "window"; id: string; start: string; end: string }
   | { kind: "custom"; start: string; end: string };
 
-type ReviewTab = "missing" | "delivered";
+type ReviewTab = "missing" | "all";
 
 interface CardThumbnail {
   key: string;
@@ -232,8 +232,8 @@ export const SplitChest = memo(function SplitChest({
   const [showCustomRange, setShowCustomRange] = useState(false);
   const [customStart, setCustomStart] = useState("");
   const [customEnd, setCustomEnd] = useState("");
-  const [reviewTab, setReviewTab] = useState<ReviewTab>("missing");
-  const userChoseTabRef = useRef(false);
+  const [reviewTab, setReviewTab] = useState<ReviewTab>("all");
+
   const [playerQuery, setPlayerQuery] = useState("");
   const t = TEXT[language];
   const activity = selectedActivity ?? chest.activity;
@@ -350,7 +350,7 @@ export const SplitChest = memo(function SplitChest({
     setAppending(false);
     const next = append ? appendChestPage(raw, text) : text;
     if (next === raw) return;
-    userChoseTabRef.current = false;
+    setReviewTab("all");
     if (!append || selection.kind === "window") {
       setSelection({ kind: "auto" });
       setShowCustomRange(false);
@@ -462,13 +462,6 @@ export const SplitChest = memo(function SplitChest({
       );
       if (cancelled) return;
 
-      const reviewed = reviewPlayers(nextReport);
-      const missingCount = reviewed.filter((p) => p.status === 0).length;
-      const deliveredCount = reviewed.length - missingCount;
-      if (!userChoseTabRef.current) {
-        setReviewTab(missingCount > 0 || deliveredCount === 0 ? "missing" : "delivered");
-      }
-
       setResult({
         selection,
         report: nextReport,
@@ -536,21 +529,14 @@ export const SplitChest = memo(function SplitChest({
   }, [report, hasLog, chest.members, bound, onSync]);
 
   const players = useMemo(() => (report ? reviewPlayers(report) : []), [report]);
-  const missingPlayers = useMemo(
-    () => players.filter((p) => p.status === 0),
-    [players],
-  );
-  const deliveredPlayers = useMemo(
-    () => players.filter((p) => p.status !== 0),
-    [players],
-  );
-
+  const missingPlayers = useMemo(() => auditRows(players, true), [players]);
+  const filteredRoster = reviewTab === "missing" ? missingPlayers : players;
   const visiblePlayers = useMemo(() => {
-    const source = reviewTab === "missing" ? missingPlayers : deliveredPlayers;
+    const source = filteredRoster;
     const q = playerQuery.trim().toLowerCase();
     if (!q) return source;
     return source.filter((p) => p.name.toLowerCase().includes(q));
-  }, [reviewTab, missingPlayers, deliveredPlayers, playerQuery]);
+  }, [filteredRoster, playerQuery]);
 
   // Resolve real Albion icons for item-first player cards & opened detail drawer.
   useEffect(() => {
@@ -628,8 +614,8 @@ export const SplitChest = memo(function SplitChest({
   const selected = players.find((p) => p.key === detail);
 
   const [exportingAudit, setExportingAudit] = useState(false);
-  const [savedAudit, setSavedAudit] = useState<{ report: AuditReport; folder: string }>();
-  const savedFolder = savedAudit?.report === report ? savedAudit?.folder : undefined;
+  const [savedAudit, setSavedAudit] = useState<{ report: AuditReport; tab: ReviewTab; folder: string }>();
+  const savedFolder = savedAudit?.report === report && savedAudit?.tab === reviewTab ? savedAudit.folder : undefined;
   useEffect(() => {
     if (!savedAudit) return;
     const timer = setTimeout(() => setSavedAudit(undefined), 3000);
@@ -644,9 +630,9 @@ export const SplitChest = memo(function SplitChest({
     setExportingAudit(true);
     try {
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " · ") + " UTC";
-      const sheet = auditReceiptSpec(report, activity, language, title, chest.guildName, objectives, stamp);
+      const sheet = auditReceiptSpec(report, activity, language, title, chest.guildName, objectives, stamp, reviewTab === "missing");
       const folder = await downloadAuditPng(sheet, activity);
-      if (latestReport.current === report) setSavedAudit({ report, folder });
+      if (latestReport.current === report) setSavedAudit({ report, folder, tab: reviewTab });
     } catch {
       if (latestReport.current === report) setNotice(t.officerAuditError);
     } finally {
@@ -938,7 +924,7 @@ export const SplitChest = memo(function SplitChest({
           </div>
           {report && players.length > 0 && (
             <button type="button" className="pandora-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
-              aria-live="polite" disabled={exportingAudit || !!savedFolder} onClick={() => void exportSheet()}>
+              aria-live="polite" disabled={exportingAudit || !!savedFolder || !filteredRoster.length} onClick={() => void exportSheet()}>
               {savedFolder ? <>{t.auditSaved}<Check size={15} /></> : <>
                 <Download size={15} />{exportingAudit ? t.auditGenerating : t.officerAuditPng}
               </>}
@@ -964,34 +950,22 @@ export const SplitChest = memo(function SplitChest({
         {hasLog && players.length > 0 && (
           <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
             <div
-              role="tablist"
+              role="group"
               aria-label={es ? "Estado de jugadores" : "Player audit status"}
-              className="relative inline-flex items-center gap-1 rounded-full bg-white/[0.05] p-1"
+              className="flex items-center gap-5 text-[13px]"
             >
-              <SlidingIndicator active={reviewTab} />
               {(
                 [
-                  [
-                    "missing",
-                    `${t.chestPendingTab} (${missingPlayers.length})`,
-                  ],
-                  [
-                    "delivered",
-                    `${t.chestDeliveredTab} (${deliveredPlayers.length})`,
-                  ],
+                  ["all", t.auditAll + " · " + players.length],
+                  ["missing", t.pendingOnly + " · " + missingPlayers.length],
                 ] as const
               ).map(([tabId, label]) => (
                 <button
                   key={tabId}
                   type="button"
-                  role="tab"
-                  data-tab={tabId}
-                  aria-selected={reviewTab === tabId}
-                  onClick={() => {
-                    userChoseTabRef.current = true;
-                    setReviewTab(tabId);
-                  }}
-                  className="pandora-press relative rounded-full px-4 py-1.5 text-[12.5px] font-semibold text-zinc-300 hover:text-white aria-selected:text-white"
+                  aria-pressed={reviewTab === tabId}
+                  onClick={() => setReviewTab(tabId)}
+                  className="border-b border-transparent py-2 font-medium text-zinc-400 hover:text-white aria-pressed:border-sapphire aria-pressed:text-sapphire"
                 >
                   {label}
                 </button>
@@ -1066,18 +1040,17 @@ export const SplitChest = memo(function SplitChest({
                         ? "Todos los depósitos están al día"
                         : "All deposits accounted for"}
                     </p>
-                    {deliveredPlayers.length > 0 && (
+                    {players.length > 0 && (
                       <button
                         type="button"
                         onClick={() => {
-                          userChoseTabRef.current = true;
-                          setReviewTab("delivered");
+                          setReviewTab("all");
                         }}
                         className="wl-btn-secondary rounded-lg px-3.5 py-1.5 text-xs"
                       >
                         {es
-                          ? `Ver ${deliveredPlayers.length} entregados`
-                          : `View ${deliveredPlayers.length} delivered`}
+                          ? `Ver ${players.length} entregados`
+                          : `View ${players.length} delivered`}
                       </button>
                     )}
                   </>

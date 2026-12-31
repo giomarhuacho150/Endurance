@@ -2,6 +2,7 @@ pub mod debug;
 pub mod helper;
 pub mod opcodes;
 pub mod photon;
+mod silver;
 pub mod source;
 pub mod tracker;
 pub mod zvz;
@@ -846,8 +847,6 @@ fn run_capture_loop_with_source(
                         pending_combat_emit = false;
                     }
                 }
-                last_packet_at_ms = Some(now_ms);
-
                 let messages = decoder.decode_udp_payload(
                     datagram.src_port,
                     datagram.dst_port,
@@ -874,8 +873,11 @@ fn run_capture_loop_with_source(
                     if guard.generation() != generation {
                         continue;
                     }
-                    let mut s_changed =
-                        guard.observe_packet_server(datagram.server_hint, now_ms, &db);
+                    if !guard.accept_region(datagram.server_hint, &messages) {
+                        continue;
+                    }
+                    last_packet_at_ms = Some(now_ms);
+                    let mut s_changed = false;
                     let mut c_changed = false;
                     if !guard.is_profile_mismatched() {
                         let connected_changed = guard.set_connected(true, now_ms);

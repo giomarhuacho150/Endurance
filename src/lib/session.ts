@@ -35,7 +35,21 @@ export interface LiveLootBagsSummary {
   relics: number;
 }
 
+export const spendingCategories = ["repairs", "purchases", "trades", "taxes", "other"] as const;
+type Spending = Record<typeof spendingCategories[number] | "withheld", number>;
+
+export function sessionEconomy({ estimatedSilver, silverSpent }: Pick<LiveSessionState, "estimatedSilver" | "silverSpent">) {
+  // Existing estimates already exclude pickup deductions. Restore them once
+  // on the earned side so spending can include the full tax breakdown.
+  const earned = estimatedSilver + silverSpent.withheld;
+  const spent = spendingCategories.reduce((sum, key) => sum + silverSpent[key], 0);
+  return { earned, spent, net: earned - spent };
+}
+
 export interface LiveSessionState {
+  resources: LiveLootHighlight[];
+  silverSpent: Spending;
+  zoneTier: number | null;
   status: LiveSessionStatus;
   startedAt: number | null;
   elapsedMs: number;
@@ -69,6 +83,9 @@ export function createIdleLiveSession(): LiveSessionState {
     elapsedMs: 0,
     dungeonsCompleted: 0,
     estimatedSilver: 0,
+    resources: [],
+    zoneTier: null,
+    silverSpent: { repairs: 0, purchases: 0, trades: 0, taxes: 0, other: 0, withheld: 0 },
     totalFame: 0,
     famePerHour: null,
     damageTaken: 0,
@@ -239,6 +256,16 @@ export function normalizeLiveSession(
     elapsedMs: clampNonNegInt(raw.elapsedMs),
     dungeonsCompleted: clampNonNegInt(raw.dungeonsCompleted),
     estimatedSilver: clampNonNegInt(raw.estimatedSilver),
+    resources: normalizeLootList(raw.resources ?? raw.recentPickups, false, 2048),
+    zoneTier: Number.isInteger(raw.zoneTier) && raw.zoneTier && raw.zoneTier > 0 && raw.zoneTier <= 8 ? raw.zoneTier : null,
+    silverSpent: {
+      repairs: clampNonNegInt(raw.silverSpent?.repairs),
+      purchases: clampNonNegInt(raw.silverSpent?.purchases),
+      trades: clampNonNegInt(raw.silverSpent?.trades),
+      taxes: clampNonNegInt(raw.silverSpent?.taxes),
+      other: clampNonNegInt(raw.silverSpent?.other),
+      withheld: Math.min(clampNonNegInt(raw.silverSpent?.taxes), clampNonNegInt(raw.silverSpent?.withheld)),
+    },
     totalFame: clampNonNegInt(raw.totalFame),
     famePerHour:
       raw.famePerHour == null ? null : clampNonNegInt(raw.famePerHour),
@@ -283,9 +310,12 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
         item.nameEs === other.nameEs && item.nameEn === other.nameEn &&
         item.pickedAtMs === other.pickedAtMs && item.chestRarity === other.chestRarity;
     }) ? a : b;
+  const resources = reuse(previous.resources, next.resources);
   const recentPickups = reuse(previous.recentPickups, next.recentPickups);
   const highlightedLoot = reuse(previous.highlightedLoot, next.highlightedLoot);
-  if (recentPickups === previous.recentPickups && highlightedLoot === previous.highlightedLoot &&
+  if (resources === previous.resources && previous.zoneTier === next.zoneTier &&
+      JSON.stringify(previous.silverSpent) === JSON.stringify(next.silverSpent) &&
+      recentPickups === previous.recentPickups && highlightedLoot === previous.highlightedLoot &&
       previous.status === next.status && previous.startedAt === next.startedAt &&
       previous.detectedPlayerName === next.detectedPlayerName && previous.zoneName === next.zoneName &&
       sameProfileMismatch(previous.profileMismatch, next.profileMismatch) &&
@@ -294,7 +324,7 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
       previous.dungeonsCompleted === next.dungeonsCompleted && previous.estimatedSilver === next.estimatedSilver &&
       JSON.stringify(previous.chests) === JSON.stringify(next.chests) &&
       JSON.stringify(previous.lootBags) === JSON.stringify(next.lootBags)) return previous;
-  return { ...next, recentPickups, highlightedLoot };
+  return { ...next, resources, recentPickups, highlightedLoot };
 }
 
 export function loadLiveSession(): LiveSessionState {
@@ -324,7 +354,7 @@ export function hasLiveSessionActivity(session: LiveSessionState): boolean {
   return (
     session.status === "active" ||
     session.dungeonsCompleted > 0 ||
-    session.estimatedSilver > 0 ||
+    session.estimatedSilver > 0 || sessionEconomy(session).spent > 0 ||
     session.totalFame > 0 ||
     session.damageTaken > 0 ||
     session.damageDealt > 0 ||

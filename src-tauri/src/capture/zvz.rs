@@ -144,7 +144,12 @@ struct Affiliation {
     alliance: Option<String>,
 }
 
+fn mob_source(from: &str) -> bool {
+    from.trim().get(..5).is_some_and(|s| s.eq_ignore_ascii_case("@MOB_"))
+}
+
 struct Pickup {
+    awaiting_source: bool,
     local_pair: Option<Uuid>,
     key: String,
     local: bool,
@@ -408,22 +413,24 @@ impl ZvzLedger {
         self.last_chest_ms = Some(now);
     }
 
-    fn origin(&self, from: &str, chest: bool) -> LootKind {
+    fn origin(&self, from: &str, chest: bool) -> Option<LootKind> {
         let key = from.trim().to_lowercase();
         if chest {
-            return LootKind::Chest;
+            return Some(LootKind::Chest);
         }
         if self.characters.contains_key(&key)
             || self.victims.contains(&key)
             || self.guild.roster.contains(&key)
         {
-            return LootKind::Pvp;
+            return Some(LootKind::Pvp);
         }
         if key.contains("chest") || key.contains("cofre") || key.starts_with("treasure_") {
-            return LootKind::Chest;
+            return Some(LootKind::Chest);
         }
-        // Mob templates, containers and unnamed pickups never prove a player death.
-        LootKind::Objective
+        // An unnamed container or an unrecognized bag is not evidence of a CTA.
+        key.split(|c: char| !c.is_alphanumeric())
+            .any(|token| matches!(token, "boss" | "castle" | "outpost" | "territory" | "objective"))
+            .then_some(LootKind::Objective)
     }
 
     pub fn record(
@@ -435,12 +442,21 @@ impl ZvzLedger {
         chest: bool,
         now: i64,
     ) -> Option<Uuid> {
-        let origin = self.origin(from, chest);
+        if mob_source(from) {
+            return None;
+        }
+        let source = self.origin(from, chest);
+        if source.is_none() && !local {
+            return None;
+        }
+        // Keep the local inventory half private until its world echo identifies it.
+        let origin = source.unwrap_or(LootKind::Objective);
         if origin == LootKind::Chest {
             self.chest(now, false);
         }
         let local_pair = local.then(Uuid::new_v4);
         let mut pickup = Pickup {
+            awaiting_source: source.is_none(),
             local_pair,
             key: player.trim().to_lowercase(),
             local,
@@ -468,16 +484,23 @@ impl ZvzLedger {
     // in either order. The second message can identify an anonymous container
     // without adding another stack or moving the original combat window.
     pub fn reconcile_source(&mut self, pair: Uuid, from: &str, chest: bool, now: i64) {
-        let origin = self.origin(from, chest);
-        if origin == LootKind::Objective {
+        if mob_source(from) {
+            if let Some(index) = self.pickups.iter().rposition(|p| p.local_pair == Some(pair)) {
+                self.pickups.remove(index);
+                self.changed();
+            }
             return;
         }
+        let Some(origin) = self.origin(from, chest) else {
+            return;
+        };
         let Some(pickup) = self.pickups.iter_mut().rev().find(|p| p.local_pair == Some(pair)) else {
             return;
         };
-        if pickup.loot.source != LootKind::Objective {
+        if !pickup.awaiting_source && pickup.loot.source != LootKind::Objective {
             return;
         }
+        pickup.awaiting_source = false;
         pickup.loot.looted_from = clean(Some(from));
         pickup.classify(origin);
         if origin == LootKind::Chest {
@@ -537,7 +560,7 @@ impl ZvzLedger {
         let mut guild_loot = Vec::new();
         let mut external_loot = Vec::new();
         for pickup in &self.pickups {
-            if self.anti_trash && pickup.trash {
+            if pickup.awaiting_source || (self.anti_trash && pickup.trash) {
                 continue;
             }
             match self.classify_membership(pickup) {

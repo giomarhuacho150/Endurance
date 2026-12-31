@@ -1,5 +1,36 @@
 import { LOOT_NAMES, TEXT } from "./i18n.ts";
 
+import type { LiveLootHighlight } from "./session";
+
+export function untradableLoot(id: string) {
+  return /(?:^|_)(?:NONTRADABLE|UNTRADABLE|SOULBOUND)(?:_|@|$)|^OVERGIVENTOMEMETA$/i.test(id.trim());
+}
+
+export function resourceKind(id: string) {
+  const key = id.trim().toUpperCase();
+  if (/^T[1-8]_(ORE|WOOD|HIDE|FIBER|ROCK)(?:_LEVEL[1-4])?(?:@[1-4])?$/.test(key)) return "gathering";
+  if (/^T[1-8]_(FISH_[A-Z0-9_]+|SEAWEED|FISHSAUCE(?:_[A-Z0-9_]+)?|FISHCHOPS)(?:@[1-4])?$/.test(key)) return "fishing";
+  return null;
+}
+
+export function resourceSummary(items: LiveLootHighlight[], kind: "gathering" | "fishing") {
+  const rows = new Map<string, LiveLootHighlight>();
+  let units = 0;
+  let silver = 0;
+  for (const item of items) {
+    if (resourceKind(item.itemId) !== kind) continue;
+    const key = canonicalItemId(item.itemId) || item.itemId;
+    const row = rows.get(key);
+    if (row) {
+      row.quantity += item.quantity;
+      row.estimatedSilver += item.estimatedSilver;
+    } else rows.set(key, { ...item, itemId: key });
+    units += item.quantity;
+    silver += item.estimatedSilver;
+  }
+  return { units, silver, rows: sortSessionLoot([...rows.values()], true) };
+}
+
 export function sortSessionLoot<T extends { estimatedSilver: number }>(items: T[], byValue: boolean) {
   return byValue ? [...items].sort((a, b) => b.estimatedSilver - a.estimatedSilver) : items;
 }
@@ -21,6 +52,7 @@ export function liveLootDisplay(id: string, name: string, es: boolean) {
   const lang = es ? "es" : "en";
   const key = (id.trim() || name.trim()).toUpperCase().replace(/\s+/g, "_").replace(/_RARITY_(\d+)$/, "_RARITY$1");
   const base = key.replace(/@[0-4]$/, "");
+  if (/@MOB_/i.test(id + " " + name)) return { icon: "", name: TEXT[lang].itemUnknown };
   const localized = LOOT_NAMES[base]?.[lang];
   if (localized) return { icon: key, name: localized };
   if (key.endsWith("_SKILLBOOK_NONTRADABLE") && /SKILLBOOK/i.test(name)) {
@@ -42,6 +74,7 @@ const ENCHANTABLE_RESOURCE_STEMS = new Set([
   "WOOD",
   "FIBER",
   "HIDE",
+  "ROCK",
   "PLANKS",
   "METALBAR",
   "CLOTH",
@@ -158,7 +191,6 @@ const NON_ENCHANT_PREFIXES = [
   "VANITY_",
   "SKIN_",
   "UNIQUE_GVGTOKEN_",
-  "ROCK",
   "STONEBLOCK",
   "CARROT",
   "BEAN",
@@ -226,7 +258,7 @@ export function stripTierPrefix(baseId: string): string {
 /**
  * Returns the maximum valid Albion enchantment level (`0`, `3`, or `4`) for an item ID:
  * - `0` for mounts, tools, gatherer gear, cape crests (`_BP`), artifacts, faction hearts,
- *   runes/souls/relics, stone, tomes, journals, and T1–T3 gear/resources/potions.
+ *   runes/souls/relics, stone blocks, tomes, journals, and T1–T3 gear/resources/potions.
  * - `3` for meals and T4+ potions (Albion food/potions cap at `.3`, never `.4`).
  * - `4` for standard T4–T8 combat gear, bags, capes, and enchantable resources.
  */
@@ -286,7 +318,7 @@ export function maxEnchantmentForItem(itemId: string): number {
 /**
  * Returns false for non-enchantable Albion items:
  * mounts (MOUNT), repair/tracking kits & tools (TOOL_), gatherer gear, cape crests (_BP),
- * journals, books, tomes, artifacts, stone (ROCK/STONEBLOCK), runes/souls/relics, tokens,
+ * journals, books, tomes, artifacts, stone blocks, runes/souls/relics, tokens,
  * farmables, T1-T3 gear/resources.
  */
 export function itemSupportsEnchantment(itemId: string): boolean {

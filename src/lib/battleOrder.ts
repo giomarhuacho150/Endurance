@@ -1,10 +1,28 @@
 import { parseUtcDate } from "./i18n.ts";
-import type { BattlePage, BattleScope, BattleSummaryItem } from "../types/pandora";
+import type { BattleGuildStat, BattleSideSummary, BattlePage, BattleScope, BattleSummaryItem } from "../types/pandora";
 
 type DatedBattle = Pick<BattleSummaryItem, "id" | "start_time" | "end_time" | "total_fame">;
 export type ZvzOrder = "fame" | "recent";
 
-type Headline = Pick<BattleSummaryItem, "id" | "side_a" | "side_b" | "matchup_label">;
+type Headline = Pick<BattleSummaryItem, "id" | "side_a" | "side_b" | "matchup_label"> & {
+  guilds?: BattleGuildStat[];
+};
+
+export function representativeOrder(a: BattleGuildStat, b: BattleGuildStat) {
+  return b.players - a.players || b.kills - a.kills || b.kill_fame - a.kill_fame ||
+    (a.guild_name < b.guild_name ? -1 : a.guild_name > b.guild_name ? 1 : 0);
+}
+
+function representedSide(side: BattleSideSummary | null, guilds?: BattleGuildStat[]) {
+  const alliance = side?.alliance_name;
+  if (!side || !alliance || !guilds) return side;
+  const candidates = guilds.filter(g => g.alliance_name?.toLowerCase() === alliance.toLowerCase() && g.guild_name);
+  if (!candidates.length || candidates.length < side.guilds_count) return side;
+  const name = candidates.sort(representativeOrder)[0].guild_name;
+  if (name === side.primary_guild_name) return side;
+  const label = "[" + alliance + "]" + (name.toLowerCase() === alliance.toLowerCase() ? "" : " " + name);
+  return { ...side, primary_guild_name: name, label };
+}
 
 // Rust ranks the sides once. Keep the selected card on the same snapshot
 // as its header even if the cached feed predates the detail response.
@@ -18,7 +36,11 @@ export function battleHeadline(battle: Headline, detail?: Headline | null) {
     detailTop >= battleTop &&
     (detail.side_b || !battle.side_b || detailTop > battleTop)
     ? detail : battle;
-  return [snapshot.side_a, snapshot.side_b, snapshot.matchup_label] as const;
+  const a = representedSide(snapshot.side_a, snapshot.guilds);
+  const b = representedSide(snapshot.side_b, snapshot.guilds);
+  const label = a === snapshot.side_a && b === snapshot.side_b ? snapshot.matchup_label :
+    [a?.label, b?.label].filter(Boolean).join(" vs ");
+  return [a, b, label] as const;
 }
 
 export function battleTime(battle: DatedBattle) {

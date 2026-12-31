@@ -1761,7 +1761,7 @@ fn cross_character_and_cross_server_packets_do_not_pollute_active_profile() {
         parameters.insert(2, String("giomarhuacho".into()));
         parameters.insert(0, Long(1001));
     }
-    assert!(!tracker.observe_packet_server(Some(AlbionServer::Americas), 1_000, &db));
+    assert!(tracker.accept_region(Some(AlbionServer::Americas), std::slice::from_ref(&gio_join)));
     tracker.process_message(&gio_join, 1_000, &catalog, &db);
     tracker.process_message(&event(82, [(0, Long(1001)), (2, Long(1_000_000))]), 2_000, &catalog, &db);
     tracker.process_message(
@@ -1785,12 +1785,17 @@ fn cross_character_and_cross_server_packets_do_not_pollute_active_profile() {
     assert!(baseline.profile_mismatch.is_none());
 
     // User logs into IlIArthasIlI on Europe during Americas maintenance.
-    assert!(tracker.observe_packet_server(Some(AlbionServer::Europe), 5_000, &db));
+    for region in [AlbionServer::Asia, AlbionServer::Europe] {
+        assert!(!tracker.accept_region(Some(region), &[]));
+        assert!(!tracker.accept_region(Some(region), &[event(3, [(0, Int(44))])]));
+        assert!(tracker.profile_mismatch().is_none());
+    }
     let mut arthas_join = local_join();
     if let PhotonMessage::OperationResponse { parameters, .. } = &mut arthas_join {
         parameters.insert(2, String("IlIArthasIlI".into()));
         parameters.insert(0, Long(2002));
     }
+    assert!(tracker.accept_region(Some(AlbionServer::Europe), std::slice::from_ref(&arthas_join)));
     let join_flags = tracker.process_message(&arthas_join, 5_100, &catalog, &db);
     assert!(join_flags.session_changed);
 
@@ -1814,7 +1819,7 @@ fn cross_character_and_cross_server_packets_do_not_pollute_active_profile() {
     assert_eq!(after.total_fame, 100, "Europe fame must not pollute Americas profile");
     assert_eq!(after.damage_dealt, 500, "Europe damage must not pollute Americas profile");
     assert_eq!(after.estimated_silver, 36, "Europe loot must not pollute Americas profile");
-    assert_eq!(after.elapsed_ms, 4_000, "session clock must pause at mismatch timestamp");
+    assert_eq!(after.elapsed_ms, 4_100, "session clock must pause at mismatch timestamp");
     let mismatch = after.profile_mismatch.expect("cross-server mismatch active");
     assert_eq!(mismatch.detected_player_name.as_deref(), Some("IlIArthasIlI"));
     assert_eq!(mismatch.detected_server, Some(AlbionServer::Europe));
@@ -2126,17 +2131,19 @@ fn cluster_transitions_sanitize_hideout_resolve_world_zones_and_preserve_on_join
     // World JSON parser resolves cluster index strings and integers cleanly.
     let parsed_world = crate::api::catalog::parse_ao_world_json(
         r#"[
-            {"Index": "4314", "UniqueName": "Avalanche Ravine"},
+            {"Index": "4314", "UniqueName": "Avalanche Ravine", "Tier": 6},
             {"Index": 1002, "UniqueName": "Lymhurst"}
         ]"#,
     )
     .expect("parse world.json");
+    assert!(matches!(parsed_world.get("4314"),
+        Some(crate::api::catalog::WorldZone::Tiered { tier: 6, .. })));
     assert_eq!(
-        parsed_world.get("4314").map(std::string::String::as_str),
+        parsed_world.get("4314").map(|z| z.name()),
         Some("Avalanche Ravine")
     );
     assert_eq!(
-        parsed_world.get("1002").map(std::string::String::as_str),
+        parsed_world.get("1002").map(|z| z.name()),
         Some("Lymhurst")
     );
 }
@@ -3434,7 +3441,7 @@ fn zvz_guild_and_alliance_across_parties_isolate_rats_and_late_rosters() {
     assert_eq!(alliance.guild_loot.len(), 3);
     assert_eq!(alliance.external_loot.iter().map(|p| &*p.player_name).collect::<Vec<_>>(), ["Rat", "Unknown"]);
     tracker.process_message(&event(232, [(2, String("Rat".into()))]), 3, &catalog, &db);
-    tracker.process_message(&zvz_pickup("Rat", "Mob", "T4_RUNE"), 4, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Rat", "Castle Chest", "T4_RUNE"), 4, &catalog, &db);
     tracker.process_message(&event(231, []), 5, &catalog, &db);
     assert_eq!(tracker.zvz.snapshot().guild_loot.len(), 3);
     assert_eq!(tracker.zvz.snapshot().external_loot.len(), 3);
@@ -3450,7 +3457,7 @@ fn zvz_uses_live_affiliation_without_gameinfo_and_never_admits_blank_guilds() {
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
-    tracker.process_message(&zvz_pickup("Stranger", "Mob", "T4_RUNE"), 0, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Stranger", "Castle Chest", "T4_RUNE"), 0, &catalog, &db);
     assert!(tracker.zvz.snapshot().guild_loot.is_empty());
     let mut join = local_join();
     if let PhotonMessage::OperationResponse { parameters, .. } = &mut join {
@@ -3461,7 +3468,7 @@ fn zvz_uses_live_affiliation_without_gameinfo_and_never_admits_blank_guilds() {
     tracker.process_message(&event(29, [
         (0, Int(33)), (1, String("Carrier".into())), (8, String("SNOW".into())),
     ]), 2, &catalog, &db);
-    tracker.process_message(&event(278, [(0, Int(33)), (4, String("T4_RUNE".into()))]), 3, &catalog, &db);
+    tracker.process_message(&event(278, [(0, Int(33)), (1, String("Castle Chest".into())), (4, String("T4_RUNE".into()))]), 3, &catalog, &db);
     let snap = tracker.zvz.snapshot();
     assert_eq!(snap.guild_name.as_deref(), Some("Snow"));
     assert_eq!(snap.alliance_name.as_deref(), Some("ICE"));
@@ -3626,6 +3633,9 @@ fn zvz_inventory_and_world_echo_recover_the_corpse_once_in_either_order() {
         let world = world_drop("eldrinsilver", "Fallen", Int(3529), 1);
         let (first, last) = if inventory_first { (inventory, world) } else { (world, inventory) };
         tracker.process_message(&first, 14_900, &catalog, &db);
+        if inventory_first {
+            assert!(tracker.zvz.snapshot().guild_loot.is_empty());
+        }
         // Second message arriving after the 15s window still keeps the original pickup timestamp's combat flag.
         tracker.process_message(&last, 15_100, &catalog, &db);
         let loot = tracker.zvz.snapshot().guild_loot;
@@ -3793,4 +3803,167 @@ fn live_prices_wait_for_a_burst_and_flush_at_forty_distinct_ids() {
     assert_eq!(tracker.price_batch_delay_ms(901), 0);
     assert_eq!(tracker.due_prices(901).len(), 40);
     assert!(tracker.due_prices(902).is_empty());
+}
+
+#[test]
+fn lobby_probes_and_failed_joins_do_not_bind_the_next_world_login() {
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let mut failed = local_join();
+    if let PhotonMessage::OperationResponse { return_code, .. } = &mut failed {
+        *return_code = -1;
+    }
+    for server in [AlbionServer::Europe, AlbionServer::Asia] {
+        assert!(!tracker.accept_region(Some(server), std::slice::from_ref(&failed)));
+        assert!(!tracker.accept_region(Some(server), &[event(29, [(0, Protocol16Value::Int(1))])]));
+        assert!(!tracker.is_profile_mismatched());
+    }
+    assert!(tracker.accept_region(None, &[local_join()]));
+    tracker.process_message(&local_join(), 10, &catalog, &db);
+    assert!(!tracker.is_profile_mismatched());
+    assert!(tracker.accept_region(Some(AlbionServer::Europe), &[local_join()]));
+    tracker.process_message(&local_join(), 11, &catalog, &db);
+    assert!(tracker.is_profile_mismatched());
+    assert!(!tracker.accept_region(Some(AlbionServer::Americas), &[]));
+    assert!(tracker.is_profile_mismatched());
+}
+
+#[test]
+fn mob_loot_stays_personal_even_when_anonymous_inventory_arrives_first() {
+    use Protocol16Value::{ByteArray, Int};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.process_message(&local_join(), 0, &catalog, &db);
+    tracker.zvz.local_affiliation(Some("West"), None);
+    for msg in [
+        event(98, [(0, Int(44))]),
+        event(99, [(0, Int(44)), (3, ByteArray(vec![1]))]),
+        event(32, [(0, Int(1)), (1, Int(366))]),
+        event(26, [(0, Int(1))]),
+        world_drop("eldrinsilver", "@MOB_MORGANA_BOSS", Int(366), 1),
+        zvz_pickup("Guest", "@mob_test", "T4_RUNE"),
+        zvz_pickup("Guest", "Mob", "T4_RUNE"),
+        zvz_pickup("Guest", "", "T4_RUNE"),
+        zvz_pickup("eldrinsilver", "@MOB_KEEPER", "T4_SKILLBOOK_NONTRADABLE"),
+    ] {
+        tracker.process_message(&msg, 10, &catalog, &db);
+    }
+    let snapshot = tracker.zvz.snapshot();
+    assert!(snapshot.guild_loot.is_empty() && snapshot.external_loot.is_empty());
+    let session = tracker.build_live_session_payload(11);
+    assert_eq!(session.recent_pickups.len(), 2);
+    assert_eq!(session.recent_pickups[0].item_id, "T4_SKILLBOOK_NONTRADABLE");
+    assert_eq!(session.recent_pickups[0].estimated_silver, 0);
+}
+
+#[test]
+fn local_resources_outlive_recent_feed_and_keep_enchantment_and_tier() {
+    use Protocol16Value::{Int, String};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let mut join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut join {
+        parameters.insert(8, String("@MISTS@T5@instance".into()));
+    }
+    tracker.process_message(&join, 0, &catalog, &db);
+    for i in 1..=205 {
+        let item = if i == 1 { "T7_FISH_FRESHWATER_FOREST_RARE" } else { "T6_ROCK@3" };
+        let harvest = event(61, [(0, Int(37439)), (4, String(item.into())), (5, Int(2)), (6, Int(1))]);
+        tracker.process_message(&harvest, i, &catalog, &db);
+    }
+    let session = tracker.build_live_session_payload(206);
+    assert_eq!(session.zone_tier, Some(5));
+    assert_eq!(session.recent_pickups.len(), 200);
+    assert_eq!(session.resources.len(), 2);
+    assert_eq!(session.resources[0].item_id, "T6_ROCK_LEVEL3@3");
+    assert_eq!(session.resources[0].quantity, 612);
+    assert_eq!(session.resources[1].quantity, 3);
+    tracker.reset_session(207);
+    assert!(tracker.build_live_session_payload(208).resources.is_empty());
+}
+
+#[test]
+fn wallet_labels_each_drop_once_in_either_order_and_separates_withholding() {
+    use Protocol16Value::{Int, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let money = |v: i64| event(81, [(0, Int(37439)), (1, Long(v * 10_000_i64))]);
+    let op = |code, result| PhotonMessage::OperationResponse {
+        op_code: 1, albion_code: code, return_code: result, debug_message: None, parameters: Default::default(),
+    };
+    let mut join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut join {
+        parameters.insert(33, Long(10_000_000));
+    }
+    for (i, msg) in [
+        join, event(66, [(0, Int(37439)), (4, Int(2))]), money(990), money(990),
+        money(970), op(83, 0), event(179, [(0, Int(5))]), money(940),
+        op(79, 0), money(900), money(850), event(66, [(0, Int(37439)), (4, Int(1))]),
+        op(83, -1), event(81, [(0, Int(42)), (1, Long(0))]), money(790),
+        event(62, [(0, Int(37439)), (1, Long(777)), (2, Int(40)), (3, Long(1_000_000)), (5, Long(100_000))]),
+        event(62, [(0, Int(37439)), (1, Long(777)), (2, Int(40)), (3, Long(1_000_000)), (5, Long(100_000))]),
+        money(880),
+    ].into_iter().enumerate() {
+        tracker.process_message(&msg, i as i64, &catalog, &db);
+    }
+    let session = tracker.build_live_session_payload(20);
+    assert_eq!(session.estimated_silver, 90);
+    let s = session.silver_spent;
+    assert_eq!((s.repairs, s.purchases, s.trades, s.taxes, s.other, s.withheld), (10, 20, 30, 100, 60, 10));
+    tracker.reset_session(21);
+    tracker.process_message(&money(870), 22, &catalog, &db);
+    assert_eq!(tracker.build_live_session_payload(23).silver_spent.other, 10);
+}
+
+#[test]
+fn sale_fee_requires_a_successful_sale_and_matched_quote_and_credit() {
+    use Protocol16Value::{Int, Long, StringArray};
+    let (catalog, db) = build_test_catalog_and_db();
+    let money = |v: i64| event(81, [(0, Int(37439)), (1, Long(v * 10_000))]);
+    let orders = PhotonMessage::OperationResponse {
+        op_code: 1, albion_code: 82, return_code: 0, debug_message: None,
+        parameters: [(0, StringArray(vec![r#"{"Id":42,"UnitPriceSilver":1000000}"#.into()]))].into(),
+    };
+    let request = PhotonMessage::OperationRequest {
+        op_code: 1, albion_code: 315, parameters: [(1, Long(42)), (4, Int(2))].into(),
+    };
+    let sale = |return_code| PhotonMessage::OperationResponse {
+        op_code: 1, albion_code: 315, return_code, debug_message: None, parameters: Default::default(),
+    };
+    for credit_first in [true, false] {
+        let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+        let (first, last) = if credit_first { (money(1192), sale(0)) } else { (sale(0), money(1192)) };
+        for msg in [
+            local_join(), money(1000), orders.clone(), request.clone(), first, last, money(1192),
+            request.clone(), sale(-1), money(1384),
+        ] {
+            tracker.process_message(&msg, 100, &catalog, &db);
+        }
+        let spent = tracker.build_live_session_payload(200).silver_spent;
+        assert_eq!(spent.taxes, 8);
+        assert_eq!(spent.other, 0);
+    }
+}
+
+#[test]
+fn only_a_finished_outgoing_trade_labels_the_matching_balance_drop() {
+    use Protocol16Value::{Int, Long};
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let money = |v: i64| event(81, [(0, Int(37439)), (1, Long(v * 10_000))]);
+    let offer = |id, given: i64, received: i64| {
+        event(178, [(0, Int(id)), (2, Long(given * 10_000)), (4, Long(received * 10_000))])
+    };
+    for msg in [
+        local_join(), money(1000),
+        offer(1, 0, 100), event(179, [(0, Int(1))]), money(1100), money(1080),
+        offer(2, 100, 0), offer(2, 50, 0), event(179, [(0, Int(2))]),
+        money(1070), money(1020),
+        offer(3, 70, 0), money(950),
+    ] {
+        tracker.process_message(&msg, 100, &catalog, &db);
+    }
+    let spent = tracker.build_live_session_payload(200).silver_spent;
+    assert_eq!(spent.trades, 50);
+    assert_eq!(spent.other, 100);
 }

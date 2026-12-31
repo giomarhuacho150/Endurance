@@ -273,7 +273,7 @@ fn role_pool(bonus: RoleBonus, count: i64, pool: i64) -> Result<i64, SplitError>
 /// Guarantees the exact conservation-of-silver invariant for every successful split:
 /// `effective_gross_silver == expenses_total_silver + total_guild_silver + total_players_payout_silver`.
 pub fn calculate_split(input: &SplitInput) -> Result<SplitResult, SplitError> {
-    if input
+    if input.guild_tax_bps != 10_000 && input
         .participants
         .iter()
         .all(|p| p.role == ParticipantRole::Excluded)
@@ -946,6 +946,16 @@ mod tests {
                 })
                 .collect(),
         }
+    }
+
+    #[test]
+    fn guild_deposit_needs_no_individual_payouts() {
+        let mut input = equal_split(0);
+        input.guild_tax_bps = 10_000;
+        let result = calculate_split(&input).unwrap();
+        assert_eq!(result.guild_tax_silver, 56_422);
+        assert!(result.payouts.is_empty());
+        assert_balanced(&result);
     }
 
     #[test]

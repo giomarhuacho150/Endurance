@@ -60,7 +60,7 @@ import {
 import {
   formatReceiptDiscordText,
   withReceiptBackground,
-  pingRecordToCardData,
+  pingRecordToCardData, isGuildDeposit,
   type ReceiptMissingPlayer,
 } from "../lib/splitReceipt";
 import {
@@ -726,11 +726,11 @@ export function CombatLootView({
       for (const p of auditReport.players) {
         const key = p.player_name.toLowerCase();
         const items = itemsByPlayer.get(key) ?? [];
-        const withdrawals = withdrawalsByPlayer.get(key) ?? [];
+        const withdrawals = (withdrawalsByPlayer.get(key) ?? []).filter(w => !w.clearing_sweep);
         const lootedItems = items.filter((i) => i.quantity_looted > 0);
         const depositedItems = items.filter((i) => i.quantity_deposited > 0);
-        const missingItems = items.filter((i) => i.quantity_missing > 0);
-        const hasIssue = p.total_missing > 0 || withdrawals.length > 0;
+        const missingItems = items.filter((i) => i.quantity_missing > 0 && !i.clearing_sweep);
+        const hasIssue = missingItems.length > 0 || withdrawals.length > 0;
 
         rows.push({
           playerName: p.player_name,
@@ -851,9 +851,9 @@ export function CombatLootView({
   }
 
   async function handleCopyPartySummary() {
-    if (playerRows.length === 0) return;
+    if (visibleRows.length === 0) return;
 
-    const ranked = [...playerRows]
+    const ranked = [...visibleRows]
       .map((row) => {
         const lootedSilver = row.lootedItems.reduce(
           (sum, it) => sum + it.quantity_looted * it.estimated_unit_value,
@@ -921,7 +921,7 @@ export function CombatLootView({
       lines.push(`${idx + 1}. ${row.playerName}${detail}`);
     });
 
-    if (activeChestSilver > 0) {
+    if (rowFilter === "all" && activeChestSilver > 0) {
       lines.push(
         `${isEs ? "Total estimado" : "Estimated total"}: ${formatSilver(activeChestSilver, language)} ${currency}`,
       );
@@ -947,7 +947,7 @@ export function CombatLootView({
     setSplit({
       names,
       chest: {
-        initialReview, members: partyMembers,
+        initialReview, members: partyMembers, zone: activeZone,
         feed: partyHistory?.feed ?? [],
         activity,
         raw: rawChestLog,
@@ -978,6 +978,7 @@ export function CombatLootView({
         filter: { period: "session", time: sessionUtcHHMM, first: firstPartyPickup(members, feed) },
         activeParty: latestParty.current?.live.party_members.filter(m => !m.departed).map(m => m.player_name),
         officer: true, objectives: snapshot.chests_opened, initialReview: review,
+        zone: latestParty.current?.live.zone_name ?? sessionRef.current.zoneName,
         guildName: snapshot.guild_name ?? undefined,
       },
     });
@@ -1415,7 +1416,7 @@ export function CombatLootView({
                     ["all", `${t.statusAll} (${playerRows.length})`],
                     [
                       "missing",
-                      `${t.missingLabel} (${missingPlayersAlert.length})`,
+                      `${t.pendingOnly} (${playerRows.filter(row => row.hasIssue).length})`,
                     ],
                     [
                       "clear",
@@ -1441,7 +1442,7 @@ export function CombatLootView({
 
             <button
               type="button"
-              disabled={playerRows.length === 0}
+              disabled={visibleRows.length === 0}
               onClick={() => void handleCopyPartySummary()}
               className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium disabled:cursor-not-allowed disabled:opacity-40 ${
                 copiedSummary
@@ -1721,6 +1722,8 @@ export function CombatLootView({
         ) : (
           <div className="grid min-h-0 content-start gap-3 overflow-y-auto pr-1 pb-4 motion-safe:scroll-smooth xl:grid-cols-2">
             {filteredPings.map((ping) => {
+              const receipt = pingRecordToCardData(ping);
+              const bank = isGuildDeposit(receipt);
               const extraParts: string[] = [];
               if (ping.caller_silver > 0) {
                 extraParts.push(
@@ -1807,7 +1810,7 @@ export function CombatLootView({
                         <span>
                           {isEs ? "Cofre neto" : "Net chest"}{" "}
                           <strong className="font-semibold text-zinc-100">
-                            {formatCompactSilver(ping.distributable_silver, language)}
+                            {formatCompactSilver(bank ? ping.net_chest_silver : ping.distributable_silver, language)}
                           </strong>
                         </span>
                       </div>
@@ -1816,9 +1819,9 @@ export function CombatLootView({
                       )}
                     </div>
                     <dl className="shrink-0 text-right">
-                      <dt className="text-xs text-zinc-400">{isEs ? "Pago base" : "Base pay"}</dt>
+                      <dt className="text-xs text-zinc-400">{bank ? t.guildDeposit : isEs ? "Pago base" : "Base pay"}</dt>
                       <dd className="font-display mt-1 text-2xl leading-none font-bold text-white tabular-nums 2xl:text-3xl">
-                        {formatSilver(ping.per_person_silver, language)}
+                        {formatSilver(bank ? receipt.guildTax ?? 0 : ping.per_person_silver, language)}
                       </dd>
                     </dl>
                   </div>

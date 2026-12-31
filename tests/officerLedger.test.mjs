@@ -39,7 +39,7 @@ test("Spanish and English dictionaries, activity labels and chest catalog stay a
 test("presets configure economics and workflow independently of the roster", () => {
   assert.deepEqual(new Set(ACTIVITIES), new Set(Object.keys(PRESETS)));
   for (const preset of Object.values(PRESETS)) {
-    assert.equal(preset.reserveBps, 0);
+    assert.equal(preset.reserveBps, preset === PRESETS.zvz ? 10_000 : 0);
     assert.deepEqual(Object.keys(preset).sort(), ["bags", "hint", "objectives", "reserveBps", "scouts"]);
   }
   assert.equal(PRESETS.world_boss.scouts, true);
@@ -203,7 +203,9 @@ test("the receipt distinguishes World Boss Scout bonuses, regear and guild-bank 
       ...data, activity: "zvz", guildTax: 100000, distributable: 0,
       participants: [], scoutsTotalSilver: 0, perPerson: 0,
     }, language);
-    assert.equal(cta.summary.find(e => e.label === t.presetBank).amount, -100000);
+    assert.equal(cta.deposit, true);
+    assert.equal(cta.total, 100000);
+    assert.deepEqual(cta.payouts, []);
   }
 });
 

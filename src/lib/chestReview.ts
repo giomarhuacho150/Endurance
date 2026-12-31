@@ -119,6 +119,10 @@ export function reviewPlayers(report: AuditReport) {
 
 export type PlayerReview = ReturnType<typeof reviewPlayers>[number];
 
+export function auditRows(rows: PlayerReview[], pendingOnly: boolean) {
+  return pendingOnly ? rows.filter(row => row.missing + row.pendingWithdrawals > 0) : rows;
+}
+
 export function itemName(item: { item_name: string; enchantment: number }) {
   const name = item.item_name.trim();
   return item.enchantment && !name.endsWith("." + item.enchantment)

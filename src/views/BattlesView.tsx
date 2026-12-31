@@ -26,7 +26,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { KillInspector } from "../components/BattleInsights";
+import { BattleGuildHeading, KillInspector } from "../components/BattleInsights";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { SlidingIndicator } from "../components/TopNav";
 import { InlineEmptyState } from "../components/ui";
@@ -40,7 +40,7 @@ import {
 } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import {
-  battleHeadline, battleTime, matchesBattle, mergeBattlePage, orderBattles, type BattleFeed, type ZvzOrder,
+  battleHeadline, representativeOrder, battleTime, matchesBattle, mergeBattlePage, orderBattles, type BattleFeed, type ZvzOrder,
 } from "../lib/battleOrder";
 import type {
   AlbionServer,
@@ -550,7 +550,7 @@ export function BattlesView({
       const av = a[sortKey];
       const bv = b[sortKey];
       if (av === bv) {
-        return b.kill_fame - a.kill_fame;
+        return representativeOrder(a, b);
       }
       return sortDir === "desc" ? bv - av : av - bv;
     });
@@ -924,14 +924,7 @@ export function BattlesView({
                           <span className="text-xl font-bold text-zinc-100 xl:text-2xl">VS</span>
                         </span>
                         {[sideA, sideB].map((side, i) => (
-                          <h2 key={side.label} className={`min-w-0 ${i ? "text-right" : ""}`} title={side.primary_guild_name}>
-                            {side.alliance_name && (
-                              <span className="block truncate text-xs font-medium text-zinc-400">[{side.alliance_name}]</span>
-                            )}
-                            <span className={`font-display block truncate text-2xl xl:text-3xl ${i ? "font-semibold text-crimson" : "font-bold text-sapphire"}`}>
-                              {side.primary_guild_name}
-                            </span>
-                          </h2>
+                          <BattleGuildHeading key={side.label} side={side} opposing={i === 1} />
                         ))}
                       </div>
                       {fameShare !== null && (

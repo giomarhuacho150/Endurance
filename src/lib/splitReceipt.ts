@@ -4,7 +4,7 @@ import {
   type ReceiptBackgroundPref,
 } from "./bannerCatalog.ts";
 import { activityLabel, formatSilver, serverLabel, TEXT } from "./i18n.ts";
-import { itemName, reviewPlayers } from "./chestReview.ts";
+import { auditRows, itemName, reviewPlayers } from "./chestReview.ts";
 import type {
   ActivityProfile,
   AuditReport,
@@ -58,6 +58,8 @@ export function pendingPlayerNames(players: ReceiptMissingPlayer[]) {
 
 export interface SplitReceiptData {
   guildName?: string;
+  guildOnly?: boolean;
+  zone?: string;
   remainder?: number;
   roundingDistributed?: number;
   folioId?: string;
@@ -95,6 +97,8 @@ export interface SplitReceiptData {
 interface ExtendedSplitMetadataV2 {
   version: 2;
   guildName?: string;
+  guildOnly?: boolean;
+  zone?: string;
   remainder?: number;
   roundingDistributed?: number;
   totalDeductions?: number;
@@ -176,6 +180,8 @@ function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
           : undefined;
       return {
         version: 2,
+        guildOnly: typeof parsed.guildOnly === "boolean" ? parsed.guildOnly : undefined,
+        zone: typeof parsed.zone === "string" ? parsed.zone : undefined,
         guildName:
           typeof parsed.guildName === "string" ? parsed.guildName : undefined,
         remainder: parsed.remainder == null ? undefined : silver(parsed.remainder),
@@ -226,6 +232,7 @@ export function pingRecordToCardData(
     folioId: v2?.folioId || generateFolioId(record.id),
     server: v2?.server,
     guildName: v2?.guildName,
+    guildOnly: v2?.guildOnly, zone: v2?.zone,
     remainder: v2?.remainder,
     roundingDistributed: v2?.roundingDistributed,
     title: record.title,
@@ -290,6 +297,7 @@ export function buildSavePayload(
   const metadataEnvelope: ExtendedSplitMetadataV2 = {
     version: 2,
     guildTax: summary.guildTax,
+    guildOnly: summary.guildOnly, zone: summary.zone,
     objectives: summary.objectives,
     nontradableToGuild: summary.nontradableToGuild,
     uncoveredExpenses: summary.uncoveredExpenses,
@@ -454,6 +462,27 @@ export function formatParticipantAdjustment(
   return adjustmentLines(p, language).join(" · ");
 }
 
+export function isGuildDeposit(data: SplitReceiptData) {
+  return data.guildOnly ?? (data.distributable === 0 && !!data.guildTax && data.guildTax === data.gross - data.repair);
+}
+
+function depositSummary(data: SplitReceiptData, language: Language) {
+  const missing = data.missingPlayers.filter(p => p.missingCount > 0);
+  const items = missing.reduce((n, p) => n + p.missingCount, 0);
+  const value = missing.reduce((n, p) => n + p.missingSilver, 0);
+  const es = language === "es";
+  const fmt = (n: number) => formatSilver(n, language);
+  return {
+    amount: data.guildTax ?? 0,
+    zone: data.zone?.trim() || (data.title.includes(" · ") ? "" : data.title),
+    activity: activityLabel(data.activity, language),
+    pending: items ? [
+      TEXT[language].missingLoot, fmt(missing.length) + (es ? " jugadores" : " players"),
+      fmt(items) + (es ? " objetos" : " items"), value ? fmt(value) + (es ? " plata" : " silver") : "",
+    ].filter(Boolean).join(" · ") : "",
+  };
+}
+
 export function formatReceiptDiscordText(
   data: SplitReceiptData,
   language: Language,
@@ -462,6 +491,16 @@ export function formatReceiptDiscordText(
   const money = (n: number) => formatSilver(n, language);
   const pending = pendingPlayerNames(data.missingPlayers);
   const title = data.title || activityLabel(data.activity, language);
+  if (isGuildDeposit(data)) {
+    const deposit = depositSummary(data, language);
+    return [
+      ["**Pandora", deposit.activity, deposit.zone, (data.folioId ?? generateFolioId(title)) + "**"].filter(Boolean).join(" · "),
+      [data.guildName, data.server && serverLabel(data.server, language), data.utcStamp].filter(Boolean).join(" · "),
+      "**" + TEXT[language].guildDeposit + " · " + money(deposit.amount) + (es ? " plata**" : " silver**"),
+      TEXT[language].participantsTitle + " " + money(data.players) + " · " + TEXT[language].openedChests + " " + money(data.objectives ?? 0),
+      deposit.pending,
+    ].filter(Boolean).join("\n");
+  }
   const { ledger, bonuses, redistributed, total, remainder, deficit } =
     receiptBreakdown(data, language);
   const lines = [
@@ -658,6 +697,15 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
   const pending = pendingPlayerNames(data.missingPlayers);
   const guild = data.guildName?.trim();
   const region = data.server ? serverLabel(data.server, language) : "";
+  if (isGuildDeposit(data)) {
+    const deposit = depositSummary(data, language);
+    return {
+      language, deposit: true, context: [guild || "Pandora", region].filter(Boolean).join(" · "),
+      title: deposit.activity, subtitle: deposit.zone, stamp: data.utcStamp,
+      folio: data.folioId || generateFolioId(title), players: data.players, base: data.objectives ?? 0,
+      total: deposit.amount, summary: [], payouts: [], pending: deposit.pending,
+    };
+  }
   return {
     language,
     context: [guild || "Pandora", region].filter(Boolean).join(" · "),
@@ -690,8 +738,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
   };
 }
 
-// A single audit sheet for all reviewed players, independent of the visible
-// search/tab. A chest clearing is informational and never a pending return.
+// The audit export follows the pending filter independently of name search. A chest clearing is informational and never a pending return.
 export function auditReceiptSpec(
   report: AuditReport,
   activity: ActivityProfile,
@@ -700,9 +747,10 @@ export function auditReceiptSpec(
   guildName: string | undefined,
   objectives: number,
   stamp: string,
+  pendingOnly = false,
 ) {
   const t = TEXT[language];
-  const players = reviewPlayers(report);
+  const players = auditRows(reviewPlayers(report), pendingOnly);
   const labels = [t.auditPending, t.auditLosses, t.auditComplete, t.chestClearing];
   const payouts = players.map((row) => {
     // Standalone logs already carry net withdrawals in items. reviewPlayers

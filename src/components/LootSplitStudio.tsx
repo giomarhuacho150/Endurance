@@ -30,7 +30,7 @@ import {
   type ReceiptBackgroundPref,
 } from "../lib/bannerCatalog";
 import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
-import { ACTIVITIES, PRESETS, buildInitialRoster, addUnnamedPlayers } from "../lib/presets";
+import { ACTIVITIES, PRESETS, guildDepositOnly, buildInitialRoster, addUnnamedPlayers } from "../lib/presets";
 import { createZvZParty, exampleChest } from "../lib/zvzExample";
 import { personalLoot } from "../lib/zvz";
 import { preloadBannerGallery } from "../lib/profileShowcase";
@@ -385,6 +385,7 @@ function StudioDraft({
     setAdvancedOpen(undefined);
     setAddRole("member");
   }
+  const guildOnly = guildDepositOnly(tax);
   const fixedTax = tax.kind === "fixed" ? tax.amount_silver : 0;
   const [repairsOrder, setRepairsOrder] = useState<RepairsOrder>("before_tax");
   const [callerBonus, setCallerBonus] = useState<RoleBonus>({
@@ -414,8 +415,8 @@ function StudioDraft({
   const newMembers = activeParty.filter(p => !roster.some(row => row.id === p.id));
   // Preserve the draft for when the role is assigned. Only effective shares
   // cross IPC and travel into the receipt, history and exports.
-  const appliedCaller = roster.some(p => p.role === "caller") ? callerBonus : noBonus;
-  const appliedScout = roster.some(p => p.role === "scout") ? scoutBonus : noBonus;
+  const appliedCaller = !guildOnly && roster.some(p => p.role === "caller") ? callerBonus : noBonus;
+  const appliedScout = !guildOnly && roster.some(p => p.role === "scout") ? scoutBonus : noBonus;
   const [draft, setDraft] = useState("");
   const [byCount, setByCount] = useState(false);
   const [slots, setSlots] = useState("");
@@ -444,7 +445,8 @@ function StudioDraft({
   const operation = useRef(false);
   const copyingPayout = useRef(false);
   const calculation = useMemo(() => ({}), [language, server, guildName, contentTitle, objectives]);
-  const included = roster.filter((p) => p.role !== "excluded").length;
+  const included = guildOnly ? roster.length : roster.filter((p) => p.role !== "excluded").length;
+  const canCalculate = guildOnly || included > 0;
   const [response, setResponse] = useState<{
     calculation: object;
     input: SplitInput;
@@ -480,8 +482,8 @@ function StudioDraft({
       guild_tax_bps: tax.kind === "percent" ? tax.bps : 0,
       caller_bonus: appliedCaller,
       scout_bonus: appliedScout,
-      deduct_nontradable_silver: deductBags,
-      nontradable_silver_by_player: Object.fromEntries(
+      deduct_nontradable_silver: !guildOnly && deductBags,
+      nontradable_silver_by_player: guildOnly ? {} : Object.fromEntries(
         roster.filter((p) => p.role !== "excluded" && amounts.get(p.id))
           .map((p) => [p.name, amounts.get(p.id) ?? 0]),
       ),
@@ -489,7 +491,7 @@ function StudioDraft({
         fineDestination === "guild_bank"
           ? "guild_fund"
           : "redistribute_to_party",
-      participants: roster.map((row) => ({
+      participants: guildOnly ? [] : roster.map((row) => ({
         player_name: row.name,
         role: row.role,
         pay_mode: {
@@ -522,6 +524,7 @@ function StudioDraft({
       bankRepair,
       repairsOrder,
       tax,
+      guildOnly,
       fixedTax,
       appliedCaller,
       appliedScout,
@@ -533,7 +536,7 @@ function StudioDraft({
   );
 
   useEffect(() => {
-    if (!included) return;
+    if (!canCalculate) return;
     if (![chestSilver, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)) {
       setResponse({ calculation, input, missingPlayers, error: es
         ? "Revisa los importes de plata. El reparto necesita números enteros dentro del límite."
@@ -556,13 +559,14 @@ function StudioDraft({
     }
     let active = true;
     function toReceipt(result: SplitResult): SplitReceiptData {
-      if (result.payouts.length !== roster.length ||
+      if (result.payouts.length !== input.participants.length ||
           result.payouts.some((p, i) => p.player_name !== roster[i]?.name ||
             !Number.isSafeInteger(p.net_payout_silver) || p.net_payout_silver < 0)) {
         throw new Error(es ? "Revisa los jugadores y los pagos." : "Check players and payouts.");
       }
       return {
         folioId: generateFolioId(recordId),
+        guildOnly, zone: chest.zone ?? undefined,
         guildName,
         remainder: result.rounding_remainder_silver,
         roundingDistributed: result.rounding_distributed_silver,
@@ -643,7 +647,7 @@ function StudioDraft({
     utcStamp,
     missingPlayers,
     repairsOrder,
-    included,
+    included, canCalculate, guildOnly, chest.zone,
     appliedCaller,
     appliedScout,
     roster,
@@ -653,7 +657,7 @@ function StudioDraft({
   // currently on screen can be saved or exported.
   const current =
     response?.calculation === calculation && response.input === input && response.missingPlayers === missingPlayers;
-  const preview = included ? response?.receipt : null;
+  const preview = canCalculate && response?.receipt?.guildOnly === guildOnly ? response.receipt : null;
   const previewWithBg = useMemo(
     () => (preview ? { ...preview, background: receiptBg } : null),
     [preview, receiptBg],
@@ -794,7 +798,6 @@ function StudioDraft({
     returnToSplit();
   }
   const showScoutBonus = !cta || (scoutBonus.kind === "percent" ? scoutBonus.bps : scoutBonus.amount_silver) > 0;
-  const guildOnly = tax.kind === "percent" && tax.bps === 10_000;
   const showBags = preset.bags || personal.length > 0 || deductBags;
   const addLabel = t.presetAdd;
   const busy = saving || !!exporting;
@@ -805,7 +808,7 @@ function StudioDraft({
     fineDestination !== "redistribute" || hasFines ||
     [callerBonus, scoutBonus].some(value => value.kind === "fixed" || value.bps !== 0);
   const adjusted = otherAdjustments || tax.kind !== "percent" || tax.bps !== 0;
-  const advanced = advancedOpen ?? adjusted;
+  const advanced = advancedOpen ?? (adjusted && !guildOnly);
   const grid = advanced
     ? "grid grid-cols-[minmax(124px,1fr)_116px_minmax(174px,0.8fr)_28px] @[650px]:grid-cols-[minmax(150px,1fr)_266px_minmax(174px,0.8fr)_28px] items-center gap-3"
     : "grid grid-cols-[minmax(120px,1fr)_140px_28px] @[650px]:grid-cols-[minmax(150px,1fr)_310px_28px] items-center gap-3";
@@ -917,11 +920,11 @@ function StudioDraft({
           <span className="ml-auto min-w-0 truncate text-xs text-zinc-300" role="status" title={notice}>
             {notice}
           </span>
-          <button type="button" onClick={autoSplit} disabled={!roster.length || !chestSilver || busy}
+          {!guildOnly && <button type="button" onClick={autoSplit} disabled={!roster.length || !chestSilver || busy}
             title={t.quickSplitHint}
             className="auto-split pandora-press shrink-0 rounded-lg bg-ice px-4 py-2 text-[13px] font-bold text-zinc-950 hover:bg-white disabled:opacity-40">
             {t.quickSplit}
-          </button>
+          </button>}
           {sample ? (
             <button type="button" className="wl-btn-secondary flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-xs" onClick={onClearSample ?? onClose}>
               {es ? "Salir del ejemplo" : "Exit sample"}
@@ -999,6 +1002,19 @@ function StudioDraft({
                   />
                 </div>
               </div>
+              {preset.objectives && (
+                <div className="mt-4 flex flex-wrap items-center gap-x-5 border-t border-white/10 pt-2"
+                  role="group" aria-label={t.splitDestination}>
+                  {([10_000, 0] as const).map(bps => (
+                    <button key={bps} type="button" aria-pressed={guildOnly === Boolean(bps)}
+                      className="border-b border-transparent py-2 text-[13px] font-medium text-zinc-400 hover:text-white aria-pressed:border-sapphire aria-pressed:text-sapphire"
+                      onClick={() => setTax({ kind: "percent", bps })}>
+                      {bps ? t.presetBank : t.presetEqual}
+                    </button>
+                  ))}
+                  {guildOnly && <span className="ml-auto text-xs text-zinc-300">{t.participantsTitle} · {included}</span>}
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <button type="button" aria-expanded={advanced} aria-controls="split-advanced"
                   onClick={() => setAdvancedOpen(!advanced)}
@@ -1015,22 +1031,7 @@ function StudioDraft({
                 )}
               </div>
               <div id="split-advanced" hidden={!advanced} className="mt-3 border-t border-white/10 pt-3">
-                <p className="mb-3 text-xs leading-relaxed text-zinc-300">{t[preset.hint]}</p>
-                {preset.objectives && (
-                  <div className="mb-5">
-                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/15 bg-[#0f1117] p-1 text-xs font-semibold"
-                      role="group" aria-label={t.splitDestination}>
-                      {([0, 10_000] as const).map((bps) => (
-                        <button key={bps} type="button" className="min-h-9 rounded-lg px-2.5 py-2 text-zinc-300 hover:bg-white/10 aria-pressed:text-white"
-                          aria-pressed={tax.kind === "percent" && tax.bps === bps}
-                          onClick={() => setTax({ kind: "percent", bps })}>
-                          {bps ? t.presetBank : t.presetEqual}
-                        </button>
-                      ))}
-                    </div>
-                    {guildOnly && <p className="mt-2 text-xs text-zinc-300">{t.guildSplitNote}</p>}
-                  </div>
-                )}
+                {!guildOnly && <p className="mb-3 text-xs leading-relaxed text-zinc-300">{t[preset.hint]}</p>}
                 <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
                   <label className={field}>
                     {repairLabel}
@@ -1041,7 +1042,7 @@ function StudioDraft({
                       onChange={setBankRepair}
                     />
                   </label>
-                  {(["Caller", "Scout"] as const).map((role) => {
+                  {!guildOnly && (["Caller", "Scout"] as const).map((role) => {
                     if (role === "Scout" && !showScoutBonus) return null;
                     const bonus = role === "Caller" ? callerBonus : scoutBonus;
                     const unit = bonus.kind === "percent" ? "%" : t.presetTaxAmount;
@@ -1086,7 +1087,7 @@ function StudioDraft({
                     );
                   })}
                 </div>
-                {showBags && (
+                {!guildOnly && showBags && (
                   <div className="mt-4 border-t border-white/10 pt-3">
                     <label className="flex items-center gap-2 text-[13px] text-zinc-200">
                       <input type="checkbox" className="accent-zinc-200" checked={deductBags}
@@ -1159,7 +1160,7 @@ function StudioDraft({
                 </div>
               </div>
             </section>
-            <section className="pandora-glass flex min-h-[320px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
+            {!guildOnly && <section className="pandora-glass flex min-h-[320px] flex-1 flex-col rounded-2xl px-5 pb-2 2xl:px-6">
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 pt-3 2xl:pt-5">
                 <h2 className="flex items-center gap-2 font-display text-lg font-semibold tracking-tight 2xl:text-xl">
                   3. {t.splitPeople}
@@ -1376,14 +1377,14 @@ function StudioDraft({
                   })}
                 </ul>
               </div>
-            </section>
+            </section>}
           </fieldset>
           <aside className="pandora-glass flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl">
             <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] px-5 py-3 2xl:px-7">
               <div className="flex items-center gap-2 text-[13.5px] font-semibold text-zinc-100">
                 <ReceiptText size={16} className="text-zinc-300" />
                 <span>
-                  4. {t.splitProof}
+                  {guildOnly ? "3." : "4."} {t.splitProof}
                 </span>
               </div>
               {!sample && <button
@@ -1402,9 +1403,9 @@ function StudioDraft({
             </div>
             <div
               className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto p-4 2xl:p-5"
-              aria-busy={!current && !!included}
+              aria-busy={!current && canCalculate}
             >
-              {previewWithBg || (included && !current) ? (
+              {previewWithBg || (canCalculate && !current) ? (
                 <SplitSummaryCard data={previewWithBg} language={language} />
               ) : (
                 <div
@@ -1418,7 +1419,7 @@ function StudioDraft({
                     {es ? "Comprobante de reparto" : "Loot split receipt"}
                   </h2>
                   <p className="max-w-xs leading-relaxed text-zinc-300">
-                    {!included
+                    {!canCalculate
                       ? es
                         ? "Añade al menos un jugador con derecho a pago."
                         : "Include at least one player."

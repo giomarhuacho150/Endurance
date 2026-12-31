@@ -58,6 +58,7 @@ fn example(count: usize) -> Receipt {
         players: count as u32,
         subtitle: String::new(),
         audit: false,
+        deposit: false,
         headings: None,
         total,
         summary: [
@@ -482,4 +483,24 @@ fn audit_png_has_readable_item_lines_and_a_clear_bottom_margin() {
     assert!(long.contains("&lt;Túnica&gt; &amp; Capa"));
     assert!(long.contains("…  +39"));
     assert_eq!(same.height, layout.height);
+}
+
+#[test]
+fn guild_deposit_renders_without_payout_headings_or_zero_rows() {
+    let mut receipt = example(0);
+    receipt.deposit = true;
+    receipt.summary.clear();
+    receipt.title = "ZvZ / CTA".into();
+    receipt.subtitle = "Avalanche Ravine".into();
+    receipt.total = 4_490_000;
+    receipt.players = 88;
+    receipt.base = 4;
+    receipt.pending = "Faltantes · 2".into();
+    let (svg, layout) = layout::foreground_svg(&receipt).unwrap();
+    assert_eq!(layout.rows, 0);
+    for text in ["Depósito", "4.490.000", "Cofres abiertos", "Avalanche Ravine", "Faltantes"] {
+        assert!(svg.contains(text), "{text}");
+    }
+    assert!(!svg.contains("Pago base") && !svg.contains("Total de pagos"));
+    assert!(layout::foreground(&receipt).is_ok());
 }

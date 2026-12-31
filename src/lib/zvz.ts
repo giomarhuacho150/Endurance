@@ -6,7 +6,7 @@ import type {
 export function boundKind(id: string) {
   const clean = id.trim().split("@", 1)[0].toUpperCase();
   if (clean.endsWith("_SILVERBAG_NONTRADABLE")) return "bags";
-  if (clean.endsWith("_SKILLBOOK_NONTRADABLE")) return "tomes";
+  if (clean === "OVERGIVENTOMEMETA" || /_SKILLBOOK_.*NONTRADABLE$/.test(clean)) return "tomes";
   return null;
 }
 
@@ -49,6 +49,8 @@ export function summarizeLoot(events: ZvzLoot[]) {
   let unpriced = 0;
   let value = 0;
   for (const item of events) {
+    if ([item.looted_from, item.player_name, item.item_id, item.name_es, item.name_en]
+      .some(value => /@MOB_/i.test(value ?? ""))) continue;
     const name = item.player_name.trim();
     const key = name.toLowerCase();
     let row = byName.get(key);

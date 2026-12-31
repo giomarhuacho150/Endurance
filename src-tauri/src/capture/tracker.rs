@@ -13,6 +13,7 @@ use crate::capture::opcodes::{
     first_item_ref, first_str, first_string_list, first_u8, PhotonEventsConfig, RawItemRef,
 };
 use crate::capture::photon::{ParameterMap, PhotonMessage, Protocol16Value};
+use crate::capture::silver::{SilverSpent, Wallet};
 use crate::capture::source::PermissionDiagnostic;
 use crate::capture::zvz::ZvzLedger;
 use crate::core::config::AlbionServer;
@@ -141,6 +142,12 @@ pub struct LiveSessionPayload {
     pub loot_bags: LootBagsSummary,
     pub highlighted_loot: Vec<LiveLootHighlight>,
     pub recent_pickups: Vec<LiveLootHighlight>,
+    #[serde(default)]
+    pub resources: Vec<LiveLootHighlight>,
+    #[serde(default)]
+    pub silver_spent: SilverSpent,
+    #[serde(default)]
+    pub zone_tier: Option<u8>,
     pub zone_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_player_name: Option<String>,
@@ -167,6 +174,9 @@ impl Default for LiveSessionPayload {
             loot_bags: LootBagsSummary::default(),
             highlighted_loot: Vec::new(),
             recent_pickups: Vec::new(),
+            resources: Vec::new(),
+            silver_spent: SilverSpent::default(),
+            zone_tier: None,
             zone_name: None,
             detected_player_name: None,
             profile_mismatch: None,
@@ -738,6 +748,9 @@ pub struct SessionTracker {
     recent_dedupe: VecDeque<RecentDedupeKey>,
     recent_silver: VecDeque<(i64, i64, bool)>,
     silver_fraction: i64,
+    wallet: Wallet,
+    zone_tier: Option<u8>,
+    resources: BTreeMap<String, LiveLootHighlight>,
 
     // Persistent SQLite farming increment accumulator
     pending_farming: BTreeMap<i64, PendingFarmingDelta>,
@@ -811,6 +824,9 @@ impl SessionTracker {
             recent_dedupe: VecDeque::new(),
             recent_silver: VecDeque::new(),
             silver_fraction: 0,
+            wallet: Wallet::default(),
+            zone_tier: None,
+            resources: BTreeMap::new(),
             pending_farming: BTreeMap::new(),
             farming_counters: FarmingCounters::default(),
             last_active_tick_ms: None,
@@ -1038,36 +1054,23 @@ impl SessionTracker {
         changed
     }
 
-    /// Observes the Albion server region inferred from the IPv4 header of a UDP datagram.
-    /// Pauses live capture without touching the active profile's stats if traffic arrives
-    /// from a different Albion server than `self.server`.
-    pub fn observe_packet_server(
+    // A region probe is not a login. Only bind the region from the datagram
+    // carrying a successful world join, never from a previous packet.
+    pub(super) fn accept_region(
         &mut self,
         server: Option<AlbionServer>,
-        now_ms: i64,
-        db: &Database,
+        messages: &[PhotonMessage],
     ) -> bool {
-        let Some(srv) = server else {
-            return false;
-        };
-        self.detected_server = Some(srv);
-        if srv != self.server {
-            return self.pause_for_profile_mismatch(None, Some(srv), db, now_ms);
+        let join = &self.opcodes.join_response;
+        if messages.iter().any(|message| matches!(message,
+            PhotonMessage::OperationResponse { albion_code, parameters, return_code: 0, .. }
+                if join.op_codes.contains(albion_code)
+                    && first_i64(parameters, &join.local_object_id_keys).is_some_and(|id| id > 0)
+        )) {
+            self.detected_server = server;
+            return true;
         }
-        // Server now matches again; auto-resume only when no conflicting character was seen.
-        if let Some(ref mismatch) = self.profile_mismatch {
-            if mismatch.detected_player_name.is_none() {
-                self.profile_mismatch = None;
-                self.mismatched_object_id = None;
-                if let Some(paused_at) = self.paused_at_ms.take() {
-                    self.paused_ms = self
-                        .paused_ms
-                        .saturating_add(now_ms.saturating_sub(paused_at).max(0));
-                }
-                return true;
-            }
-        }
-        false
+        server.is_none_or(|s| s == self.detected_server.unwrap_or(self.server))
     }
 
     /// Flushes the active profile's accumulated stats and starts a fresh, isolated live session
@@ -1115,6 +1118,10 @@ impl SessionTracker {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                     .map(str::to_owned);
+                if name.is_none() && obj_id.is_some() && self.detected_server.is_some_and(|s| s != self.server) {
+                    self.mismatched_object_id = obj_id;
+                    return (true, self.pause_for_profile_mismatch(None, self.detected_server, db, now_ms));
+                }
                 if name.is_none() && self.profile_mismatch.is_some() {
                     self.mismatched_object_id = obj_id;
                 }
@@ -1208,6 +1215,8 @@ impl SessionTracker {
             self.local_object_id = None;
             self.current_zone_id = None;
             self.current_zone_name = None;
+            self.zone_tier = None;
+            self.wallet.rebase(None);
             self.in_dungeon = false;
             self.dungeon_chest_opened_in_zone = false;
             self.entity_names.clear();
@@ -1266,6 +1275,8 @@ impl SessionTracker {
         self.recent_dedupe.clear();
         self.recent_silver.clear();
         self.silver_fraction = 0;
+        self.wallet.reset();
+        self.resources.clear();
         self.recent_bag_sources.clear();
         for bag in self.known_bags.values_mut() {
             bag.opened = false;
@@ -1316,6 +1327,9 @@ impl SessionTracker {
             loot_bags: self.loot_bags,
             highlighted_loot: self.highlighted_loot.clone(),
             recent_pickups: self.recent_pickups.iter().cloned().collect(),
+            resources: self.resources.values().cloned().collect(),
+            silver_spent: self.wallet.snapshot(),
+            zone_tier: self.zone_tier,
             zone_name: self.current_zone_name.clone(),
             detected_player_name: self.local_player_name.clone(),
             profile_mismatch: self.profile_mismatch.clone(),
@@ -1424,6 +1438,7 @@ impl SessionTracker {
         }
         self.last_activity_ms = Some(now_ms);
         self.record_active_tick(now_ms);
+        flags.session_changed |= self.wallet.observe(msg, &self.opcodes, self.local_object_id, now_ms);
 
         match msg {
             PhotonMessage::OperationResponse {
@@ -1560,7 +1575,13 @@ impl SessionTracker {
                                 let tax = first_i64(parameters, &[*key]).unwrap_or(0).max(0);
                                 amount.saturating_sub(tax)
                             });
-                            self.record_silver(net, true, now_ms, &mut flags);
+                            let pickup = first_i64(parameters, &[cfg.timestamp_key])
+                                .zip(first_i64(parameters, &[cfg.target_key]))
+                                .filter(|&(stamp, target)| stamp > 0 && target > 0);
+                            if gross > 0 && net >= 0 && self.wallet.take_silver(pickup, gross - net) {
+                                flags.session_changed |= gross > net;
+                                self.record_silver(net, true, now_ms, &mut flags);
+                            }
                         }
                     }
                 }
@@ -2061,6 +2082,11 @@ impl SessionTracker {
             cluster_type.as_deref(),
         );
         self.in_dungeon = is_dungeon;
+        let tier = [cluster_id.as_deref(), cluster_type.as_deref(), cluster_name.as_deref()]
+            .into_iter().flatten().find_map(|s| catalog.resolve_cluster_tier(s))
+            .or_else(|| same_instance_followup.then_some(self.zone_tier).flatten());
+        flags.session_changed |= self.zone_tier != tier;
+        self.zone_tier = tier;
         if let Some(id) = cluster_id.clone() {
             if !same_instance_followup || prev_zone_id.as_ref().is_none_or(|p| id.len() >= p.len())
             {
@@ -3451,6 +3477,20 @@ impl SessionTracker {
         }
     }
 
+    // Keep per-resource totals independently of the 200-row chronological feed.
+    fn add_resource(&mut self, item: &LiveLootHighlight) {
+        let Some((_, stem)) = item.item_id.split_once('_') else { return };
+        if !matches!(stem.split('_').next(), Some("ORE" | "WOOD" | "HIDE" | "FIBER" | "ROCK" |
+            "FISH" | "SEAWEED" | "FISHSAUCE" | "FISHCHOPS")) {
+            return;
+        }
+        self.resources.entry(item.item_id.clone()).and_modify(|row| {
+            row.quantity = row.quantity.saturating_add(item.quantity);
+            row.estimated_silver = row.estimated_silver.saturating_add(item.estimated_silver);
+            row.picked_at_ms = item.picked_at_ms;
+        }).or_insert_with(|| item.clone());
+    }
+
     fn rank_highlights(&mut self) {
         self.highlighted_loot.sort_by(|a, b| {
             b.estimated_silver
@@ -3644,6 +3684,7 @@ impl SessionTracker {
             }
             for stack in &pending.local_stacks {
                 self.count_artifact_currency(&id, stack.quantity as u64);
+                self.add_resource(stack);
             }
             if is_aodp_priceable_item_id(&id) {
                 let key = (id, quality);
@@ -3693,6 +3734,9 @@ impl SessionTracker {
             return;
         }
         self.zvz.price(id, quality, new_unit);
+        if let Some(row) = self.resources.get_mut(id) {
+            row.estimated_silver = row.quantity.saturating_mul(new_unit);
+        }
         let key = (id.to_owned(), quality);
         let priced_qty = self
             .session_priced_quantities
@@ -3753,6 +3797,9 @@ impl SessionTracker {
         let prev_unit = self.session_unit_prices.insert(key.clone(), (unit, ts)).map(|(u, _)| u);
         let (id, quality) = key;
         self.zvz.price(&id, quality, unit);
+        if let Some(row) = self.resources.get_mut(&id) {
+            row.estimated_silver = row.quantity.saturating_mul(unit);
+        }
         if let Some(old) = prev_unit {
             self.reconcile_session_unit_price(&id, quality, old, unit);
         }
@@ -3889,6 +3936,7 @@ impl SessionTracker {
         let price_key = (clean_item_id.clone(), normalized_quality);
         let unit_silver = if clean_item_id.starts_with("ITEM_")
             || nontradable(&clean_item_id).is_some()
+            || ["NONTRADABLE", "UNTRADABLE", "SOULBOUND"].iter().any(|tag| clean_item_id.contains(tag))
             || trash_display_names(&clean_item_id).is_some()
         {
             0
@@ -3973,6 +4021,7 @@ impl SessionTracker {
             }
 
             // Always push to recent_pickups (newest first) so even a T1 rough stone shows up immediately!
+            self.add_resource(&entry);
             self.recent_pickups.push_front(entry.clone());
             while self.recent_pickups.len() > MAX_RECENT_PICKUPS {
                 self.recent_pickups.pop_back();
@@ -4099,7 +4148,7 @@ fn is_aodp_priceable_item_id(clean_item_id: &str) -> bool {
     if royal_sigil_display_names(clean_item_id).is_some() {
         return true;
     }
-    if trash_display_names(clean_item_id).is_some() {
+    if nontradable(clean_item_id).is_some() || trash_display_names(clean_item_id).is_some() {
         return false;
     }
 

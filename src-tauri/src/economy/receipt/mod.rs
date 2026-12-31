@@ -8,8 +8,6 @@ use std::path::Path;
 use base64::{engine::general_purpose::STANDARD, Engine};
 use resvg::tiny_skia::{Color, FilterQuality, Pixmap, PixmapPaint, Transform};
 use serde::{Deserialize, Serialize};
-#[cfg(not(dev))]
-use tauri::Manager;
 
 use crate::core::i18n::Language;
 
@@ -26,6 +24,8 @@ pub(crate) struct Receipt {
     subtitle: String,
     #[serde(default)]
     audit: bool,
+    #[serde(default)]
+    deposit: bool,
     #[serde(default)]
     headings: Option<AuditHeadings>,
     total: i64,

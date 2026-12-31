@@ -7,7 +7,7 @@ pub(crate) enum Nontradable {
 
 pub(crate) fn nontradable(item_id: &str) -> Option<Nontradable> {
     let id = item_id.split('@').next()?.trim().to_ascii_uppercase();
-    if id.ends_with("_SKILLBOOK_NONTRADABLE") {
+    if id == "OVERGIVENTOMEMETA" || (id.contains("_SKILLBOOK_") && id.ends_with("_NONTRADABLE")) {
         return Some(Nontradable::Tome);
     }
     let tier = id.strip_suffix("_SILVERBAG_NONTRADABLE")?;

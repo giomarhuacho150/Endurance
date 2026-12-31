@@ -6,9 +6,24 @@ import type {
   AlbionServer,
   BattleDetail,
   BattleKillDetail,
+  BattleSideSummary,
   Language,
 } from "../types/pandora";
 import { formatGuildAlliance, KillDuel } from "./LoadoutPanel";
+
+// Render the same ranked side used by the selected battle and its POV search.
+export function BattleGuildHeading({ side, opposing }: { side: BattleSideSummary; opposing: boolean }) {
+  return (
+    <h2 className={`min-w-0 ${opposing ? "text-right" : ""}`} title={side.primary_guild_name}>
+      {side.alliance_name && (
+        <span className="block truncate text-xs font-medium text-zinc-400">[{side.alliance_name}]</span>
+      )}
+      <span className={`font-display block truncate text-2xl xl:text-3xl ${opposing ? "font-semibold text-crimson" : "font-bold text-sapphire"}`}>
+        {side.primary_guild_name}
+      </span>
+    </h2>
+  );
+}
 
 export function BattleMvp({ detail, language }: { detail: BattleDetail; language: Language }) {
   const es = language === "es";

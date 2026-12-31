@@ -44,10 +44,11 @@ export function SplitSummaryCard({
       setError(false);
       return;
     }
+    if (preview?.data === data && preview.language === language && !error) return;
     let active = true;
     setError(false);
     // Keep the current art, geometry and foreground together until the next PNG is decoded.
-    const timer = setTimeout(() => {
+    const render = () => {
       void previewReceipt(data, language).then(async result => {
         if (!active) return;
         const image = new Image();
@@ -57,12 +58,15 @@ export function SplitSummaryCard({
       }).catch(() => {
         if (active) setError(true);
       });
-    }, 70);
+    };
+    // Only debounce edits when a decoded receipt is already visible.
+    const timer = preview ? setTimeout(render, 70) : undefined;
+    if (!preview) render();
     return () => {
       active = false;
       clearTimeout(timer);
     };
-  }, [data, language, attempt]);
+  }, [data, language, attempt, preview]);
   const displayed = preview?.data ?? data;
   const art = editor ?? (displayed && resolveReceiptBanner(displayed.activity, activityBanners, displayed.background));
   const sharedLayout = useMemo(
@@ -72,9 +76,17 @@ export function SplitSummaryCard({
   const current = preview?.data === data && preview?.language === language;
   const layout = preview?.layout ?? sharedLayout;
   const tallPoster = !!layout && layout.height > layout.width * 1.8;
+  if (!preview && !editor) {
+    return error ? (
+      <button type="button" className="wl-btn-secondary mx-auto rounded-lg px-4 py-2 text-sm"
+        onClick={() => setAttempt(n => n + 1)}>{t.retryReceipt}</button>
+    ) : (
+      <p role="status" className="py-6 text-center text-sm text-zinc-300">{t.receiptPreparing}</p>
+    );
+  }
   const card = (large: boolean) => (
     <article
-      className={`relative isolate shrink-0 overflow-hidden rounded-xl bg-[#101014] ${
+      className={`relative isolate shrink-0 overflow-hidden rounded-xl bg-black/20 ${
         editor && !tallPoster ? "mx-auto w-full" : "w-full"
       }`}
       style={{ aspectRatio: layout ? layout.width + " / " + layout.height : "1000 / 820" }}
@@ -149,7 +161,7 @@ export function ReceiptExportActions({
 }) {
   const es = language === "es";
   const [done, setDone] = useState<ExportType | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<ExportType | null>(null);
   const exporting = useRef(false);
   useEffect(() => {
     if (!done) return;
@@ -160,7 +172,7 @@ export function ReceiptExportActions({
     if (!data || disabled || exporting.current) return;
     exporting.current = true;
     setDone(null);
-    setBusy(true);
+    setBusy(kind);
     onBusy?.(true);
     try {
       const ok =
@@ -182,7 +194,7 @@ export function ReceiptExportActions({
       );
     } finally {
       exporting.current = false;
-      setBusy(false);
+      setBusy(null);
       onBusy?.(false);
     }
   }
@@ -193,7 +205,7 @@ export function ReceiptExportActions({
       <button
         type="button"
         className={button + " wl-btn-secondary"}
-        disabled={!data || disabled || busy}
+        disabled={!data || disabled || !!busy}
         onClick={() => void run("discord")}
       >
         {done === "discord" ? <Check size={15} /> : <Copy size={15} />}
@@ -202,18 +214,18 @@ export function ReceiptExportActions({
       <button
         type="button"
         className={button + " wl-pearl-action"}
-        disabled={!data || disabled || busy}
+        disabled={!data || disabled || !!busy}
         onClick={() => void run("png")}
       >
         {done === "png" ? <Check size={15} /> : <Download size={15} />}
-        {es ? "Descargar comprobante PNG" : "Download PNG receipt"}
+        {busy === "png" ? TEXT[language].auditGenerating : done === "png" ? TEXT[language].auditSaved : TEXT[language].downloadReceipt}
       </button>
       {!onExport && (
         <button
           type="button"
           className="wl-btn-secondary rounded-lg px-3"
           title={es ? "Copiar imagen" : "Copy image"}
-          disabled={!data || disabled || busy}
+          disabled={!data || disabled || !!busy}
           onClick={() => void run("image")}
         >
           {done === "image" ? <Check size={16} /> : <ImageIcon size={16} />}

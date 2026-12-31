@@ -936,7 +936,7 @@ export const SplitChest = memo(function SplitChest({
           <div className="mr-auto">
             <dt>{t.pendingSilver}</dt>
             <dd className="font-display mt-1 text-[clamp(28px,2.4vw,38px)] leading-tight font-bold text-ice">
-              {report ? formatSilver(report.total_estimated_missing_silver, language) : "—"}
+              {report ? formatSilver(missingPlayers.reduce((sum, row) => sum + row.missingSilver, 0), language) : "—"}
             </dd>
           </div>
           {bound.length > 0 && <div>
@@ -1077,7 +1077,7 @@ export const SplitChest = memo(function SplitChest({
                 )}
               </div>
             ) : (
-              <ul className="divide-y divide-white/[0.07] pb-2">
+              <ul className="divide-y divide-white/[0.06] pb-2">
                 {active &&
                   visiblePlayers.map((row) => {
                     const isAlert = row.status === 0;
@@ -1088,17 +1088,9 @@ export const SplitChest = memo(function SplitChest({
                       catalog,
                       language,
                     );
-                    const totalExpected =
-                      row.deposited + row.missing + row.lost + row.resolved;
-                    const deliveredTotal = row.deposited + row.resolved;
-                    const progressPct =
-                      totalExpected > 0
-                        ? Math.round((deliveredTotal / totalExpected) * 100)
-                        : 100;
-                    const missingSilver = row.items.reduce(
-                      (sum, it) => sum + it.estimated_missing_value,
-                      0,
-                    );
+                    const silver = isAlert ? -row.missingSilver : row.depositedSilver;
+                    const silverLabel = isAlert ? t.pendingSilver : t.depositedSilver;
+                    const amount = !silver && (isAlert || row.deposited) ? t.officerUnknownValue : formatSilver(silver, language);
                     const actionLabel = isAlert
                       ? es
                         ? "Ver faltantes"
@@ -1114,27 +1106,14 @@ export const SplitChest = memo(function SplitChest({
                       >
                         <button
                           type="button"
-                          aria-label={`${actionLabel} · ${row.name}`}
+                          aria-label={`${actionLabel} · ${row.name} · ${silverLabel} · ${amount}`}
                           aria-haspopup="dialog"
                           onClick={() => {
                             setNotice("");
                             setDetail(row.key);
                           }}
-                          className="pandora-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left transition-colors hover:bg-white/[0.05] focus-visible:bg-white/[0.06]"
+                          className="pandora-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left hover:bg-white/[0.05] focus-visible:bg-white/[0.06]"
                         >
-                          {/* Subtle 2.5px status indicator bar */}
-                          <span
-                            aria-hidden="true"
-                            className={`absolute inset-y-3 left-0.5 w-[2.5px] rounded-full ${
-                              isAlert
-                                ? "bg-crimson"
-                                : isLoss || isClearing
-                                  ? "bg-zinc-300/55"
-                                  : "bg-emerald-400/75"
-                            }`}
-                          />
-
-                          {/* Row Header: Crisp Typographic Hierarchy */}
                           <div className="flex items-center justify-between gap-3">
                             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                               <strong
@@ -1158,14 +1137,6 @@ export const SplitChest = memo(function SplitChest({
                                     <span className="font-semibold text-crimson">
                                       {withdrawalLabel(row.withdrawn, language)}
                                     </span>
-                                  )}
-                                  {missingSilver > 0 && (
-                                    <>
-                                      <span aria-hidden className="text-zinc-500">·</span>
-                                      <span className="text-crimson">
-                                        ~{formatCompactSilver(missingSilver, language)}
-                                      </span>
-                                    </>
                                   )}
                                 </span>
                               ) : isClearing ? (
@@ -1206,27 +1177,12 @@ export const SplitChest = memo(function SplitChest({
                               )}
                             </div>
 
-                            <div className="flex shrink-0 items-center gap-3">
-                              {isAlert && totalExpected > 0 && (
-                                <div
-                                  className="hidden items-center gap-2 sm:flex"
-                                  title={`${deliveredTotal}/${totalExpected}`}
-                                >
-                                  <span className="h-1 w-14 overflow-hidden rounded-full bg-white/[0.12]">
-                                    <span
-                                      className="block h-full rounded-full bg-zinc-200/80"
-                                      style={{ width: `${progressPct}%` }}
-                                    />
-                                  </span>
-                                  <span className="text-[11.5px] font-medium text-zinc-300 tabular-nums">
-                                    {deliveredTotal}/{totalExpected}
-                                  </span>
-                                </div>
-                              )}
-                              <span className="inline-flex items-center gap-0.5 text-[12px] font-medium text-zinc-300 group-hover:text-white">
-                                {es ? "Detalle" : "Details"}
-                                <ChevronRight size={14} aria-hidden />
-                              </span>
+                            <div className="ml-auto flex shrink-0 items-center gap-2">
+                              <strong title={`${silverLabel} · ${amount}`}
+                                className={`font-display text-right text-[clamp(24px,2vw,34px)] leading-tight tabular-nums ${isAlert ? "text-crimson" : "text-ice"}`}>
+                                {silver ? formatCompactSilver(silver, language, true) : amount}
+                              </strong>
+                              <ChevronRight size={15} aria-hidden className="text-zinc-400 group-hover:text-white" />
                             </div>
                           </div>
 

@@ -40,7 +40,7 @@ import {
 } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import {
-  battleTime, matchesBattle, mergeBattlePage, orderBattles, type BattleFeed, type ZvzOrder,
+  battleHeadline, battleTime, matchesBattle, mergeBattlePage, orderBattles, type BattleFeed, type ZvzOrder,
 } from "../lib/battleOrder";
 import type {
   AlbionServer,
@@ -589,12 +589,7 @@ export function BattlesView({
   ];
 
   const battleStart = parseUtcDate(detail?.start_time);
-  const [sideA, sideB] = useMemo(
-    () => [...(detail?.guilds ?? [])]
-      .filter((guild) => guild.guild_name.trim())
-      .sort((a, b) => b.players - a.players || b.kill_fame - a.kill_fame),
-    [detail],
-  );
+  const [sideA, sideB] = detail ? battleHeadline(detail) : [];
   const combinedFame = (sideA?.kill_fame ?? 0) + (sideB?.kill_fame ?? 0);
   const fameShare = sideA && sideB && combinedFame > 0
     ? Math.round(100 * fraction(sideA.kill_fame, combinedFame))
@@ -761,6 +756,7 @@ export function BattlesView({
                 <BattleRow
                   key={battle.id}
                   battle={battle}
+                  detail={detail?.id === battle.id ? detail : null}
                   selected={battle.id === effectiveBattleId}
                   scope={scope}
                   language={language}
@@ -880,7 +876,7 @@ export function BattlesView({
                     <span className="whitespace-nowrap text-zinc-400">
                       {battleStart || detail.duration_secs > 0 ? "· " : ""}
                       {detail.total_players} {isEs ? "jugadores" : "players"} · {detail.total_kills} {isEs ? "bajas" : "kills"} ·{" "}
-                      <span title={formatSilver(detail.total_fame, language)}>
+                      <span className="font-display text-ice" title={formatSilver(detail.total_fame, language)}>
                         {formatCompactFame(detail.total_fame)} {isEs ? "fama" : "fame"}
                       </span>
                     </span>
@@ -926,12 +922,12 @@ export function BattlesView({
                           <span className="text-xl font-bold text-zinc-100 xl:text-2xl">VS</span>
                         </span>
                         {[sideA, sideB].map((side, i) => (
-                          <h2 key={side.guild_id} className={`min-w-0 ${i ? "text-right" : ""}`} title={side.guild_name}>
+                          <h2 key={side.label} className={`min-w-0 ${i ? "text-right" : ""}`} title={side.primary_guild_name}>
                             {side.alliance_name && (
                               <span className="block truncate text-xs font-medium text-zinc-400">[{side.alliance_name}]</span>
                             )}
                             <span className={`font-display block truncate text-2xl xl:text-3xl ${i ? "font-semibold text-crimson" : "font-bold text-sapphire"}`}>
-                              {side.guild_name}
+                              {side.primary_guild_name}
                             </span>
                           </h2>
                         ))}
@@ -947,12 +943,9 @@ export function BattlesView({
                               {100 - fameShare}%
                             </span>
                           </div>
-                          <div className="pandora-fame-track flex h-4 rounded-full">
-                            <div
-                              className="pandora-fame-fill"
-                              style={{ width: `${Math.max(0, Math.min(100, fameShare))}%` }}
-                            >
-                              <span aria-hidden="true" className="pandora-fame-sheen" />
+                          <div aria-hidden className="pandora-fame-track">
+                            <div className="pandora-fame-fill" style={{ transform: `translateX(${fameShare - 100}%)` }}>
+                              {fameShare > 0 && fameShare < 100 && <span className="pandora-fame-clash" />}
                             </div>
                           </div>
                         </div>
@@ -1016,7 +1009,7 @@ export function BattlesView({
                           return (
                             <div
                               key={label}
-                              className="grid grid-cols-[1fr_5rem_5rem_5rem_1fr] items-center gap-2 py-1 text-sm font-semibold text-zinc-100"
+                              className="grid grid-cols-[1fr_5rem_5rem_5rem_1fr] items-center gap-2 py-1 font-display text-sm font-semibold text-ice"
                             >
                               {bar(share, false)}
                               <span
@@ -1326,12 +1319,14 @@ export function BattlesView({
 
 const BattleRow = memo(function BattleRow({
   battle,
+  detail,
   selected,
   language,
   scope,
   setSelectedBattleId,
 }: {
   battle: BattleSummaryItem;
+  detail: BattleDetail | null;
   selected: boolean;
   language: Language;
   scope: BattleScope;
@@ -1339,7 +1334,8 @@ const BattleRow = memo(function BattleRow({
 }) {
   const isEs = language === "es";
   const timeInfo = formatHumanTimestamp(battleTime(battle), language);
-  const sides = battle.matchup_label.split(/\s+vs\s+/i);
+  const [first, second] = battleHeadline(battle, detail);
+  const label = detail?.matchup_label ?? battle.matchup_label;
   const entityTone = {
     tagClassName: "font-medium text-zinc-400",
     nameClassName: selected
@@ -1361,14 +1357,14 @@ const BattleRow = memo(function BattleRow({
         style={{ transform: selected ? "scaleY(1)" : "scaleY(0)" }}
       />
 
-      <div className="min-w-0 w-full space-y-0.5" title={battle.matchup_label}>
+      <div className="min-w-0 w-full space-y-0.5" title={label}>
         <div className="flex w-full items-center justify-between gap-2">
           <span
             className={`min-w-0 flex-1 truncate text-[14.5px] leading-snug font-semibold tracking-[-0.02em] ${
               selected ? "text-white" : "text-zinc-200"
             }`}
           >
-            {renderStyledEntityLabel(sides[0] ?? battle.matchup_label, entityTone)}
+            {renderStyledEntityLabel(first?.label ?? label, entityTone)}
           </span>
           <span
             title={timeInfo.exactUtc}
@@ -1377,7 +1373,7 @@ const BattleRow = memo(function BattleRow({
             {timeInfo.label}
           </span>
         </div>
-        {sides.length > 1 && (
+        {second && (
           <div
             className={`w-full truncate text-[14px] leading-snug font-semibold tracking-[-0.02em] ${
               selected ? "text-white" : "text-zinc-200"
@@ -1386,7 +1382,7 @@ const BattleRow = memo(function BattleRow({
             <span className="mr-1.5 text-[12px] font-normal text-zinc-400">
               vs
             </span>
-            {renderStyledEntityLabel(sides.slice(1).join(" vs "), entityTone)}
+            {renderStyledEntityLabel(second.label, entityTone)}
           </div>
         )}
       </div>
@@ -1402,7 +1398,7 @@ const BattleRow = memo(function BattleRow({
           {battle.total_kills} {isEs ? "bajas" : "kills"}
         </span>
         <span className="text-zinc-400">·</span>
-        <span className="font-semibold text-zinc-200">
+        <span className="font-display font-semibold text-ice">
           {formatCompactFame(battle.total_fame)} {isEs ? "fama" : "fame"}
         </span>
         {battle.contains_player_guild && scope !== "guild" && (

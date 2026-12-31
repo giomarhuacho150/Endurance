@@ -1,5 +1,15 @@
 import { LOOT_NAMES, TEXT } from "./i18n.ts";
 
+// A mob bag is a source, never an item family. Match the root type so
+// equipment such as an off-hand tome and crafting artifacts stay in Items.
+export function sessionLootType(itemId: string): "items" | "drops" {
+  const type = itemId.trim().toUpperCase().replace(/^T\d+_/, "").split("@")[0];
+  if (/(?:^|_)SILVERBAG/.test(type) || /^OVERGIVEN[ _]?TOME[ _]?META$/.test(type)) return "drops";
+  if (/^(RUNE|SOUL|RELIC)$/.test(type)) return "drops";
+  return /^(SKILLBOOK|TOME|RANDOM_DUNGEON|DUNGEON_TOKEN|DUNGEON_MAP)(_|$)/.test(type)
+    ? "drops" : "items";
+}
+
 // Older saved sessions may contain the humanized label instead of the item ID.
 export function isUnlockNotification(id: string): boolean {
   return /^\s*UNIQUE[_\s]+UNLOCK[_\s]+/i.test(id);

@@ -1,6 +1,6 @@
 import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, Minus, Plus } from "lucide-react";
+import { ChevronRight, Minus, Plus, X } from "lucide-react";
 import { liveLootDisplay } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -119,13 +119,8 @@ export function ObjectiveCounter({ count, language, disabled, onChange }: {
 
 const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6rem_minmax(0,1.6fr)_minmax(8rem,0.9fr)_minmax(8rem,0.9fr)_15px] items-center gap-4";
 
-function Looter({ row, language, ally }: { row: OfficerRow; language: Language; ally?: boolean }) {
+function Looter({ row, language, ally, onInspect }: { row: OfficerRow; language: Language; ally?: boolean; onInspect: () => void }) {
   const t = TEXT[language];
-  const [open, setOpen] = useState(false);
-  const source = {
-    chest: t.officerSourceChest, objective: t.officerSourceObjective,
-    pvp: t.officerSourcePlayer, nontradable: t.nontradable,
-  };
   const fmt = (n: number) => formatSilver(n, language);
   const count = row.quantity + row.bound.bags + row.bound.tomes;
   const value = (event: OfficerRow["events"][number]) =>
@@ -134,15 +129,15 @@ function Looter({ row, language, ally }: { row: OfficerRow; language: Language; 
   const drop = liveLootDisplay(top.item_id, language === "es" ? top.name_es : top.name_en, language === "es");
   return (
     <li className="wl-defer border-t border-white/[0.07] [contain-intrinsic-block-size:auto_53px]">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+      <button type="button" aria-haspopup="dialog" onClick={onInspect}
         className={looterGrid + " w-full py-2.5 text-left text-[13px] tabular-nums hover:text-white"}>
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="wrap-anywhere font-semibold text-zinc-100">{row.name}</span>
-          {ally && <span className="rounded-full border border-sapphire/30 bg-sapphire/10 px-2 py-0.5 text-[11px] text-sapphire">
+          {ally && <span className="text-[11px] text-zinc-300">
             {t.officerAlly}
           </span>}
           {row.combat > 0 && <span title={t.officerCombatHint}
-            className="rounded border border-crimson/30 bg-crimson/10 px-1.5 py-0.5 text-[11px] text-crimson">
+            className="text-[11px] text-crimson">
             {t.officerCombat} · {fmt(row.combat)}
           </span>}
         </span>
@@ -154,12 +149,36 @@ function Looter({ row, language, ally }: { row: OfficerRow; language: Language; 
         <span className="font-display text-right font-semibold text-ice" title={t.officerTradable}>
           {row.quantity ? fmt(row.value) : "—"}
         </span>
-        <span className="font-display text-right text-zinc-200" title={t.officerPersonal}>
+        <span className="font-display text-right text-ice" title={t.officerPersonal}>
           {row.bound.bags ? fmt(row.bound.silver) : "—"}
         </span>
-        <ChevronDown size={15} className={open ? "rotate-180" : ""} />
+        <ChevronRight size={15} />
       </button>
-      {open && <LootList language={language} items={row.events} className="pb-3 text-xs text-zinc-300"
+    </li>
+  );
+}
+
+function LooterDetails({ row, language, onClose }: { row: OfficerRow; language: Language; onClose: () => void }) {
+  const t = TEXT[language];
+  const fmt = (n: number) => formatSilver(n, language);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  const source = {
+    chest: t.officerSourceChest, objective: t.officerSourceObjective,
+    pvp: t.officerSourcePlayer, nontradable: t.nontradable,
+  };
+  return (
+    <dialog ref={dialog} onClose={onClose} aria-labelledby="looter-name"
+      className="chest-player-card m-auto w-[min(760px,92vw)] rounded-2xl p-4 text-ice backdrop:bg-black/50"
+      onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+      <div className="flex max-h-[76vh] flex-col">
+        <header className="flex items-center justify-between border-b border-white/10 pb-2">
+          <h3 id="looter-name" className="font-display font-semibold">{row.name}</h3>
+          <button type="button" aria-label={t.close} onClick={() => dialog.current?.close()}><X size={16} /></button>
+        </header>
+      <LootList language={language} items={row.events} className="min-h-0 overflow-y-auto py-3 text-xs text-zinc-300"
         searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}>
         {(event, index) => {
           const item = liveLootDisplay(event.item_id, language === "es" ? event.name_es : event.name_en, language === "es");
@@ -171,7 +190,7 @@ function Looter({ row, language, ally }: { row: OfficerRow; language: Language; 
               <span>×{fmt(event.quantity)}</span>
               <span className="ml-auto truncate text-zinc-400">{source[event.source]}{event.looted_from && ' · ' + event.looted_from}</span>
               {event.looted_in_combat && <span className="text-crimson">{t.officerCombat}</span>}
-              <span className="min-w-20 text-right">
+              <span className="min-w-20 text-right font-display text-ice">
                 {event.source === "nontradable"
                   ? event.nontradable_silver ? fmt(event.nontradable_silver) : "—"
                   : event.estimated_unit_value ? fmt(event.quantity * event.estimated_unit_value) : t.officerUnknownValue}
@@ -179,8 +198,9 @@ function Looter({ row, language, ally }: { row: OfficerRow; language: Language; 
             </li>
           );
         }}
-      </LootList>}
-    </li>
+      </LootList>
+      </div>
+    </dialog>
   );
 }
 
@@ -203,6 +223,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   const change = live.change;
   const guild = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);
   const external = useMemo(() => summarizeLoot(snapshot?.external_loot ?? []), [snapshot]);
+  const visible = showExternal ? external : guild;
+  const [inspected, setInspected] = useState<string>();
+  const selected = visible.rows.find(row => row.name === inspected);
   const disabled = !demo && (live.pending || !snapshot);
   const fmt = (n: number) => formatSilver(n, language);
   const scope = snapshot?.scope ?? "guild";
@@ -212,7 +235,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   }
 
   return (
-    <section className="pandora-glass loot-surface mt-4 min-h-0 flex-1 overflow-y-auto rounded-2xl tabular-nums">
+    <section className="pandora-glass loot-surface mt-4 min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] rounded-2xl tabular-nums">
       <header className="relative isolate flex min-h-[clamp(200px,28vh,360px)] flex-col justify-between gap-6 overflow-hidden px-6 pb-6 pt-3 xl:px-9 2xl:pb-9">
         <BannerArt src="/assets/banners/banner-39.jpg" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />
@@ -241,22 +264,25 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             </button>
           </div>
         </div>
-        <div className="relative flex flex-wrap items-end justify-between gap-4">
+        <div className="relative grid items-end gap-4 xl:grid-cols-[minmax(0,1fr)_auto]">
           <div className="min-w-0">
-            <h2 className="font-display text-[clamp(24px,2.4vw,42px)] leading-tight font-semibold tracking-tight text-white">
+            <h2 className="font-display truncate text-[clamp(24px,2.4vw,42px)] leading-tight font-semibold tracking-tight text-white">
               {snapshot?.guild_name || t.combatTabZvz}
-              {scope === "alliance" && snapshot?.alliance_name && <span className="ml-3 text-[0.65em] font-normal text-zinc-300">{snapshot.alliance_name}</span>}
+              <span aria-hidden={scope !== "alliance"}
+                className="ml-3 text-[0.65em] font-normal text-zinc-300 aria-hidden:opacity-0 motion-safe:transition-opacity motion-safe:duration-[320ms] motion-safe:ease-[var(--wl-ease)]">
+                {snapshot?.alliance_name}
+              </span>
             </h2>
-            <dl aria-live="polite" className="mt-4 flex flex-wrap gap-y-3 divide-x divide-white/15">
+            <dl aria-live="polite" className="mt-4 grid grid-cols-[1fr_1.2fr_1.2fr_0.7fr] divide-x divide-white/15">
               {([
                 [t.officerLooters, guild.rows.length, ""],
                 [t.officerTradable, guild.value, '×' + fmt(guild.quantity)],
                 [t.officerPersonal, guild.bound.silver, '×' + fmt(guild.bound.bags)],
                 [t.boundTomes, guild.bound.tomes, ""],
               ] as const).map(([label, amount, units]) => (
-                <div key={label} className="px-5 first:pl-0 last:pr-0 xl:px-7">
+                <div key={label} className="min-w-0 px-3 first:pl-0 last:pr-0 2xl:px-5">
                   <dt className="text-xs text-zinc-300">{label}</dt>
-                  <dd className="font-display mt-1 flex items-baseline gap-2 text-2xl font-semibold text-ice 2xl:text-3xl" title={fmt(amount)}>
+                  <dd className="font-display mt-1 flex items-baseline gap-1 text-[clamp(18px,1.65vw,24px)] font-semibold text-ice 2xl:text-3xl" title={fmt(amount)}>
                     {formatCompactSilver(amount, language)}
                     <span className="text-xs font-medium text-zinc-300">{units}</span>
                   </dd>
@@ -296,40 +322,36 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             </label>
           </div>}
         </div>
-        {!demo && <div className="flex flex-wrap items-center justify-between gap-2 pt-3 text-xs text-zinc-400">
-          <p className="leading-relaxed">{t.officerAoi}</p>
-          {!!snapshot?.roster_count && <span>{t.officerRoster} · {fmt(snapshot.roster_count)}</span>}
-        </div>}
         {offline && <p role="status" className="text-sm text-zinc-200">{t.officerUnavailable}</p>}
-        <div className="flex flex-wrap items-center justify-between gap-3 py-3">
-          <h3 className="font-display text-base font-semibold">{t.officerLooters} · {fmt(guild.rows.length)}</h3>
-          {guild.unpriced > 0 && <span className="mr-auto text-xs text-zinc-400">{t.officerUnknownValue} · {fmt(guild.unpriced)}</span>}
-          <button type="button" aria-expanded={showExternal} onClick={() => setShowExternal(!showExternal)}
-            className="flex items-center gap-2 text-[13px] font-medium text-zinc-300 hover:text-white">
-            {t.officerRats} · {fmt(external.rows.length)}
-            <ChevronDown size={15} className={showExternal ? "rotate-180" : ""} />
-          </button>
-        </div>
-        {showExternal && <section aria-label={t.officerRats} className="mb-4 border-y border-white/10 py-2">
-          <p className="pb-2 text-xs text-zinc-400">{t.officerRatsNote}</p>
-          <LootList language={language} items={external.rows} className="max-h-64 overflow-y-auto">
-            {row => <Looter key={row.name} row={row} language={language} />}
-          </LootList>
-        </section>}
-        {guild.rows.length > 0 && (
-          <div className={looterGrid + " py-2 text-right text-xs text-zinc-400"}>
-            <span className="col-span-2 text-left">{t.colPlayer}</span>
-            <span className="text-left">{t.officerDrop}</span>
-            <span>{t.officerTradeSilver}</span>
-            <span>{t.nontradable}</span>
+        <section aria-label={showExternal ? t.officerRats : t.officerLooters}>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-2">
+            <div className="flex items-center gap-5" role="group" aria-label={t.officerLooters}>
+              <button type="button" className={tab} aria-pressed={!showExternal} onClick={() => setShowExternal(false)}>
+                {t.officerLooters}
+              </button>
+              <button type="button" className={tab} aria-pressed={showExternal} onClick={() => setShowExternal(true)}>
+                {t.officerRats} · {fmt(external.rows.length)}
+              </button>
+            </div>
+            {showExternal && <p className="ml-auto text-right text-xs text-zinc-400">{t.officerRatsNote}</p>}
+            {visible.unpriced > 0 && <span className="text-xs text-zinc-400">{t.officerUnknownValue} · {fmt(visible.unpriced)}</span>}
           </div>
-        )}
-        <LootList language={language} items={guild.rows} className="text-zinc-200">
-          {row => <Looter key={row.name} row={row} language={language} ally={demo?.allies.has(row.name)} />}
-        </LootList>
-        {!guild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
-          {!snapshot ? t.officerWaiting : snapshot.guild_name || snapshot.roster_count ? t.officerNoLoot : t.officerNoGuild}
-        </p>}
+          {visible.rows.length > 0 && (
+            <div className={looterGrid + " py-2 text-right text-xs text-zinc-400"}>
+              <span className="col-span-2 text-left">{t.colPlayer}</span>
+              <span className="text-left">{t.officerDrop}</span>
+              <span>{t.officerTradeSilver}</span>
+              <span>{t.nontradable}</span>
+            </div>
+          )}
+          <LootList key={String(showExternal)} language={language} items={visible.rows} className="text-zinc-200">
+            {row => <Looter key={row.name} row={row} language={language} onInspect={() => setInspected(row.name)} ally={!showExternal && demo?.allies.has(row.name)} />}
+          </LootList>
+          {selected && <LooterDetails row={selected} language={language} onClose={() => setInspected(undefined)} />}
+          {!showExternal && !guild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
+            {!snapshot ? t.officerWaiting : snapshot.guild_name || snapshot.roster_count ? t.officerNoLoot : t.officerNoGuild}
+          </p>}
+        </section>
       </div>
     </section>
   );

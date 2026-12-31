@@ -249,9 +249,9 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
     assert!(std::fs::read(first).unwrap() == std::fs::read(next).unwrap());
     std::fs::remove_dir_all(dir).unwrap();
 
-    // Lock the same encoded bytes on the Windows and Linux CI runners.
+    // Lock the borderless role and adjustment labels on Windows and Linux.
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(crc32fast::hash(&png), 0x52f8_fb26, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
+    assert_eq!(crc32fast::hash(&png), 0x7c98_73e2, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
 }
 
 #[test]
@@ -381,16 +381,23 @@ fn alliance_receipt_over_three_hundred_composites_the_officer_banner() {
 }
 
 #[test]
-fn pending_pill_stays_between_name_and_transfer_in_split_png() {
-    for (count, language, label) in [(5, Language::Es, "Falta loot"), (106, Language::En, "Missing")] {
+fn pending_text_is_borderless_between_name_and_transfer_without_a_duplicate_footer() {
+    for (count, language, label) in [(5, Language::Es, "Falta loot"), (106, Language::En, "Missing loot")] {
         let mut receipt = example(count);
         receipt.language = language;
         let player = &mut receipt.payouts[0];
         player.name = "VanguardiaDelNorte".repeat(4);
         player.pending = label.into();
         player.amount = i64::MAX;
-        let (svg, _) = layout::foreground_svg(&receipt).unwrap();
-        assert!(svg.contains(&format!(">{label}</text>")));
+        let (_, inline) = layout::foreground_svg(&receipt).unwrap();
+        receipt.pending = "Pendiente de cofre: VanguardiaDelNorte (×1)".into();
+        let (svg, with_summary) = layout::foreground_svg(&receipt).unwrap();
+        assert_eq!(inline.height, with_summary.height);
+        assert!(!svg.contains("Pendiente de cofre"));
+        assert_eq!(svg.matches(&format!(r##"fill="#E05D6F">{label}</text>"##)).count(), 1);
+        assert!(!svg.split("<rect ").skip(1).any(|rect| {
+            rect.split_once("/>").is_some_and(|(attrs, _)| attrs.contains("#E05D6F"))
+        }));
         let (layer, layout) = layout::foreground(&receipt).unwrap();
         let image = Pixmap::decode_png(&layer.encode_png().unwrap()).unwrap();
         let left = layout.edge;

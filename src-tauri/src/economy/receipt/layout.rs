@@ -454,17 +454,13 @@ fn audit_row(svg: &mut Svg, player: &super::Payout, lang: Language, layout: &Lay
     let wide = layout.columns == 1;
     let right = x + layout.column_width;
     let qty_x = right - layout.column_width / 3;
-    let pill_x = x + layout.column_width / 3;
-    let pill_w = (qty_x - pill_x - 74).min(178);
+    let status_x = x + layout.column_width / 3;
+    let status_w = (qty_x - status_x - 74).min(178);
     let tint = if player.attention { CRIMSON } else { SOFT };
-    svg.text(&player.name, (x, mid), BOLD, if wide { 24. } else { 20. }, PEARL, pill_x - x - 12);
-    let y = mid - 15;
-    svg.0.push_str(&format!(
-        r##"<rect x="{pill_x}" y="{y}" width="{pill_w}" height="30" rx="10" fill="{tint}" fill-opacity="0.09" stroke="{tint}" stroke-opacity="0.36"/>"##
-    ));
-    svg.text(&player.badge, (pill_x + 10, mid), BOLD, if wide { 16. } else { 14. }, tint, pill_w - 20);
+    svg.text(&player.name, (x, mid), BOLD, if wide { 24. } else { 20. }, PEARL, status_x - x - 12);
+    svg.text(&player.badge, (status_x, mid), BOLD, if wide { 16. } else { 14. }, tint, status_w);
     let qty = format_silver(player.amount, lang);
-    svg.write(&qty, (qty_x, mid), (DISPLAY, 21., tint), qty_x - pill_x - pill_w - 12, "end", true);
+    svg.write(&qty, (qty_x, mid), (DISPLAY, 21., tint), qty_x - status_x - status_w - 12, "end", true);
     if player.amount > 0 && player.silver == 0 {
         svg.write("—", (right, mid), (DISPLAY, 20., MUTED), 48, "end", false);
     } else {
@@ -562,14 +558,14 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
             let pending = if player.pending.is_empty() {
                 0
             } else {
-                (width(BOLD, &clean(&player.pending), badge_size).ceil() as u32 + 20).min(132)
+                (width(BOLD, &clean(&player.pending), badge_size).ceil() as u32).min(132)
             };
             let pending_space = if pending > 0 { pending + 10 } else { 0 };
             let room = layout.column_width.saturating_sub(amount + 16 + pending_space);
             let badge = if player.badge.is_empty() {
                 0
             } else {
-                (width(MEDIUM, &clean(&player.badge), badge_size).ceil() as u32 + 22)
+                (width(MEDIUM, &clean(&player.badge), badge_size).ceil() as u32)
                     .min(room.saturating_sub(130).min(room * 2 / 3))
             };
             let name = svg.text(
@@ -582,28 +578,18 @@ fn table(svg: &mut Svg, receipt: &Receipt, layout: &Layout) {
             );
             if pending > 0 {
                 let left = x + name + 10;
-                let h = badge_size as u32 + 12;
-                let by = mid - h / 2;
-                svg.0.push_str(&format!(
-                    r#"<rect x="{left}" y="{by}" width="{pending}" height="{h}" rx="12" fill="{CRIMSON}" fill-opacity="0.12" stroke="{CRIMSON}" stroke-opacity="0.45"/>"#
-                ));
-                svg.text(&player.pending, (left + 10, mid), BOLD, badge_size, CRIMSON, pending - 20);
+                svg.text(&player.pending, (left, mid), BOLD, badge_size, CRIMSON, pending);
             }
             if badge > 0 {
                 let left = x + name + 10 + pending_space;
                 let tint = if player.attention { CRIMSON } else { SAPPHIRE };
-                let h = badge_size as u32 + 12;
-                let by = mid - h / 2;
-                svg.0.push_str(&format!(
-                    r##"<rect x="{left}" y="{by}" width="{badge}" height="{h}" rx="8" fill="#0E0E13" fill-opacity="0.42" stroke="{tint}" stroke-opacity="0.28"/>"##
-                ));
                 svg.text(
                     &player.badge,
-                    (left + 11, mid),
+                    (left, mid),
                     MEDIUM,
                     badge_size,
                     tint,
-                    badge.saturating_sub(22),
+                    badge,
                 );
             }
         }
@@ -668,10 +654,13 @@ pub(super) fn foreground_svg(receipt: &Receipt) -> Result<(String, Layout), Stri
         return Err("Comprobante no válido".into());
     }
     let entries: Vec<_> = receipt.summary.iter().filter(|e| e.amount != 0).collect();
+    // Legacy receipts can have a summary without per-player markers.
+    let show_pending_footer = !receipt.pending.is_empty()
+        && !receipt.payouts.iter().any(|player| !player.pending.is_empty());
     let mut layout = Layout::new(
         u32::try_from(receipt.payouts.len()).map_err(|_| "PNG")?,
         entries.len(),
-        !receipt.pending.is_empty(),
+        show_pending_footer,
     );
     let missing = receipt.payouts.iter().filter(|p| !p.missing.is_empty()).count();
     if receipt.audit {
@@ -709,13 +698,7 @@ pub(super) fn foreground_svg(receipt: &Receipt) -> Result<(String, Layout), Stri
         if missing > 0 {
             missing_items(&mut svg, receipt, &layout, &labels.detail);
         }
-    } else if !receipt.pending.is_empty() {
-        let py = height - 56;
-        let pw = layout.width - 2 * (EDGE - 12);
-        let px = EDGE - 12;
-        svg.0.push_str(&format!(
-            r##"<rect x="{px}" y="{py}" width="{pw}" height="40" rx="10" fill="#101015" fill-opacity="0.54" stroke="{CRIMSON}" stroke-opacity="0.22"/>"##
-        ));
+    } else if show_pending_footer {
         svg.text(
             &receipt.pending,
             (EDGE, height - 36),

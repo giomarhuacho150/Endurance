@@ -506,15 +506,20 @@ export function formatReceiptDiscordText(
         .join(" · "),
     );
   }
-  if (data.missingPlayers.length) lines.push(pendingReturns(data, language));
+  const listed = new Set(data.participants?.map(p => p.name.trim().toLowerCase()));
+  const unlisted = data.missingPlayers.filter(p => !listed.has(p.playerName.trim().toLowerCase()));
+  const footer = pendingReturns(unlisted, language);
+  if (footer) lines.push(footer);
   lines.push("```");
   return lines.join("\n");
 }
 
-export function pendingReturns(data: SplitReceiptData, language: Language) {
+function pendingReturns(players: ReceiptMissingPlayer[], language: Language) {
+  const missing = players.filter(p => p.missingCount > 0);
+  if (!missing.length) return "";
   return (
     TEXT[language].pendingChest + " " +
-    data.missingPlayers
+    missing
       .map((m) => `${m.playerName} (×${m.missingCount})`)
       .join(", ")
   );
@@ -677,10 +682,11 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
           ? TEXT[language].boundBags + " −" + formatSilver(p.nontradableDeducted, language)
           : ""].filter(Boolean).join(" · "),
         attention: fineAmount > 0,
-        pending: pending.has(p.name.trim().toLowerCase()) ? TEXT[language].receiptMissing : "",
+        pending: pending.has(p.name.trim().toLowerCase()) ? TEXT[language].missingLoot : "",
       };
     }),
-    pending: data.missingPlayers.length ? pendingReturns(data, language) : "",
+    pending: data.participants?.some(p => pending.has(p.name.trim().toLowerCase()))
+      ? "" : pendingReturns(data.missingPlayers, language),
   };
 }
 
@@ -707,7 +713,7 @@ export function auditReceiptSpec(
     const badge = amount && !row.missing ? t.auditWithdrew : labels[row.status];
     return {
       name: row.name, amount, badge, attention: amount > 0,
-      silver: row.items.reduce((sum, item) => sum + (item.clearing_sweep ? 0 : item.estimated_missing_value), 0),
+      silver: row.missingSilver,
       missing: [
         ...missing.map(item => formatSilver(item.quantity_missing, language) + "× " + itemName(item)),
         ...withdrawals.map(item => formatSilver(item.net_withdrawn, language) + "× " + itemName(item)),

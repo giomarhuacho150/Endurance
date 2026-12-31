@@ -1,3 +1,4 @@
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -1238,6 +1239,14 @@ struct ParsedBattleCore {
     contains_player_guild: bool,
 }
 
+// Both API payloads use this rank for each alliance representative and
+// for the opposing sides. The guild table has its own user-selected order.
+fn headline_rank(
+    players: usize, kills: u32, kill_fame: i64, name: &str,
+) -> (Reverse<usize>, Reverse<u32>, Reverse<i64>, &str) {
+    (Reverse(players), Reverse(kills), Reverse(kill_fame), name)
+}
+
 fn format_side_headline(side: &BattleSideSummary) -> String {
     match &side.alliance_name {
         Some(ally) if !ally.is_empty() => {
@@ -1420,10 +1429,8 @@ fn parse_battle_object(
     });
 
     // 3. Aggregate opposing factions (alliance-grouped or independent guilds) for Side A vs Side B
-    struct SideAcc {
-        alliance_name: Option<String>,
-        primary_guild_name: String,
-        primary_guild_weight: (usize, i64),
+    struct SideAcc<'a> {
+        primary: &'a BattleGuildStat,
         guilds_count: usize,
         players: usize,
         kills: u32,
@@ -1437,11 +1444,8 @@ fn parse_battle_object(
             Some(ally) if !ally.is_empty() => format!("ally:{}", ally.to_ascii_lowercase()),
             _ => format!("guild:{}", g.guild_id.to_ascii_lowercase()),
         };
-        let weight = (g.players, g.kill_fame);
-        let acc = side_map.entry(side_key).or_insert_with(|| SideAcc {
-            alliance_name: g.alliance_name.clone(),
-            primary_guild_name: g.guild_name.clone(),
-            primary_guild_weight: weight,
+        let acc = side_map.entry(side_key).or_insert(SideAcc {
+            primary: g,
             guilds_count: 0,
             players: 0,
             kills: 0,
@@ -1453,9 +1457,11 @@ fn parse_battle_object(
         acc.kills = acc.kills.saturating_add(g.kills);
         acc.deaths = acc.deaths.saturating_add(g.deaths);
         acc.kill_fame = acc.kill_fame.saturating_add(g.kill_fame);
-        if weight > acc.primary_guild_weight {
-            acc.primary_guild_weight = weight;
-            acc.primary_guild_name = g.guild_name.clone();
+        let current = acc.primary;
+        if headline_rank(g.players, g.kills, g.kill_fame, &g.guild_name)
+            < headline_rank(current.players, current.kills, current.kill_fame, &current.guild_name)
+        {
+            acc.primary = g;
         }
     }
 
@@ -1464,8 +1470,8 @@ fn parse_battle_object(
         .map(|acc| {
             let mut summary = BattleSideSummary {
                 label: String::new(),
-                alliance_name: acc.alliance_name,
-                primary_guild_name: acc.primary_guild_name,
+                alliance_name: acc.primary.alliance_name.clone(),
+                primary_guild_name: acc.primary.guild_name.clone(),
                 guilds_count: acc.guilds_count,
                 players: acc.players,
                 kills: acc.kills,
@@ -1478,10 +1484,8 @@ fn parse_battle_object(
         .collect();
 
     sides.sort_by(|a, b| {
-        b.players
-            .cmp(&a.players)
-            .then_with(|| b.kill_fame.cmp(&a.kill_fame))
-            .then_with(|| b.kills.cmp(&a.kills))
+        headline_rank(a.players, a.kills, a.kill_fame, &a.primary_guild_name)
+            .cmp(&headline_rank(b.players, b.kills, b.kill_fame, &b.primary_guild_name))
     });
 
     let total_players = if !players.is_empty() {
@@ -2090,6 +2094,35 @@ mod tests {
         "p5": { "id": "p5", "name": "Nyx", "kills": 0, "deaths": 2, "killFame": 0, "guildId": "g-omega", "guildName": "Shadow Pact", "allianceName": "DARK" }
       }
     }"#;
+
+    #[test]
+    fn sidebar_and_detail_use_the_same_headline_for_tied_guilds() {
+        let raw = r#"{"id":28,"guilds":{
+            "a":{"name":"VATOS LOCOS","players":28,"kills":7,"killFame":2890000},
+            "b":{"name":"EL WEBO MIO","players":28,"kills":18,"killFame":6490000}
+        }}"#;
+        for battle in [raw.to_string(), raw.replace("2890000", "9990000")] {
+            let list = parse_battles_list_json(&format!("[{battle}]"), None).unwrap();
+            let detail = parse_battle_detail_json(&battle, AlbionServer::Americas).unwrap();
+            assert_eq!(list[0].matchup_label, "EL WEBO MIO vs VATOS LOCOS");
+            assert_eq!(detail.side_a.as_ref().unwrap().primary_guild_name, "EL WEBO MIO");
+            assert_eq!(list[0].side_a, detail.side_a);
+            assert_eq!(list[0].side_b, detail.side_b);
+        }
+    }
+
+    #[test]
+    fn alliance_headline_prioritizes_players_then_kills_then_fame_then_name() {
+        let raw = r#"{"id":29,"guilds":{
+            "a":{"name":"Small","alliance":"A","players":27,"kills":50,"killFame":900},
+            "b":{"name":"Rich","alliance":"A","players":28,"kills":7,"killFame":800},
+            "c":{"name":"Low fame","alliance":"A","players":28,"kills":18,"killFame":100},
+            "d":{"name":"Zulu","alliance":"A","players":28,"kills":18,"killFame":500},
+            "e":{"name":"Alpha","alliance":"A","players":28,"kills":18,"killFame":500}
+        }}"#;
+        let detail = parse_battle_detail_json(raw, AlbionServer::Americas).unwrap();
+        assert_eq!(detail.matchup_label, "[A] Alpha");
+    }
 
     #[test]
     fn parses_battle_detail_aggregates_sides_kd_and_mvps() {

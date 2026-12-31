@@ -69,7 +69,7 @@ const ROLE_STYLES: Record<
     icon: Shield,
   },
   support: {
-    color: "#b6a4ed",
+    color: "#D9AA52",
     es: "Soporte",
     en: "Support",
     icon: HandHeart,
@@ -248,7 +248,7 @@ export function PartyWorkspace({
   const title = "font-display text-[17px] font-semibold 2xl:text-[18px]";
   const label = "flex items-center gap-1.5 text-xs font-medium text-zinc-400";
   const figure =
-    "font-display mt-1.5 wrap-anywhere text-[clamp(22px,2.2vw,36px)] font-semibold leading-tight";
+    "font-display mt-1.5 wrap-anywhere text-[clamp(22px,2.2vw,36px)] font-semibold leading-tight text-ice";
 
   return (
     <>
@@ -287,7 +287,7 @@ export function PartyWorkspace({
               <Coins size={15} />
               {es ? "Botín total del grupo" : "Total party loot"}
             </dt>
-            <dd className={figure + " text-ice"}>{fmt(silver)}</dd>
+            <dd className={figure}>{fmt(silver)}</dd>
           </div>
           <div>
             <dt className={label}>
@@ -353,10 +353,10 @@ export function PartyWorkspace({
                       type="button"
                       aria-pressed={active}
                       onClick={() => setRoleFilter(rf.key)}
-                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold motion-safe:transition-colors ${
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
                         active
-                          ? "border-white/35 bg-white/10 text-zinc-50"
-                          : "border-white/[0.08] bg-white/[0.03] text-zinc-300 hover:border-white/[0.18] hover:text-white"
+                          ? "bg-white/10 text-sapphire"
+                          : "text-zinc-300 hover:text-white"
                       }`}
                     >
                       {rf.label}
@@ -386,7 +386,7 @@ export function PartyWorkspace({
             </div>
           </div>
 
-          <ol className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto p-3 2xl:p-3.5">
+          <ol className="flex min-h-0 flex-1 flex-col divide-y divide-white/[0.06] overflow-y-auto px-3 2xl:px-3.5">
             {ranking.length === 0 ? (
               <li className="flex flex-1 flex-col items-center justify-center gap-2 py-8 text-[13px] text-zinc-400">
                 <Users size={22} strokeWidth={1.5} />
@@ -438,28 +438,18 @@ export function PartyWorkspace({
 
                   const id = member.player_id ?? member.player_name;
                   return (
-                    <li key={id} className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.035]">
+                    <li key={id} className="wl-defer shrink-0 [contain-intrinsic-block-size:auto_64px]">
                       <button type="button" aria-haspopup="dialog"
                         title={t.partyLootDetails.replace("{player}", member.player_name)}
                         onClick={() => {
                           setPlayerId(id);
                           inspector.current?.showModal();
                         }}
-                        className="relative flex min-h-[58px] w-full items-center gap-2.5 overflow-hidden rounded-xl py-2 pr-3.5 pl-2.5 text-left hover:bg-white/[0.06]"
+                        className="relative flex min-h-16 w-full items-center gap-2.5 overflow-hidden py-2.5 pr-3.5 pl-2.5 text-left hover:bg-white/[0.06]"
                       >
-                        {/* Full-width translucent role-colored contribution bar */}
                         <span
                           aria-hidden
-                          className="absolute inset-0 origin-left motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
-                          style={{
-                            transform: `scaleX(${ratio})`,
-                            background: roleMeta.color + "24",
-                          }}
-                        />
-                        {/* Subtle role-colored bottom edge line */}
-                        <span
-                          aria-hidden
-                          className="absolute inset-x-0 bottom-0 h-[2px] origin-left opacity-80 motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                          className="absolute left-0 bottom-0 h-0.5 w-full origin-left rounded-full motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
                           style={{
                             transform: `scaleX(${ratio})`,
                             background: roleMeta.color,
@@ -477,7 +467,7 @@ export function PartyWorkspace({
                           alt={weaponLabel ?? member.player_name}
                           size={40}
                           fallbackIcon={roleMeta.icon}
-                          className="relative shrink-0 border-white/[0.12] bg-black/25"
+                          hideTitle className="relative shrink-0 border-0! bg-transparent!"
                         />
 
                         <span className="relative min-w-0 flex-1">
@@ -497,33 +487,20 @@ export function PartyWorkspace({
                               />
                             )}
                             <span
-                              className="inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-semibold text-zinc-100"
-                              style={{ borderColor: roleMeta.color + "66", backgroundColor: roleMeta.color + "30" }}
+                              className="shrink-0 text-[11px] font-semibold"
+                              style={{ color: roleMeta.color }}
                             >
                               {es ? roleMeta.es : roleMeta.en}
                             </span>
                           </span>
-                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-zinc-300">
-                            {weaponLabel && (
-                              <span className="truncate font-medium text-zinc-200">
-                                {weaponLabel}
-                              </span>
-                            )}
-                            {weaponLabel && (
-                              <span className="text-zinc-500">·</span>
-                            )}
-                            <span className="text-zinc-300" title={secondaryText}>
-                              {secondaryText}
-                            </span>
+                          <span className="mt-0.5 block truncate text-xs text-zinc-300" title={secondaryText}>
+                            {secondaryText}
                           </span>
                         </span>
 
                         <span className="relative shrink-0 text-right">
                           <strong
-                            className="font-display block text-[15.5px] leading-tight font-bold 2xl:text-[17px]"
-                            style={{
-                              color: mode === "silver" ? "var(--color-ice)" : value > 0 ? roleMeta.color : "#94A3B8",
-                            }}
+                            className="font-display block text-base leading-tight font-bold text-ice 2xl:text-[17px]"
                           >
                             {fmt(value)}
                           </strong>
@@ -637,7 +614,7 @@ const LootFeed = memo(function LootFeed({
   ) : (
     <LootList items={feed} language={language}
       searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}
-      className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto">
+      className="min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto">
       {item => {
         const { icon, name } = liveLootDisplay(
           item.item_id,
@@ -649,7 +626,7 @@ const LootFeed = memo(function LootFeed({
         return (
           <li
             key={item.id}
-            className="flex min-h-[clamp(60px,7.2vh,74px)] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] 2xl:px-5"
+            className="wl-defer [contain-intrinsic-block-size:auto_64px] flex min-h-[clamp(60px,7.2vh,74px)] items-center gap-3 px-4 py-2.5 hover:bg-white/[0.05] 2xl:px-5"
           >
             <AlbionItemIcon
               itemId={icon}
@@ -663,7 +640,7 @@ const LootFeed = memo(function LootFeed({
                   {name}
                 </span>
                 {item.tier > 0 && (
-                  <span className="shrink-0 rounded border border-white/[0.12] bg-white/[0.06] px-1.5 py-0.5 text-[11px] font-medium text-zinc-200">
+                  <span className="shrink-0 text-[11px] font-medium text-zinc-200">
                     T{item.tier}
                     {item.enchantment > 0 && `.${item.enchantment}`}
                   </span>
@@ -678,7 +655,7 @@ const LootFeed = memo(function LootFeed({
               </div>
             </div>
             <div className="text-right">
-              <div className="font-display text-[15px] font-semibold text-white">
+              <div className="font-display text-[15px] font-semibold text-ice">
                 {fmt(item.total_price)}
               </div>
               <time

@@ -4,6 +4,15 @@ import type { BattlePage, BattleScope, BattleSummaryItem } from "../types/pandor
 type DatedBattle = Pick<BattleSummaryItem, "id" | "start_time" | "end_time" | "total_fame">;
 export type ZvzOrder = "fame" | "recent";
 
+type Headline = Pick<BattleSummaryItem, "id" | "side_a" | "side_b">;
+
+// Rust ranks the sides once. Keep the selected card on the same snapshot
+// as its header even if the cached feed predates the detail response.
+export function battleHeadline(battle: Headline, detail?: Headline | null) {
+  const snapshot = detail?.id === battle.id ? detail : battle;
+  return [snapshot.side_a, snapshot.side_b] as const;
+}
+
 export function battleTime(battle: DatedBattle) {
   return parseUtcDate(battle.end_time) ? battle.end_time : battle.start_time;
 }

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildAlbionItemIconUrl, buildEnchantedItemId, canonicalItemId, parseItemTier, parseEnchantmentFromItemId, replaceItemTier, stripEnchantmentFromItemId, liveLootDisplay } from "../src/lib/albionItems.ts";
+import { sessionLootType, buildAlbionItemIconUrl, buildEnchantedItemId, canonicalItemId, parseItemTier, parseEnchantmentFromItemId, replaceItemTier, stripEnchantmentFromItemId, liveLootDisplay } from "../src/lib/albionItems.ts";
 
 test("TREASURE_TRIBAL_RARITY1 uses localized Albion names in both live and legacy loot", () => {
   for (const id of ["TREASURE_TRIBAL_RARITY1", "Treasure Tribal Rarity 1", ""]) {
@@ -42,4 +42,22 @@ test("cold, malformed and unlock identifiers never request a remote icon", () =>
   assert.match(buildAlbionItemIconUrl("T6_MAIN_MACE@4", 9), /MACE%404.png\?quality=5&size=128$/);
   for (const q of [0, -3, NaN, Infinity]) assert.match(buildAlbionItemIconUrl("T6_MAIN_MACE", q, 32), /quality=1&size=64/);
   assert.match(buildAlbionItemIconUrl("T6_ORE@1", 5), /ORE_LEVEL1%401.png\?quality=1/);
+});
+
+test("session tabs classify equipment from mob bags by type, independently of source", () => {
+  const loot = [
+    { itemId: "T4_OFF_TORCH", source: "bag" },
+    { itemId: "T8_2H_CLAYMORE@2", source: "bag" },
+    { itemId: "T4_SILVERBAG_NONTRADABLE", source: "chest" },
+    { itemId: "T8_RUNE", source: "pickup" },
+  ];
+  const tab = type => loot.filter(item => sessionLootType(item.itemId) === type);
+  assert.deepEqual(tab("items"), loot.slice(0, 2));
+  assert.deepEqual(tab("drops"), loot.slice(2));
+  for (const id of ["T4_SOUL", "T5_RELIC", "OvergivenTomeMeta", "T4_SKILLBOOK_STANDARD", "T8_RANDOM_DUNGEON_SOLO_TOKEN_1@2"]) {
+    assert.equal(sessionLootType(id), "drops");
+  }
+  for (const id of ["T4_OFF_TOME", "T6_ARTEFACT_OFF_TORCH", "T5_ORE", "T6_POTION_HEAL", "T4_BAG"]) {
+    assert.equal(sessionLootType(id), "items");
+  }
 });

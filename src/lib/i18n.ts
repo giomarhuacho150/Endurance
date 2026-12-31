@@ -8,20 +8,19 @@ export function formatSilver(amount: number, lang: Language): string {
   return `${sign}${digits.replace(/\B(?=(\d{3})+(?!\d))/g, sep)}`;
 }
 
-export function formatCompactSilver(amount: number, lang?: Language): string {
+export function formatCompactSilver(amount: number, lang?: Language, keepDecimal = false): string {
   const safe = Number.isFinite(amount) ? amount : 0;
   const abs = Math.abs(safe);
   const sign = safe < 0 ? "-" : "";
   const decimalSep = lang === "es" ? "," : ".";
-  const fmt = (val: number, maxDecimals: number) =>
-    val
-      .toFixed(maxDecimals)
-      .replace(/\.?0+$/, "")
-      .replace(".", decimalSep);
+  const fmt = (value: number) => {
+    const fixed = value.toFixed(1);
+    return (keepDecimal ? fixed : fixed.replace(/\.0$/, "")).replace(".", decimalSep);
+  };
 
-  if (abs >= 1_000_000_000) return `${sign}${fmt(abs / 1_000_000_000, 1)}B`;
-  if (abs >= 1_000_000) return `${sign}${fmt(abs / 1_000_000, 1)}M`;
-  if (abs >= 1_000) return `${sign}${fmt(abs / 1_000, 1)}K`;
+  if (abs >= 1_000_000_000) return `${sign}${fmt(abs / 1_000_000_000)}B`;
+  if (abs >= 1_000_000) return `${sign}${fmt(abs / 1_000_000)}M`;
+  if (abs >= 1_000) return `${sign}${fmt(abs / 1_000)}K`;
   return `${sign}${Math.trunc(abs)}`;
 }
 
@@ -731,7 +730,9 @@ export const TEXT = {
     officerTradeSilver: "Comerciable",
     chestLogStale: "El registro pegado termina antes de tu última recogida. Albion puede tardar unos segundos en actualizar el cofre; espera un momento y vuelve a copiar.",
     missingLoot: "Falta loot",
-    receiptMissing: "Falta loot",
+    downloadReceipt: "Descargar comprobante PNG",
+    depositedSilver: "Plata depositada",
+    receiptPreparing: "Preparando comprobante…",
     chestGuide: "Pega el registro del cofre a la izquierda y revisa las entregas por jugador a la derecha.",
     chestCaptured: "Capturado",
     chestPendingTab: "Pendientes",
@@ -759,13 +760,11 @@ export const TEXT = {
     officerPhaseHint: "Mientras esté activa, no se marcarán nuevas recogidas en combate.",
     officerTrash: "Ocultar basura",
     officerRats: "Externos / Ratas",
-    officerRatsNote: "Fuera del ámbito elegido. No se incluyen en el cofre ni en los pagos.",
-    officerAoi: "La captura cubre a todos los grupos a la vista. El registro del cofre permite cotejar el 100 % de los depósitos.",
+    officerRatsNote: "Estos jugadores quedan fuera del recuento del cofre y del reparto.",
     officerUnavailable: "No se pudo actualizar la captura. Reintentando…",
     officerWaiting: "Esperando datos del gremio",
     officerNoLoot: "Aún no hay recogidas en este ámbito.",
     officerNoGuild: "Detecta tu gremio en Albion o selecciónalo en Ajustes. Las recogidas sin verificar quedan en Externos.",
-    officerRoster: "Miembros en el registro del gremio",
     officerReview: "Auditar contra cofre",
     officerObjectives: "Cofres de castillo / Outposts",
     officerOneLess: "Restar un cofre",
@@ -786,7 +785,11 @@ export const TEXT = {
     combatNav: "Combate y botín",
     combatTabZvz: "ZvZ",
     sessionFame: "Fama",
-    sessionEstSilver: "Plata est.",
+    sessionTime: "Tiempo",
+    sessionEstSilver: "Plata",
+    sessionDamage: "Daño",
+    sessionHealing: "Curación",
+    sessionDps: "DPS",
     sessionRateFame: "Fama/h",
     sessionRateSilver: "Plata est./h",
     sessionMobBags: "Bolsas",
@@ -1174,7 +1177,9 @@ export const TEXT = {
     officerTradeSilver: "Tradable",
     chestLogStale: "The pasted log ends before your latest pickup. Albion can take a few seconds to refresh chest logs; wait a moment and copy again.",
     missingLoot: "Missing loot",
-    receiptMissing: "Missing",
+    downloadReceipt: "Download PNG receipt",
+    depositedSilver: "Deposited silver",
+    receiptPreparing: "Preparing receipt…",
     chestGuide: "Paste the chest log on the left and review each player’s deposits on the right.",
     chestCaptured: "Captured",
     chestPendingTab: "Pending",
@@ -1202,13 +1207,11 @@ export const TEXT = {
     officerPhaseHint: "While open, new pickups will not be flagged for combat looting.",
     officerTrash: "Hide trash",
     officerRats: "External / Rats",
-    officerRatsNote: "Outside the selected scope. Excluded from the chest review and payouts.",
-    officerAoi: "Capture covers all parties in visual range. The chest log accounts for 100% of deposits.",
+    officerRatsNote: "These players are excluded from the chest count and payouts.",
     officerUnavailable: "Could not refresh capture. Retrying…",
     officerWaiting: "Waiting for guild details",
     officerNoLoot: "No pickups in this scope yet.",
     officerNoGuild: "Join Albion or choose your guild in Settings. Unverified pickups stay under External.",
-    officerRoster: "Members on the guild roster",
     officerReview: "Audit against chest",
     officerObjectives: "Castle / Outpost chests",
     officerOneLess: "Subtract a chest",
@@ -1229,7 +1232,11 @@ export const TEXT = {
     combatNav: "Combat and loot",
     combatTabZvz: "ZvZ",
     sessionFame: "Fame",
-    sessionEstSilver: "Est. silver",
+    sessionTime: "Time",
+    sessionEstSilver: "Silver",
+    sessionDamage: "Damage",
+    sessionHealing: "Healing",
+    sessionDps: "DPS",
     sessionRateFame: "Fame/h",
     sessionRateSilver: "Est. silver/h",
     sessionMobBags: "Bags",

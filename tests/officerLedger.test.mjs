@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { LOOT_NAMES, TEXT, activityLabel } from "../src/lib/i18n.ts";
+import { LOOT_NAMES, TEXT, activityLabel, formatCompactSilver } from "../src/lib/i18n.ts";
 import { ACTIVITIES, PRESETS, addUnnamedPlayers, buildInitialRoster } from "../src/lib/presets.ts";
 import { freezeOfficerLoot, personalLoot, summarizeLoot } from "../src/lib/zvz.ts";
 import { appendChestPage, lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
@@ -141,7 +141,11 @@ test("351 players and offsets survive history, text, receipt and audit projectio
     { playerName: names[1], missingCount: 0, missingSilver: 0 },
   ] };
   const en = receiptSpec(singlePending, "en");
-  assert.equal(en.payouts[0].pending, "Missing");
+  assert.equal(en.payouts[0].pending, "Missing loot");
+  assert.equal(en.pending, "");
+  assert.equal(spec.pending, "");
+  assert.ok(!formatReceiptDiscordText(singlePending, "en").includes(TEXT.en.pendingChest));
+  assert.ok(receiptSpec({ ...singlePending, participants: [] }, "en").pending.includes(TEXT.en.pendingChest));
   assert.equal(en.payouts.filter(p => p.pending).length, 1);
   assert.ok(formatReceiptDiscordText(singlePending, "en").includes(names[0] + " · Missing loot"));
   assert.equal(spec.summary.find(e => e.label === TEXT.es.boundRetained).amount, -100);
@@ -252,4 +256,23 @@ test("audit PNG separates missing pickups, net withdrawals and chest clearing in
   assert.equal(standalone.payouts[0].badge, "Withdrew");
   assert.deepEqual(standalone.payouts[0].missing, ["2× Cape .1"]);
   assert.equal(standalone.headings.detail, TEXT.en.auditMissingDetail);
+});
+
+test("chest tabs rank by silver then quantity across completed statuses", () => {
+  const item = (player_name, quantity_missing, quantity_deposited, estimated_unit_value) => ({
+    player_name, quantity_missing, quantity_deposited, estimated_unit_value,
+    estimated_missing_value: quantity_missing * estimated_unit_value,
+  });
+  const items = [
+    item("Ada", 8, 0, 100), item("Zed", 1, 0, 450000), item("Kai", 2, 0, 225000),
+    item("Leo", 0, 8, 50), item("Bo", 0, 1, 5000000),
+    item("Zoe", 0, 2, 2000000), item("Zoe", 0, 1, 1000000),
+  ];
+  const players = items.map(({ player_name, quantity_missing }) => ({
+    player_name, total_missing: quantity_missing, total_lost_on_death: player_name === "Leo" ? 1 : 0,
+  }));
+  const rows = reviewPlayers({ items, players, suspicious_withdrawals: [], merge_summary: { total_raw_events: 8 } });
+  assert.deepEqual(rows.map(row => row.name), ["Kai", "Zed", "Ada", "Zoe", "Bo", "Leo"]);
+  assert.equal(formatCompactSilver(-rows[0].missingSilver, "en", true), "-450.0K");
+  assert.equal(formatCompactSilver(rows[3].depositedSilver, "es", true), "5,0M");
 });

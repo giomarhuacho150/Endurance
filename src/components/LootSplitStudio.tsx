@@ -2,6 +2,7 @@ import { exportFolderNotice } from "../lib/tauri";
 import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
+  Coins,
   Copy,
   Download,
   Crown,
@@ -209,14 +210,7 @@ function Money({
     <div
       className={`flex min-w-0 items-center gap-1 rounded-lg border bg-black/26 px-3 focus-within:border-white/40 focus-within:ring-2 focus-within:ring-white/15 ${hero ? "h-11 border-white/[0.24]" : "h-11 border-white/[0.12]"}`}
     >
-      <img
-        src="/assets/icons/albion/icon_module_silver.png"
-        alt=""
-        width={20}
-        height={20}
-        draggable={false}
-        className="size-5 shrink-0 object-contain"
-      />
+      <Coins aria-hidden size={20} className="shrink-0 text-ice" />
       <SilverInput
         language={language}
         value={value}
@@ -419,7 +413,7 @@ function StudioDraft({
     p.id,
     Object.prototype.hasOwnProperty.call(manualBags, p.id) ? manualBags[p.id] : balances.get(p.id) ?? 0,
   ])), [roster, manualBags, balances]);
-  const [exporting, setExporting] = useState(false);
+  const [exporting, setExporting] = useState<"discord" | "png" | null>(null);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [receiptBg, setReceiptBg] = useState<ReceiptBackgroundPref>(() =>
@@ -704,7 +698,7 @@ function StudioDraft({
   async function exportReceipt(kind: "discord" | "png") {
     if (!data || !valid || operation.current || exported === kind || copyingPayout.current) return;
     operation.current = true;
-    setExporting(true);
+    setExporting(kind);
     setExported(null);
     try {
       const ok = kind === "png"
@@ -719,7 +713,7 @@ function StudioDraft({
       setNotice(es ? "No se pudo exportar el comprobante." : "Could not export receipt.");
     } finally {
       operation.current = false;
-      setExporting(false);
+      setExporting(null);
     }
   }
 
@@ -783,7 +777,7 @@ function StudioDraft({
   const guildOnly = tax.kind === "percent" && tax.bps === 10_000;
   const showBags = preset.bags || personal.length > 0 || deductBags;
   const addLabel = t.presetAdd;
-  const busy = saving || exporting;
+  const busy = saving || !!exporting;
   const hasFines = roster.some(
     (p) => p.penaltyValue > 0 && p.role !== "excluded",
   );
@@ -819,7 +813,7 @@ function StudioDraft({
         aria-hidden="true"
         className="pandora-modal-scrim pointer-events-none fixed inset-0"
       />
-      <div className="studio-workspace relative z-10 flex flex-col [&_#studio-panel-1_span.font-display]:text-ice">
+      <div className="studio-workspace relative z-10 flex flex-col">
         <style>{`
           .pandora-studio {
             --color-inset: rgba(8, 12, 20, 0.34);
@@ -858,14 +852,7 @@ function StudioDraft({
             id="split-title"
             className="font-display flex shrink-0 items-center gap-2 text-[21px] font-semibold"
           >
-            <img
-              src="/assets/icons/albion/icon_module_silver.png"
-              alt=""
-              width={24}
-              height={24}
-              draggable={false}
-              className="size-6 shrink-0 object-contain"
-            />
+            <Coins aria-hidden size={24} className="shrink-0 text-ice" />
             {es ? "Repartir Loot" : "Split Loot"}
           </h1>
           <div
@@ -1279,10 +1266,10 @@ function StudioDraft({
                                 <Copy size={14} className="hidden group-enabled:group-hover:block group-focus-visible:block" />
                               </>}
                             </button>
-                            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="flex min-w-0 items-center gap-2">
                               <span className="truncate">{p.name}</span>
                               {missing && (
-                                <span className="shrink-0 rounded-full border border-crimson/40 bg-crimson/10 px-2 py-0.5 text-[11px] font-semibold text-crimson">
+                                <span className="shrink-0 text-xs font-semibold text-crimson">
                                   {t.missingLoot}
                                 </span>
                               )}
@@ -1393,7 +1380,7 @@ function StudioDraft({
               className="flex min-h-0 flex-1 flex-col justify-center-safe overflow-y-auto p-4 2xl:p-5"
               aria-busy={!current && !!included}
             >
-              {previewWithBg ? (
+              {previewWithBg || (included && !current) ? (
                 <SplitSummaryCard data={previewWithBg} language={language} />
               ) : (
                 <div
@@ -1429,10 +1416,10 @@ function StudioDraft({
                   const done = exported === kind;
                   const Icon = png ? Download : Copy;
                   const label = png
-                    ? (es ? "Descargar comprobante PNG" : "Download PNG receipt")
+                    ? t.downloadReceipt
                     : (es ? "Copiar resumen (Discord)" : "Copy Discord summary");
                   const confirmation = png
-                    ? (es ? "Comprobante descargado" : "Receipt downloaded")
+                    ? t.auditSaved
                     : (es ? "Resumen copiado" : "Summary copied");
                   return (
                     <button
@@ -1446,7 +1433,7 @@ function StudioDraft({
                     >
                       <span key={String(done)} className="wl-animate-fade flex items-center justify-center gap-1.5">
                         {done ? <>{confirmation}<Check size={16} className="pandora-swap shrink-0 text-zinc-100" /></>
-                          : <><Icon size={15} className="shrink-0" />{label}</>}
+                          : <><Icon size={15} className="shrink-0" />{png && exporting === kind ? t.auditGenerating : label}</>}
                       </span>
                     </button>
                   );

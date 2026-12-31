@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { orderBattles } from "../src/lib/battleOrder.ts";
+import { battleHeadline, orderBattles } from "../src/lib/battleOrder.ts";
 
 test("battle ordering uses end time, fallback, offset and a stable tie break without mutating cache", () => {
   const rows = [
@@ -16,4 +16,14 @@ test("battle ordering uses end time, fallback, offset and a stable tie break wit
       scope === "zvz" ? [2, 3, 5, 1, 4] : [3, 2, 5, 1, 4]);
   }
   assert.deepEqual(rows.map(b => b.id), [1, 2, 3, 4, 5]);
+});
+
+test("the selected battle card and header share the same ranked 28-vs-28 snapshot", () => {
+  const winner = { primary_guild_name: "EL WEBO MIO", players: 28, kills: 18, kill_fame: 6490000 };
+  const opponent = { primary_guild_name: "VATOS LOCOS", players: 28, kills: 7, kill_fame: 2890000 };
+  const detail = { id: 28, side_a: winner, side_b: opponent };
+  const cached = { id: 28, side_a: opponent, side_b: winner };
+  assert.equal(battleHeadline(cached, detail)[0].primary_guild_name, "EL WEBO MIO");
+  assert.equal(battleHeadline(detail)[0].primary_guild_name, "EL WEBO MIO");
+  assert.equal(battleHeadline({ ...cached, id: 29 }, detail)[0], opponent);
 });

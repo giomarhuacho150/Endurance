@@ -77,6 +77,12 @@ export function reviewPlayers(report: AuditReport) {
     const lost = player?.total_lost_on_death ?? 0;
     const records = items.get(key) ?? [];
     const deposited = records.reduce((sum, item) => sum + item.quantity_deposited, 0);
+    // Use net item deposits, including unmatched chest entries. Resolutions
+    // and combat losses settle obligations without depositing any silver.
+    const depositedSilver = records.reduce((sum, item) =>
+      sum + item.quantity_deposited * (item.estimated_unit_value ?? 0), 0);
+    const missingSilver = records.reduce((sum, item) =>
+      sum + (item.clearing_sweep ? 0 : item.estimated_missing_value ?? 0), 0);
     const resolved = player?.total_resolved ?? 0;
     const clearingOnly =
       missing === 0 &&
@@ -91,13 +97,18 @@ export function reviewPlayers(report: AuditReport) {
           ? 1
           : 2;
     return {
-      key, name, deposited, missing, withdrawn, pendingWithdrawals, lost, resolved, clearingOnly,
+      key, name, deposited, depositedSilver, missing, missingSilver, withdrawn, pendingWithdrawals, lost, resolved, clearingOnly,
       items: records, withdrawals: standalone ? [] : moves,
       status,
     };
-  }).sort((a, b) => a.status - b.status ||
-    (b.missing + b.withdrawn) - (a.missing + a.withdrawn) ||
-    a.name.localeCompare(b.name));
+  }).sort((a, b) => {
+    if (a.status === 0 && b.status === 0) {
+      return b.missingSilver - a.missingSilver ||
+        (b.missing + b.pendingWithdrawals) - (a.missing + a.pendingWithdrawals);
+    }
+    if (a.status === 0 || b.status === 0) return a.status === 0 ? -1 : 1;
+    return b.depositedSilver - a.depositedSilver || b.deposited - a.deposited;
+  });
 }
 
 export type PlayerReview = ReturnType<typeof reviewPlayers>[number];

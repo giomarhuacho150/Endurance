@@ -444,6 +444,38 @@ fn tracker_classifies_chest_rarities_and_counts_completed_dungeon() {
 }
 
 #[test]
+fn avalonian_roads_chests_reach_the_four_session_counters() {
+    let (catalog, db) = build_test_catalog_and_db();
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    let mut decoder = PhotonDecoder::new();
+    for (index, template) in [
+        "AVA_CHEST_GREEN", "AVALON_ROADS_CHEST_BLUE",
+        "ROADS_OF_AVALON_CHEST_PURPLE", "AVALONIAN_CHEST_GOLD",
+    ].iter().enumerate() {
+        let id = 501 + index as i32;
+        let spawn = encode_albion_event(392, &[
+            (0, Protocol16Value::Int(id)),
+            (3, Protocol16Value::String(template.to_string())),
+        ]);
+        let open = encode_albion_event(393, &[
+            (0, Protocol16Value::Int(id)), (1, Protocol16Value::Byte(7)),
+        ]);
+        for (offset, frame) in [spawn, open].iter().enumerate() {
+            let seq = (2 * index + offset + 1) as i32;
+            let udp = wrap_reliable_udp(2, seq, frame);
+            let ts = 10_000 + i64::from(seq) * 500;
+            for msg in decoder.decode_udp_payload(5056, 51000, &udp, ts) {
+                tracker.process_message(&msg, ts, &catalog, &db);
+            }
+        }
+        let chests = tracker.build_live_session_payload(20_000).chests;
+        let counts = [chests.green, chests.blue, chests.purple, chests.gold];
+        assert_eq!(counts[index], 1, "{template}");
+        assert_eq!(chests.total() as usize, index + 1);
+    }
+}
+
+#[test]
 fn tracker_counts_mob_loot_bags_runes_souls_relics_and_top_drops() {
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);

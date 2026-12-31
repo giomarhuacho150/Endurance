@@ -26,6 +26,7 @@ if (command === "version") {
   const out = "release-files";
   mkdirSync(out, { recursive: true });
   for (const kind of bundles.split(",")) {
+    if (kind === "app") continue;
     assert(Object.hasOwn(suffix, kind));
     const directory = join(root, kind);
     const files = readdirSync(directory).filter(name =>

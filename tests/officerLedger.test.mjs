@@ -21,7 +21,7 @@ import {
 test("Spanish and English dictionaries, activity labels and chest catalog stay aligned", () => {
   assert.deepEqual(Object.keys(TEXT.es).sort(), Object.keys(TEXT.en).sort());
   assert.equal(TEXT.en.combatTabSolo, "Solo");
-  const tsv = readFileSync("src-tauri/assets/chest-items.tsv", "utf8").trim().split("\n");
+  const tsv = readFileSync("src-tauri/assets/chest-items.tsv", "utf8").trim().split(/\r?\n/);
   for (const row of tsv) {
     const [id, es, en] = row.split("\t");
     if (id.startsWith("TREASURE_") || id.endsWith("_SILVERBAG_NONTRADABLE")) {

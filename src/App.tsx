@@ -2,7 +2,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { LaunchCurtain, firstLaunchOfVersion } from "./components/LaunchCurtain";
 import { BannerArt, CardArt, warmArtwork } from "./components/BannerArt";
 import { useShellShortcuts } from "./lib/shortcuts";
-import { Activity, lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Activity, lazy, memo, startTransition, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { UpdateDialog, useAppUpdates } from "./components/AppUpdates";
 import { AvatarPickerModal } from "./components/AvatarPickerModal";
 import { SERVER_ART, type BannerFrame } from "./lib/bannerCatalog";
@@ -35,6 +35,7 @@ import {
 } from "./lib/savedProfiles";
 import {
   recordSessionPace,
+  sameProfileMismatch,
   subscribeCombatLootUpdates,
   subscribeListenerStatus,
   subscribeLiveSessionUpdates,
@@ -49,6 +50,7 @@ import type {
   GuildProfile,
   Language,
   ListenerConnectionState,
+  ListenerStatusPayload,
   PlayerProfileSnapshot,
   RegionPlayerSession,
 } from "./types/endurance";
@@ -73,7 +75,7 @@ function RetainedView({ active, children }: { active: boolean; children: ReactNo
   const [visited, setVisited] = useState(active);
   useEffect(() => { if (active) setVisited(true); }, [active]);
   if (!active && !visited) return null;
-  return <Activity mode={active ? "visible" : "hidden"}><Suspense fallback={null}>{children}</Suspense></Activity>;
+  return <Activity mode={active ? "visible" : "hidden"}>{children}</Activity>;
 }
 
 const FALLBACK_CONFIG: AppConfig = {
@@ -138,7 +140,7 @@ function withOfficialAvatars(config: AppConfig): AppConfig {
 const AMBIENT_KEY = "endurance.ambientTheme";
 
 function readAmbientTheme() {
-  const fallback = AMBIENT_THEMES.find(theme => theme.id === "avalon")!;
+  const fallback = AMBIENT_THEMES.find(theme => theme.id === "keepers")!;
   try {
     const saved = localStorage.getItem(AMBIENT_KEY);
     return AMBIENT_THEMES.find((theme) => theme.id === saved) ?? fallback;
@@ -150,6 +152,7 @@ function readAmbientTheme() {
 const STARTUP_ART = [
   ...Object.values(SERVER_ART).map((art) => art.src),
   DEFAULT_HOME_COVER,
+  "/assets/banners/wallpaper-crystal-league.jpg",
   ...Object.values(HOME_ART),
   ...AMBIENT_THEMES.flatMap((theme) => theme.src ? [theme.src] : []),
 ];
@@ -191,7 +194,7 @@ const UnifiedStage = memo(function UnifiedStage({
   isHome: boolean;
   ambient: AmbientTheme;
 }) {
-  // Keep the hero fully painted beneath a single reversible opacity transition.
+  // Both opaque paintings stay mounted. CSS changes their stacking order.
   const active = AMBIENT_THEMES.findIndex((theme) => theme.id === ambient.id);
   return (
     <div
@@ -200,9 +203,9 @@ const UnifiedStage = memo(function UnifiedStage({
       className={`${HERO_DIMENSIONS} endurance-stage pointer-events-none fixed inset-0 -z-10 overflow-hidden`}
     >
       <HomePainting cover={cover} />
-      <div className="endurance-ambient-scene absolute inset-0">
+      <div className="endurance-ambient-scene absolute inset-0" data-ambient={ambient.id}>
         <div className="wl-ambient-layer">
-          <BannerArt {...cover} />
+          {ambient.id === "cover" && <BannerArt {...cover} />}
           {AMBIENT_THEMES.map(({ id, src }, index) => src && (
             <CardArt
               key={id}
@@ -250,6 +253,9 @@ function EnduranceClient() {
     "server",
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>("home");
+  const selectTab = useCallback((tab: ActiveTab) => {
+    startTransition(() => setActiveTab(tab));
+  }, []);
   const [config, setConfig] = useState<AppConfig>(FALLBACK_CONFIG);
   const [activeProfile, setActiveProfile] = useState<GuildProfile | null>(null);
   const [regionSnapshots, setRegionSnapshots] = useState<
@@ -273,6 +279,15 @@ function EnduranceClient() {
   );
 
   const autoRefreshedKeysRef = useRef<Set<string>>(new Set());
+  // Share the existing shell subscription across tabs. Packet counters alone
+  // must not invalidate the shell or its retained views.
+  const [listenerStatus, setListenerStatus] = useState<ListenerStatusPayload | null>(null);
+  const acceptListenerStatus = useCallback((next: ListenerStatusPayload) => {
+    setListenerStatus(prev => prev?.state === next.state && prev.adapter_id === next.adapter_id &&
+      prev.debug_log_enabled === next.debug_log_enabled && prev.diagnostic?.needs_permission === next.diagnostic?.needs_permission &&
+      prev.diagnostic?.os === next.diagnostic?.os &&
+      sameProfileMismatch(prev.profile_mismatch, next.profile_mismatch) ? prev : next);
+  }, []);
   const prevListenerStateRef = useRef<ListenerConnectionState | null>(null);
   const lastLootMilestoneRef = useRef<{
     silverMilestone: number;
@@ -391,6 +406,7 @@ function EnduranceClient() {
     const isEs = config.language === "es";
 
     const unlistenStatus = listenWithSnapshot(subscribeListenerStatus, api.getListenerStatus, (st, isEvent) => {
+      acceptListenerStatus(st);
       if (!isEvent) {
         prevListenerStateRef.current = st.state;
         return;
@@ -477,7 +493,7 @@ function EnduranceClient() {
       unlistenStatus();
       unlistenSession();
     };
-  }, [config.language, addNotification]);
+  }, [config.language, addNotification, acceptListenerStatus]);
 
   const handlePartyAuditReady = useCallback(
     (summary: { totalPlayers: number; missingPlayers: number }) => {
@@ -991,8 +1007,8 @@ function EnduranceClient() {
   }, []);
   const handleOpenCaptureSettings = useCallback(() => {
     setCaptureGuideNonce((n) => n + 1);
-    setActiveTab("settings");
-  }, []);
+    selectTab("settings");
+  }, [selectTab]);
 
   // Filter only for display so unrelated settings saves preserve legacy data.
   const displayConfig = useMemo(() => withOfficialAvatars(config), [config]);
@@ -1004,12 +1020,12 @@ function EnduranceClient() {
     const { bannerUrl } = loadPlayerShowcase(showcasePlayer);
     if (bannerUrl) warmArtwork(bannerUrl);
   }, [gateVisible, showcasePlayer]);
-  useShellShortcuts(!curtain && !gateVisible && !bootstrapping, activeTab, setActiveTab);
+  useShellShortcuts(!curtain && !gateVisible && !bootstrapping, activeTab, selectTab);
   useEffect(() => { document.documentElement.lang = config.language; }, [config.language]);
   const recover = {
     language: config.language,
     resetKey: useMemo(() => Symbol(), [activeTab, activeServer, activePlayerId, config.language]),
-    onHome: () => setActiveTab("home"),
+    onHome: () => selectTab("home"),
   };
   const homeRoomClass = "endurance-room w-full flex-1 px-5 pt-5 pb-8 empty:hidden xl:px-7";
   const roomClass = homeRoomClass + " mx-auto min-w-0 max-w-[1680px]";
@@ -1060,7 +1076,7 @@ function EnduranceClient() {
           <TopNav
             updates={updates}
             activeTab={activeTab}
-            onSelectTab={setActiveTab}
+            onSelectTab={selectTab}
             language={config.language}
             activeServer={activeServer}
             config={displayConfig}
@@ -1076,97 +1092,105 @@ function EnduranceClient() {
           />
 
           <main ref={mainRef} className="relative z-10 flex min-h-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-transparent">
-            {/* Activity restores display on reveal without resetting state. */}
-            <RetainedView active={activeTab === "battles"}>
-              <div className={roomClass}>
-                <ErrorBoundary {...recover}>
-                  <BattleWorkspace
-                    key={activeServer + ":" + activePlayerId + ":" + playerSnapshot?.guild_id}
-                    language={config.language}
-                    server={activeServer}
-                    playerSnapshot={playerSnapshot}
-                    onNotify={notify}
-                  />
-                </ErrorBoundary>
-              </div>
-            </RetainedView>
-            <RetainedView active={activeTab === "market"}>
-              <div className={roomClass}>
-                <ErrorBoundary {...recover}>
-                  <MarketWorkspace
-                    key={activeServer}
-                    language={config.language}
-                    server={activeServer}
-                    onNotify={notify}
-                  />
-                </ErrorBoundary>
-              </div>
-            </RetainedView>
-            <RetainedView active={activeTab === "news"}>
-              <div className={roomClass}>
-                <ErrorBoundary {...recover}>
-                  <NewsWorkspace key={config.language} language={config.language} onNotify={notify} />
-                </ErrorBoundary>
-              </div>
-            </RetainedView>
-            <Activity mode={activeTab === "home" ? "visible" : "hidden"}>
-              <div className={homeRoomClass}>
-                <ErrorBoundary {...recover}>
-                  <HomeWorkspace
-                    key={activeServer + ":" + activePlayerId + ":" + showcasePlayer}
-                    language={config.language}
-                    config={displayConfig}
-                    activeServer={activeServer}
-                    playerSnapshot={playerSnapshot}
-                    onOpenAvatarPicker={handleOpenAvatarPicker}
-                    onNotify={notify}
-                  />
-                </ErrorBoundary>
-              </div>
-            </Activity>
+            {/* One already-visible boundary keeps the previous room and stage
+                together until a first-visit lazy import is ready. */}
             <Suspense fallback={null}>
-            <div className={roomClass}>
-              {activeTab === "combatloot" && (
-                <ErrorBoundary {...recover}>
-                  <CombatWorkspace
-                    key={activeServer + ":" + activePlayerId}
-                    language={config.language}
-                    server={activeServer}
-                    activePlayerName={activePlayerName}
-                    captureAdapter={config.capture_adapter ?? null}
-                    activeProfile={activeProfile}
-                    playerSnapshot={playerSnapshot}
-                    onSwitchToDetectedProfile={handleSwitchToDetectedProfile}
-                    onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-                    onOpenSettings={handleOpenCaptureSettings}
-                    onAuditReady={handlePartyAuditReady}
-                    onNotify={notify}
-                  />
-                </ErrorBoundary>
-              )}
-              {activeTab === "mobileqr" && (
-                <ErrorBoundary {...recover}>
-                  <MobileWorkspace language={config.language} onNotify={notify} />
-                </ErrorBoundary>
-              )}
+              <RetainedView active={activeTab === "battles"}>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <BattleWorkspace
+                      key={activeServer + ":" + activePlayerId + ":" + playerSnapshot?.guild_id}
+                      language={config.language}
+                      server={activeServer}
+                      playerSnapshot={playerSnapshot}
+                      onNotify={notify}
+                    />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
+              <RetainedView active={activeTab === "market"}>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <MarketWorkspace
+                      key={activeServer}
+                      language={config.language}
+                      server={activeServer}
+                      onNotify={notify}
+                    />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
+              <RetainedView active={activeTab === "news"}>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <NewsWorkspace key={config.language} language={config.language} onNotify={notify} />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
+              <RetainedView active={activeTab === "home"}>
+                <div className={homeRoomClass}>
+                  <ErrorBoundary {...recover}>
+                    <HomeWorkspace
+                      key={activeServer + ":" + activePlayerId + ":" + showcasePlayer}
+                      language={config.language}
+                      config={displayConfig}
+                      activeServer={activeServer}
+                      isLiveRunning={listenerStatus?.state === "connected"}
+                      playerSnapshot={playerSnapshot}
+                      onOpenAvatarPicker={handleOpenAvatarPicker}
+                      onNotify={notify}
+                    />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
+              <RetainedView active={activeTab === "combatloot"}>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <CombatWorkspace
+                      key={activeServer + ":" + activePlayerId}
+                      language={config.language}
+                      server={activeServer}
+                      activePlayerName={activePlayerName}
+                      listenerStatus={listenerStatus}
+                      onListenerStatus={acceptListenerStatus}
+                      captureAdapter={config.capture_adapter ?? null}
+                      activeProfile={activeProfile}
+                      playerSnapshot={playerSnapshot}
+                      onSwitchToDetectedProfile={handleSwitchToDetectedProfile}
+                      onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                      onOpenSettings={handleOpenCaptureSettings}
+                      onAuditReady={handlePartyAuditReady}
+                      onNotify={notify}
+                    />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
+              <RetainedView active={activeTab === "mobileqr"}>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <MobileWorkspace language={config.language} onNotify={notify} />
+                  </ErrorBoundary>
+                </div>
+              </RetainedView>
               {activeTab === "settings" && (
-                <ErrorBoundary {...recover}>
-                  <SettingsView
-                    updates={updates}
-                    ambient={ambient}
-                    cover={cover}
-                    onAmbientChange={setAmbient}
-                    config={config}
-                    playerSnapshot={playerSnapshot}
-                    openCaptureGuideNonce={captureGuideNonce}
-                    onChangeLanguage={handleChangeLanguage}
-                    onSaveConfig={handleSaveConfig}
-                    onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
-                    onNotify={notify}
-                  />
-                </ErrorBoundary>
+                <div className={roomClass}>
+                  <ErrorBoundary {...recover}>
+                    <SettingsView
+                      updates={updates}
+                      ambient={ambient}
+                      cover={cover}
+                      onAmbientChange={setAmbient}
+                      config={config}
+                      playerSnapshot={playerSnapshot}
+                      openCaptureGuideNonce={captureGuideNonce}
+                      onChangeLanguage={handleChangeLanguage}
+                      onSaveConfig={handleSaveConfig}
+                      onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
+                      onNotify={notify}
+                    />
+                  </ErrorBoundary>
+                </div>
               )}
-            </div>
             </Suspense>
           </main>
         </div>

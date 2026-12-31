@@ -199,6 +199,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
   useEffect(() => {
     return () => {
       if (copyUrlTimerRef.current) clearTimeout(copyUrlTimerRef.current);
+      setCopiedUrl(false);
     };
   }, []);
 
@@ -416,6 +417,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               <img
                 className="mobile-preview aspect-square w-[clamp(176px,16vw,264px)] shrink-0 rounded-xl bg-white p-3.5 shadow-[0_10px_28px_rgba(0,0,0,0.28)] [image-rendering:pixelated]"
                 src={qrImageSrc}
+                decoding="sync"
                 alt={isEs ? "Código QR de Endurance" : "Endurance QR code"}
               />
             ) : (
@@ -570,7 +572,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
           </div>
 
           {previewDevice === "phone" ? (
-            <div key="phone" className="companion-phone endurance-glass mobile-preview">
+            <div key="phone" className="companion-phone endurance-glass">
               <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.44),rgba(12,17,28,0.50))] px-[7%] pb-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
                 <div
                   aria-hidden
@@ -735,7 +737,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
               </div>
             </div>
           ) : (
-            <div key="tablet" className="companion-tablet endurance-glass mobile-preview">
+            <div key="tablet" className="companion-tablet endurance-glass">
               <div className="flex h-full flex-col overflow-hidden rounded-[inherit] border-[3px] border-white/[0.14] bg-[linear-gradient(165deg,rgba(18,24,38,0.46),rgba(12,17,28,0.52))] p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] [text-shadow:0_1px_2px_rgba(4,8,16,0.42)]">
                 {/* Landscape Tablet Header */}
                 <div className="flex shrink-0 items-center justify-between gap-3 rounded-xl border border-white/[0.1] bg-white/[0.045] px-3 py-2">

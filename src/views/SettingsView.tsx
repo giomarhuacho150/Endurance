@@ -48,9 +48,9 @@ import type {
 
 export const AMBIENT_THEMES = [
   { id: "cover", es: "Igual que mi portada", en: "Match my cover", src: null },
+  { id: "keepers", es: "Furia de los Guardianes", en: "Fury of the Keepers", src: "/assets/banners/banner-35.jpg" },
+  { id: "crypt", es: "Cripta No-Muerta", en: "Undead Crypt", src: "/assets/banners/banner-38.jpg" },
   { id: "hellgate", es: "Fuego de Hellgate", en: "Hellgate Fire", src: "/assets/banners/wallpaper-hellgate-lava.jpg" },
-  { id: "frost", es: "Cumbre Helada", en: "Frost Peak", src: "/assets/banners/wallpaper-fort-sterling.jpg" },
-  { id: "avalon", es: "Magia de Ávalon", en: "Magic of Avalon", src: "/assets/banners/banner-20.jpg" },
 ] as const;
 
 export type AmbientTheme = (typeof AMBIENT_THEMES)[number];

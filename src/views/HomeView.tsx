@@ -44,7 +44,6 @@ import {
   savePlayerShowcase,
   type PlayerShowcasePrefs,
 } from "../lib/profileShowcase";
-import { subscribeListenerStatus } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import {
   computeTopWeapons,
@@ -65,6 +64,7 @@ interface HomeViewProps {
   language: Language;
   config: AppConfig;
   activeServer: AlbionServer;
+  isLiveRunning: boolean;
   playerSnapshot: PlayerProfileSnapshot | null;
   onOpenAvatarPicker: () => void;
   onNotify: (msg: string) => void;
@@ -111,6 +111,7 @@ export function HomeView({
   language,
   config,
   activeServer,
+  isLiveRunning,
   playerSnapshot,
   onOpenAvatarPicker,
   onNotify,
@@ -135,7 +136,6 @@ export function HomeView({
     [showcase],
   );
   const [bannerEditorOpen, setBannerEditorOpen] = useState(false);
-  const [isLiveRunning, setIsLiveRunning] = useState(false);
 
   const heroRef = useRef<HTMLElement>(null);
   const [history, setHistory] = useState<TopWeaponStat[]>([]);
@@ -189,35 +189,6 @@ export function HomeView({
   const [pvpFilter, setPvpFilter] = useState<"all" | "kill" | "death">("all");
   const [pvpQuery, setPvpQuery] = useState("");
   const [selectedCombatId, setSelectedCombatId] = useState<number | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    let unlistenStatus = () => {};
-
-    api
-      .getListenerStatus()
-      .then((st) => {
-        if (active) setIsLiveRunning(st.state === "connected");
-      })
-      .catch(() => {
-        /* ignore outside Tauri */
-      });
-
-    void subscribeListenerStatus((st) => {
-      if (active) setIsLiveRunning(st.state === "connected");
-    }).then((fn) => {
-      if (!active) {
-        fn();
-      } else {
-        unlistenStatus = fn;
-      }
-    });
-
-    return () => {
-      active = false;
-      unlistenStatus();
-    };
-  }, []);
 
   const combats = useMemo(
     () => playerSnapshot?.combats ?? [],

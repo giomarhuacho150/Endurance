@@ -233,10 +233,16 @@ dialog.bg-surface,
   background-color: var(--endurance-base);
 }
 
-/* Keep the opaque cover underneath. Only composite the ambient painting,
-   even when navigation reverses mid-transition. Never fade the glass cards. */
-.endurance-stage[data-home="true"] .endurance-ambient-scene {
-  opacity: 0;
+/* Switch opaque backdrops in the same commit as the room. Keep promotion
+   limited to the two paintings, outside the glass cards' backdrop roots. */
+.endurance-cover,
+.endurance-ambient-scene {
+  transform: translateZ(0);
+  will-change: transform;
+}
+
+.endurance-stage[data-home="true"] .endurance-cover {
+  z-index: 1;
 }
 
 .endurance-stage[data-home="false"] .endurance-breathe {
@@ -244,8 +250,18 @@ dialog.bg-surface,
 }
 
 .endurance-ambient-scene {
-  opacity: 1;
-  will-change: opacity;
+  background-color: var(--endurance-base);
+  overflow: hidden;
+}
+
+.endurance-ambient-scene[data-ambient="cover"] .wl-ambient-layer {
+  filter: blur(12px) saturate(1.12) brightness(0.84);
+}
+
+@media (min-width: 2200px) {
+  .endurance-ambient-scene[data-ambient="cover"] .wl-ambient-layer {
+    filter: blur(6px) saturate(1.12) brightness(0.84);
+  }
 }
 
 .wl-ambient-layer {
@@ -257,30 +273,16 @@ dialog.bg-surface,
 }
 
 /* On large displays sample the diffuse background at half resolution.
-   The same crop and 12px apparent blur cover the full viewport. Stop
-   painting the occluded layer once the ambient crossfade has finished. */
+   The same crop and 12px apparent blur cover the full viewport. */
 @media (min-width: 2200px) {
   .wl-ambient-layer {
     inset: 25%;
     filter: blur(6px) saturate(1.22) brightness(0.95);
     transform: scale(2.08);
   }
-  .endurance-stage[data-home="false"] .endurance-cover {
-    opacity: 0;
-  }
-}
-
-@media (min-width: 2200px) and (prefers-reduced-motion: no-preference) {
-  .endurance-stage[data-home="false"] .endurance-cover {
-    transition: opacity 0s linear 550ms;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .endurance-ambient-scene {
-    transition: opacity 550ms cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
   .wl-ambient-layer > span {
     transition: opacity 600ms var(--wl-ease);
   }

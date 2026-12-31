@@ -532,6 +532,19 @@ function NewsArticleReaderModal({
   );
 }
 
+// Activity reconnects effects on return. Keep successful fallback artwork
+// in place until the feed supplies a different image.
+function useNewsImage(item: NewsArticle) {
+  const imgUrl = validImageUrl(item.image_url);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const image = imgUrl === failedUrl ? null : imgUrl;
+  return {
+    resolvedImg: image ?? fallbackBannerForNewsItem(item.id),
+    isFallbackArt: !image,
+    onImageError: () => setFailedUrl(imgUrl),
+  };
+}
+
 const FeaturedNewsHero = memo(function FeaturedNewsHero({
   item,
   language,
@@ -541,16 +554,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
   language: Language;
   onSelect: (article: NewsArticle) => void;
 }) {
-  const imgUrl = validImageUrl(item.image_url);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [imgUrl]);
-
-  const resolvedImg =
-    imgUrl && !imgFailed ? imgUrl : fallbackBannerForNewsItem(item.id);
-  const isFallbackArt = !imgUrl || imgFailed;
+  const { resolvedImg, isFallbackArt, onImageError } = useNewsImage(item);
 
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
@@ -565,7 +569,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-white/[0.03] lg:col-span-7 lg:aspect-auto lg:h-full lg:min-h-[300px] xl:min-h-[340px]">
         {isFallbackArt ? (
-          <CardArt loading="lazy" src={resolvedImg} className="brightness-[0.82] saturate-[0.9]" />
+          <CardArt src={resolvedImg} className="brightness-[0.82] saturate-[0.9]" />
         ) : (
           <img
             src={resolvedImg}
@@ -573,7 +577,7 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
             draggable={false}
             loading="lazy"
             decoding="async"
-            onError={() => setImgFailed(true)}
+            onError={onImageError}
             className="absolute inset-0 h-full w-full object-cover object-center motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-(--wl-ease) motion-safe:group-hover:scale-[1.02] motion-safe:group-focus-visible:scale-[1.02]"
           />
         )}
@@ -632,16 +636,7 @@ const NewsGridCard = memo(function NewsGridCard({
   language: Language;
   onSelect: (article: NewsArticle) => void;
 }) {
-  const imgUrl = validImageUrl(item.image_url);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setImgFailed(false);
-  }, [imgUrl]);
-
-  const resolvedImg =
-    imgUrl && !imgFailed ? imgUrl : fallbackBannerForNewsItem(item.id);
-  const isFallbackArt = !imgUrl || imgFailed;
+  const { resolvedImg, isFallbackArt, onImageError } = useNewsImage(item);
 
   const dateInfo = item.published_at_utc
     ? formatHumanTimestamp(item.published_at_utc, language)
@@ -658,7 +653,7 @@ const NewsGridCard = memo(function NewsGridCard({
         <CardArt
           src={resolvedImg}
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          onError={onImageError}
           className={`show-art motion-safe:group-hover:scale-[1.03] motion-safe:group-focus-visible:scale-[1.03] ${isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""}`}
         />
         {isFallbackArt && (

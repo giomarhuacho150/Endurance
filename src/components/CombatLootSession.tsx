@@ -9,7 +9,7 @@ import {
   PackageOpen,
 } from "lucide-react";
 import { AlbionItemIcon } from "./AlbionItemIcon";
-import { BannerArt } from "./BannerArt";
+import { EmptyStateArt } from "./BannerArt";
 import { SlidingIndicator } from "./TopNav";
 import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
@@ -148,8 +148,8 @@ const SessionLoot = memo(function SessionLoot({
         {!!items.length && <PickupRows items={items} language={language} grouped={!!summary} />}
         {!items.length && (
           <div className="relative isolate flex min-h-full flex-col items-start justify-end overflow-hidden p-[clamp(28px,3vw,60px)]">
-            <div className="absolute inset-0 -z-20 opacity-70">
-              <BannerArt src="/assets/banners/banner-26.jpg" />
+            <div className="absolute inset-0 -z-20 overflow-hidden opacity-70">
+              <EmptyStateArt src="/assets/banners/banner-26.jpg" />
             </div>
             <div className="absolute inset-0 -z-10 bg-[radial-gradient(ellipse_at_55%_30%,transparent,rgba(14,17,24,0.22)_80%),linear-gradient(180deg,rgba(14,17,24,0.18),transparent_25%,rgba(14,17,24,0.56)_93%)]" />
             <PackageOpen

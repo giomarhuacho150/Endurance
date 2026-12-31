@@ -22,6 +22,27 @@ export function warmArtwork(src: string) {
   }).catch(() => warmImages.delete(src));
 }
 
+// A fixed, centered crop needs no layout read or ResizeObserver on reveal.
+// Center the safe band of the image in a box enlarged by the same ratio.
+export const EmptyStateArt = memo(function EmptyStateArt({ src }: { src: string }) {
+  const safe = getBannerSafeArea(src);
+  return (
+    <img
+      alt=""
+      src={src}
+      draggable={false}
+      decoding="sync"
+      loading="eager"
+      className="pointer-events-none absolute left-0 w-full object-cover select-none"
+      style={{
+        top: `${-100 * safe.top / safe.height}%`,
+        height: `${100 / safe.height}%`,
+        objectPosition: `center ${100 * (safe.top + safe.height / 2)}%`,
+      }}
+    />
+  );
+});
+
 export const BannerArt = memo(function BannerArt({
   src,
   frame = CENTER_FRAME,

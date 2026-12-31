@@ -20,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { GlassSelect } from "../components/GlassSelect";
-import { BannerArt } from "../components/BannerArt";
+import { EmptyStateArt } from "../components/BannerArt";
 import { partyRowsFor } from "../lib/party";
 import { createZvZParty, exampleChest, ctaChest } from "../lib/zvzExample";
 import { listenWithSnapshot } from "../lib/liveSnapshot";
@@ -68,10 +68,8 @@ import {
   loadLiveSession,
   mergeSession,
   normalizeLiveSession,
-  sameProfileMismatch,
   saveLiveSession,
   subscribeCombatLootUpdates,
-  subscribeListenerStatus,
   subscribeLiveSessionUpdates,
   type LiveSessionState,
 } from "../lib/session";
@@ -98,6 +96,8 @@ interface CombatLootViewProps {
   language: Language;
   server?: AlbionServer;
   activePlayerName?: string | null;
+  listenerStatus: ListenerStatusPayload | null;
+  onListenerStatus: (status: ListenerStatusPayload) => void;
   captureAdapter?: string | null;
   activeProfile: GuildProfile | null;
   playerSnapshot: PlayerProfileSnapshot | null;
@@ -171,6 +171,8 @@ export function CombatLootView({
   language,
   server,
   activePlayerName,
+  listenerStatus,
+  onListenerStatus,
   captureAdapter = null,
   activeProfile,
   playerSnapshot,
@@ -191,8 +193,6 @@ export function CombatLootView({
   const [session, setSession] = useState<LiveSessionState>(() =>
     loadLiveSession(),
   );
-  const [listenerStatus, setListenerStatus] =
-    useState<ListenerStatusPayload | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [sampledAt, setSampledAt] = useState(() => Date.now());
 
@@ -222,7 +222,6 @@ export function CombatLootView({
     session?: LiveSessionState;
     sampledAt?: number;
     party?: PartyFrame;
-    status?: ListenerStatusPayload;
     clearExample?: boolean;
   }>({});
 
@@ -247,13 +246,6 @@ export function CombatLootView({
         const next = frame.party;
         setParty(prev => prev?.history === next.history && sameParty(prev.live, next.live) ? prev : next);
       }
-      if (frame.status) {
-        const next = frame.status;
-        setListenerStatus(prev => prev?.state === next.state && prev.adapter_id === next.adapter_id &&
-          prev.debug_log_enabled === next.debug_log_enabled && prev.diagnostic?.needs_permission === next.diagnostic?.needs_permission &&
-          prev.diagnostic?.os === next.diagnostic?.os &&
-          sameProfileMismatch(prev.profile_mismatch, next.profile_mismatch) ? prev : next);
-      }
       if ((frame.session ?? sessionRef.current).status === "active") setNowMs(Date.now());
     }
     const stopSession = listenWithSnapshot(
@@ -275,10 +267,6 @@ export function CombatLootView({
         if (!event) flush();
       },
     );
-    const stopStatus = listenWithSnapshot(subscribeListenerStatus, api.getListenerStatus, (value, event) => {
-      pending.current.status = value;
-      if (!event) flush();
-    });
     const timer = setInterval(flush, 850);
     document.addEventListener("visibilitychange", flush);
     return () => {
@@ -286,7 +274,7 @@ export function CombatLootView({
       document.removeEventListener("visibilitychange", flush);
       stopSession();
       stopLive();
-      stopStatus();
+      pending.current = {};
     };
   }, []);
 
@@ -296,7 +284,7 @@ export function CombatLootView({
     pending.current = {};
     setSampledAt(Date.now());
     setSession(normalizeLiveSession(snap.session));
-    setListenerStatus(snap.listener_status);
+    onListenerStatus(snap.listener_status);
     latestParty.current = { live: snap.combat_loot, history: observeParty(snap.combat_loot) };
     setParty(latestParty.current);
   }
@@ -804,7 +792,7 @@ export function CombatLootView({
         adapter_id: preferredAdapter,
         debug_log_enabled: listenerStatus?.debug_log_enabled ?? false,
       });
-      setListenerStatus(next);
+      onListenerStatus(next);
       onCaptureSaved?.({
         live_capture_enabled: next.enabled,
         capture_adapter: preferredAdapter,
@@ -1140,7 +1128,7 @@ export function CombatLootView({
           </>
         )}
 
-        {(showSessionReset || inParty || detail) && (
+        {(listenerStatus || isSessionActive) && (showSessionReset || inParty || detail) && (
           <>
             {(needsPermission && onOpenSettings) || (isListenerDisabled && subTab === "zvz") ? (
               <button
@@ -1212,7 +1200,7 @@ export function CombatLootView({
         <section className="endurance-glass relative flex flex-col justify-end overflow-hidden rounded-2xl p-[clamp(24px,3vw,60px)]">
           {!studioOpen && (
             <div className="absolute inset-px overflow-hidden rounded-[inherit] opacity-80 saturate-50">
-              <BannerArt src="/assets/banners/wallpaper-crystal-league.jpg" />
+              <EmptyStateArt src="/assets/banners/wallpaper-crystal-league.jpg" />
             </div>
           )}
           <div className="absolute inset-0 bg-linear-to-b from-violet-950/10 via-zinc-950/15 to-[#0d0c12]/95" />

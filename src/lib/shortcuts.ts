@@ -1,4 +1,4 @@
-import { startTransition, useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import type { ActiveTab } from "../components/TopNav";
 
 const tabs: ActiveTab[] = [
@@ -66,7 +66,7 @@ export function useShellShortcuts(
       if (escape) {
         if (layer) layer.dismiss();
         else if (!editing && enabled && tab === "settings")
-          startTransition(() => select(previous.current));
+          select(previous.current);
         else return;
       } else {
         if (!enabled || editing || layers.some((l) => l.modal)) return;
@@ -76,7 +76,7 @@ export function useShellShortcuts(
         const next = tabs[Number(digit) - 1];
         if (!next) return;
         layer?.dismiss();
-        startTransition(() => select(next));
+        select(next);
       }
       event.preventDefault();
     }

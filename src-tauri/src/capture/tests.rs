@@ -4035,3 +4035,135 @@ fn live_feed_keeps_overlap_and_all_pickups_for_audit() {
     assert_eq!(tracker.take_combat_update(340_000).party_loot_feed.len(), 150);
     assert_eq!(tracker.combat_loot_snapshot(340_000, usize::MAX).party_loot_feed.len(), 161);
 }
+
+#[test]
+fn combat_stress() {
+    use super::tracker::PartyRole::*;
+    use std::time::Instant;
+    use Protocol16Value::{Bool, Int, Long, String, StringArray};
+
+    for size in [14, 80] {
+        let (catalog, db) = build_test_catalog_and_db();
+        let mut tracker =
+            SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+        let mut names = vec!["eldrinsilver".to_owned()];
+        names.extend((1..size).map(|i| format!("Player{i:02}")));
+        tracker.process_message(&local_join(), 0, &catalog, &db);
+        tracker.process_message(
+            &event(230, [(9, StringArray(names.clone()))]),
+            1,
+            &catalog,
+            &db,
+        );
+        let mut events = Vec::with_capacity(10_000);
+        for i in 0..1000 {
+            let index = 1 + i % (size - 1);
+            let name = &names[index];
+            let actor = Int(100 + index as i32);
+            let hit = event(6, [(0, Int(999)), (2, Int(-100)), (6, actor.clone())]);
+            let drop = world_drop(name, "Boss", Int(366), 1);
+            events.extend([
+                event(29, [(0, actor.clone()), (1, String(name.clone()))]),
+                hit.clone(),
+                hit,
+                event(6, [(0, Int(37439)), (2, Int(50)), (6, actor.clone())]),
+                event(6, [(0, actor), (2, Int(-25)), (6, Int(999))]),
+                drop.clone(),
+                drop,
+                event(
+                    278,
+                    [
+                        (2, String(name.clone())),
+                        (3, Bool(true)),
+                        (5, Long(30_000)),
+                    ],
+                ),
+                event(234, [(2, String(name.clone()))]),
+                event(232, [(2, String(name.clone()))]),
+            ]);
+        }
+
+        let (mut ingest, mut snapshot, mut peak, mut bytes) = (0., 0., 0_f64, 0);
+        for (tick, batch) in events.chunks_exact(500).enumerate() {
+            let now = 250 * (tick as i64 + 1);
+            let start = Instant::now();
+            for msg in batch {
+                tracker.process_message(msg, now, &catalog, &db);
+            }
+            ingest += start.elapsed().as_secs_f64() * 1000.;
+            let start = Instant::now();
+            let live = tracker.take_combat_update(now);
+            let payload = serde_json::to_vec(&live).unwrap();
+            let ms = start.elapsed().as_secs_f64() * 1000.;
+            snapshot += ms;
+            peak = peak.max(ms);
+            bytes = bytes.max(payload.len());
+            assert!(live.party_loot_feed.len() <= 150);
+            assert_eq!(live.party_member_count, size);
+            assert_eq!(live.party_total_loot_silver, (tick as i64 + 1) * 50 * 243);
+        }
+        println!("{size} players: ingest {ingest:.2} ms, snapshot {:.2} ms avg {peak:.2} ms max, {} bytes max", snapshot / 20., bytes);
+        let audit = tracker.combat_loot_snapshot(5000, usize::MAX);
+        let members = &audit.party_members;
+        assert_eq!(audit.party_loot_feed.len(), 2000);
+        assert_eq!(
+            audit
+                .party_loot_feed
+                .iter()
+                .map(|d| &d.id)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            2000
+        );
+        let roles = [Tank, Healer, Support, Dps, Unknown];
+        assert_eq!(
+            roles
+                .iter()
+                .map(|role| members
+                    .iter()
+                    .filter(|m| !m.departed && m.role == *role)
+                    .count())
+                .sum::<usize>(),
+            size
+        );
+        // All counters are integers. Recompute the table independently of the KPI.
+        let mut footer = 0;
+        for m in members {
+            assert!([
+                m.damage,
+                m.healing,
+                m.damage_taken,
+                m.direct_silver,
+                m.estimated_silver,
+                m.fame.unwrap_or_default(),
+                m.estimated_fame
+            ]
+            .iter()
+            .all(|&v| v >= 0));
+            let mut value = m.direct_silver;
+            for item in &m.looted_items {
+                assert!(item.quantity > 0 && item.estimated_unit_value >= 0);
+                value += item.quantity * item.estimated_unit_value;
+            }
+            assert_eq!(value, m.estimated_silver);
+            footer += value;
+        }
+        assert_eq!(footer, audit.party_total_loot_silver);
+        assert_eq!(members.iter().map(|m| m.damage).sum::<i64>(), 200_000);
+        assert_eq!(members.iter().map(|m| m.healing).sum::<i64>(), 50_000);
+        assert_eq!(members.iter().map(|m| m.damage_taken).sum::<i64>(), 25_000);
+        // Tied scores preserve roster order: each rejoin moves that member last.
+        names[1..].rotate_left(1000 % (size - 1));
+        assert!(members.iter().map(|m| &m.player_name).eq(names.iter()));
+        assert!(
+            tracker
+                .build_live_session_payload(5000)
+                .recent_pickups
+                .len()
+                <= 200
+        );
+        assert_eq!(tracker.take_combat_update(5000).party_loot_feed.len(), 150);
+        assert!(bytes <= 128 * 1024);
+        assert!(ingest < 1000. && peak < 15.);
+    }
+}

@@ -8,6 +8,7 @@ import {
   formatPartyHealingCopy,
   formatPartyRankingCopyText,
   partyRowsFor,
+  stressParty,
 } from "../src/lib/party.ts";
 import { canonicalItemId } from "../src/lib/albionItems.ts";
 import { mergeSession, normalizeLiveSession } from "../src/lib/session.ts";
@@ -263,5 +264,56 @@ test("14-player loot uses item values plus silver and breaks ties by lowercase n
     assert.deepEqual(rank.reverse().sort(compareRanking), sorted);
     assert.equal(sorted[0].name, "Alpha");
     if (metric === "silver") assert.equal(sorted[1].name, "zulu");
+  }
+});
+
+test("World Boss and ZvZ retain 2000 pickups and render only the live window", async () => {
+  const { createServer } = await import("vite");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const vite = await createServer({
+    configFile: false, server: { middlewareMode: true, ws: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, esbuild: { jsx: "automatic" },
+  });
+  try {
+    const { PartyWorkspace, rankParty } = await vite.ssrLoadModule("/src/components/PartyWorkspace.tsx");
+    const { exampleChest } = await vite.ssrLoadModule("/src/lib/zvzExample.ts");
+    for (const players of [14, 80]) {
+      const party = stressParty(players, 2000);
+      const members = party.rows.map(row => row.member);
+      const modes = ["damage", "healing", "damage_taken", "silver", "fame"];
+      function update() {
+        const rows = partyRowsFor(members);
+        return modes.map(mode => rankParty(rows, mode));
+      }
+      const rankings = update();
+      for (const list of rankings) {
+        assert.equal(list.length, players);
+        assert.ok(list.every(row => Number.isFinite(row.value) && row.value >= 0));
+        assert.deepEqual(list, [...list].reverse().sort(compareRanking));
+      }
+      const direct = members.reduce((sum, m) => sum + m.direct_silver, 0);
+      assert.equal(new Set(party.feed.map(item => item.id)).size, 2000);
+      assert.equal(party.silver, direct + party.feed.reduce((sum, item) => sum + item.total_price, 0));
+      assert.equal(rankings[3].reduce((sum, row) => sum + row.value, 0), party.silver);
+      const html = renderToStaticMarkup(createElement(PartyWorkspace, { ...party, language: "en", initialMode: "silver" }));
+      const live = html.split("Live loot</h2>")[1].split("</ul>")[0];
+      assert.equal(live.match(/<li\b/g)?.length, 150);
+      assert.equal(exampleChest("en", party).feed.length, 2000);
+      for (let i = 0; i < 10; i++) update();
+      const cpu = process.cpuUsage();
+      const times = Array.from({ length: 50 }, () => {
+        members[0].damage++;
+        const start = performance.now();
+        update();
+        return performance.now() - start;
+      }).sort((a, b) => a - b);
+      console.log(players, "players, five rankings ms p50/p95/max", times[24], times[47], times[49]);
+      const { user, system } = process.cpuUsage(cpu);
+      console.log("CPU ms/update", (user + system) / 50000, "Node peak RSS KiB", process.resourceUsage().maxRSS);
+      assert.ok(times[49] < 5);
+    }
+  } finally {
+    await vite.close();
   }
 });

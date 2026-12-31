@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { GlassSelect } from "../components/GlassSelect";
 import { EmptyStateArt } from "../components/BannerArt";
-import { partyRowsFor } from "../lib/party";
+import { partyRowsFor, stressParty } from "../lib/party";
 import { createZvZParty, exampleChest, ctaChest } from "../lib/zvzExample";
 import { listenWithSnapshot } from "../lib/liveSnapshot";
 import { PersonalLootTotals } from "../components/PersonalLootTotals";
@@ -1004,6 +1004,32 @@ export function CombatLootView({
   const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
   const inParty = !!liveCombatLoot?.party_members.length;
   const allowExample = import.meta.env.DEV && !isSessionActive && !sessionHasData && !liveCombatLoot?.connected && !inParty && !rawChestLog;
+  useEffect(() => {
+    if (!import.meta.env.DEV || !allowExample) return;
+    const dev = window as Window & { __enduranceStressTest?: (players?: number, count?: number) => void };
+    let timer: ReturnType<typeof setInterval> | undefined;
+    dev.__enduranceStressTest = (players = 80, count = 2000) => {
+      if (![14, 80].includes(players) || !Number.isInteger(count) || count < 1 || count > 10000) {
+        throw new RangeError("Expected 14 or 80 players and 1–10000 drops");
+      }
+      clearInterval(timer);
+      setSubTab("party");
+      let tick = 1;
+      setExample(stressParty(players, Math.min(100, count), tick));
+      if (count <= 100) return;
+      timer = setInterval(() => {
+        const size = Math.min(++tick * 100, count);
+        const frame = stressParty(players, size, tick);
+        setExample(previous => previous?.feed[0]?.id.startsWith("stress-") ? frame : previous);
+        if (size === count) clearInterval(timer);
+      }, 250);
+    };
+    return () => {
+      clearInterval(timer);
+      delete dev.__enduranceStressTest;
+    };
+  }, [allowExample]);
+
   const zvz = subTab === "zvz";
   const pvp = zvz || ["zvz", "ganking", "castles"].includes(activity);
   const metrics = {

@@ -178,3 +178,29 @@ export function formatPartyRankingCopyText(
     language,
   );
 }
+
+// Synthetic view data only. Keep the same IDs across successive frames.
+export function stressParty(players: number, count: number, tick = 0) {
+  const base = createExampleParty(1_750_000_000_000, true);
+  const members: LiveCombatPlayer[] = Array.from({ length: players }, (_, i) => ({
+    ...base.rows[i % base.rows.length].member,
+    player_name: "Player" + String(i).padStart(2, "0"),
+    is_leader: i === 0, fame: (i % 7) * 1000 + tick, looted_items: [],
+  }));
+  const feed = Array.from({ length: count }, (_, i) => {
+    const item = base.feed[i % base.feed.length];
+    const member = members[i % players];
+    const picked_at_ms = 1_750_000_000_000 + i * 10;
+    const timestamp = new Date(picked_at_ms).toISOString();
+    member.damage += tick;
+    member.looted_items.push({
+      item_id: item.item_id, name_es: item.name_es, name_en: item.name_en,
+      quality: item.quality, enchantment: item.enchantment, quantity: 1,
+      estimated_unit_value: item.unit_price, timestamp_utc: timestamp,
+    });
+    return { ...item, player_name: member.player_name, id: "stress-" + i, timestamp,
+      picked_at_ms, quantity: 1, total_price: item.unit_price };
+  }).reverse();
+  const rows = partyRowsFor(members);
+  return { ...base, rows, feed, silver: rows.reduce((sum, row) => sum + row.silver, 0) };
+}

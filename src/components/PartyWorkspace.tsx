@@ -112,6 +112,43 @@ function PlayerLoot({ member, language }: { member: LiveCombatPlayer; language: 
   );
 }
 
+type WorkspaceProps = Parameters<typeof PartyWorkspace>[0];
+
+export function rankParty(
+  filteredRows: (PartyRow & { role: PartyRole; resolvedWeapon: LiveCombatPlayer["weapon_id"]; weaponLabel: string | null })[],
+  mode: Metric,
+  session?: WorkspaceProps["session"],
+  pvp?: WorkspaceProps["pvp"],
+  kills?: Record<string, number> | null,
+  includeRoster = false,
+) {
+  const credits = new Map(Object.entries(kills ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
+  if (mode !== "fame") return filteredRows.map(row => ({
+    ...row, name: row.member.player_name, estimated: false, rate: null,
+    value: mode === "silver" ? row.silver : row.member[mode] ?? 0,
+  })).sort(compareRanking);
+  const source = [...filteredRows];
+  if (includeRoster) {
+    const roster = new Set(source.map(row => row.member.player_name.toLowerCase()));
+    for (const name of Object.keys(kills ?? {})) {
+      if (!roster.has(name.toLowerCase())) source.push({
+        member: { player_name: name, player_id: null, weapon_id: null, role: "unknown", is_leader: false,
+          direct_silver: 0, damage: 0, healing: 0, looted_items: [] },
+        silver: 0, quantity: 0, role: "unknown", resolvedWeapon: null, weaponLabel: null,
+      });
+    }
+  }
+  return source.map(row => {
+    const { member } = row;
+    const name = member.player_name;
+    const estimated = !pvp && !member.is_local && member.fame == null;
+    const fame = pvp ? credits.get(name.toLowerCase()) ?? 0
+      : member.is_local ? session?.fame ?? 0 : member.fame ?? member.estimated_fame ?? 0;
+    const rate = member.is_local && !pvp && session ? session.rate : computeHourlyRate(fame, session?.elapsed ?? 0);
+    return { ...row, name, value: fame, estimated, rate: pvp && !fame ? null : rate };
+  }).sort(compareRanking);
+}
+
 export function PartyWorkspace({
   language,
   rows,
@@ -215,33 +252,8 @@ export function PartyWorkspace({
     return () => { stopped = true; clearTimeout(timer); };
   }, [mode, server, guild, player, since]);
 
-  const ranking = useMemo(() => {
-    const credits = new Map(Object.entries(kills ?? {}).map(([name, value]) => [name.toLowerCase(), value]));
-    if (mode !== "fame") return filteredRows.map(row => ({
-      ...row, name: row.member.player_name, estimated: false, rate: null,
-      value: mode === "silver" ? row.silver : row.member[mode] ?? 0,
-    })).sort(compareRanking);
-    const source = [...filteredRows];
-    if (zvz && roleFilter === "all") {
-      const roster = new Set(source.map(row => row.member.player_name.toLowerCase()));
-      for (const name of Object.keys(kills ?? {})) {
-        if (!roster.has(name.toLowerCase())) source.push({
-          member: { player_name: name, player_id: null, weapon_id: null, role: "unknown", is_leader: false,
-            direct_silver: 0, damage: 0, healing: 0, looted_items: [] },
-          silver: 0, quantity: 0, role: "unknown", resolvedWeapon: null, weaponLabel: null,
-        });
-      }
-    }
-    return source.map(row => {
-      const { member } = row;
-      const name = member.player_name;
-      const estimated = !pvp && !member.is_local && member.fame == null;
-      const fame = pvp ? credits.get(name.toLowerCase()) ?? 0
-        : member.is_local ? session?.fame ?? 0 : member.fame ?? member.estimated_fame ?? 0;
-      const rate = member.is_local && !pvp && session ? session.rate : computeHourlyRate(fame, session?.elapsed ?? 0);
-      return { ...row, name, value: fame, estimated, rate: pvp && !fame ? null : rate };
-    }).sort(compareRanking);
-  }, [filteredRows, mode, session, pvp, kills, roleFilter, zvz]);
+  const ranking = useMemo(() => rankParty(filteredRows, mode, session, pvp, kills, !!zvz && roleFilter === "all"),
+    [filteredRows, mode, session, pvp, kills, roleFilter, zvz]);
 
   const total = mode === "silver" ? silver : ranking.reduce((sum, row) => sum + (row.estimated ? 0 : row.value), 0);
   const selected = modes.findIndex(m => m.key === mode);

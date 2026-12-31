@@ -26,10 +26,21 @@ pub(crate) struct Receipt {
     subtitle: String,
     #[serde(default)]
     audit: bool,
+    #[serde(default)]
+    headings: Option<AuditHeadings>,
     total: i64,
     summary: Vec<Entry>,
     payouts: Vec<Payout>,
     pending: String,
+}
+
+#[derive(Deserialize)]
+struct AuditHeadings {
+    pending: String,
+    players: String,
+    silver: String,
+    items: String,
+    detail: String,
 }
 
 #[derive(Deserialize)]
@@ -43,6 +54,10 @@ struct Payout {
     name: String,
     badge: String,
     attention: bool,
+    #[serde(default)]
+    silver: i64,
+    #[serde(default)]
+    missing: Vec<String>,
     amount: i64,
 }
 
@@ -127,7 +142,7 @@ fn composite(mut layer: Pixmap, art: &Artwork, bytes: &[u8]) -> Result<Vec<u8>, 
     layer.fill_rect(
         resvg::tiny_skia::Rect::from_xywh(0., 0., w, h).ok_or("PNG")?,
         &resvg::tiny_skia::Paint {
-            shader: resvg::tiny_skia::Shader::SolidColor(Color::from_rgba8(10, 17, 30, 255)),
+            shader: resvg::tiny_skia::Shader::SolidColor(Color::from_rgba8(15, 15, 19, 255)),
             blend_mode: resvg::tiny_skia::BlendMode::DestinationOver,
             ..Default::default()
         },

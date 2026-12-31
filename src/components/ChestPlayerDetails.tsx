@@ -4,7 +4,9 @@ import { Check, Copy, Download, X } from "lucide-react";
 import { itemSupportsQuality } from "../lib/albionItems";
 import type { AuditCardData } from "../lib/auditCard";
 import {
+  itemName,
   playerSummary,
+  withdrawalLabel,
   resolveAuditIconId,
   type PlayerReview,
 } from "../lib/chestReview";
@@ -12,26 +14,19 @@ import { formatSilver, qualityLabel, TEXT } from "../lib/i18n";
 import type { AuditItemRecord, Language } from "../types/pandora";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
-export function itemName(item: { item_name: string; enchantment: number }) {
-  const name = item.item_name.trim();
-  return item.enchantment && !name.endsWith("." + item.enchantment)
-    ? name + " ." + item.enchantment
-    : name;
-}
-
 function itemSummary(item: AuditItemRecord, language: Language) {
   const es = language === "es";
   if (item.clearing_sweep && item.quantity_withdrawn > 0) {
     return TEXT[language].chestClearing + " ×" + (item.quantity_missing || item.quantity_withdrawn);
   }
   if (!item.quantity_looted && item.quantity_missing && item.quantity_withdrawn)
-    return (es ? "Retirada neta" : "Net withdrawal") + " ×" + item.quantity_missing;
+    return withdrawalLabel(item.quantity_missing, language);
   return [
     item.quantity_looted && (es ? "Recogido" : "Picked up") + " ×" + item.quantity_looted,
     item.quantity_deposited && (es ? "Depositado" : "Deposited") + " ×" + item.quantity_deposited,
     item.quantity_withdrawn && (es ? "Retirado" : "Withdrawn") + " ×" + item.quantity_withdrawn,
     item.quantity_resolved && (es ? "Devuelto" : "Returned") + " ×" + item.quantity_resolved,
-    item.quantity_lost_on_death && (es ? "Perdido al morir" : "Lost on death") + " ×" + item.quantity_lost_on_death,
+    item.quantity_lost_on_death && TEXT[language].chestLostCombat + " ×" + item.quantity_lost_on_death,
     item.quantity_missing && (es ? "Pendiente" : "Missing") + " ×" + item.quantity_missing,
   ].filter(Boolean).join(" · ") || (es ? "Sin movimiento neto" : "No net change");
 }
@@ -142,8 +137,7 @@ export function ChestPlayerDetails({
     })),
     ...row.withdrawals.map(w => ({
       name: itemName(w),
-      detail: (w.clearing_sweep ? clearingLabel : es ? "Retirada neta" : "Net withdrawal") +
-        " ×" + w.net_withdrawn + (w.timestamp ? " · " + w.timestamp : ""),
+      detail: (w.clearing_sweep ? clearingLabel + " ×" + w.net_withdrawn : withdrawalLabel(w.net_withdrawn, language)) + (w.timestamp ? " · " + w.timestamp : ""),
       id: resolveAuditIconId(w.item_id, w.item_name, w.enchantment, catalog),
       quality: w.quality ?? 0,
       missing: !w.clearing_sweep,
@@ -224,7 +218,7 @@ export function ChestPlayerDetails({
                       <p className="mb-1.5 font-semibold text-white">{formatSilver(record.estimated_missing_value, language)} {es ? "plata" : "silver"}</p>
                     )}
                     <button type="button" className="wl-btn-secondary rounded-lg px-2.5 py-1.5 text-[11.5px]" onClick={() => onLoss(record)}>
-                      {es ? "Marcar pérdida al morir" : "Mark lost on death"}
+                      {TEXT[language].chestLostCombat}
                     </button>
                   </div>
                 )}

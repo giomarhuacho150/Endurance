@@ -51,7 +51,7 @@ test("per-player summaries separate withdrawals from missing pickups even with s
   report.merge_summary.total_raw_events = 4;
   const [mixed] = reviewPlayers(report);
   assert.deepEqual([mixed.missing, mixed.withdrawn, mixed.withdrawals.length], [2, 2, 1]);
-  assert.match(playerSummary(mixed, true), /Retiro neto 2/);
+  assert.match(playerSummary(mixed, true), /Sacó del cofre \(-2\)/);
 });
 
 test("auto chest time-window picker isolates main deposit burst and labels sweeps cleanly", () => {

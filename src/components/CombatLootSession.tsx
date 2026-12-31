@@ -344,7 +344,7 @@ export const CombatLootSession = memo(function CombatLootSession({
         />
 
         <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto 2xl:gap-5 [&>section]:shrink-0">
-          <section className="flex flex-col pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
+          <section className="flex grow flex-col pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
             <h3 className="font-display mb-1 text-base font-semibold tracking-tight 2xl:text-lg">
               {es ? "Los 3 objetos más valiosos" : "Top 3 drops"}
             </h3>
@@ -352,7 +352,7 @@ export const CombatLootSession = memo(function CombatLootSession({
               <ol className="flex flex-1 flex-col divide-y divide-white/[0.08]">
                 {topDrops.map((item, i) => (
                   <li
-                    className="pandora-sunlight-hover relative flex min-h-14 items-center gap-3 rounded-lg px-1 py-2 text-[13px] 2xl:py-3 2xl:text-sm"
+                    className="pandora-sunlight-hover relative flex min-h-14 flex-1 items-center gap-3 rounded-lg px-1 py-2 text-[13px] 2xl:py-3 2xl:text-sm"
                     key={item.id}
                   >
                     <span className={i ? "text-zinc-400" : "text-zinc-100"}>
@@ -375,14 +375,14 @@ export const CombatLootSession = memo(function CombatLootSession({
                 ))}
               </ol>
             ) : (
-              <div className="flex min-h-[clamp(72px,10vh,120px)] items-center justify-center gap-3 text-[13px] text-zinc-400">
+              <div className="flex min-h-[clamp(72px,10vh,120px)] flex-1 items-center justify-center gap-3 text-[13px] text-zinc-400">
                 {es ? "Sin objetos valorados todavía" : "No valued drops yet"}
               </div>
             )}
           </section>
-          <section className="pandora-glass rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
+          <section className="pandora-glass flex grow flex-col justify-center rounded-2xl px-4 py-3 2xl:px-6 2xl:py-5">
             <h3 className="font-display mb-2 text-base font-semibold 2xl:mb-4 2xl:text-lg">
-              {es ? "Cofres abiertos" : "Chests opened"}
+              {t.sessionChestDrops}
             </h3>
             <dl className="grid grid-cols-2 gap-y-3 xl:grid-cols-4 xl:divide-x xl:divide-white/[0.08]">
               {chests.map(([key, spanish, english, color]) => (
@@ -399,7 +399,7 @@ export const CombatLootSession = memo(function CombatLootSession({
               ))}
             </dl>
           </section>
-          <dl className="pandora-glass grid grid-cols-[1fr_2.7fr_1.2fr] divide-x divide-white/[0.08] rounded-2xl text-center text-xs text-zinc-400">
+          <dl className="pandora-glass grid shrink-0 grid-cols-[1fr_2.7fr_1.2fr] divide-x divide-white/[0.08] rounded-2xl text-center text-xs text-zinc-400">
             {counters.map(({ values }) => (
               <div
                 key={values[0][0]}

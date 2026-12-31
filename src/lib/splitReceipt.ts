@@ -4,7 +4,7 @@ import {
   type ReceiptBackgroundPref,
 } from "./bannerCatalog.ts";
 import { activityLabel, formatSilver, serverLabel, TEXT } from "./i18n.ts";
-import { reviewPlayers } from "./chestReview.ts";
+import { itemName, reviewPlayers } from "./chestReview.ts";
 import type {
   ActivityProfile,
   AuditReport,
@@ -347,7 +347,6 @@ export function generateFolioId(seed?: string): string {
 export function participantRoleLabel(
   role: SplitParticipantRole,
   language: Language,
-  activity?: ActivityProfile,
 ): string {
   switch (role) {
     case "excluded":
@@ -355,7 +354,7 @@ export function participantRoleLabel(
     case "caller":
       return TEXT[language].presetCaller;
     case "scout":
-      return activity === "world_boss" ? TEXT[language].presetBodyguardReceipt : TEXT[language].scoutRole;
+      return TEXT[language].scoutRole;
     default:
       return TEXT[language].presetMember;
   }
@@ -401,7 +400,7 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   const bonuses = [
     { label: es ? "Para Caller" : "Caller bonus", amount: data.callerSilver },
     {
-      label: data.activity === "world_boss" ? TEXT[language].presetBodyguard : TEXT[language].scoutPoolLabel,
+      label: TEXT[language].scoutPoolLabel,
       amount: data.scoutsTotalSilver,
     },
     redistributed,
@@ -493,7 +492,7 @@ export function formatReceiptDiscordText(
     lines.push(
       [
         p.name,
-        p.role !== "member" ? participantRoleLabel(p.role, language, data.activity) : null,
+        p.role !== "member" ? participantRoleLabel(p.role, language) : null,
         money(p.finalPayout),
         adjustment === "—" ? null : adjustment,
       ]
@@ -508,7 +507,7 @@ export function formatReceiptDiscordText(
 
 export function pendingReturns(data: SplitReceiptData, language: Language) {
   return (
-    (language === "es" ? "Por devolver · " : "Pending returns · ") +
+    TEXT[language].pendingChest + " " +
     data.missingPlayers
       .map((m) => `${m.playerName} (×${m.missingCount})`)
       .join(", ")
@@ -538,7 +537,7 @@ export interface ReceiptLayoutGeometry {
 }
 
 // Mirrors src-tauri/src/economy/receipt/layout.rs pixel-for-pixel so preview
-// aspect ratio, click-to-copy hit zones and banner editor drag bounds stay locked.
+// aspect ratio and banner editor drag bounds stay locked.
 export function computeReceiptLayout(
   playerCount: number,
   summaryCount: number,
@@ -628,7 +627,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     ...costs,
     { label: TEXT[language].boundRetained, amount: -(data.nontradableToGuild ?? 0) },
     { label: "Caller", amount: data.callerSilver },
-    { label: data.activity === "world_boss" ? TEXT[language].presetBodyguard : TEXT[language].presetScouts, amount: data.scoutsTotalSilver },
+    { label: TEXT[language].presetScouts, amount: data.scoutsTotalSilver },
     { label: es ? "Multas" : "Fines", amount: -(data.penaltiesToGuildBank ?? 0) },
     { label: es ? "Redistribuido" : "Redistributed", amount: data.penaltiesRedistributed ?? 0 },
     { label: data.remainder ? (es ? "Resto" : "Remainder") : (es ? "Asignado" : "Allocated"),
@@ -659,7 +658,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     total: data.distributable,
     summary,
     payouts: (data.participants ?? []).map((p) => {
-      const role = p.role === "member" ? "" : participantRoleLabel(p.role, language, data.activity);
+      const role = p.role === "member" ? "" : participantRoleLabel(p.role, language);
       const fineAmount = p.penaltySilver + (p.unpaidDebt ?? 0);
       const adjustment = fineAmount > 0
         ? "−" + formatSilver(fineAmount, language)
@@ -692,17 +691,34 @@ export function auditReceiptSpec(
   const players = reviewPlayers(report);
   const labels = [t.auditPending, t.auditLosses, t.auditComplete, t.chestClearing];
   const payouts = players.map((row) => {
-    const amount = row.clearingOnly ? 0 : row.missing + row.withdrawn;
-    return { name: row.name, amount, badge: labels[row.status], attention: amount > 0 };
+    // Standalone logs already carry net withdrawals in items. reviewPlayers
+    // exposes separate withdrawals only for audits with live pickups.
+    const missing = row.items.filter(item => item.quantity_missing > 0 && !item.clearing_sweep);
+    const withdrawals = row.withdrawals.filter(item => !item.clearing_sweep && item.net_withdrawn > 0);
+    const amount = row.missing + row.pendingWithdrawals;
+    const badge = amount && !row.missing ? t.auditWithdrew : labels[row.status];
+    return {
+      name: row.name, amount, badge, attention: amount > 0,
+      silver: row.items.reduce((sum, item) => sum + (item.clearing_sweep ? 0 : item.estimated_missing_value), 0),
+      missing: [
+        ...missing.map(item => formatSilver(item.quantity_missing, language) + "× " + itemName(item)),
+        ...withdrawals.map(item => formatSilver(item.net_withdrawn, language) + "× " + itemName(item)),
+      ],
+    };
   });
   const pending = payouts.reduce((n, p) => n + p.amount, 0);
   return {
-    language, audit: true, context: guildName?.trim() || "Pandora",
+    language, audit: true,
+    headings: {
+      items: t.auditItemUnits, silver: t.pendingSilver, detail: t.auditMissingDetail,
+      pending: t.auditPendingItems, players: t.participantsTitle,
+    },
+    context: guildName?.trim() || "Pandora",
     title: title || activityLabel(activity, language),
     subtitle: objectiveSubtitle(activity, objectives, language),
     stamp, folio: generateFolioId(title + stamp),
     base: pending, players: players.length,
-    total: report.items.reduce((sum, item) => sum + (item.clearing_sweep ? 0 : item.estimated_missing_value), 0),
+    total: payouts.reduce((sum, p) => sum + p.silver, 0),
     summary: [
       { label: t.auditDeposited, amount: players.reduce((n, p) => n + p.deposited, 0) },
       { label: t.auditPendingPlayers, amount: payouts.filter((p) => p.attention).length },

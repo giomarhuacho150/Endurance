@@ -1368,6 +1368,13 @@ dialog.pandora-scrim::backdrop {
 
 /* A scrim or a parent panel already samples the scene. Children retain
    their translucent fills and rims without another WebKit backdrop pass. */
+.pandora-studio .pandora-options {
+  z-index: 100;
+  background: #0f1117;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  box-shadow: inset 0 1px rgba(255, 255, 255, 0.06), 0 12px 32px rgba(0, 0, 0, 0.38);
+}
+
 .pandora-options {
   -webkit-backdrop-filter: var(--pandora-frost);
   backdrop-filter: var(--pandora-frost);

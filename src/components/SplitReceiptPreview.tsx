@@ -1,16 +1,13 @@
-import { TEXT, formatSilver } from "../lib/i18n";
+import { TEXT } from "../lib/i18n";
 import { exportFolderNotice } from "../lib/tauri";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, Image as ImageIcon, X } from "lucide-react";
 import { BannerArt, CardArt } from "./BannerArt";
 import { resolveReceiptBanner, type BannerFrame } from "../lib/bannerCatalog";
 import {
   activityBanners,
-  receiptCell,
   computeReceiptLayoutFromData,
-  formatParticipantAdjustment,
   formatReceiptDiscordText,
-  type SplitParticipantPayout,
   type SplitReceiptData,
 } from "../lib/splitReceipt";
 import { copyReceiptImage, downloadReceiptPng, previewReceipt, type ReceiptPreview } from "../lib/receiptPng";
@@ -26,23 +23,18 @@ export function ActivityBackdrop({ activity }: { activity: ActivityProfile }) {
   );
 }
 
-type PayoutAction = (player: SplitParticipantPayout, index: number) => ReactNode;
-
 export function SplitSummaryCard({
   data,
   language,
   editor,
-  renderPayout,
 }: {
   data: SplitReceiptData | null;
   language: Language;
   editor?: { src: string; frame: BannerFrame; onFrame: (frame: BannerFrame) => void };
-  renderPayout?: PayoutAction;
 }) {
-  const es = language === "es";
+  const t = TEXT[language];
   const enlarged = useRef<HTMLDialogElement>(null);
   const [preview, setPreview] = useState<(ReceiptPreview & { data: SplitReceiptData; language: Language }) | null>(null);
-  const [loaded, setLoaded] = useState<string>();
   const [error, setError] = useState(false);
   const [zoomed, setZoomed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -54,10 +46,13 @@ export function SplitSummaryCard({
     }
     let active = true;
     setError(false);
-    setLoaded(undefined);
-    // Show calculated payouts while the new foreground is being rasterized.
+    // Keep the current art, geometry and foreground together until the next PNG is decoded.
     const timer = setTimeout(() => {
-      void previewReceipt(data, language).then(result => {
+      void previewReceipt(data, language).then(async result => {
+        if (!active) return;
+        const image = new Image();
+        image.src = "data:image/png;base64," + result.png;
+        await image.decode();
         if (active) setPreview({ ...result, data, language });
       }).catch(() => {
         if (active) setError(true);
@@ -68,15 +63,14 @@ export function SplitSummaryCard({
       clearTimeout(timer);
     };
   }, [data, language, attempt]);
-  const art = editor ?? (data && resolveReceiptBanner(data.activity, activityBanners, data.background));
+  const displayed = preview?.data ?? data;
+  const art = editor ?? (displayed && resolveReceiptBanner(displayed.activity, activityBanners, displayed.background));
   const sharedLayout = useMemo(
     () => (data ? computeReceiptLayoutFromData(data, language) : null),
     [data, language],
   );
   const current = preview?.data === data && preview?.language === language;
-  const ready = current && preview?.png === loaded && !error;
-  const layout = (current && preview?.layout) ? preview.layout : sharedLayout;
-  const label = es ? "Ampliar comprobante" : "Enlarge receipt";
+  const layout = preview?.layout ?? sharedLayout;
   const tallPoster = !!layout && layout.height > layout.width * 1.8;
   const card = (large: boolean) => (
     <article
@@ -84,81 +78,50 @@ export function SplitSummaryCard({
         editor && !tallPoster ? "mx-auto w-full" : "w-full"
       }`}
       style={{ aspectRatio: layout ? layout.width + " / " + layout.height : "1000 / 820" }}
-      aria-busy={!!data && !ready && !error}
+      aria-busy={!!data && !current && !error}
     >
       {art && <BannerArt {...art} />}
-      {current && preview && !error && (
+      {preview && (
         <img
           className="pointer-events-none absolute inset-0 z-10 size-full"
           alt={formatReceiptDiscordText(preview.data, preview.language)}
           src={"data:image/png;base64," + preview.png}
           draggable={false}
-          onLoad={() => setLoaded(preview.png)}
           onError={() => setError(true)}
         />
       )}
-      {data && !ready && (
-        <div className="absolute inset-0 z-10 overflow-y-auto bg-zinc-950/80 p-4 text-sm text-ice">
-          <h3 className="font-display font-semibold">{data.title}</h3>
-          <strong className="text-champagne">{formatSilver(data.distributable, language)}</strong>
-          {error && (
-            <button type="button" className="wl-btn-secondary ml-3 rounded-lg px-4 py-2 text-sm"
-              onClick={() => setAttempt(n => n + 1)}>
-              {TEXT[language].retryReceipt}
-            </button>
-          )}
-          <ol className="mt-3 divide-y divide-white/10">
-            {data.participants?.map(player => (
-              <li key={player.name} className="flex justify-between gap-2 py-1">
-                <span>{player.name}</span><span className={player.penaltySilver ? "text-crimson" : "text-champagne"}>{formatSilver(player.finalPayout, language)}</span>
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
-      {!large && !editor && ready && (
-        <button type="button" aria-label={label} title={label}
-          className="absolute inset-0 z-20 cursor-zoom-in rounded-xl focus-visible:ring-2 focus-visible:ring-inset"
+      {preview && !editor && (
+        <button type="button" aria-label={large ? t.closeReceipt : t.zoomReceipt}
+          className={`absolute inset-0 z-20 rounded-xl focus-visible:ring-2 focus-visible:ring-inset ${large ? "cursor-zoom-out" : "cursor-zoom-in"}`}
           onClick={() => {
-            setZoomed(true);
-            enlarged.current?.showModal();
+            if (large) enlarged.current?.close();
+            else {
+              setZoomed(true);
+              enlarged.current?.showModal();
+            }
           }} />
       )}
-      {!editor && ready && layout && layout.rows > 0 && renderPayout &&
-        data?.participants?.map((player, index, list) => {
-          const { column, row } = receiptCell(index, list.length, layout.columns);
-          const right = layout.edge + layout.columnWidth +
-            column * (layout.columnWidth + layout.gap);
-          const y = layout.bodyY + row * layout.rowHeight;
-          const hitWidth = Math.min(290, layout.columnWidth * 0.46);
-          return (
-            <div key={index} className="group absolute z-20 rounded-md hover:bg-white/10 focus-within:ring-1 focus-within:ring-zinc-200"
-              title={formatParticipantAdjustment(player, language)}
-              style={{
-                left: (right - hitWidth) * 100 / layout.width + "%",
-                top: y * 100 / layout.height + "%",
-                width: hitWidth * 100 / layout.width + "%",
-                height: layout.rowHeight * 100 / layout.height + "%",
-              }}>
-              {renderPayout(player, index)}
-            </div>
-          );
-        })}
+      {error && (
+        <button type="button" className="absolute bottom-3 left-3 z-30 rounded-lg border border-white/15 bg-[#0f1117] px-4 py-2 text-sm"
+          onClick={() => setAttempt(n => n + 1)}>
+          {t.retryReceipt}
+        </button>
+      )}
     </article>
   );
   return (
     <>
       {card(false)}
       {!editor && (
-        <dialog ref={enlarged} aria-label={es ? "Comprobante de reparto" : "Loot split receipt"}
+        <dialog ref={enlarged} aria-label={t.receiptTitle}
           className="pandora-scrim m-auto max-h-[94vh] overflow-auto rounded-xl bg-transparent p-0 text-white"
           style={{ width: "min(94vw, " + (layout && layout.columns > 1 ? layout.width : 880) + "px)" }}
           onCancel={e => e.stopPropagation()}
           onClose={() => setZoomed(false)}
           onMouseDown={e => e.stopPropagation()}
           onClick={e => { e.stopPropagation(); if (e.target === e.currentTarget) e.currentTarget.close(); }}>
-          <button type="button" aria-label={es ? "Cerrar" : "Close"}
-            className="absolute top-2 right-2 z-10 rounded-full border border-white/15 bg-slate-900/75 p-1.5 text-zinc-100 hover:text-white"
+          <button type="button" aria-label={t.closeReceipt}
+            className="absolute top-2 right-2 z-30 rounded-full border border-white/15 bg-slate-900/75 p-1.5 text-zinc-100 hover:text-white"
             onClick={() => enlarged.current?.close()}><X size={15} /></button>
           {zoomed && card(true)}
         </dialog>

@@ -40,6 +40,8 @@ fn example(count: usize) -> Receipt {
                 name: name.into(),
                 badge: badge.into(),
                 attention: i == 7,
+                silver: 0,
+                missing: Vec::new(),
                 amount: 1_245_800 + extra,
             }
         })
@@ -55,6 +57,7 @@ fn example(count: usize) -> Receipt {
         players: count as u32,
         subtitle: String::new(),
         audit: false,
+        headings: None,
         total,
         summary: [
             ("Cofre", total + 570_000),
@@ -74,6 +77,42 @@ fn example(count: usize) -> Receipt {
         payouts,
         pending: String::new(),
     }
+}
+
+fn audit_example(count: usize) -> Receipt {
+    let mut data = example(count);
+    data.audit = true;
+    data.title = "Castillos / Roaming".into();
+    data.subtitle = "3 cofres de castillo".into();
+    data.headings = Some(AuditHeadings {
+        pending: "Ítems pendientes".into(),
+        players: "Participantes".into(),
+        silver: "Plata pendiente".into(),
+        items: "Ítems".into(),
+        detail: "Objetos pendientes por jugador".into(),
+    });
+    data.summary = [("Depositado", 45), ("Jugadores con pendientes", 2), ("Vaciado de cofre", 1)]
+        .into_iter().map(|(label, amount)| Entry { label: label.into(), amount }).collect();
+    data.base = 5;
+    data.total = 345_678;
+    for player in &mut data.payouts {
+        player.badge = "Entregado".into();
+        player.amount = 0;
+        player.attention = false;
+    }
+    let first = &mut data.payouts[0];
+    first.name = "Ashvale".into();
+    first.amount = 2;
+    first.silver = data.total;
+    first.attention = true;
+    first.badge = "Pendiente".into();
+    first.missing = vec!["1× Alabarda del gran maestro .2".into(), "1× Túnica de pureza .1".into()];
+    let last = data.payouts.last_mut().unwrap();
+    last.amount = 3;
+    last.attention = true;
+    last.badge = "Retiró".into();
+    last.missing = vec!["3× Capa del maestro".into()];
+    data
 }
 
 fn export_with_safe(receipt: &Receipt, src: &str, bytes: &[u8], safe_height: f32) -> Vec<u8> {
@@ -213,7 +252,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
 
     // Lock the same encoded bytes on the Windows and Linux CI runners.
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(crc32fast::hash(&png), 0x43e2_cade, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
+    assert_eq!(crc32fast::hash(&png), 0xc028_2264, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
 }
 
 #[test]
@@ -250,7 +289,7 @@ fn roster_boundaries_balance_every_column_and_sanitize_inputs() {
     let mut big = example(200);
     big.base = 22_309_208_100;
     big.total = 4_461_841_620_000;
-    big.pending = "Por devolver · FrostVanguard (×2), TorreNegra (×1)".into();
+    big.pending = "Pendiente de cofre: FrostVanguard (×2), TorreNegra (×1)".into();
     let (big_fg_a, big_layout) = layout::foreground(&big).unwrap();
     let (big_fg_b, _) = layout::foreground(&big).unwrap();
     assert_eq!(big_fg_a.data(), big_fg_b.data());
@@ -293,12 +332,12 @@ fn roster_boundaries_balance_every_column_and_sanitize_inputs() {
 #[test]
 fn wide_cta_png_preserves_first_and_last_transfers_in_every_column() {
     for (count, columns) in [(30, 2), (80, 3), (250, 4)] {
-        let mut receipt = example(count);
+        let mut receipt = if count == 80 { audit_example(count) } else { example(count) };
         receipt.subtitle = "3 cofres de castillo".into();
-        receipt.audit = count == 80;
         receipt.payouts[count - 1].name = "Ángel & <Ana>".repeat(100);
-        receipt.payouts[count - 1].badge = "Guardaespaldas".into();
+        receipt.payouts[count - 1].badge = "Scout".into();
         receipt.payouts[count - 1].amount = i64::MAX;
+        receipt.payouts[count - 1].silver = i64::MAX;
         let (layer, layout) = layout::foreground(&receipt).unwrap();
         assert_eq!(layout.columns, columns);
         assert!(layout.width > 1000);
@@ -340,4 +379,69 @@ fn alliance_receipt_over_three_hundred_composites_the_officer_banner() {
     let layout = layout::Layout::new(321, summary, !receipt.pending.is_empty());
     assert_eq!(layout.rows, 81);
     assert_eq!(decoded.height(), layout.height);
+}
+
+#[test]
+fn castle_split_keeps_the_activity_roles_and_footer_in_full() {
+    let mut receipt = example(5);
+    receipt.title = "Castillos / Roaming".into();
+    receipt.subtitle = "3 cofres de castillo".into();
+    receipt.pending = "Pendiente de cofre: Ashvale (×2)".into();
+    let (svg, layout) = layout::foreground_svg(&receipt).unwrap();
+    for label in ["Castillos / Roaming", "3 cofres de castillo", "Scout", "Caller", &receipt.pending] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label}");
+    }
+    assert!(!svg.contains('…'));
+    let png = Pixmap::decode_png(&export(&receipt)).unwrap();
+    assert_eq!((png.width(), png.height()), (layout.width, layout.height));
+    let footer = (layout.height - 50..layout.height - 20)
+        .flat_map(|y| (layout.edge..layout.edge + 310).map(move |x| (x, y)));
+    assert!(footer.filter_map(|(x, y)| png.pixel(x, y))
+        .any(|p| [p.red(), p.green(), p.blue()] == [220, 107, 117]));
+}
+
+#[test]
+fn audit_png_has_readable_item_lines_and_a_clear_bottom_margin() {
+    let mut data = audit_example(5);
+    let (svg, layout) = layout::foreground_svg(&data).unwrap();
+    assert!(layout.body_y < 360);
+    assert!(!svg.contains('…'));
+    for label in ["Entregado", "Pendiente", "Retiró", "Plata pendiente",
+        "Objetos pendientes por jugador", "1× Alabarda del gran maestro .2, 1× Túnica de pureza .1",
+        "3× Capa del maestro"] {
+        assert!(svg.contains(&format!(">{label}</text>")), "{label}");
+    }
+    let png = export_with_safe(&data, "/assets/banners/banner-39.jpg",
+        include_bytes!("../../../../public/assets/banners/banner-39.jpg"), 0.7);
+    let decoded = Pixmap::decode_png(&png).unwrap();
+    assert_eq!((decoded.width(), decoded.height()), (layout.width, layout.height));
+    // Check the foreground in isolation so bright areas of the painting cannot mask clipping.
+    let (layer, _) = layout::foreground(&data).unwrap();
+    let sheet = Pixmap::decode_png(&layer.encode_png().unwrap()).unwrap();
+    let top = layout.body_y + layout.rows * layout.row_height + 30;
+    for y in [top + 62, top + 96] {
+        assert!(y + 22 < sheet.height());
+        let glyphs = |left, end| (y - 12..y + 12)
+            .flat_map(|j| (left..end).map(move |i| (i, j)))
+            .filter(|&(i, j)| sheet.pixel(i, j).is_some_and(|p| p.red() > 165)).count();
+        assert!(glyphs(52, 126) > 40);
+        assert!(glyphs(190, 400) > 100);
+        assert_eq!(glyphs(sheet.width() - 48, sheet.width()), 0);
+    }
+    let mut plain = audit_example(5);
+    for player in &mut plain.payouts {
+        player.missing.clear();
+        player.amount = 0;
+        player.attention = false;
+    }
+    plain.base = 0;
+    let (empty, smaller) = layout::foreground_svg(&plain).unwrap();
+    assert!(!empty.contains("Objetos pendientes por jugador"));
+    assert!(smaller.height < layout.height);
+
+    data.payouts[0].missing = vec!["1× <Túnica> & Capa".repeat(90); 40];
+    let (long, same) = layout::foreground_svg(&data).unwrap();
+    assert!(long.contains("&lt;Túnica&gt; &amp; Capa"));
+    assert!(long.contains("…  +39"));
+    assert_eq!(same.height, layout.height);
 }

@@ -118,6 +118,8 @@ export function ObjectiveCounter({ count, language, disabled, onChange }: {
   );
 }
 
+const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6rem_minmax(0,1.6fr)_minmax(8rem,0.9fr)_minmax(8rem,0.9fr)_15px] items-center gap-4";
+
 function Looter({ row, language }: { row: OfficerRow; language: Language }) {
   const t = TEXT[language];
   const [open, setOpen] = useState(false);
@@ -126,23 +128,32 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
     pvp: t.officerSourcePlayer, nontradable: t.nontradable,
   };
   const fmt = (n: number) => formatSilver(n, language);
+  const count = row.quantity + row.bound.bags + row.bound.tomes;
+  const value = (event: OfficerRow["events"][number]) =>
+    event.nontradable_silver || event.quantity * event.estimated_unit_value;
+  const top = row.events.reduce((best, item) => value(item) > value(best) ? item : best);
+  const drop = liveLootDisplay(top.item_id, language === "es" ? top.name_es : top.name_en, language === "es");
   return (
-    <li className="wl-defer border-t border-white/[0.07] [contain-intrinsic-block-size:auto_49px]">
+    <li className="wl-defer border-t border-white/[0.07] [contain-intrinsic-block-size:auto_53px]">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
-        className="grid w-full grid-cols-[minmax(0,1.3fr)_1fr_1fr_auto] items-center gap-4 py-3.5 text-left text-[13px] hover:text-white">
+        className={looterGrid + " w-full py-2.5 text-left text-[13px] tabular-nums hover:text-white"}>
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="truncate font-semibold text-zinc-100">{row.name}</span>
+          <span className="wrap-anywhere font-semibold text-zinc-100">{row.name}</span>
           {row.combat > 0 && <span title={t.officerCombatHint}
-            className="rounded border border-violet-200/20 bg-violet-200/[0.07] px-1.5 py-0.5 text-[11px] text-violet-100">
-            {t.officerCombat} · {row.combat}
+            className="rounded border border-crimson/30 bg-crimson/10 px-1.5 py-0.5 text-[11px] text-rose-200">
+            {t.officerCombat} · {fmt(row.combat)}
           </span>}
         </span>
-        <span className="text-right" title={t.officerTradable}>
-          <span className="text-zinc-400">×{fmt(row.quantity)}</span> · {fmt(row.value)}
+        <span className="text-right text-zinc-300">{fmt(count)} {count === 1 ? t.officerItem : t.officerItems}</span>
+        <span className="flex min-w-0 items-center gap-2 text-xs text-zinc-200" title={drop.name}>
+          <AlbionItemIcon itemId={drop.icon} quality={top.quality} size={32} alt={drop.name} />
+          <span className="wrap-anywhere">{drop.name}{top.enchantment > 0 && !drop.name.endsWith("." + top.enchantment) && ` .${top.enchantment}`}</span>
         </span>
-        <span className="text-right text-zinc-300" title={t.officerPersonal}>
-          {row.bound.bags ? '×' + fmt(row.bound.bags) + ' · ' + fmt(row.bound.silver) : '—'}
-          {row.bound.tomes > 0 && <span className="ml-2 text-xs">{t.boundTomes} ×{row.bound.tomes}</span>}
+        <span className="font-display text-right font-semibold text-champagne" title={t.officerTradable}>
+          {row.quantity ? fmt(row.value) : "—"}
+        </span>
+        <span className="font-display text-right text-zinc-200" title={t.officerPersonal}>
+          {row.bound.bags ? fmt(row.bound.silver) : "—"}
         </span>
         <ChevronDown size={15} className={open ? "rotate-180" : ""} />
       </button>
@@ -157,7 +168,7 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
               <span className="truncate" title={item.name}>{item.name}</span>
               <span>×{fmt(event.quantity)}</span>
               <span className="ml-auto truncate text-zinc-400">{source[event.source]}{event.looted_from && ' · ' + event.looted_from}</span>
-              {event.looted_in_combat && <span className="text-violet-100">{t.officerCombat}</span>}
+              {event.looted_in_combat && <span className="text-rose-200">{t.officerCombat}</span>}
               <span className="min-w-20 text-right">
                 {event.source === "nontradable"
                   ? event.nontradable_silver ? fmt(event.nontradable_silver) : "—"
@@ -203,9 +214,12 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-[#101014]/95 via-black/10 to-black/45" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
-          <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/65 p-1 shadow-sm [&>button]:rounded-full [&>button]:border-0 [&>button]:px-4 [&>button[aria-pressed=true]]:bg-white/15" role="group" aria-label={t.officerModes}>
-            <button type="button" className={tab} aria-pressed={!cta} onClick={() => { setDemo(undefined); setMode("castles"); }}>{t.officerCastles}</button>
-            <button type="button" className={tab} aria-pressed={cta} onClick={() => setMode("zvz")}>{t.officerCta}</button>
+          <div className="flex flex-col items-start gap-2">
+            <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/65 p-1 shadow-sm [&>button]:rounded-full [&>button]:border-0 [&>button]:px-4 [&>button[aria-pressed=true]]:bg-white/15" role="group" aria-label={t.officerModes}>
+              <button type="button" className={tab} aria-pressed={!cta} onClick={() => { setDemo(undefined); setMode("castles"); }}>{t.officerCastles}</button>
+              <button type="button" className={tab} aria-pressed={cta} onClick={() => setMode("zvz")}>{t.officerCta}</button>
+            </div>
+            <p className="text-xs text-zinc-300">{t.officerModeHint}</p>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
             {demo ? <span role="status">{t.localSample}</span> : zone && <span>{zone}</span>}
@@ -302,9 +316,10 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
           </LootList>
         </section>}
         {guild.rows.length > 0 && (
-          <div className="grid grid-cols-[minmax(0,1.3fr)_1fr_1fr_15px] gap-4 py-2 text-right text-xs text-zinc-400">
-            <span className="text-left">{t.colPlayer}</span>
-            <span>{t.officerTradable}</span>
+          <div className={looterGrid + " py-2 text-right text-xs text-zinc-400"}>
+            <span className="col-span-2 text-left">{t.colPlayer}</span>
+            <span className="text-left">{t.officerDrop}</span>
+            <span>{t.officerTradeSilver}</span>
             <span>{t.nontradable}</span>
           </div>
         )}

@@ -1,13 +1,12 @@
-import { LootList } from "./LootList";
 import { exportFolderNotice } from "../lib/tauri";
 import { pickupsSince } from "../lib/partyHistory";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Check,
   ChevronRight,
   ClipboardList,
   Download,
-  PackageOpen,
   Search,
   SlidersHorizontal,
   X,
@@ -15,17 +14,15 @@ import {
 import { activityLabel, formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import {
-  isUnlockNotification,
-  liveLootDisplay,
-} from "../lib/albionItems";
-import {
   appendChestPage,
+  itemName,
+  withdrawalLabel,
   lootOverview,
   resolveAuditIconId,
   reviewPlayers,
   type PlayerReview,
 } from "../lib/chestReview";
-import { ChestPlayerDetails, itemName } from "./ChestPlayerDetails";
+import { ChestPlayerDetails } from "./ChestPlayerDetails";
 import {
   copyAuditCard,
   downloadAuditCard,
@@ -33,9 +30,7 @@ import {
 } from "../lib/auditCard";
 import { auditReceiptSpec, type ReceiptMissingPlayer } from "../lib/splitReceipt";
 import { downloadAuditPng } from "../lib/receiptPng";
-import { ACTIVITIES } from "../lib/presets";
-import { boundKind, personalLoot } from "../lib/zvz";
-import { PersonalLootTotals } from "./PersonalLootTotals";
+import { personalLoot } from "../lib/zvz";
 import type {
   ActivityProfile,
   AuditReport,
@@ -72,7 +67,6 @@ export interface SplitChestSnapshot extends PartyAuditSource {
   activity: ActivityProfile;
 }
 
-const activities = [...ACTIVITIES, "custom"] as const;
 
 const statuses = [
   ["Pendiente", "Pending", "#dc6b75"],
@@ -114,7 +108,6 @@ interface ChestProps {
   language: Language;
   selectedActivity?: ActivityProfile;
   objectives?: number;
-  onActivityChange?: (activity: ActivityProfile) => void;
   onReturn: () => void;
   onLoadSample: () => void;
   onSync: (pending: ReceiptMissingPlayer[], bound: NontradableTotal[]) => void;
@@ -172,7 +165,7 @@ function buildCardThumbnails(
       isAlert: !isClearing,
       tooltip: isClearing
         ? `${label} · ${clearingLabel} ×${w.net_withdrawn}`
-        : `${label} · ${es ? "Retiro neto" : "Net withdrawal"} ×${w.net_withdrawn}`,
+        : `${label} · ${withdrawalLabel(w.net_withdrawn, language)}`,
     });
   }
 
@@ -196,9 +189,7 @@ function buildCardThumbnails(
         ? "Depositado"
         : "Deposited"
       : item.quantity_lost_on_death
-        ? es
-          ? "Perdido al morir"
-          : "Lost on death"
+        ? TEXT[language].chestLostCombat
         : es
           ? "Devuelto"
           : "Returned";
@@ -227,7 +218,6 @@ export const SplitChest = memo(function SplitChest({
   language,
   selectedActivity,
   objectives = 0,
-  onActivityChange,
   onReturn,
   onLoadSample,
   onSync,
@@ -245,13 +235,7 @@ export const SplitChest = memo(function SplitChest({
   const userChoseTabRef = useRef(false);
   const [playerQuery, setPlayerQuery] = useState("");
   const t = TEXT[language];
-  const [activity, setActivity] = useState<ActivityProfile | "custom">(
-    selectedActivity ?? chest.activity,
-  );
-  useEffect(() => {
-    if (selectedActivity) setActivity(selectedActivity);
-  }, [selectedActivity]);
-  const [custom, setCustom] = useState("");
+  const activity = selectedActivity ?? chest.activity;
   const [deaths, setDeaths] = useState(chest.deaths);
   const [notice, setNotice] = useState("");
   const [lastResult, setResult] = useState<{
@@ -303,33 +287,7 @@ export const SplitChest = memo(function SplitChest({
 
   const bound = useMemo(() => report?.nontradable_by_player ?? personalLoot(members), [report, members]);
 
-  const rows = useMemo(
-    () =>
-      members
-        .flatMap((member) =>
-          member.looted_items
-            .filter(
-              (item) => item.quantity > 0 && !isUnlockNotification(item.item_id) && !boundKind(item.item_id),
-            )
-            .map((item) => ({
-              ...item,
-              ...liveLootDisplay(
-                item.item_id,
-                es ? item.name_es : item.name_en,
-                es,
-              ),
-              player: member.player_name,
-              silver: item.quantity * item.estimated_unit_value,
-            })),
-        )
-        .sort((a, b) => b.silver - a.silver),
-    [members, es],
-  );
-
-  const title =
-    activity === "custom"
-      ? custom.trim()
-      : activityLabel(activity, language);
+  const title = activityLabel(activity, language);
 
   const activeWindowBadge = useMemo(() => {
     if (selection.kind === "all") {
@@ -644,18 +602,25 @@ export const SplitChest = memo(function SplitChest({
   const selected = players.find((p) => p.key === detail);
 
   const [exportingAudit, setExportingAudit] = useState(false);
+  const [savedAudit, setSavedAudit] = useState<{ report: AuditReport; folder: string }>();
+  const savedFolder = savedAudit?.report === report ? savedAudit?.folder : undefined;
+  useEffect(() => {
+    if (!savedAudit) return;
+    const timer = setTimeout(() => setSavedAudit(undefined), 3000);
+    return () => clearTimeout(timer);
+  }, [savedAudit]);
   const latestReport = useRef(report);
   latestReport.current = report;
   async function exportSheet() {
-    if (sharing.current || !report) return;
+    if (sharing.current || !report || savedFolder) return;
     sharing.current = true;
+    setNotice("");
     setExportingAudit(true);
     try {
-      const mode = activity === "custom" ? chest.activity : activity;
       const stamp = new Date().toISOString().slice(0, 16).replace("T", " · ") + " UTC";
-      const sheet = auditReceiptSpec(report, mode, language, title, chest.guildName, objectives, stamp);
-      const folder = await downloadAuditPng(sheet, mode);
-      if (latestReport.current === report) setNotice(exportFolderNotice(folder, es) || t.officerAuditSaved);
+      const sheet = auditReceiptSpec(report, activity, language, title, chest.guildName, objectives, stamp);
+      const folder = await downloadAuditPng(sheet, activity);
+      if (latestReport.current === report) setSavedAudit({ report, folder });
     } catch {
       if (latestReport.current === report) setNotice(t.officerAuditError);
     } finally {
@@ -800,80 +765,29 @@ export const SplitChest = memo(function SplitChest({
       id="studio-panel-1"
       role="tabpanel"
       aria-labelledby="studio-tab-1"
-      className="grid min-h-0 flex-1 grid-cols-[minmax(0,38fr)_minmax(0,62fr)] grid-rows-[minmax(0,1fr)] gap-4 pt-4"
+      className="grid min-h-0 flex-1 grid-cols-[minmax(0,38fr)_minmax(0,62fr)] grid-rows-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 pt-4 tabular-nums"
     >
-      {/* LEFT PANE: Party loot summary + Raw chest log + Inline Window Selector */}
-      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto p-5 2xl:gap-5 2xl:p-6 [&>*]:shrink-0">
-        <header className="shrink-0 border-b border-white/[0.08] pb-3.5">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
-              {es ? "Botín y registro" : "Loot & log"}
-            </h2>
-            {chest.sample && (
-              <span className="flex items-center gap-2 text-xs text-zinc-300">
-                {chest.officer ? t.ctaSample : t.roamingSample}
-              </span>
-            )}
-          </div>
-          {(totals.players > 0 || totals.quantity > 0 || totals.direct > 0) && (
-            <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-              <strong
-                className="font-display text-[26px] leading-tight font-semibold tracking-tight text-champagne 2xl:text-[32px]"
-                title={
-                  totals.direct
-                    ? (es ? "Incluye plata directa · " : "Includes direct silver · ") +
-                      formatSilver(totals.direct, language)
-                    : undefined
-                }
-              >
-                {formatSilver(totals.silver, language)}
-                <span className="ml-1.5 text-sm font-medium tracking-normal text-zinc-300">
-                  {es ? "plata" : "silver"}
-                </span>
-              </strong>
-              <span className="text-[12.5px] font-medium text-zinc-300">
-                {t.officerTradable} · {formatSilver(totals.quantity, language)} · {t.auditPlayers} · {totals.players}
-              </span>
-              {totals.unpriced > 0 && (
-                <span className="w-full text-xs text-amber-200">
-                  {formatSilver(totals.unpriced, language)} {t.chestUnpriced}
-                </span>
-              )}
+      <p className="col-span-2 text-[13px] text-zinc-300">{t.chestGuide}</p>
+      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl p-5 2xl:p-6 [&>*]:shrink-0">
+        <dl className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 border-b border-white/10 pb-4 text-xs text-zinc-300">
+          {([
+            [t.chestCaptured, totals.quantity],
+            [t.auditDeposited, report && players.reduce((sum, p) => sum + p.deposited, 0)],
+            [t.auditPending, report && missingPlayers.reduce((sum, p) => sum + p.missing + p.pendingWithdrawals, 0)],
+          ] as const).map(([label, amount]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className="font-display mt-1 text-lg font-semibold text-white">
+                {amount == null ? "—" : formatSilver(amount, language)}
+              </dd>
             </div>
-          )}
-        </header>
-
-        <PersonalLootTotals totals={bound} language={language} />
-        <div className="grid grid-cols-1 gap-2.5">
-          <div className={field}>
-            <span>{t.activityPicker}</span>
-            <GlassSelect<ActivityProfile | "custom">
-              label={t.activityPicker}
-              value={activity}
-              onChange={(val) => {
-                setActivity(val);
-                if (val !== "custom") onActivityChange?.(val);
-              }}
-              className="min-h-10"
-              options={activities.map((key) => ({
-                value: key,
-                label: key === "custom" ? t.activityCustom : activityLabel(key, language),
-              }))}
-            />
+          ))}
+          <div className={totals.unpriced ? "text-champagne" : "text-zinc-400"}>
+            <dt className="sr-only">{t.officerUnknownValue}</dt>
+            <dd>{formatSilver(totals.unpriced, language)} {t.chestUnpriced}</dd>
           </div>
-          {activity === "custom" && (
-            <input
-              className="wl-input h-10 min-w-0 w-full rounded-lg px-3"
-              placeholder={es ? "Nombre de actividad" : "Activity name"}
-              aria-label={es ? "Nombre de actividad" : "Activity name"}
-              maxLength={70}
-              value={custom}
-              onChange={(e) => setCustom(e.target.value)}
-            />
-          )}
-        </div>
-
-        <div className={field}>
+        </dl>
+        <div className={field + " grow"}>
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="chest-log-textarea">
               {t.chestLogLabel}
@@ -895,7 +809,7 @@ export const SplitChest = memo(function SplitChest({
             spellCheck={false}
             value={appending ? "" : raw}
             aria-label={appending ? t.pasteNextChestPage : t.chestLogLabel}
-            className="wl-input h-[clamp(62px,10vh,104px)] resize-none rounded-lg p-2.5 text-xs leading-relaxed"
+            className="wl-input min-h-32 flex-1 resize-none rounded-lg p-2.5 text-xs leading-relaxed"
             placeholder={appending ? t.pasteNextChestPage : t.chestLogPaste}
             onChange={(e) => updateLog(e.target.value, appending)}
           />
@@ -972,106 +886,49 @@ export const SplitChest = memo(function SplitChest({
           </div>
         )}
 
-        {!rows.length && bound.length ? (
-          <p className="text-[13px] text-zinc-300">{t.auditNoTrade}</p>
-        ) : !rows.length ? (
-          <div className={empty}>
-            <PackageOpen size={24} strokeWidth={1.4} className="text-zinc-300" />
-            <strong className="font-display text-base font-semibold text-white">
-              {es ? "Sin botín en vivo" : "No live pickups"}
-            </strong>
-            <p className="max-w-72 text-xs leading-relaxed text-zinc-300">
-              {es
-                ? "Pega un registro de cofre para revisarlo al instante o ábrelo desde una sesión de grupo."
-                : "Paste a guild chest log to audit immediately, or open from a live party session."}
-            </p>
-            {!hasLog && !chest.sample && (
-              <button
-                type="button"
-                onClick={onLoadSample}
-                className="mt-1 text-xs font-medium text-zinc-200 underline underline-offset-4 hover:text-white"
-              >
-                {t.roamingSample}
-              </button>
-            )}
-          </div>
-        ) : (
-          <LootList language={language} items={active ? rows : []}
-            searchText={row => [row.name, row.name_en, row.name_es, row.item_id, row.player].join(" ")}
-            className="min-h-24 flex-1 divide-y divide-white/[0.07] overflow-y-auto">
-            {(row, i) => (
-                <li
-                  className="wl-defer flex items-center gap-3 py-2.5 text-[13px] [contain-intrinsic-block-size:auto_58px]"
-                  key={i}
-                >
-                  <AlbionItemIcon
-                    itemId={row.icon}
-                    alt={row.name}
-                    quality={row.quality}
-                    size={42}
-                    className="border-0! bg-transparent!"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <div
-                      className="truncate font-semibold text-white"
-                      title={row.name}
-                    >
-                      {itemName({
-                        ...row,
-                        item_name: row.name,
-                      })}
-                    </div>
-                    <span className="text-xs text-zinc-300">{row.player}</span>
-                  </div>
-                  <span className="text-zinc-200">×{row.quantity}</span>
-                  <strong className="font-display w-24 text-right text-white">
-                    {row.silver ? formatSilver(row.silver, language) : "—"}
-                  </strong>
-                </li>
-              )}
-          </LootList>
+        {!hasLog && !chest.sample && !totals.quantity && (
+          <button type="button" onClick={onLoadSample}
+            className="self-start text-xs font-medium text-zinc-200 underline underline-offset-4 hover:text-white">
+            {t.roamingSample}
+          </button>
         )}
       </section>
 
       {/* RIGHT PANE: Framable Single-Surface Player Review */}
-      <section className="loot-surface flex min-h-0 min-w-0 max-h-full self-start flex-col gap-3 overflow-y-auto p-5 2xl:p-6">
+      <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-3 overflow-y-auto rounded-2xl p-5 2xl:p-6">
         <header className="flex shrink-0 flex-wrap items-baseline justify-between gap-2.5 border-b border-white/[0.08] pb-3.5">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
             <h2 className="font-display text-[18px] font-semibold tracking-tight text-white">
               {t.auditChestTitle}
             </h2>
             {activeWindowBadge && (
-              <span className="truncate text-[12.5px] font-medium text-zinc-300">
+              <span className="text-[12.5px] font-medium text-zinc-300">
                 · {activeWindowBadge}
               </span>
             )}
           </div>
           {report && players.length > 0 && (
             <button type="button" className="pandora-press flex items-center gap-1.5 py-1 text-xs text-zinc-300 hover:text-white disabled:opacity-50"
-              disabled={exportingAudit} onClick={() => void exportSheet()}>
-              <Download size={15} />{t.officerAuditPng}
+              aria-live="polite" disabled={exportingAudit || !!savedFolder} onClick={() => void exportSheet()}>
+              {savedFolder ? <>{t.auditSaved}<Check size={15} /></> : <>
+                <Download size={15} />{exportingAudit ? t.auditGenerating : t.officerAuditPng}
+              </>}
             </button>
           )}
         </header>
         <dl className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-2 border-b border-white/10 pb-3 text-xs text-zinc-300">
           <div className="mr-auto">
             <dt>{t.pendingSilver}</dt>
-            <dd className="font-display mt-1 text-[clamp(24px,2vw,34px)] leading-none font-semibold text-champagne">
+            <dd className="font-display mt-1 text-[clamp(28px,2.4vw,38px)] leading-tight font-bold text-champagne">
               {report ? formatSilver(report.total_estimated_missing_silver, language) : "—"}
             </dd>
           </div>
-          {([
-            [t.auditLootCount, totals.quantity],
-            [t.auditDepositCount, report?.players.reduce((sum, p) => sum + p.total_deposited, 0)],
-            [t.auditBagCount, bound.reduce((sum, p) => sum + p.bags, 0)],
-          ] as const).map(([label, amount]) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd className="font-display mt-1 text-lg font-semibold text-white">
-                {amount == null ? "—" : formatSilver(amount, language)}
-              </dd>
-            </div>
-          ))}
+          {bound.length > 0 && <div>
+            <dt>{t.auditBagCount}</dt>
+            <dd className="font-display mt-1 text-lg font-semibold text-white">
+              {formatSilver(bound.reduce((sum, p) => sum + p.bags, 0), language)}
+            </dd>
+          </div>}
         </dl>
 
         {/* Segmented Tabs + Instant Player Search */}
@@ -1087,11 +944,11 @@ export const SplitChest = memo(function SplitChest({
                 [
                   [
                     "missing",
-                    `${es ? "Faltantes" : "Missing"} (${missingPlayers.length})`,
+                    `${t.chestPendingTab} (${missingPlayers.length})`,
                   ],
                   [
                     "delivered",
-                    `${es ? "Entregados" : "Delivered"} (${deliveredPlayers.length})`,
+                    `${t.chestDeliveredTab} (${deliveredPlayers.length})`,
                   ],
                 ] as const
               ).map(([tabId, label]) => (
@@ -1158,7 +1015,7 @@ export const SplitChest = memo(function SplitChest({
             </p>
           </div>
         ) : (
-          <div className="min-h-24 overflow-y-auto overscroll-contain pr-1">
+          <div className="min-h-24 flex-1 overflow-y-auto overscroll-contain pr-1">
             {(!result || result.message) && (
               <p role="status" className="mb-3 text-xs text-slate-200">
                 {result?.message ?? (es ? "Comprobando…" : "Checking…")}
@@ -1283,7 +1140,7 @@ export const SplitChest = memo(function SplitChest({
                                   )}
                                   {row.withdrawn > 0 && (
                                     <span className="font-semibold text-amber-200">
-                                      {es ? "Retiro" : "Withdrew"} −{row.withdrawn}
+                                      {withdrawalLabel(row.withdrawn, language)}
                                     </span>
                                   )}
                                   {missingSilver > 0 && (
@@ -1322,7 +1179,7 @@ export const SplitChest = memo(function SplitChest({
                                             : "items deposited"
                                       }`
                                     : isLoss
-                                      ? `${es ? "Pérdida al morir" : "Lost on death"} · ${row.lost}`
+                                      ? `${t.chestLostCombat} · ${row.lost}`
                                       : es
                                         ? "Al día"
                                         : "Clear"}
@@ -1407,7 +1264,9 @@ export const SplitChest = memo(function SplitChest({
 
         <footer className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-2 border-t border-white/[0.08] pt-3.5 text-xs text-zinc-300">
           <span role="status" className="mr-auto min-w-0 flex-1 basis-32 wrap-anywhere">
-            {notice || (chest.sample ? t.localSample : t.auditSyncNote)}
+            {savedFolder
+              ? savedFolder === "desktop" ? t.auditDesktop : savedFolder === "home" ? t.auditHome : t.auditDownloads
+              : notice || (chest.sample ? t.localSample : t.auditSyncNote)}
           </span>
           {deaths.length > chest.deaths.length && (
             <button

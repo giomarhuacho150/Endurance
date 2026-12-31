@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Check,
+  ChevronDown,
   Coins,
   Copy,
   Crown,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import { equalShare, fraction, perSecond } from "../lib/combatMath";
 import { formatSilver, TEXT } from "../lib/i18n";
-import { isUnlockNotification, liveLootDisplay } from "../lib/albionItems";
+import { isUnlockNotification, liveLootDisplay, parseItemTier } from "../lib/albionItems";
 import { formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
 import { copyToClipboard } from "../lib/tauri";
 import { fallbackShortWeaponName, weaponFamilyKey } from "../lib/weapons";
@@ -43,60 +44,75 @@ const ROLE_STYLES: Record<
   PartyRole,
   {
     color: string;
-    barBg: string;
-    accentBg: string;
-    badgeCls: string;
     es: string;
     en: string;
     icon: typeof Swords;
   }
 > = {
   healer: {
-    color: "#34D399",
-    barBg: "rgba(52, 211, 153, 0.16)",
-    accentBg: "#34D399",
-    badgeCls: "border-emerald-400/35 bg-emerald-400/15 text-emerald-300",
+    color: "#3fb97c",
     es: "Healer",
     en: "Healer",
     icon: HeartPulse,
   },
   dps: {
-    color: "#dc6b75",
-    barBg: "rgba(239, 68, 68, 0.16)",
-    accentBg: "#EF4444",
-    badgeCls: "border-red-400/35 bg-red-400/15 text-red-300",
+    color: "#dc6470",
     es: "DPS",
     en: "DPS",
     icon: Swords,
   },
   tank: {
-    color: "#C9BCE9",
-    barBg: "rgba(201, 188, 233, 0.16)",
-    accentBg: "#C9BCE9",
-    badgeCls: "border-violet-200/30 bg-violet-200/10 text-violet-100",
+    color: "#5b8def",
     es: "Tanque",
     en: "Tank",
     icon: Shield,
   },
   support: {
-    color: "#dfc184",
-    barBg: "rgba(223,193,132, 0.16)",
-    accentBg: "#dfc184",
-    badgeCls: "border-amber-400/35 bg-amber-400/15 text-amber-200",
+    color: "#d9aa52",
     es: "Soporte",
     en: "Support",
     icon: HandHeart,
   },
   unknown: {
     color: "#CBD5E1",
-    barBg: "rgba(255, 255, 255, 0.08)",
-    accentBg: "rgba(255, 255, 255, 0.35)",
-    badgeCls: "border-white/15 bg-white/[0.06] text-zinc-300",
     es: "Grupo",
     en: "Party",
     icon: User,
   },
 };
+
+function PlayerLoot({ member, language }: { member: LiveCombatPlayer; language: Language }) {
+  const es = language === "es";
+  const t = TEXT[language];
+  const drops = useMemo(() => member.looted_items
+    .filter(item => item.quantity > 0 && !isUnlockNotification(item.item_id))
+    .map(item => ({
+      ...item,
+      ...liveLootDisplay(item.item_id, es ? item.name_es : item.name_en, es),
+      value: item.nontradable_silver || item.estimated_unit_value * item.quantity,
+      tier: parseItemTier(item.item_id),
+    })).sort((a, b) => b.value - a.value), [member.looted_items, es]);
+  if (!drops.length) return <p className="px-4 py-3 text-xs text-zinc-400">{t.partyNoDrops}</p>;
+  return (
+    <LootList language={language} items={drops} searchText={item => item.name}
+      className="max-h-64 divide-y divide-white/[0.07] overflow-y-auto px-4 text-xs tabular-nums">
+      {(item, index) => (
+        <li key={index} className="flex items-center gap-2.5 py-1.5">
+          <AlbionItemIcon itemId={item.icon} quality={item.quality} size={32} alt={item.name} />
+          <span className="min-w-0 flex-1 wrap-anywhere text-zinc-100">{item.name}
+            {item.tier > 0 && <span className="ml-2 whitespace-nowrap text-zinc-400">
+              T{item.tier}{item.enchantment > 0 && `.${item.enchantment}`}
+            </span>}
+          </span>
+          <span className="text-right text-zinc-300">×{formatSilver(item.quantity, language)}</span>
+          <strong className="min-w-20 text-right font-display text-champagne">
+            {item.value > 0 ? formatSilver(item.value, language) : t.officerUnknownValue}
+          </strong>
+        </li>
+      )}
+    </LootList>
+  );
+}
 
 export function PartyWorkspace({
   language,
@@ -116,6 +132,14 @@ export function PartyWorkspace({
   onSplit?: (review: boolean) => void;
 }) {
   const es = language === "es";
+  const t = TEXT[language];
+  const [expanded, setExpanded] = useState<string>();
+  const activeRows = rows.filter(row => !row.member.departed);
+  const composition = ([
+    ["tank", t.partyTanks], ["healer", t.partyHealers], ["dps", "DPS"], ["support", t.partySupports],
+  ] as const).map(([role, plural]) => ({
+    role, plural, count: activeRows.filter(row => row.member.role === role).length,
+  })).filter(group => group.count);
   const share = equalShare(silver, rows.length);
   const fmt = (n: number) => formatSilver(n, language);
   const [mode, setMode] = useState<Metric>("damage");
@@ -223,7 +247,7 @@ export function PartyWorkspace({
   return (
     <>
       <section className="pandora-glass my-4 flex shrink-0 flex-wrap items-center gap-4 rounded-2xl px-5 py-3.5 tabular-nums">
-        <dl className="grid min-w-0 flex-1 grid-cols-3 items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(10px,1.4vw,28px)] [&>div:first-child]:pl-1">
+        <dl className="grid min-w-0 flex-[1_1_37rem] grid-cols-[1fr_1fr_minmax(19rem,1.4fr)] items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(10px,1.4vw,28px)] [&>div:first-child]:pl-1">
           <div>
             <dt className={label}>
               <Coins size={15} />
@@ -244,12 +268,19 @@ export function PartyWorkspace({
               )}
             </dd>
           </div>
-          <div>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <dt className={label}>
               <Users size={14} />
-              {es ? "Integrantes activos" : "Active members"}
+              {t.participantsTitle} · {activeRows.length}
             </dt>
-            <dd className={figure}>{rows.filter(row => !row.member.departed).length}</dd>
+            <dd className="flex items-center gap-x-1.5 text-[11px] text-zinc-200 2xl:text-xs">
+              {composition.map(({ role, plural, count }) => (
+                <span key={role} className="inline-flex items-center gap-1 whitespace-nowrap">
+                  <span aria-hidden className="size-1.5 rounded-full" style={{ backgroundColor: ROLE_STYLES[role].color }} />
+                  {count} {count === 1 ? ROLE_STYLES[role][language] : plural}
+                </span>
+              ))}
+            </dd>
           </div>
         </dl>
         <span className="flex min-w-0 max-w-[18%] items-center gap-1.5 text-[13px] text-zinc-300">
@@ -371,94 +402,102 @@ export function PartyWorkspace({
                     ? lootBreakdown
                     : fmt(perSecond(value, elapsedMs)) + (mode === "damage_taken" ? " " + TEXT[language].partyPerSecond : mode === "damage" ? " DPS" : " HPS");
 
+                  const id = member.player_id ?? member.player_name;
+                  const open = expanded === id;
                   return (
-                    <li
-                      key={member.player_id ?? member.player_name}
-                      className="relative flex min-h-[58px] shrink-0 items-center gap-2.5 overflow-hidden rounded-xl border border-white/[0.06] bg-white/[0.035] py-2 pr-3.5 pl-2.5 hover:bg-white/[0.06]"
-                    >
-                      {/* Full-width translucent role-colored contribution bar */}
-                      <span
-                        aria-hidden
-                        className="absolute inset-0 origin-left motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
-                        style={{
-                          transform: `scaleX(${ratio})`,
-                          background: roleMeta.barBg,
-                        }}
-                      />
-                      {/* Subtle role-colored bottom edge line */}
-                      <span
-                        aria-hidden
-                        className="absolute inset-x-0 bottom-0 h-[2px] origin-left opacity-80 motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
-                        style={{
-                          transform: `scaleX(${ratio})`,
-                          background: roleMeta.accentBg,
-                        }}
-                      />
-
-                      <span
-                        className={`font-display relative w-7 shrink-0 text-center text-[13px] font-bold ${leader ? "text-white" : "text-zinc-400"}`}
+                    <li key={id} className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.035]">
+                      <button type="button" aria-expanded={open}
+                        title={t.partyLootDetails.replace("{player}", member.player_name)}
+                        onClick={() => setExpanded(open ? undefined : id)}
+                        className="relative flex min-h-[58px] w-full items-center gap-2.5 overflow-hidden rounded-xl py-2 pr-3.5 pl-2.5 text-left hover:bg-white/[0.06]"
                       >
-                        #{i + 1}
-                      </span>
-
-                      <AlbionItemIcon
-                        itemId={resolvedWeapon ?? ""}
-                        alt={weaponLabel ?? member.player_name}
-                        size={40}
-                        fallbackIcon={roleMeta.icon}
-                        className="relative shrink-0 border-white/[0.12] bg-black/25"
-                      />
-
-                      <div className="relative min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className="truncate text-[14px] font-semibold text-white"
-                            title={member.player_name}
-                          >
-                            {member.player_name}
-                          </span>
-                          {member.departed && <span className="text-xs text-zinc-400">{TEXT[language].partyLeft}</span>}
-                          {member.is_leader && (
-                            <Crown
-                              size={13}
-                              aria-label={es ? "Líder" : "Leader"}
-                              className="shrink-0 text-amber-300"
-                            />
-                          )}
-                          <span
-                            className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-semibold ${roleMeta.badgeCls}`}
-                          >
-                            {es ? roleMeta.es : roleMeta.en}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-2 truncate text-[11.5px] text-zinc-300">
-                          {weaponLabel && (
-                            <span className="truncate font-medium text-zinc-200">
-                              {weaponLabel}
-                            </span>
-                          )}
-                          {weaponLabel && (
-                            <span className="text-zinc-500">·</span>
-                          )}
-                          <span className="shrink-0 text-zinc-300" title={secondaryText}>
-                            {secondaryText}
-                          </span>
-                        </div>
-                      </div>
-
-                      <div className="relative shrink-0 text-right">
-                        <strong
-                          className="font-display block text-[15.5px] leading-tight font-bold 2xl:text-[17px]"
+                        {/* Full-width translucent role-colored contribution bar */}
+                        <span
+                          aria-hidden
+                          className="absolute inset-0 origin-left motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
                           style={{
-                            color: value > 0 ? roleMeta.color : "#94A3B8",
+                            transform: `scaleX(${ratio})`,
+                            background: roleMeta.color + "24",
                           }}
+                        />
+                        {/* Subtle role-colored bottom edge line */}
+                        <span
+                          aria-hidden
+                          className="absolute inset-x-0 bottom-0 h-[2px] origin-left opacity-80 motion-safe:transition-transform motion-safe:duration-[420ms] motion-safe:ease-[var(--wl-ease)]"
+                          style={{
+                            transform: `scaleX(${ratio})`,
+                            background: roleMeta.color,
+                          }}
+                        />
+
+                        <span
+                          className={`font-display relative w-7 shrink-0 text-center text-[13px] font-bold ${leader ? "text-white" : "text-zinc-400"}`}
                         >
-                          {fmt(value)}
-                        </strong>
-                        <span className="text-[11px] font-medium text-zinc-300">
-                          {es ? pct.replace(".", ",") : pct}%
+                          #{i + 1}
                         </span>
-                      </div>
+
+                        <AlbionItemIcon
+                          itemId={resolvedWeapon ?? ""}
+                          alt={weaponLabel ?? member.player_name}
+                          size={40}
+                          fallbackIcon={roleMeta.icon}
+                          className="relative shrink-0 border-white/[0.12] bg-black/25"
+                        />
+
+                        <span className="relative min-w-0 flex-1">
+                          <span className="flex items-center gap-1.5">
+                            <span
+                              className="truncate text-[14px] font-semibold text-white"
+                              title={member.player_name}
+                            >
+                              {member.player_name}
+                            </span>
+                            {member.departed && <span className="text-xs text-zinc-400">{TEXT[language].partyLeft}</span>}
+                            {member.is_leader && (
+                              <Crown
+                                size={13}
+                                aria-label={es ? "Líder" : "Leader"}
+                                className="shrink-0 text-amber-300"
+                              />
+                            )}
+                            <span
+                              className="inline-flex shrink-0 items-center rounded-full border px-1.5 py-0.5 text-[10px] leading-none font-semibold text-zinc-100"
+                              style={{ borderColor: roleMeta.color + "66", backgroundColor: roleMeta.color + "30" }}
+                            >
+                              {es ? roleMeta.es : roleMeta.en}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[11.5px] text-zinc-300">
+                            {weaponLabel && (
+                              <span className="truncate font-medium text-zinc-200">
+                                {weaponLabel}
+                              </span>
+                            )}
+                            {weaponLabel && (
+                              <span className="text-zinc-500">·</span>
+                            )}
+                            <span className="text-zinc-300" title={secondaryText}>
+                              {secondaryText}
+                            </span>
+                          </span>
+                        </span>
+
+                        <span className="relative shrink-0 text-right">
+                          <strong
+                            className="font-display block text-[15.5px] leading-tight font-bold 2xl:text-[17px]"
+                            style={{
+                              color: value > 0 ? roleMeta.color : "#94A3B8",
+                            }}
+                          >
+                            {fmt(value)}
+                          </strong>
+                          <span className="text-[11px] font-medium text-zinc-300">
+                            {es ? pct.replace(".", ",") : pct}%
+                          </span>
+                        </span>
+                        <ChevronDown size={14} className={open ? "relative shrink-0 rotate-180" : "relative shrink-0"} />
+                      </button>
+                      {open && <PlayerLoot member={member} language={language} />}
                     </li>
                   );
                 },
@@ -468,7 +507,7 @@ export function PartyWorkspace({
 
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-2xl border-t border-white/[0.08] bg-white/[0.03] px-4 py-2 text-xs font-medium text-zinc-300 2xl:px-5">
             <div className="flex min-w-0 items-baseline gap-2">
-              <span className="truncate">
+              <span className="text-balance">
                 {es
                   ? ["Daño total", "Curación total", TEXT.es.partyTakenTotal, "Botín total"][selected]
                   : ["Total damage", "Total healing", TEXT.en.partyTakenTotal, "Total loot"][selected]}

@@ -157,7 +157,7 @@ test("a chest clearing plus personal pickups cannot generate duplicate pending r
   assert.equal(sheet.total, 0);
 });
 
-test("the receipt distinguishes World Boss guard bonuses, regear and guild-bank settlements", () => {
+test("the receipt distinguishes World Boss Scout bonuses, regear and guild-bank settlements", () => {
   const data = {
     activity: "world_boss", title: "Lymhurst", gross: 100000, guildTax: 10000,
     repair: 0, perPerson: 40000, distributable: 90000, scoutsTotalSilver: 10000,
@@ -169,9 +169,9 @@ test("the receipt distinguishes World Boss guard bonuses, regear and guild-bank 
   for (const language of ["es", "en"]) {
     const t = TEXT[language];
     const boss = receiptSpec(data, language);
-    assert.equal(boss.payouts[0].badge, t.presetBodyguardReceipt);
+    assert.equal(boss.payouts[0].badge, "Scout");
     assert.equal(boss.summary.find(e => e.label === t.presetReserve).amount, -10000);
-    assert.equal(boss.summary.find(e => e.label === t.presetBodyguard).amount, 10000);
+    assert.equal(boss.summary.find(e => e.label === t.presetScouts).amount, 10000);
     const cta = receiptSpec({
       ...data, activity: "zvz", guildTax: 100000, distributable: 0,
       participants: [], scoutsTotalSilver: 0, perPerson: 0,
@@ -201,4 +201,36 @@ test("large party snapshots ignore ticks and retain late changes outside the fee
   next.party_members[18].looted_items.at(-1).estimated_unit_value--;
   next.party_members[0].damage_taken = 500;
   assert.equal(sameParty(first, next), false);
+});
+
+test("audit PNG separates missing pickups, net withdrawals and chest clearing in both languages", () => {
+  const item = { player_name: "Ashvale", item_name: "Alabarda del gran maestro", enchantment: 2,
+    quantity_missing: 1, quantity_deposited: 0, estimated_missing_value: 34000 };
+  const withdrawal = { player_name: "Leo", item_name: "Capa .1", enchantment: 1, net_withdrawn: 2 };
+  const report = {
+    players: [{ player_name: "Ashvale", total_missing: 1 }],
+    items: [item, { ...item, quantity_missing: 0, item_name: "Devuelta", estimated_missing_value: 0 }],
+    suspicious_withdrawals: [withdrawal, { ...withdrawal, player_name: "Ashvale", clearing_sweep: true }],
+    merge_summary: { total_raw_events: 2 },
+  };
+  const sheet = auditReceiptSpec(report, "castles", "es", "", "Guild", 3, "");
+  assert.equal(sheet.total, 34000);
+  assert.equal(sheet.base, 3);
+  const ash = sheet.payouts.find(p => p.name === "Ashvale");
+  assert.deepEqual(ash.missing, ["1× Alabarda del gran maestro .2"]);
+  assert.equal(ash.badge, "Pendiente");
+  assert.equal(ash.silver, 34000);
+  const leo = sheet.payouts.find(p => p.name === "Leo");
+  assert.deepEqual(leo.missing, ["2× Capa .1"]);
+  assert.equal(leo.badge, "Retiró");
+  const standalone = auditReceiptSpec({
+    chest_only: true, merge_summary: { total_raw_events: 0 },
+    players: [{ player_name: "Leo", total_missing: 2 }],
+    items: [{ ...item, ...withdrawal, item_name: "Cape", quantity_missing: 2 }],
+    suspicious_withdrawals: [withdrawal],
+  }, "zvz", "en", "", undefined, 0, "");
+  assert.equal(standalone.base, 2);
+  assert.equal(standalone.payouts[0].badge, "Withdrew");
+  assert.deepEqual(standalone.payouts[0].missing, ["2× Cape .1"]);
+  assert.equal(standalone.headings.detail, TEXT.en.auditMissingDetail);
 });

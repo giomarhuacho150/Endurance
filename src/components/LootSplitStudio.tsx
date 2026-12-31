@@ -38,6 +38,7 @@ import {
   formatReceiptDiscordText,
   generateFolioId,
   participantRoleLabel,
+  formatParticipantAdjustment,
   type FineDestinationMode,
   type ReceiptMissingPlayer,
   type SplitParticipantInputRow,
@@ -350,8 +351,9 @@ function StudioDraft({
   const contentTitle = activity === studioActivity ? initialTitle
     : activityLabel(studioActivity, language) + " · " + utcStamp;
   const worldBoss = studioActivity === "world_boss";
-  const roleLabel = (role: SplitParticipantRole) => worldBoss && role === "scout"
-    ? t.bodyguardRole : participantRoleLabel(role, language);
+  const roleLabel = (role: SplitParticipantRole) => participantRoleLabel(role, language);
+  const cta = studioActivity === "zvz";
+  const availableRoles = cta ? roles.filter(role => role !== "scout") : roles;
   const [chestSilver, setChestSilver] = useState(initialChestSilver);
   const [fromSession, setFromSession] = useState(
     initialChestSilver > 0 && chest.members.length > 0,
@@ -770,7 +772,8 @@ function StudioDraft({
     setNotice(t.quickDone);
     returnToSplit();
   }
-  const scoutLabel = worldBoss ? t.presetBodyguard : t.presetScouts;
+  const showScoutBonus = !cta || (scoutBonus.kind === "percent" ? scoutBonus.bps : scoutBonus.amount_silver) > 0;
+  const guildOnly = tax.kind === "percent" && tax.bps === 10_000;
   const showBags = preset.bags || personal.length > 0 || deductBags;
   const addLabel = t.presetAdd;
   const busy = saving || exporting;
@@ -937,7 +940,6 @@ function StudioDraft({
           chest={chest}
           selectedActivity={studioActivity}
           objectives={preset.objectives ? objectives : 0}
-          onActivityChange={selectActivity}
           onSync={syncAudit}
           onLoadSample={onLoadSample}
           onReturn={returnToSplit}
@@ -966,9 +968,9 @@ function StudioDraft({
                   />
                 </div>
                 <div className={field}>
-                  <div className="flex items-baseline justify-between gap-1">
+                  <div className="flex flex-wrap items-baseline justify-between gap-1">
                     <h2 className="font-display text-base font-semibold text-zinc-100">2. {t.splitPot}</h2>
-                    <span className="truncate text-[11px]">
+                    <span className="text-[11px]">
                       {fromSession ? sample ? t.localSample : t.splitFromSession : t.splitManual}
                     </span>
                   </div>
@@ -1002,14 +1004,18 @@ function StudioDraft({
               <div id="split-advanced" hidden={!advanced} className="mt-3 border-t border-white/10 pt-3">
                 <p className="mb-3 text-xs leading-relaxed text-zinc-300">{t[preset.hint]}</p>
                 {preset.objectives && (
-                  <div className="flex items-center gap-1 text-xs" role="group" aria-label={t.splitDestination}>
-                    {([0, 10_000] as const).map((bps) => (
-                      <button key={bps} type="button" className="rounded-md px-2.5 py-2 text-zinc-300 hover:bg-white/10"
-                        aria-pressed={tax.kind === "percent" && tax.bps === bps}
-                        onClick={() => setTax({ kind: "percent", bps })}>
-                        {bps ? t.presetBank : t.presetEqual}
-                      </button>
-                    ))}
+                  <div className="mb-5">
+                    <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/15 bg-[#0f1117] p-1 text-xs font-semibold"
+                      role="group" aria-label={t.splitDestination}>
+                      {([0, 10_000] as const).map((bps) => (
+                        <button key={bps} type="button" className="min-h-9 rounded-lg px-2.5 py-2 text-zinc-300 hover:bg-white/10 aria-pressed:text-white"
+                          aria-pressed={tax.kind === "percent" && tax.bps === bps}
+                          onClick={() => setTax({ kind: "percent", bps })}>
+                          {bps ? t.presetBank : t.presetEqual}
+                        </button>
+                      ))}
+                    </div>
+                    {guildOnly && <p className="mt-2 text-xs text-zinc-300">{t.guildSplitNote}</p>}
                   </div>
                 )}
                 <div className="grid grid-cols-2 items-start gap-x-5 gap-y-4">
@@ -1023,9 +1029,10 @@ function StudioDraft({
                     />
                   </label>
                   {(["Caller", "Scout"] as const).map((role) => {
+                    if (role === "Scout" && !showScoutBonus) return null;
                     const bonus = role === "Caller" ? callerBonus : scoutBonus;
                     const unit = bonus.kind === "percent" ? "%" : t.presetTaxAmount;
-                    const label = unit + " " + (role === "Caller" ? t.presetCaller : scoutLabel);
+                    const label = unit + " " + (role === "Caller" ? t.presetCaller : t.scoutRole);
                     const unassigned =
                       (bonus.kind === "percent"
                         ? bonus.bps
@@ -1241,7 +1248,9 @@ function StudioDraft({
                   </div>
                 )}
                 <ul className="divide-y divide-white/[0.06]">
-                  {roster.map((p) => {
+                  {roster.map((p, index) => {
+                    const payout = data?.participants?.[index];
+                    const legacyScout = cta && p.role === "scout";
                     const RoleIcon = roleIcons[p.role];
                     return (
                       <li
@@ -1253,29 +1262,37 @@ function StudioDraft({
                             className="flex min-w-0 items-center gap-2.5 pl-2 text-[15px] font-semibold"
                             title={p.name}
                           >
-                            <span className="grid size-8 shrink-0 place-items-center rounded-full bg-white/[0.06] text-zinc-200">
-                              <RoleIcon size={17} aria-hidden />
-                            </span>
+                            <button type="button" disabled={!payout || busy}
+                              title={payout ? [t.copyTransfer, formatSilver(payout.finalPayout, language), formatParticipantAdjustment(payout, language)].filter(part => part !== "—").join(" · ") : roleLabel(p.role)}
+                              aria-label={t.copyTransfer + " · " + p.name + (payout ? " · " + formatSilver(payout.finalPayout, language) : "")}
+                              onClick={() => payout && void copyPayout(index, payout.finalPayout)}
+                              className="group grid size-8 shrink-0 place-items-center rounded-full bg-white/[0.06] text-zinc-200">
+                              {copiedRow === index ? <Check size={16} /> : <>
+                                <RoleIcon size={17} className="group-enabled:group-hover:hidden group-focus-visible:hidden" />
+                                <Copy size={14} className="hidden group-enabled:group-hover:block group-focus-visible:block" />
+                              </>}
+                            </button>
                             <span className="truncate">{p.name}</span>
                           </span>
-                          <div className="@[650px]:hidden">
+                          <div className={legacyScout ? "" : "@[650px]:hidden"}>
                             <GlassSelect<SplitParticipantRole>
                               label={(es ? "Rol de " : "Role of ") + p.name}
                               value={p.role}
                               onChange={(role) => update(p.id, { role })}
                               className="min-h-9 py-1 text-[13px]"
-                              options={roles.map((role) => ({
+                              options={(legacyScout ? roles : availableRoles).map((role) => ({
                                 value: role,
                                 label: roleLabel(role),
                               }))}
                             />
                           </div>
                           <div
+                            hidden={legacyScout}
                             role="group"
                             aria-label={p.name}
                             className="hidden items-center gap-0.5 rounded-lg bg-white/[0.06] p-1 @[650px]:flex"
                           >
-                            {roles.map((role) => (
+                            {availableRoles.map((role) => (
                               <button
                                 key={role}
                                 type="button"
@@ -1363,28 +1380,7 @@ function StudioDraft({
               aria-busy={!current && !!included}
             >
               {previewWithBg ? (
-                <SplitSummaryCard
-                  data={previewWithBg}
-                  language={language}
-                  renderPayout={(player, index) => {
-                    const hint = es ? "Copiar importe para transferir" : "Copy amount to transfer";
-                    return (
-                      <button
-                        type="button"
-                        title={hint}
-                        disabled={!data || busy}
-                        aria-label={`${hint} · ${player.name} · ${player.finalPayout}`}
-                        className="pandora-press relative block size-full rounded-md text-zinc-100"
-                        onClick={() => void copyPayout(index, player.finalPayout)}
-                      >
-                        <span className="sr-only">{formatSilver(player.finalPayout, language)}</span>
-                        {copiedRow === index
-                          ? <Check size={13} className="absolute top-1/2 right-0 -translate-y-1/2 translate-x-full text-emerald-300" />
-                          : <Copy size={12} className="absolute top-1/2 left-full -translate-y-1/2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100" />}
-                      </button>
-                    );
-                  }}
-                />
+                <SplitSummaryCard data={previewWithBg} language={language} />
               ) : (
                 <div
                   role="status"

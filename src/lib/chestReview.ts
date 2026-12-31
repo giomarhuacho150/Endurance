@@ -4,7 +4,8 @@ import {
   isUnlockNotification,
   parseEnchantmentFromItemId,
 } from "./albionItems.ts";
-import type { AuditReport, LiveCombatPlayer } from "../types/pandora";
+import { formatSilver, TEXT } from "./i18n.ts";
+import type { AuditReport, Language, LiveCombatPlayer } from "../types/pandora";
 import { boundKind } from "./zvz.ts";
 
 /**
@@ -70,6 +71,7 @@ export function reviewPlayers(report: AuditReport) {
     const player = players.get(key);
     const moves = withdrawals.get(key) ?? [];
     const withdrawn = moves.reduce((n, w) => n + w.net_withdrawn, 0);
+    const pendingWithdrawals = moves.reduce((n, w) => n + (w.clearing_sweep ? 0 : w.net_withdrawn), 0);
     // Standalone logs carry net withdrawals in both the warnings and items.
     const missing = standalone ? 0 : player?.total_missing ?? 0;
     const lost = player?.total_lost_on_death ?? 0;
@@ -89,7 +91,7 @@ export function reviewPlayers(report: AuditReport) {
           ? 1
           : 2;
     return {
-      key, name, deposited, missing, withdrawn, lost, resolved, clearingOnly,
+      key, name, deposited, missing, withdrawn, pendingWithdrawals, lost, resolved, clearingOnly,
       items: records, withdrawals: standalone ? [] : moves,
       status,
     };
@@ -100,6 +102,17 @@ export function reviewPlayers(report: AuditReport) {
 
 export type PlayerReview = ReturnType<typeof reviewPlayers>[number];
 
+export function itemName(item: { item_name: string; enchantment: number }) {
+  const name = item.item_name.trim();
+  return item.enchantment && !name.endsWith("." + item.enchantment)
+    ? name + " ." + item.enchantment
+    : name;
+}
+
+export function withdrawalLabel(count: number, language: Language) {
+  return TEXT[language].chestWithdrew.replace("{count}", formatSilver(count, language));
+}
+
 export function playerSummary(row: PlayerReview, es: boolean) {
   return [
     row.deposited > 0 || !row.clearingOnly
@@ -109,7 +122,7 @@ export function playerSummary(row: PlayerReview, es: boolean) {
     row.withdrawn &&
       (row.clearingOnly
         ? (es ? "Vaciado de cofre " : "Chest clearing ") + row.withdrawn
-        : (es ? "Retiro neto " : "Net withdrawal ") + row.withdrawn),
+        : withdrawalLabel(row.withdrawn, es ? "es" : "en")),
     row.lost && (es ? "Perdido " : "Lost ") + row.lost,
     row.resolved && (es ? "Devuelto " : "Returned ") + row.resolved,
   ].filter(Boolean).join(" · ");

@@ -1,21 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { getBannerSafeArea, resolveReceiptBanner } from "./bannerCatalog";
-import { activityBanners, type auditReceiptSpec, receiptSpec, type SplitReceiptData } from "./splitReceipt";
+import { activityBanners, type auditReceiptSpec, receiptSpec, type ReceiptLayoutGeometry, type SplitReceiptData } from "./splitReceipt";
 import type { ActivityProfile, Language } from "../types/pandora";
 
 export interface ReceiptPreview {
   png: string;
-  layout: {
-    width: number;
-    height: number;
-    columns: number;
-    rows: number;
-    rowHeight: number;
-    bodyY: number;
-    edge: number;
-    gap: number;
-    columnWidth: number;
-  };
+  layout: ReceiptLayoutGeometry;
 }
 
 export function previewReceipt(data: SplitReceiptData, language: Language) {

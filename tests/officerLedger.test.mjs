@@ -4,7 +4,13 @@ import { readFileSync } from "node:fs";
 import { LOOT_NAMES, TEXT, activityLabel, formatCompactSilver } from "../src/lib/i18n.ts";
 import { ACTIVITIES, PRESETS, addUnnamedPlayers, buildInitialRoster } from "../src/lib/presets.ts";
 import { freezeOfficerLoot, personalLoot, summarizeLoot } from "../src/lib/zvz.ts";
-import { appendChestPage, lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
+import {
+  addCombatLoss,
+  appendChestPage,
+  lootOverview,
+  removeCombatLoss,
+  reviewPlayers,
+} from "../src/lib/chestReview.ts";
 import { sameParty, pickupsSince } from "../src/lib/partyHistory.ts";
 import { auditPendingReturns, chestLogIsStale } from "../src/lib/partyAudit.ts";
 import {
@@ -33,12 +39,10 @@ test("Spanish and English dictionaries, activity labels and chest catalog stay a
 test("presets configure economics and workflow independently of the roster", () => {
   assert.deepEqual(new Set(ACTIVITIES), new Set(Object.keys(PRESETS)));
   for (const preset of Object.values(PRESETS)) {
+    assert.equal(preset.reserveBps, 0);
     assert.deepEqual(Object.keys(preset).sort(), ["bags", "hint", "objectives", "reserveBps", "scouts"]);
   }
   assert.equal(PRESETS.world_boss.scouts, true);
-  assert.equal(PRESETS.world_boss.reserveBps, 1000);
-  assert.equal(PRESETS.zvz.reserveBps, 10_000);
-  assert.equal(PRESETS.tracking.reserveBps, 0);
   assert.equal(PRESETS.castles.objectives, true);
 });
 
@@ -275,4 +279,75 @@ test("chest tabs rank by silver then quantity across completed statuses", () => 
   assert.deepEqual(rows.map(row => row.name), ["Kai", "Zed", "Ada", "Zoe", "Bo", "Leo"]);
   assert.equal(formatCompactSilver(-rows[0].missingSilver, "en", true), "-450.0K");
   assert.equal(formatCompactSilver(rows[3].depositedSilver, "es", true), "5,0M");
+});
+
+test("marking an item as lost in combat and clicking Undo restores exact pending state", () => {
+  const pendingItem = {
+    item_key: "t8_main_dagger@1|q3",
+    player_name: "Kaelia",
+    item_id: "T8_MAIN_DAGGER@1",
+    item_name: "Dagger",
+    enchantment: 1,
+    quality: 3,
+    quantity_looted: 1,
+    quantity_deposited: 0,
+    quantity_withdrawn: 0,
+    quantity_lost_on_death: 0,
+    quantity_resolved: 0,
+    quantity_missing: 1,
+    estimated_unit_value: 1_895_000,
+    estimated_missing_value: 1_895_000,
+  };
+  const otherItem = {
+    ...pendingItem,
+    item_key: "t8_head_cloth_set1|q2",
+    player_name: "Rookfall",
+    item_id: "T8_HEAD_CLOTH_SET1",
+    item_name: "Cowl",
+    enchantment: 0,
+    quality: 2,
+    estimated_unit_value: 420_000,
+    estimated_missing_value: 420_000,
+  };
+
+  // Mark Kaelia's dagger as lost in combat -> added to deaths, moves from Pending (0) to Delivered/With losses (1).
+  let deaths = addCombatLoss([], pendingItem);
+  deaths = addCombatLoss(deaths, otherItem);
+  assert.equal(deaths.length, 2);
+
+  const afterMark = reviewPlayers({
+    items: [{
+      ...pendingItem,
+      quantity_lost_on_death: 1,
+      quantity_missing: 0,
+      estimated_missing_value: 0,
+    }],
+    players: [{ player_name: "Kaelia", total_missing: 0, total_lost_on_death: 1 }],
+    suspicious_withdrawals: [],
+    merge_summary: { total_raw_events: 1 },
+  });
+  assert.equal(afterMark[0].status, 1);
+  assert.equal(afterMark[0].missing, 0);
+  assert.equal(afterMark[0].lost, 1);
+
+  // Undo Kaelia's combat loss -> removes only Kaelia's loss entry, leaving Rookfall untouched.
+  const afterUndoDeaths = removeCombatLoss(deaths, {
+    ...pendingItem,
+    quantity_lost_on_death: 1,
+    quantity_missing: 0,
+  });
+  assert.equal(afterUndoDeaths.length, 1);
+  assert.equal(afterUndoDeaths[0].player, "Rookfall");
+
+  // Re-audited state returns Kaelia cleanly back to Pending (0) with full missing silver restored.
+  const restored = reviewPlayers({
+    items: [pendingItem],
+    players: [{ player_name: "Kaelia", total_missing: 1, total_lost_on_death: 0 }],
+    suspicious_withdrawals: [],
+    merge_summary: { total_raw_events: 1 },
+  });
+  assert.equal(restored[0].status, 0);
+  assert.equal(restored[0].missing, 1);
+  assert.equal(restored[0].lost, 0);
+  assert.equal(restored[0].missingSilver, 1_895_000);
 });

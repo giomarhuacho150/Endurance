@@ -1,6 +1,6 @@
 import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Minus, Plus, X } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import { liveLootDisplay } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
@@ -96,28 +96,7 @@ const tab = "pandora-press border-b-2 border-transparent py-2 text-[13px] font-m
 const action = "pandora-press rounded-lg border px-4 py-2.5 text-[13px] font-semibold disabled:opacity-50";
 const primary = action + " border-white/50 bg-zinc-100 text-zinc-950 hover:bg-white";
 const secondary = action + " border-white/25 bg-white/[0.07] text-zinc-100 hover:bg-white/[0.14]";
-const step = "pandora-press rounded-md p-1.5 hover:bg-white/10 disabled:opacity-35";
-
-export function ObjectiveCounter({ count, language, disabled, onChange }: {
-  count: number;
-  language: Language;
-  disabled?: boolean;
-  onChange: (delta: number) => void;
-}) {
-  const t = TEXT[language];
-  return (
-    <div className="flex items-center gap-1 text-[13px] text-zinc-300">
-      <span className="mr-1">{t.officerObjectives}</span>
-      <button type="button" className={step} disabled={disabled || count <= 0}
-        aria-label={t.officerOneLess} onClick={() => onChange(-1)}><Minus size={15} /></button>
-      <output className="font-display min-w-5 text-center text-base font-semibold tabular-nums text-zinc-50">{count}</output>
-      <button type="button" className={step} disabled={disabled}
-        aria-label={t.officerOneMore} onClick={() => onChange(1)}><Plus size={15} /></button>
-    </div>
-  );
-}
-
-const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6rem_minmax(0,1.6fr)_minmax(8rem,0.9fr)_minmax(8rem,0.9fr)_15px] items-center gap-4";
+const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6.5rem_minmax(0,1.6fr)_minmax(8.5rem,0.95fr)_minmax(8.5rem,0.95fr)_16px] items-center gap-4";
 
 function Looter({ row, language, ally, onInspect }: { row: OfficerRow; language: Language; ally?: boolean; onInspect: () => void }) {
   const t = TEXT[language];
@@ -128,31 +107,31 @@ function Looter({ row, language, ally, onInspect }: { row: OfficerRow; language:
   const top = row.events.reduce((best, item) => value(item) > value(best) ? item : best);
   const drop = liveLootDisplay(top.item_id, language === "es" ? top.name_es : top.name_en, language === "es");
   return (
-    <li className="wl-defer border-t border-white/[0.07] [contain-intrinsic-block-size:auto_53px]">
+    <li className="wl-defer border-t border-white/[0.07] [contain-intrinsic-block-size:auto_64px]">
       <button type="button" aria-haspopup="dialog" onClick={onInspect}
-        className={looterGrid + " w-full py-2.5 text-left text-[13px] tabular-nums hover:text-white"}>
+        className={looterGrid + " w-full rounded-lg px-2 py-3.5 text-left text-[15px] tabular-nums transition-colors hover:bg-white/[0.04] hover:text-white"}>
         <span className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className="wrap-anywhere font-semibold text-zinc-100">{row.name}</span>
-          {ally && <span className="text-[11px] text-zinc-300">
+          <span className="text-[15px] font-semibold wrap-anywhere text-zinc-100">{row.name}</span>
+          {ally && <span className="text-xs font-medium text-zinc-300">
             {t.officerAlly}
           </span>}
           {row.combat > 0 && <span title={t.officerCombatHint}
-            className="text-[11px] text-crimson">
+            className="text-xs font-semibold text-crimson">
             {t.officerCombat} · {fmt(row.combat)}
           </span>}
         </span>
-        <span className="text-right text-zinc-300">{fmt(count)} {count === 1 ? t.officerItem : t.officerItems}</span>
-        <span className="flex min-w-0 items-center gap-2 text-xs text-zinc-200" title={drop.name}>
-          <AlbionItemIcon itemId={drop.icon} quality={top.quality} size={32} alt={drop.name} />
+        <span className="text-right text-sm text-zinc-300 tabular-nums">{fmt(count)} {count === 1 ? t.officerItem : t.officerItems}</span>
+        <span className="flex min-w-0 items-center gap-2.5 text-sm text-zinc-200" title={drop.name}>
+          <AlbionItemIcon itemId={drop.icon} quality={top.quality} size={38} alt={drop.name} />
           <span className="wrap-anywhere">{drop.name}{top.enchantment > 0 && !drop.name.endsWith("." + top.enchantment) && ` .${top.enchantment}`}</span>
         </span>
-        <span className="font-display text-right font-semibold text-ice" title={t.officerTradable}>
+        <span className="font-display text-right text-[15px] font-semibold tabular-nums text-ice" title={t.officerTradable}>
           {row.quantity ? fmt(row.value) : "—"}
         </span>
-        <span className="font-display text-right text-ice" title={t.officerPersonal}>
+        <span className="font-display text-right text-[15px] font-medium tabular-nums text-ice" title={t.officerPersonal}>
           {row.bound.bags ? fmt(row.bound.silver) : "—"}
         </span>
-        <ChevronRight size={15} />
+        <ChevronRight size={16} className="text-zinc-400" />
       </button>
     </li>
   );
@@ -171,26 +150,27 @@ function LooterDetails({ row, language, onClose }: { row: OfficerRow; language: 
   };
   return (
     <dialog ref={dialog} onClose={onClose} aria-labelledby="looter-name"
-      className="chest-player-card m-auto w-[min(760px,92vw)] rounded-2xl p-4 text-ice backdrop:bg-black/50"
+      className="chest-player-card m-auto w-[min(820px,94vw)] rounded-2xl p-5 text-ice backdrop:bg-black/55"
       onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
-      <div className="flex max-h-[76vh] flex-col">
-        <header className="flex items-center justify-between border-b border-white/10 pb-2">
-          <h3 id="looter-name" className="font-display font-semibold">{row.name}</h3>
-          <button type="button" aria-label={t.close} onClick={() => dialog.current?.close()}><X size={16} /></button>
+      <div className="flex max-h-[80vh] flex-col">
+        <header className="flex items-center justify-between border-b border-white/10 pb-3">
+          <h3 id="looter-name" className="font-display text-xl font-semibold text-white">{row.name}</h3>
+          <button type="button" aria-label={t.close} onClick={() => dialog.current?.close()}
+            className="rounded-full p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"><X size={18} /></button>
         </header>
-      <LootList language={language} items={row.events} className="min-h-0 overflow-y-auto py-3 text-xs text-zinc-300"
+      <LootList language={language} items={row.events} className="min-h-0 divide-y divide-white/[0.07] overflow-y-auto py-3 text-sm text-zinc-200 tabular-nums"
         searchText={item => [item.name_es, item.name_en, item.item_id, item.player_name].join(" ")}>
         {(event, index) => {
           const item = liveLootDisplay(event.item_id, language === "es" ? event.name_es : event.name_en, language === "es");
           return (
-            <li key={index} className="flex items-center gap-3 py-1">
-              <time className="text-zinc-400" dateTime={event.timestamp_utc}>{event.timestamp_utc.slice(11, 19)} UTC</time>
-              <AlbionItemIcon itemId={item.icon} quality={event.quality} size={32} alt="" />
-              <span className="truncate" title={item.name}>{item.name}</span>
-              <span>×{fmt(event.quantity)}</span>
-              <span className="ml-auto truncate text-zinc-400">{source[event.source]}{event.looted_from && ' · ' + event.looted_from}</span>
-              {event.looted_in_combat && <span className="text-crimson">{t.officerCombat}</span>}
-              <span className="min-w-20 text-right font-display text-ice">
+            <li key={index} className="flex items-center gap-3.5 py-2.5">
+              <time className="shrink-0 text-xs text-zinc-400 tabular-nums" dateTime={event.timestamp_utc}>{event.timestamp_utc.slice(11, 19)} UTC</time>
+              <AlbionItemIcon itemId={item.icon} quality={event.quality} size={40} alt="" />
+              <span className="truncate font-medium text-zinc-100" title={item.name}>{item.name}</span>
+              <span className="shrink-0 text-zinc-300 tabular-nums">×{fmt(event.quantity)}</span>
+              <span className="ml-auto truncate text-xs text-zinc-400">{source[event.source]}{event.looted_from && ' · ' + event.looted_from}</span>
+              {event.looted_in_combat && <span className="shrink-0 text-xs font-semibold text-crimson">{t.officerCombat}</span>}
+              <span className="min-w-24 shrink-0 text-right font-display text-[15px] font-semibold tabular-nums text-ice">
                 {event.source === "nontradable"
                   ? event.nontradable_silver ? fmt(event.nontradable_silver) : "—"
                   : event.estimated_unit_value ? fmt(event.quantity * event.estimated_unit_value) : t.officerUnknownValue}
@@ -211,24 +191,30 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   onStart: (data: ZvzSnapshot, review: boolean, sample: boolean) => void;
 }) {
   const t = TEXT[language];
-  const [showExternal, setShowExternal] = useState(false);
-  const [sample, setSample] = useState<{ now: number; scope: ZvzSnapshot["scope"]; chests: number }>();
-  const demo = useMemo(() => sample && {
-    ...createCtaSample(sample.now, sample.scope),
-    chests_opened: sample.chests, objectives: sample.chests,
-  }, [sample]);
+  const [activeTab, setActiveTab] = useState<"guild" | "allies" | "external">("guild");
+  const [sample, setSample] = useState<{ now: number; scope: ZvzSnapshot["scope"] }>();
+  const demo = useMemo(() => sample && createCtaSample(sample.now, sample.scope), [sample]);
   const live = useOfficerLedger(active && !demo);
   const snapshot = demo ?? live.snapshot;
   const offline = !demo && live.offline;
   const change = live.change;
-  const guild = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);
+  const scope = snapshot?.scope ?? "guild";
+  const allInScope = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);
+  const myGuild = useMemo(
+    () => summarizeLoot((snapshot?.guild_loot ?? []).filter((item) => !item.is_ally)),
+    [snapshot],
+  );
+  const allies = useMemo(
+    () => summarizeLoot((snapshot?.guild_loot ?? []).filter((item) => Boolean(item.is_ally))),
+    [snapshot],
+  );
   const external = useMemo(() => summarizeLoot(snapshot?.external_loot ?? []), [snapshot]);
-  const visible = showExternal ? external : guild;
+  const tabView = scope !== "alliance" && activeTab === "allies" ? "guild" : activeTab;
+  const visible = tabView === "external" ? external : tabView === "allies" ? allies : myGuild;
   const [inspected, setInspected] = useState<string>();
   const selected = visible.rows.find(row => row.name === inspected);
   const disabled = !demo && (live.pending || !snapshot);
   const fmt = (n: number) => formatSilver(n, language);
-  const scope = snapshot?.scope ?? "guild";
   async function open(review: boolean) {
     const latest = demo ?? await change();
     if (latest) onStart(latest, review, !!demo);
@@ -253,12 +239,12 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             ))}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
-            {demo ? <span role="status">{t.localSample}</span> : zone && <span>{zone}</span>}
+            {demo ? <span role="status" className="bg-black/55 px-2.5 py-1 rounded">{t.localSample}</span> : zone && <span>{zone}</span>}
             <button type="button" className={demo ? secondary : action + " border-sapphire/60 bg-[#173461]/95 text-ice hover:bg-[#244e89]"} disabled={live.pending}
               title={t.localSample}
               onClick={() => {
-                setShowExternal(false);
-                setSample(demo ? undefined : { now: Date.now(), scope: "alliance", chests: 3 });
+                setActiveTab("guild");
+                setSample(demo ? undefined : { now: Date.now(), scope: "alliance" });
               }}>
               {demo ? t.leaveSample : t.ctaLoad}
             </button>
@@ -275,10 +261,10 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
             </h2>
             <dl aria-live="polite" className="mt-4 grid grid-cols-[1fr_1.2fr_1.2fr_0.7fr] divide-x divide-white/15">
               {([
-                [t.officerLooters, guild.rows.length, ""],
-                [t.officerTradable, guild.value, '×' + fmt(guild.quantity)],
-                [t.officerPersonal, guild.bound.silver, '×' + fmt(guild.bound.bags)],
-                [t.boundTomes, guild.bound.tomes, ""],
+                [t.officerLooters, allInScope.rows.length, ""],
+                [t.officerTradable, allInScope.value, '×' + fmt(allInScope.quantity)],
+                [t.officerPersonal, allInScope.bound.silver, '×' + fmt(allInScope.bound.bags)],
+                [t.boundTomes, allInScope.bound.tomes, ""],
               ] as const).map(([label, amount, units]) => (
                 <div key={label} className="min-w-0 px-3 first:pl-0 last:pr-0 2xl:px-5">
                   <dt className="text-xs text-zinc-300">{label}</dt>
@@ -301,20 +287,11 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
 
       <div className="px-6 pb-5 xl:px-9">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-white/10 py-3 text-[13px] text-zinc-300">
-          <ObjectiveCounter count={snapshot?.chests_opened ?? 0} language={language} disabled={disabled}
-            onChange={(objective_delta) => {
-              if (sample) setSample({ ...sample, chests: Math.max(0, sample.chests + objective_delta) });
-              else void change({ objective_delta });
-            }} />
-          <span title={t.officerCombatHint} className={guild.rows.some(row => row.combat) ? "font-semibold text-crimson" : "text-zinc-300"}>
-            {t.officerCombat} · {fmt(guild.rows.reduce((sum, row) => sum + row.combat, 0))}
+          {!!snapshot?.chests_opened && <span>{t.officerObjectives} · {fmt(snapshot.chests_opened)}</span>}
+          <span title={t.officerCombatHint} className={allInScope.rows.some(row => row.combat) ? "font-semibold text-crimson" : "text-zinc-300"}>
+            {t.officerCombat} · {fmt(allInScope.rows.reduce((sum, row) => sum + row.combat, 0))}
           </span>
           {!demo && <div className="flex flex-wrap items-center gap-4">
-            <label className="flex cursor-pointer items-center gap-2" title={t.officerPhaseHint}>
-              <input type="checkbox" className="accent-sapphire" checked={snapshot?.loot_phase_open ?? false} disabled={disabled}
-                onChange={(event) => void change({ loot_phase_open: event.target.checked })} />
-              {t.officerLootPhase}
-            </label>
             <label className="flex cursor-pointer items-center gap-2">
               <input type="checkbox" className="accent-sapphire" checked={snapshot?.anti_trash ?? true} disabled={disabled}
                 onChange={(event) => void change({ anti_trash: event.target.checked })} />
@@ -323,34 +300,80 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
           </div>}
         </div>
         {offline && <p role="status" className="text-sm text-zinc-200">{t.officerUnavailable}</p>}
-        <section aria-label={showExternal ? t.officerRats : t.officerLooters}>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 py-2">
-            <div className="flex items-center gap-5" role="group" aria-label={t.officerLooters}>
-              <button type="button" className={tab} aria-pressed={!showExternal} onClick={() => setShowExternal(false)}>
-                {t.officerLooters}
+        <section aria-label={tabView === "external" ? t.officerRats : tabView === "allies" ? t.officerAllies : t.officerMyGuild}>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-5" role="group" aria-label={t.officerLooters}>
+              <button
+                type="button"
+                className={tab}
+                aria-pressed={tabView === "guild"}
+                onClick={() => setActiveTab("guild")}
+              >
+                {t.officerMyGuild} ({fmt(myGuild.rows.length)})
               </button>
-              <button type="button" className={tab} aria-pressed={showExternal} onClick={() => setShowExternal(true)}>
-                {t.officerRats} · {fmt(external.rows.length)}
+              {scope === "alliance" && (
+                <button
+                  type="button"
+                  className={tab + " inline-flex items-baseline gap-2"}
+                  aria-pressed={tabView === "allies"}
+                  onClick={() => setActiveTab("allies")}
+                >
+                  <span>{t.officerAllies} ({fmt(allies.rows.length)})</span>
+                  {allies.value > 0 && (
+                    <span className="font-display text-xs font-semibold tabular-nums text-ice">
+                      {formatCompactSilver(allies.value, language)}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                className={tab}
+                aria-pressed={tabView === "external"}
+                onClick={() => setActiveTab("external")}
+              >
+                {t.officerRats} ({fmt(external.rows.length)})
               </button>
             </div>
-            {showExternal && <p className="ml-auto text-right text-xs text-zinc-400">{t.officerRatsNote}</p>}
+            {tabView === "allies" && (allies.value > 0 || allies.bound.silver > 0) && (
+              <div className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-zinc-300 tabular-nums">
+                <span>
+                  {t.officerAlliesSilver}:{" "}
+                  <strong className="font-display text-sm font-semibold text-ice">
+                    {fmt(allies.value)}
+                  </strong>
+                </span>
+                {allies.bound.silver > 0 && (
+                  <span className="text-zinc-400">
+                    · {t.nontradable}:{" "}
+                    <strong className="font-display text-xs font-semibold text-ice">
+                      {fmt(allies.bound.silver)}
+                    </strong>
+                  </span>
+                )}
+              </div>
+            )}
+            {tabView === "external" && <p className="ml-auto text-right text-xs text-zinc-400">{t.officerRatsNote}</p>}
             {visible.unpriced > 0 && <span className="text-xs text-zinc-400">{t.officerUnknownValue} · {fmt(visible.unpriced)}</span>}
           </div>
           {visible.rows.length > 0 && (
-            <div className={looterGrid + " py-2 text-right text-xs text-zinc-400"}>
+            <div className={looterGrid + " px-2 py-2.5 text-right text-[13px] font-medium text-zinc-400"}>
               <span className="col-span-2 text-left">{t.colPlayer}</span>
               <span className="text-left">{t.officerDrop}</span>
               <span>{t.officerTradeSilver}</span>
               <span>{t.nontradable}</span>
             </div>
           )}
-          <LootList key={String(showExternal)} language={language} items={visible.rows} className="text-zinc-200">
-            {row => <Looter key={row.name} row={row} language={language} onInspect={() => setInspected(row.name)} ally={!showExternal && demo?.allies.has(row.name)} />}
+          <LootList key={tabView} language={language} items={visible.rows} className="text-zinc-200">
+            {row => <Looter key={row.name} row={row} language={language} onInspect={() => setInspected(row.name)} ally={tabView === "allies"} />}
           </LootList>
           {selected && <LooterDetails row={selected} language={language} onClose={() => setInspected(undefined)} />}
-          {!showExternal && !guild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
+          {tabView === "guild" && !myGuild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
             {!snapshot ? t.officerWaiting : snapshot.guild_name || snapshot.roster_count ? t.officerNoLoot : t.officerNoGuild}
           </p>}
+          {tabView === "allies" && !allies.rows.length && !offline && (
+            <p className="py-6 text-center text-[13px] text-zinc-400">{t.officerNoAllies}</p>
+          )}
         </section>
       </div>
     </section>

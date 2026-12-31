@@ -5,7 +5,13 @@ import {
   parseEnchantmentFromItemId,
 } from "./albionItems.ts";
 import { formatSilver, TEXT } from "./i18n.ts";
-import type { AuditReport, Language, LiveCombatPlayer } from "../types/pandora";
+import type {
+  AuditItemRecord,
+  AuditReport,
+  DeathLossEntry,
+  Language,
+  LiveCombatPlayer,
+} from "../types/pandora";
 import { boundKind } from "./zvz.ts";
 
 /**
@@ -143,4 +149,62 @@ export function playerSummary(row: PlayerReview, es: boolean) {
 export function appendChestPage(previous: string, page: string) {
   const rows = (previous + "\n" + page).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
   return [...new Set(rows)].join("\n");
+}
+
+export function addCombatLoss(
+  deaths: DeathLossEntry[],
+  item: Pick<
+    AuditItemRecord,
+    "player_name" | "item_id" | "item_name" | "enchantment" | "quality" | "quantity_missing"
+  >,
+): DeathLossEntry[] {
+  if (item.quantity_missing <= 0) return deaths;
+  return [
+    ...deaths,
+    {
+      player: item.player_name,
+      item_id: item.item_id,
+      item_name: item.item_name,
+      enchantment: item.enchantment,
+      quality: item.quality,
+      quantity: item.quantity_missing,
+      kill_event_id: null,
+    },
+  ];
+}
+
+export function matchesCombatLoss(
+  loss: DeathLossEntry,
+  item: Pick<
+    AuditItemRecord,
+    "player_name" | "item_id" | "item_name" | "enchantment" | "quality"
+  >,
+): boolean {
+  if (loss.player.trim().toLowerCase() !== item.player_name.trim().toLowerCase()) {
+    return false;
+  }
+  if ((loss.enchantment ?? 0) !== (item.enchantment ?? 0)) {
+    return false;
+  }
+  const lossQuality = loss.quality ?? null;
+  const itemQuality = item.quality ?? null;
+  if (lossQuality !== null && itemQuality !== null && lossQuality !== itemQuality) {
+    return false;
+  }
+  const lossId = loss.item_id?.trim().toUpperCase();
+  const itemId = item.item_id?.trim().toUpperCase();
+  if (lossId && itemId) {
+    return lossId === itemId;
+  }
+  return loss.item_name.trim().toLowerCase() === item.item_name.trim().toLowerCase();
+}
+
+export function removeCombatLoss(
+  deaths: DeathLossEntry[],
+  item: Pick<
+    AuditItemRecord,
+    "player_name" | "item_id" | "item_name" | "enchantment" | "quality"
+  >,
+): DeathLossEntry[] {
+  return deaths.filter((loss) => !matchesCombatLoss(loss, item));
 }

@@ -135,6 +135,7 @@ pub struct SplitInput {
     pub valuation: ValuationMode,
     #[serde(default)]
     pub expenses: Vec<SplitExpense>,
+    #[serde(default)]
     pub guild_tax_bps: u32,
     #[serde(default, alias = "tax_base")]
     pub repairs_order: RepairsOrder,
@@ -1193,7 +1194,6 @@ mod tests {
             "session_title": "Loot",
             "activity": "zvz",
             "valuation": { "mode": "manual_closed_price", "closed_silver": 5 },
-            "guild_tax_bps": 0,
             "repairs_order": "after_tax",
             "participants": (["caller", "caller", "scout", "excluded"]).map(|role| serde_json::json!({
                 "player_name": role, "role": role,
@@ -1201,6 +1201,7 @@ mod tests {
             })),
         });
         let input: SplitInput = serde_json::from_value(payload.clone()).unwrap();
+        assert_eq!(input.guild_tax_bps, 0);
         let r = calculate_split(&input).unwrap();
         assert_balanced(&r);
         assert_eq!(

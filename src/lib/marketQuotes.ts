@@ -35,7 +35,12 @@ export function sellQuotes(
 ) {
   return (item?.quotes ?? [])
     .filter(q => cities.includes(q.city))
-    .map(q => quoteSide(q, sellOrder, now))
+    .map(q => {
+      const offer = quoteSide(q, sellOrder, now);
+      const reference = sellOrder ? q.craft_sell_reference : undefined;
+      return { ...offer, unitPrice: reference ?? offer.unitPrice, outlier: reference !== undefined };
+    })
     .filter(q => q.unitPrice > 0)
-    .sort((a, b) => Number(a.stale) - Number(b.stale) || b.unitPrice - a.unitPrice);
+    .sort((a, b) => Number(a.stale) - Number(b.stale) ||
+      Number(a.outlier) - Number(b.outlier) || b.unitPrice - a.unitPrice);
 }

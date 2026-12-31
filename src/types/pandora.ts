@@ -578,6 +578,7 @@ export interface CatalogStatus {
 }
 
 export interface CityPriceQuote {
+  craft_sell_reference?: number;
   city: string;
   quality: number;
   sell_quality?: number;
@@ -601,6 +602,14 @@ export interface Resale {
   profit: number;
 }
 
+export interface QualityAvailability {
+  quality: number;
+  active_sell_cities: number;
+  active_buy_cities: number;
+  best_sell_price: number;
+  best_buy_price: number;
+}
+
 export interface ItemMarketComparison {
   item_id: string;
   display_name_en: string;
@@ -609,6 +618,7 @@ export interface ItemMarketComparison {
   supports_quality: boolean;
   supports_enchantment?: boolean;
   quotes: CityPriceQuote[];
+  available_qualities?: QualityAvailability[];
   cheapest_sell_city: string | null;
   cheapest_sell_price: number;
   cheapest_sell_quality?: number;
@@ -922,6 +932,13 @@ export type ListenerConnectionState =
   | "permission_required"
   | "error";
 
+export interface ProfileMismatchInfo {
+  detectedPlayerName?: string | null;
+  detectedServer?: AlbionServer | null;
+  activeProfileName?: string | null;
+  activeServer: AlbionServer;
+}
+
 export interface ListenerStatusPayload {
   enabled: boolean;
   state: ListenerConnectionState;
@@ -937,6 +954,7 @@ export interface ListenerStatusPayload {
   debug_log_path: string | null;
   opcodes_config_path: string | null;
   detected_player_name?: string | null;
+  profile_mismatch?: ProfileMismatchInfo | null;
 }
 
 export interface LiveLootedItem {
@@ -958,6 +976,7 @@ export interface ZvzLoot extends LiveLootedItem {
   source: "pvp" | "chest" | "objective" | "nontradable";
   looted_from: string | null;
   looted_in_combat: boolean;
+  is_ally?: boolean;
 }
 
 export interface ZvzSnapshot {
@@ -967,7 +986,6 @@ export interface ZvzSnapshot {
   guild_name: string | null;
   alliance_name: string | null;
   roster_count: number;
-  loot_phase_open: boolean;
   anti_trash: boolean;
   chests_opened: number;
   objectives: number;
@@ -975,7 +993,7 @@ export interface ZvzSnapshot {
   external_loot: ZvzLoot[];
 }
 
-export type ZvzControls = Partial<Pick<ZvzSnapshot, "scope" | "loot_phase_open" | "anti_trash">> & {
+export type ZvzControls = Partial<Pick<ZvzSnapshot, "scope" | "anti_trash">> & {
   session_id: string;
   objective_delta?: number;
 };

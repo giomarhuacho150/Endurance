@@ -4,13 +4,21 @@ import type { BattlePage, BattleScope, BattleSummaryItem } from "../types/pandor
 type DatedBattle = Pick<BattleSummaryItem, "id" | "start_time" | "end_time" | "total_fame">;
 export type ZvzOrder = "fame" | "recent";
 
-type Headline = Pick<BattleSummaryItem, "id" | "side_a" | "side_b">;
+type Headline = Pick<BattleSummaryItem, "id" | "side_a" | "side_b" | "matchup_label">;
 
 // Rust ranks the sides once. Keep the selected card on the same snapshot
 // as its header even if the cached feed predates the detail response.
 export function battleHeadline(battle: Headline, detail?: Headline | null) {
-  const snapshot = detail?.id === battle.id ? detail : battle;
-  return [snapshot.side_a, snapshot.side_b] as const;
+  // Compare the largest force represented on either side so a valid detail
+  // whose top-ranked side has slightly fewer players than side_b (e.g. 22p/22k
+  // vs 28p/18k) is accepted while a partial detail dropping a zerg is rejected.
+  const detailTop = Math.max(detail?.side_a?.players ?? 0, detail?.side_b?.players ?? 0);
+  const battleTop = Math.max(battle.side_a?.players ?? 0, battle.side_b?.players ?? 0);
+  const snapshot = detail?.id === battle.id &&
+    detailTop >= battleTop &&
+    (detail.side_b || !battle.side_b || detailTop > battleTop)
+    ? detail : battle;
+  return [snapshot.side_a, snapshot.side_b, snapshot.matchup_label] as const;
 }
 
 export function battleTime(battle: DatedBattle) {

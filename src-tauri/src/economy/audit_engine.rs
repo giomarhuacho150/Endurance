@@ -1222,4 +1222,60 @@ timestamp,player,item_name,quantity,item_id,enchantment,quality,estimated_value
             assert_eq!((item.quantity_looted, item.quantity_deposited, item.quantity_missing), (1, 1, 0));
         }
     }
+
+    #[test]
+    fn combat_loss_mark_and_undo_restores_exact_pending_state() {
+        let loot = parse_external_loot_log(
+            "timestamp,player,item_name,quantity,item_id,enchantment,quality,estimated_value\n\
+            2026-04-20 19:00:00,Kaelia,Dagger,1,T8_MAIN_DAGGER@1,1,3,1895000",
+            "Live",
+        );
+        let base = AuditInput {
+            caller_batches: vec![CallerLootBatch {
+                caller_name: "Live".into(),
+                events: loot.events,
+            }],
+            chest_entries: vec![],
+            death_losses: vec![],
+            resolutions: vec![],
+            guild_members: vec!["Kaelia".into()],
+            price_overrides: HashMap::new(),
+            dedupe_window_secs: 5,
+        };
+
+        let before = run_audit(&base);
+        assert_eq!(before.total_estimated_missing_silver, 1_895_000);
+        assert_eq!(before.players[0].total_missing, 1);
+        assert_eq!(before.items[0].status, AuditItemStatus::Missing);
+
+        // Mark lost in combat
+        let mut marked = base.clone();
+        marked.death_losses.push(DeathLossEntry {
+            player: "Kaelia".into(),
+            item_id: Some("T8_MAIN_DAGGER@1".into()),
+            item_name: "Dagger".into(),
+            enchantment: 1,
+            quality: 3,
+            quantity: 1,
+            kill_event_id: None,
+        });
+        let after_mark = run_audit(&marked);
+        assert_eq!(after_mark.total_estimated_missing_silver, 0);
+        assert_eq!(after_mark.players[0].total_missing, 0);
+        assert_eq!(after_mark.players[0].total_lost_on_death, 1);
+        assert_eq!(after_mark.items[0].quantity_lost_on_death, 1);
+        assert_eq!(after_mark.items[0].status, AuditItemStatus::LostOnDeath);
+
+        // Undo combat loss -> restores exact original pending state & missing silver
+        let mut undone = marked;
+        undone.death_losses.clear();
+        let after_undo = run_audit(&undone);
+        assert_eq!(after_undo.total_estimated_missing_silver, before.total_estimated_missing_silver);
+        assert_eq!(after_undo.players[0].total_missing, before.players[0].total_missing);
+        assert_eq!(after_undo.players[0].total_lost_on_death, 0);
+        assert_eq!(after_undo.items[0].quantity_missing, 1);
+        assert_eq!(after_undo.items[0].quantity_lost_on_death, 0);
+        assert_eq!(after_undo.items[0].estimated_missing_value, 1_895_000);
+        assert_eq!(after_undo.items[0].status, AuditItemStatus::Missing);
+    }
 }

@@ -64,7 +64,8 @@ export function createCtaSample(now = Date.now(), scope: ZvzSnapshot["scope"] = 
     for (const [e, ending] of endings.entries()) {
       const i = r * endings.length + e;
       const player_name = root + ending;
-      if (i >= 68) {
+      const is_ally = i >= 68;
+      if (is_ally) {
         if (scope === "guild") continue;
         allies.add(player_name);
       }
@@ -74,7 +75,7 @@ export function createCtaSample(now = Date.now(), scope: ZvzSnapshot["scope"] = 
         guild_loot.push({
           player_name, timestamp_utc, item_id, name_es, name_en, enchantment, quality, quantity,
           estimated_unit_value: unit_price, source: "pvp", looted_from: gear[(i + 2) % gear.length].player_name,
-          looted_in_combat: i === 3 || i === 27 || i === 68,
+          looted_in_combat: i === 3 || i === 27 || i === 68, is_ally,
         });
       }
       if (i % 3 !== 0) {
@@ -82,7 +83,7 @@ export function createCtaSample(now = Date.now(), scope: ZvzSnapshot["scope"] = 
         guild_loot.push({
           player_name, timestamp_utc, item_id, name_es: LOOT_NAMES[item_id].es, name_en: LOOT_NAMES[item_id].en,
           enchantment: 0, quality: 1, quantity: 1 + i % 4, estimated_unit_value: item_id.endsWith("3") ? 25000 : 5000,
-          source: "chest", looted_from: null, looted_in_combat: false,
+          source: "chest", looted_from: null, looted_in_combat: false, is_ally,
         });
       }
       if (i % 4 === 1) {
@@ -91,17 +92,17 @@ export function createCtaSample(now = Date.now(), scope: ZvzSnapshot["scope"] = 
         guild_loot.push({
           player_name, timestamp_utc, item_id, name_es: LOOT_NAMES[item_id].es, name_en: LOOT_NAMES[item_id].en,
           enchantment: 0, quality: 1, quantity, estimated_unit_value: 0, nontradable_silver: quantity * 50000,
-          source: "nontradable", looted_from: null, looted_in_combat: false,
+          source: "nontradable", looted_from: null, looted_in_combat: false, is_ally,
         });
       }
     }
   }
   return {
     session_id: "local-cta", revision: 1, scope, guild_name: "Valle de Ceniza",
-    alliance_name: "Vanguardia", allies, roster_count: 68 + allies.size, loot_phase_open: false, anti_trash: true,
+    alliance_name: "Vanguardia", allies, roster_count: 68 + allies.size, anti_trash: true,
     chests_opened: 3, objectives: 3, guild_loot,
     external_loot: ["Vesper", "Duskveil", "Corvin"].map((player_name, i) => ({
-      ...guild_loot[i * 3], player_name, looted_in_combat: false,
+      ...guild_loot[i * 3], player_name, looted_in_combat: false, is_ally: false,
     })),
   } satisfies ZvzSnapshot & { allies: Set<string> };
 }

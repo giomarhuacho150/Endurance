@@ -54,6 +54,7 @@ import {
   activityLabel,
   formatCompactSilver,
   formatSilver,
+  serverLabel,
   TEXT,
 } from "../lib/i18n";
 import {
@@ -67,6 +68,7 @@ import {
   loadLiveSession,
   mergeSession,
   normalizeLiveSession,
+  sameProfileMismatch,
   saveLiveSession,
   subscribeCombatLootUpdates,
   subscribeListenerStatus,
@@ -95,8 +97,19 @@ import type {
 interface CombatLootViewProps {
   language: Language;
   server?: AlbionServer;
+  activePlayerName?: string | null;
+  captureAdapter?: string | null;
   activeProfile: GuildProfile | null;
   playerSnapshot: PlayerProfileSnapshot | null;
+  onSwitchToDetectedProfile?: (
+    targetServer: AlbionServer,
+    detectedName: string | null,
+  ) => Promise<boolean>;
+  onCaptureSaved?: (patch: {
+    live_capture_enabled: boolean;
+    capture_adapter: string | null;
+    capture_debug_log: boolean;
+  }) => void;
   onOpenSettings?: () => void;
   onAuditReady?: (summary: {
     totalPlayers: number;
@@ -157,8 +170,12 @@ function shiftUtcHHMM(hhmm: string, deltaHours: number): string {
 export function CombatLootView({
   language,
   server,
+  activePlayerName,
+  captureAdapter = null,
   activeProfile,
   playerSnapshot,
+  onSwitchToDetectedProfile,
+  onCaptureSaved,
   onOpenSettings,
   onAuditReady,
   onNotify,
@@ -234,7 +251,8 @@ export function CombatLootView({
         const next = frame.status;
         setListenerStatus(prev => prev?.state === next.state && prev.adapter_id === next.adapter_id &&
           prev.debug_log_enabled === next.debug_log_enabled && prev.diagnostic?.needs_permission === next.diagnostic?.needs_permission &&
-          prev.diagnostic?.os === next.diagnostic?.os ? prev : next);
+          prev.diagnostic?.os === next.diagnostic?.os &&
+          sameProfileMismatch(prev.profile_mismatch, next.profile_mismatch) ? prev : next);
       }
       if ((frame.session ?? sessionRef.current).status === "active") setNowMs(Date.now());
     }
@@ -336,6 +354,7 @@ export function CombatLootView({
   useDismissLayer(chestModalOpen, () => setChestModalOpen(false));
   const studioOpen = split !== null;
   const [busy, setBusy] = useState(false);
+  const [resolvingMismatch, setResolvingMismatch] = useState(false);
   const capturePending = useRef(false);
   const [enablingCapture, setEnablingCapture] = useState(false);
   const [copiedSummary, setCopiedSummary] = useState(false);
@@ -779,12 +798,18 @@ export function CombatLootView({
     capturePending.current = true;
     setEnablingCapture(true);
     try {
+      const preferredAdapter = captureAdapter ?? null;
       const next = await api.configureLiveCapture({
         enabled: true,
-        adapter_id: listenerStatus?.adapter_id ?? null,
+        adapter_id: preferredAdapter,
         debug_log_enabled: listenerStatus?.debug_log_enabled ?? false,
       });
       setListenerStatus(next);
+      onCaptureSaved?.({
+        live_capture_enabled: next.enabled,
+        capture_adapter: preferredAdapter,
+        capture_debug_log: next.debug_log_enabled,
+      });
       if (
         (next.state === "permission_required" || next.state === "error") &&
         onOpenSettings
@@ -999,6 +1024,49 @@ export function CombatLootView({
 
   const activeZone = liveCombatLoot?.zone_name ?? session.zoneName;
   const inParty = !!liveCombatLoot?.party_members.length;
+  const profileMismatch =
+    session.profileMismatch ?? listenerStatus?.profile_mismatch ?? null;
+
+  async function handleSwitchDetectedProfile() {
+    if (!profileMismatch || resolvingMismatch) return;
+    setResolvingMismatch(true);
+    try {
+      const targetServer = profileMismatch.detectedServer ?? profileMismatch.activeServer;
+      const detectedName = profileMismatch.detectedPlayerName ?? null;
+      const targetLabel = detectedName ?? serverLabel(targetServer, language);
+      if (onSwitchToDetectedProfile) {
+        const switched = await onSwitchToDetectedProfile(targetServer, detectedName);
+        if (switched) {
+          onNotify(t.captureMismatchSwitched.replace("{target}", targetLabel));
+          return;
+        }
+      }
+      const snap = await api.adoptDetectedCapture();
+      handleSessionEnded(snap);
+      onNotify(t.captureMismatchSeparated.replace("{target}", targetLabel));
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setResolvingMismatch(false);
+    }
+  }
+
+  async function handleStartSeparateDetectedSession() {
+    if (!profileMismatch || resolvingMismatch) return;
+    setResolvingMismatch(true);
+    try {
+      const targetServer = profileMismatch.detectedServer ?? profileMismatch.activeServer;
+      const targetLabel =
+        profileMismatch.detectedPlayerName ?? serverLabel(targetServer, language);
+      const snap = await api.adoptDetectedCapture();
+      handleSessionEnded(snap);
+      onNotify(t.captureMismatchSeparated.replace("{target}", targetLabel));
+    } catch (err) {
+      onNotify(String(err));
+    } finally {
+      setResolvingMismatch(false);
+    }
+  }
 
   function renderLiveStatusCluster(showSessionReset: boolean) {
     return (
@@ -1805,6 +1873,63 @@ export function CombatLootView({
           </button>
         ) : renderLiveStatusCluster(subTab !== "party")}
       </div>
+
+      {profileMismatch && (
+        <div
+          role="status"
+          className="pandora-glass mt-3 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300/25 bg-amber-400/[0.07] px-4 py-2.5 text-[13px] text-zinc-100"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+            <ShieldAlert className="h-4 w-4 shrink-0 text-amber-300" aria-hidden />
+            <p className="min-w-0 leading-snug text-zinc-200">
+              {t.captureMismatchBanner
+                .replace(
+                  "{name}",
+                  profileMismatch.detectedPlayerName ||
+                    t.captureMismatchUnknownPlayer,
+                )
+                .replace(
+                  "{server}",
+                  serverLabel(
+                    profileMismatch.detectedServer ?? profileMismatch.activeServer,
+                    language,
+                  ),
+                )
+                .replace(
+                  "{activeProfile}",
+                  profileMismatch.activeProfileName ||
+                    activePlayerName ||
+                    serverLabel(server ?? profileMismatch.activeServer, language),
+                )}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={resolvingMismatch}
+              onClick={() => void handleSwitchDetectedProfile()}
+              className="wl-pearl-action rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+            >
+              {t.captureMismatchSwitch.replace(
+                "{target}",
+                profileMismatch.detectedPlayerName ||
+                  serverLabel(
+                    profileMismatch.detectedServer ?? profileMismatch.activeServer,
+                    language,
+                  ),
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={resolvingMismatch}
+              onClick={() => void handleStartSeparateDetectedSession()}
+              className="wl-btn-secondary rounded-lg px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+            >
+              {t.captureMismatchSeparate}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div key={subTab} className="flex min-h-0 flex-1 flex-col">
         {subTab === "solo" ? (

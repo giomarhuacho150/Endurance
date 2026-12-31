@@ -339,6 +339,13 @@ export const api = {
       listener_status: ListenerStatusPayload;
     }>("cmd_reset_live_session"),
 
+  adoptDetectedCapture: () =>
+    invoke<{
+      session: Partial<LiveSessionState>;
+      combat_loot: CombatLootLiveUpdate;
+      listener_status: ListenerStatusPayload;
+    }>("cmd_adopt_detected_capture"),
+
   getAuditSprite: (itemId: string, quality: number) =>
     invoke<ArrayBuffer>("cmd_get_audit_sprite", { itemId, quality }),
 

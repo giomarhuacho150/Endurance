@@ -902,6 +902,65 @@ function PandoraClient() {
     return result;
   }
 
+  async function handleSwitchToDetectedProfile(
+    targetServer: AlbionServer,
+    detectedName: string | null,
+  ): Promise<boolean> {
+    const cleanName = detectedName?.trim() || null;
+    if (cleanName) {
+      const matched = savedProfiles.find(
+        (profile) =>
+          profile.server === targetServer &&
+          profile.playerName.toLowerCase() === cleanName.toLowerCase(),
+      );
+      if (matched) {
+        const nextSessions = { ...(config.region_sessions ?? {}) };
+        nextSessions[matched.server] = {
+          player_name: matched.playerName,
+          player_id: matched.playerId,
+          player_main_weapon: matched.mainWeaponId,
+        };
+        const scopedAvatar = resolveCustomPlayerAvatar(config, matched.playerName);
+        setSavedProfiles((prev) =>
+          upsertSavedProfile(prev, { ...matched, lastUsedAtMs: Date.now() }),
+        );
+        await handleSaveConfig({
+          ...config,
+          active_server: matched.server,
+          player_name: matched.playerName,
+          player_id: matched.playerId,
+          player_main_weapon: matched.mainWeaponId,
+          player_avatar: scopedAvatar,
+          region_sessions: nextSessions,
+        });
+        return true;
+      }
+      const synced = await handleSyncPlayer(targetServer, cleanName, null, {
+        silentErrorToast: true,
+      });
+      if (synced.ok) return true;
+    }
+    // Fallback when Killboard is offline / character not yet indexed or only server changed:
+    // switch active server if no name or start isolated detected capture cleanly.
+    if (!cleanName && targetServer !== config.active_server) {
+      const targetSession = (config.region_sessions ?? {})[targetServer] ?? null;
+      const nextAvatar = targetSession
+        ? resolveCustomPlayerAvatar(config, targetSession.player_name)
+        : null;
+      await handleSaveConfig({
+        ...config,
+        active_server: targetServer,
+        player_name: targetSession?.player_name ?? null,
+        player_id: targetSession?.player_id ?? null,
+        player_main_weapon: targetSession?.player_main_weapon ?? null,
+        player_avatar: nextAvatar,
+      });
+      return true;
+    }
+    await api.adoptDetectedCapture();
+    return false;
+  }
+
   const handleMarkNotificationRead = useCallback((id: string) => {
     setNotifications((prev) => {
       const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
@@ -1078,8 +1137,12 @@ function PandoraClient() {
                     key={activeServer + ":" + activePlayerId}
                     language={config.language}
                     server={activeServer}
+                    activePlayerName={activePlayerName}
+                    captureAdapter={config.capture_adapter ?? null}
                     activeProfile={activeProfile}
                     playerSnapshot={playerSnapshot}
+                    onSwitchToDetectedProfile={handleSwitchToDetectedProfile}
+                    onCaptureSaved={(patch) => setConfig((prev) => ({ ...prev, ...patch }))}
                     onOpenSettings={handleOpenCaptureSettings}
                     onAuditReady={handlePartyAuditReady}
                     onNotify={notify}

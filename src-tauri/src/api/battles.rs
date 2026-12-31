@@ -1260,175 +1260,59 @@ fn format_side_headline(side: &BattleSideSummary) -> String {
     }
 }
 
-fn parse_battle_object(
-    obj: &serde_json::Map<String, Value>,
-    player_guild_id: Option<&str>,
-) -> Option<ParsedBattleCore> {
-    let id = val_i64(obj, &["id", "Id"]);
-    if id <= 0 {
-        return None;
-    }
+fn force_stats(key: String, row: &serde_json::Map<String, Value>) -> Option<BattleGuildStat> {
+    let count = ["players", "Players", "count", "Count", "playerCount", "PlayerCount",
+        "totalPlayers", "TotalPlayers"].into_iter().map(|field| match row.get(field) {
+            Some(Value::Array(entries)) => entries.len(),
+            Some(Value::Object(entries)) => entries.len(),
+            _ => val_u32(row, &[field]) as usize,
+        }).max().unwrap_or_default();
+    Some(BattleGuildStat {
+        guild_id: val_opt_str(row, &["id", "Id"]).unwrap_or(key),
+        guild_name: val_opt_str(row, &["name", "Name", "guildName", "GuildName"])?,
+        alliance_id: val_opt_str(row, &["allianceId", "AllianceId"]),
+        alliance_name: val_opt_str(row, &["alliance", "Alliance", "allianceName", "AllianceName"]),
+        players: count,
+        kills: val_u32(row, &["kills", "Kills"]),
+        deaths: val_u32(row, &["deaths", "Deaths"]),
+        kill_fame: val_i64(row, &["killFame", "KillFame"]).max(0),
+        kd_ratio: 0.0,
+    })
+}
 
-    let start_time = val_str(obj, &["startTime", "StartTime"]);
-    let end_time = val_str(obj, &["endTime", "EndTime"]);
-    let duration_secs = compute_duration_secs(&start_time, &end_time);
-    let total_fame = val_i64(obj, &["totalFame", "TotalFame"]).max(0);
-    let total_kills = val_u32(obj, &["totalKills", "TotalKills"]);
+// Composite side dominance score (60% players, 25% kills, 15% kill fame)
+// using exact integer math so inflated low-impact alliances never bury a
+// clearly dominant guild, while tiny bomb squads cannot displace real zergs.
+fn side_dominance_score(
+    players: usize,
+    kills: u32,
+    kill_fame: i64,
+    max_players: usize,
+    max_kills: u32,
+    max_fame: i64,
+) -> u128 {
+    const SCALE: u128 = 1_000_000;
+    let p = (players as u128)
+        .saturating_mul(SCALE)
+        .checked_div(max_players.max(1) as u128)
+        .unwrap_or(0);
+    let k = (u128::from(kills))
+        .saturating_mul(SCALE)
+        .checked_div(u128::from(max_kills.max(1)))
+        .unwrap_or(0);
+    let f = (kill_fame.max(0) as u128)
+        .saturating_mul(SCALE)
+        .checked_div(max_fame.max(1) as u128)
+        .unwrap_or(0);
+    p.saturating_mul(60)
+        .saturating_add(k.saturating_mul(25))
+        .saturating_add(f.saturating_mul(15))
+}
 
-    // 1. Parse players map/array
-    let raw_players = collect_object_entries(obj.get("players").or_else(|| obj.get("Players")));
-    let mut players: Vec<BattlePlayerMvp> = Vec::with_capacity(raw_players.len());
-    let mut players_by_guild_id: HashMap<String, usize> = HashMap::new();
-    let mut players_by_guild_name: HashMap<String, usize> = HashMap::new();
-
-    for (map_key, p_obj) in raw_players {
-        let p_id = val_opt_str(p_obj, &["id", "Id"]).unwrap_or(map_key);
-        let p_name = val_str(p_obj, &["name", "Name"]);
-        if p_name.is_empty() {
-            continue;
-        }
-        let guild_id = val_opt_str(p_obj, &["guildId", "GuildId"]);
-        let guild_name = val_opt_str(p_obj, &["guildName", "GuildName"]);
-        let alliance_name = val_opt_str(p_obj, &["allianceName", "AllianceName", "alliance"]);
-        let kills = val_u32(p_obj, &["kills", "Kills"]);
-        let deaths = val_u32(p_obj, &["deaths", "Deaths"]);
-        let kill_fame = val_i64(p_obj, &["killFame", "KillFame"]).max(0);
-
-        if let Some(ref gid) = guild_id {
-            *players_by_guild_id.entry(gid.to_ascii_lowercase()).or_insert(0) += 1;
-        }
-        if let Some(ref gname) = guild_name {
-            *players_by_guild_name
-                .entry(gname.to_ascii_lowercase())
-                .or_insert(0) += 1;
-        }
-
-        players.push(BattlePlayerMvp {
-            id: p_id,
-            name: p_name,
-            guild_id,
-            guild_name,
-            alliance_name,
-            kills,
-            deaths,
-            kill_fame,
-        });
-    }
-
-    // 2. Parse guilds map/array
-    let raw_guilds = collect_object_entries(obj.get("guilds").or_else(|| obj.get("Guilds")));
-    let mut guilds: Vec<BattleGuildStat> = Vec::with_capacity(raw_guilds.len());
-    let mut alliance_set: BTreeMap<String, String> = BTreeMap::new();
-    let mut contains_player_guild = player_guild_id.is_some_and(|id| {
-        !id.is_empty() && players.iter().any(|p| p.guild_id.as_deref() == Some(id))
-    });
-
-    for (map_key, g_obj) in raw_guilds {
-        let guild_id = val_opt_str(g_obj, &["id", "Id"]).unwrap_or(map_key);
-        let guild_name = val_str(g_obj, &["name", "Name"]);
-        if guild_name.is_empty() {
-            continue;
-        }
-        let alliance_id = val_opt_str(g_obj, &["allianceId", "AllianceId"]);
-        let alliance_name = val_opt_str(g_obj, &["alliance", "allianceName", "AllianceName"]);
-        let kills = val_u32(g_obj, &["kills", "Kills"]);
-        let deaths = val_u32(g_obj, &["deaths", "Deaths"]);
-        let kill_fame = val_i64(g_obj, &["killFame", "KillFame"]).max(0);
-
-        let counted_players = players_by_guild_id
-            .get(&guild_id.to_ascii_lowercase())
-            .copied()
-            .or_else(|| {
-                players_by_guild_name
-                    .get(&guild_name.to_ascii_lowercase())
-                    .copied()
-            })
-            .unwrap_or_else(|| val_u32(g_obj, &["count", "players", "playerCount"]) as usize);
-
-        if let Some(target_gid) = player_guild_id {
-            if !target_gid.is_empty() && guild_id == target_gid {
-                contains_player_guild = true;
-            }
-        }
-        if let Some(ref ally) = alliance_name {
-            alliance_set
-                .entry(ally.to_ascii_lowercase())
-                .or_insert_with(|| ally.clone());
-        }
-
-        let kd_ratio = if deaths == 0 {
-            f64::from(kills)
-        } else {
-            ((f64::from(kills) / f64::from(deaths)) * 100.0).round() / 100.0
-        };
-
-        guilds.push(BattleGuildStat {
-            guild_id,
-            guild_name,
-            alliance_id,
-            alliance_name,
-            players: counted_players,
-            kills,
-            deaths,
-            kd_ratio,
-            kill_fame,
-        });
-    }
-
-    // If the payload omitted guilds map but had players with guild names, synthesize guild rows.
-    if guilds.is_empty() && !players.is_empty() {
-        let mut by_guild: HashMap<String, BattleGuildStat> = HashMap::new();
-        for p in &players {
-            let gname = p
-                .guild_name
-                .clone()
-                .unwrap_or_else(|| "Sin gremio".to_string());
-            let gid = p.guild_id.clone().unwrap_or_else(|| gname.clone());
-            let entry = by_guild
-                .entry(gid.to_ascii_lowercase())
-                .or_insert_with(|| BattleGuildStat {
-                    guild_id: gid,
-                    guild_name: gname,
-                    alliance_id: None,
-                    alliance_name: p.alliance_name.clone(),
-                    players: 0,
-                    kills: 0,
-                    deaths: 0,
-                    kd_ratio: 0.0,
-                    kill_fame: 0,
-                });
-            entry.players += 1;
-            entry.kills = entry.kills.saturating_add(p.kills);
-            entry.deaths = entry.deaths.saturating_add(p.deaths);
-            entry.kill_fame = entry.kill_fame.saturating_add(p.kill_fame);
-        }
-        for g in by_guild.values_mut() {
-            g.kd_ratio = if g.deaths == 0 {
-                f64::from(g.kills)
-            } else {
-                ((f64::from(g.kills) / f64::from(g.deaths)) * 100.0).round() / 100.0
-            };
-        }
-        guilds = by_guild.into_values().collect();
-    }
-
-    // Also harvest alliances map names if any extra alliances exist.
-    for (_, a_obj) in collect_object_entries(obj.get("alliances")) {
-        if let Some(name) = val_opt_str(a_obj, &["name", "Name"]) {
-            alliance_set
-                .entry(name.to_ascii_lowercase())
-                .or_insert(name);
-        }
-    }
-
-    guilds.sort_by(|a, b| {
-        b.kill_fame
-            .cmp(&a.kill_fame)
-            .then_with(|| b.players.cmp(&a.players))
-            .then_with(|| b.kills.cmp(&a.kills))
-    });
-
-    // 3. Aggregate opposing factions (alliance-grouped or independent guilds) for Side A vs Side B
+fn ranked_forces(
+    guilds: &[BattleGuildStat],
+    alliances: &[BattleGuildStat],
+) -> Vec<BattleSideSummary> {
     struct SideAcc<'a> {
         primary: &'a BattleGuildStat,
         guilds_count: usize,
@@ -1439,7 +1323,7 @@ fn parse_battle_object(
     }
 
     let mut side_map: HashMap<String, SideAcc> = HashMap::new();
-    for g in &guilds {
+    for g in guilds {
         let side_key = match &g.alliance_name {
             Some(ally) if !ally.is_empty() => format!("ally:{}", ally.to_ascii_lowercase()),
             _ => format!("guild:{}", g.guild_id.to_ascii_lowercase()),
@@ -1465,6 +1349,27 @@ fn parse_battle_object(
         }
     }
 
+    // A summary may include more participants than its partial guild breakdown.
+    // Keep the strongest named guild as representative and never add totals twice.
+    for alliance in alliances {
+        let key = format!("ally:{}", alliance.guild_name.to_ascii_lowercase());
+        if alliance.players == 0 && !side_map.contains_key(&key) {
+            continue;
+        }
+        let acc = side_map.entry(key).or_insert(SideAcc {
+            primary: alliance,
+            guilds_count: 0,
+            players: 0,
+            kills: 0,
+            deaths: 0,
+            kill_fame: 0,
+        });
+        acc.players = acc.players.max(alliance.players);
+        acc.kills = acc.kills.max(alliance.kills);
+        acc.deaths = acc.deaths.max(alliance.deaths);
+        acc.kill_fame = acc.kill_fame.max(alliance.kill_fame);
+    }
+
     let mut sides: Vec<BattleSideSummary> = side_map
         .into_values()
         .map(|acc| {
@@ -1483,16 +1388,169 @@ fn parse_battle_object(
         })
         .collect();
 
+    let max_players = sides.iter().map(|s| s.players).max().unwrap_or(1).max(1);
+    let max_kills = sides.iter().map(|s| s.kills).max().unwrap_or(1).max(1);
+    let max_fame = sides.iter().map(|s| s.kill_fame).max().unwrap_or(1).max(1);
+
     sides.sort_by(|a, b| {
-        headline_rank(a.players, a.kills, a.kill_fame, &a.primary_guild_name)
-            .cmp(&headline_rank(b.players, b.kills, b.kill_fame, &b.primary_guild_name))
+        let score_a = side_dominance_score(
+            a.players,
+            a.kills,
+            a.kill_fame,
+            max_players,
+            max_kills,
+            max_fame,
+        );
+        let score_b = side_dominance_score(
+            b.players,
+            b.kills,
+            b.kill_fame,
+            max_players,
+            max_kills,
+            max_fame,
+        );
+        score_b
+            .cmp(&score_a)
+            .then_with(|| {
+                headline_rank(a.players, a.kills, a.kill_fame, &a.primary_guild_name)
+                    .cmp(&headline_rank(b.players, b.kills, b.kill_fame, &b.primary_guild_name))
+            })
+            .then_with(|| a.label.cmp(&b.label))
     });
 
-    let total_players = if !players.is_empty() {
-        players.len()
-    } else {
-        guilds.iter().map(|g| g.players).fold(0, |sum, n| n.saturating_add(sum))
-    }.max(val_u32(obj, &["playerCount", "PlayerCount", "totalPlayers", "TotalPlayers"]) as usize);
+    sides
+}
+
+fn parse_battle_object(
+    obj: &serde_json::Map<String, Value>,
+    player_guild_id: Option<&str>,
+) -> Option<ParsedBattleCore> {
+    let id = val_i64(obj, &["id", "Id"]);
+    if id <= 0 {
+        return None;
+    }
+
+    let start_time = val_str(obj, &["startTime", "StartTime"]);
+    let end_time = val_str(obj, &["endTime", "EndTime"]);
+    let duration_secs = compute_duration_secs(&start_time, &end_time);
+    let total_fame = val_i64(obj, &["totalFame", "TotalFame"]).max(0);
+    let total_kills = val_u32(obj, &["totalKills", "TotalKills"]);
+
+    let mut alliances = Vec::new();
+    let mut alliance_names = HashMap::new();
+    for (key, row) in collect_object_entries(obj.get("alliances").or_else(|| obj.get("Alliances"))) {
+        if let Some(mut alliance) = force_stats(key, row) {
+            alliance_names.insert(
+                alliance.guild_id.to_ascii_lowercase(),
+                alliance.guild_name.clone(),
+            );
+            alliance.alliance_name = Some(alliance.guild_name.clone());
+            alliances.push(alliance);
+        }
+    }
+
+    let mut guilds = Vec::new();
+    let mut by_id = HashMap::new();
+    let mut by_name = HashMap::new();
+    for (key, row) in collect_object_entries(obj.get("guilds").or_else(|| obj.get("Guilds"))) {
+        if let Some(mut guild) = force_stats(key, row) {
+            if let Some(aid) = guild.alliance_id.as_ref() {
+                let aid_key = aid.to_ascii_lowercase();
+                if let Some(name) = alliance_names.get(&aid_key) {
+                    guild.alliance_name = Some(name.clone());
+                } else if let Some(ref name) = guild.alliance_name {
+                    alliance_names.insert(aid_key, name.clone());
+                }
+            }
+            by_id.insert(guild.guild_id.to_ascii_lowercase(), guilds.len());
+            by_name.insert(guild.guild_name.to_ascii_lowercase(), guilds.len());
+            guilds.push(guild);
+        }
+    }
+
+    // Reconcile each participant once, even when some rows only carry the guild name.
+    // Keep roster totals separate so a partial roster cannot shrink a reported force.
+    let raw_players = collect_object_entries(obj.get("players").or_else(|| obj.get("Players")));
+    let mut players = Vec::with_capacity(raw_players.len());
+    let mut roster = vec![(0usize, 0u32, 0u32, 0i64); guilds.len()];
+    for (key, row) in raw_players {
+        let guild_id = val_opt_str(row, &["guildId", "GuildId"]);
+        let guild_name = val_opt_str(row, &["guildName", "GuildName"]);
+        let alliance_id = val_opt_str(row, &["allianceId", "AllianceId"]);
+        let alliance_name = alliance_id
+            .as_ref()
+            .and_then(|id| alliance_names.get(&id.to_ascii_lowercase()))
+            .cloned()
+            .or_else(|| val_opt_str(row, &["allianceName", "AllianceName", "alliance", "Alliance"]));
+        let kills = val_u32(row, &["kills", "Kills"]);
+        let deaths = val_u32(row, &["deaths", "Deaths"]);
+        let kill_fame = val_i64(row, &["killFame", "KillFame"]).max(0);
+        let mut index = guild_id
+            .as_ref()
+            .and_then(|id| by_id.get(&id.to_ascii_lowercase()))
+            .copied();
+        if let Some(name) = &guild_name {
+            let normalized = name.to_ascii_lowercase();
+            index = Some(index.or_else(|| by_name.get(&normalized).copied()).unwrap_or_else(|| {
+                let i = guilds.len();
+                by_name.insert(normalized, i);
+                guilds.push(BattleGuildStat {
+                    guild_id: guild_id.clone().unwrap_or_else(|| name.clone()),
+                    guild_name: name.clone(),
+                    alliance_id: alliance_id.clone(),
+                    alliance_name: alliance_name.clone(),
+                    players: 0, kills: 0, deaths: 0, kill_fame: 0, kd_ratio: 0.0,
+                });
+                roster.push((0, 0, 0, 0));
+                i
+            }));
+        }
+        if let Some(i) = index {
+            if let Some(id) = &guild_id {
+                by_id.insert(id.to_ascii_lowercase(), i);
+            }
+            if guilds[i].alliance_name.is_none() {
+                guilds[i].alliance_name.clone_from(&alliance_name);
+            }
+            let stats = &mut roster[i];
+            stats.0 += 1;
+            stats.1 = stats.1.saturating_add(kills);
+            stats.2 = stats.2.saturating_add(deaths);
+            stats.3 = stats.3.saturating_add(kill_fame);
+        }
+        if let Some(name) = val_opt_str(row, &["name", "Name"]) {
+            players.push(BattlePlayerMvp {
+                id: val_opt_str(row, &["id", "Id"]).unwrap_or(key),
+                name, guild_id, guild_name, alliance_name, kills, deaths, kill_fame,
+            });
+        }
+    }
+    let contains_player_guild = player_guild_id.is_some_and(|id| {
+        !id.is_empty()
+            && (by_id.contains_key(&id.to_ascii_lowercase())
+                || players
+                    .iter()
+                    .any(|p| p.guild_id.as_deref().is_some_and(|gid| gid.eq_ignore_ascii_case(id))))
+    });
+    let mut alliance_set = BTreeMap::new();
+    for name in alliance_names.into_values() {
+        alliance_set.insert(name.to_ascii_lowercase(), name);
+    }
+    for (g, (count, kills, deaths, fame)) in guilds.iter_mut().zip(roster) {
+        g.players = g.players.max(count);
+        if g.kills == 0 { g.kills = kills; }
+        if g.deaths == 0 { g.deaths = deaths; }
+        if g.kill_fame == 0 { g.kill_fame = fame; }
+        g.kd_ratio = (f64::from(g.kills) / f64::from(g.deaths.max(1)) * 100.0).round() / 100.0;
+        if let Some(name) = &g.alliance_name {
+            alliance_set.insert(name.to_ascii_lowercase(), name.clone());
+        }
+    }
+    guilds.sort_by_key(|g| Reverse((g.kill_fame, g.players, g.kills)));
+    let sides = ranked_forces(&guilds, &alliances);
+    let total_players = sides.iter().map(|s| s.players).fold(0usize, usize::saturating_add)
+        .max(players.len())
+        .max(val_u32(obj, &["playerCount", "PlayerCount", "totalPlayers", "TotalPlayers"]) as usize);
 
     let side_a = sides.first().cloned();
     let side_b = sides.get(1).cloned();
@@ -2097,11 +2155,11 @@ mod tests {
 
     #[test]
     fn sidebar_and_detail_use_the_same_headline_for_tied_guilds() {
-        let raw = r#"{"id":28,"guilds":{
-            "a":{"name":"VATOS LOCOS","players":28,"kills":7,"killFame":2890000},
+        let raw = r#"{"id":28,"players":[{"name":"P","guildId":"b"}],"guilds":{
+            "a":{"name":"VATOS LOCOS","players":28,"kills":9,"killFame":2690000},
             "b":{"name":"EL WEBO MIO","players":28,"kills":18,"killFame":6490000}
         }}"#;
-        for battle in [raw.to_string(), raw.replace("2890000", "9990000")] {
+        for battle in [raw.to_string(), raw.replace("2690000", "9990000")] {
             let list = parse_battles_list_json(&format!("[{battle}]"), None).unwrap();
             let detail = parse_battle_detail_json(&battle, AlbionServer::Americas).unwrap();
             assert_eq!(list[0].matchup_label, "EL WEBO MIO vs VATOS LOCOS");
@@ -2109,6 +2167,34 @@ mod tests {
             assert_eq!(list[0].side_a, detail.side_a);
             assert_eq!(list[0].side_b, detail.side_b);
         }
+    }
+
+    #[test]
+    fn dominant_alliance_survives_partial_guild_and_player_maps() {
+        let raw = r#"{"id":190,"alliances":{"m":{"name":"MUDOS","players":281}},
+            "guilds":{
+                "f":{"name":"Fores","allianceId":"m","playerCount":190,"kills":282,"killFame":172900000},
+                "c":{"name":"Commotion","alliance":"MUDOS","players":52},
+                "i":{"name":"iFures","players":54,"killFame":14000000},
+                "s":{"name":"Smogg","players":22}
+            },
+            "players":[{"name":"P","guildId":"f"},{"name":"Q","guildName":"Fores"}]
+        }"#;
+        let mut battle: Value = serde_json::from_str(raw).unwrap();
+        for n in 0..39 {
+            battle["players"].as_array_mut().unwrap().push(serde_json::json!({
+                "name":format!("D{n}"), "guildName":"Dondfaib", "allianceId":"m"
+            }));
+        }
+        let list = parse_battles_list_json(&format!("[{battle}]"), None).unwrap();
+        let detail = parse_battle_detail_json(&battle.to_string(), AlbionServer::Americas).unwrap();
+        assert_eq!(list[0].matchup_label, "[MUDOS] Fores vs iFures");
+        assert_eq!(list[0].side_a, detail.side_a);
+        assert_eq!(list[0].side_b, detail.side_b);
+        let first = detail.side_a.unwrap();
+        assert_eq!((first.guilds_count, first.players, first.kills, first.kill_fame), (3, 281, 282, 172_900_000));
+        assert_eq!(detail.guilds[0].players, 190);
+        assert_eq!(detail.total_players, 357);
     }
 
     #[test]
@@ -2368,5 +2454,106 @@ mod tests {
             .expect("cached events");
         assert_eq!(cached.len(), 2);
         assert_eq!(cached[0].event_id, 9002);
+    }
+
+    #[test]
+    fn real_battle_1_never_omits_number_one_guild_bloody_things_behind_daemon() {
+        // Real Battle 1 (solo): Bloody Things leads in every metric (39p, 52k, 24.29M)
+        // over Catadores de Toto (32p, 50k, 21.69M) and DAEMON (26p, 11k, 7.17M).
+        let solo_raw = r#"{
+            "id": 9101,
+            "guilds": {
+                "bt": { "name": "Bloody Things", "players": 39, "kills": 52, "deaths": 18, "killFame": 24290000 },
+                "ct": { "name": "Catadores de Toto", "players": 32, "kills": 50, "deaths": 22, "killFame": 21690000 },
+                "dm": { "name": "DAEMON", "players": 26, "kills": 11, "deaths": 31, "killFame": 7170000 }
+            }
+        }"#;
+        let list = parse_battles_list_json(&format!("[{solo_raw}]"), None).unwrap();
+        let detail = parse_battle_detail_json(solo_raw, AlbionServer::Americas).unwrap();
+        assert_eq!(list[0].matchup_label, "Bloody Things vs Catadores de Toto");
+        assert_eq!(detail.matchup_label, list[0].matchup_label);
+        assert_eq!(detail.side_a.as_ref().unwrap().primary_guild_name, "Bloody Things");
+        assert_eq!(detail.side_b.as_ref().unwrap().primary_guild_name, "Catadores de Toto");
+
+        // Real Battle 1 (alliance headcount inflation): even when Catadores and DAEMON sit
+        // inside multi-guild alliances whose raw headcount exceeds 39 players, Bloody Things
+        // (39p, 52k, 24.29M) must still beat DAEMON's low-impact alliance (42p, 14k, 7.8M).
+        let allied_raw = r#"{
+            "id": 9102,
+            "alliances": {
+                "a1": { "name": "TOTO", "players": 44, "kills": 54, "killFame": 22500000 },
+                "a2": { "name": "DMN", "players": 42, "kills": 14, "killFame": 7800000 }
+            },
+            "guilds": {
+                "bt": { "name": "Bloody Things", "players": 39, "kills": 52, "deaths": 18, "killFame": 24290000 },
+                "ct": { "name": "Catadores de Toto", "allianceId": "a1", "players": 32, "kills": 50, "killFame": 21690000 },
+                "ct2": { "name": "Toto Wing", "allianceId": "a1", "players": 12, "kills": 4, "killFame": 810000 },
+                "dm": { "name": "DAEMON", "allianceId": "a2", "players": 26, "kills": 11, "killFame": 7170000 },
+                "dm2": { "name": "Daemon Rats", "allianceId": "a2", "players": 16, "kills": 3, "killFame": 630000 }
+            }
+        }"#;
+        let list_allied = parse_battles_list_json(&format!("[{allied_raw}]"), None).unwrap();
+        let detail_allied = parse_battle_detail_json(allied_raw, AlbionServer::Americas).unwrap();
+        assert_eq!(list_allied[0].matchup_label, detail_allied.matchup_label);
+        let top_two = [
+            detail_allied.side_a.as_ref().unwrap().primary_guild_name.as_str(),
+            detail_allied.side_b.as_ref().unwrap().primary_guild_name.as_str(),
+        ];
+        assert!(top_two.contains(&"Bloody Things"), "Bloody Things must be in top 2: {top_two:?}");
+        assert!(top_two.contains(&"Catadores de Toto"), "Catadores de Toto must be in top 2: {top_two:?}");
+        assert!(!top_two.contains(&"DAEMON"), "DAEMON must not displace Bloody Things: {top_two:?}");
+    }
+
+    #[test]
+    fn real_battle_2_picks_dominant_forces_and_never_prefers_vatos_locos_over_el_webo_mio() {
+        // Real Battle 2 (independent guilds): Epros (22p, 22k, 10.52M), X EL ULTIMO REINO X
+        // (23p, 14k, 10.26M), EL WEBO MIO (28p, 18k, 4.49M), VATOS LOCOS (28p, 9k, 2.69M).
+        let solo_raw = r#"{
+            "id": 9201,
+            "guilds": {
+                "ep": { "name": "Epros", "players": 22, "kills": 22, "deaths": 11, "killFame": 10520000 },
+                "ur": { "name": "X EL ULTIMO REINO X", "players": 23, "kills": 14, "deaths": 15, "killFame": 10260000 },
+                "wm": { "name": "EL WEBO MIO", "players": 28, "kills": 18, "deaths": 19, "killFame": 4490000 },
+                "vl": { "name": "VATOS LOCOS", "players": 28, "kills": 9, "deaths": 24, "killFame": 2690000 }
+            }
+        }"#;
+        let list = parse_battles_list_json(&format!("[{solo_raw}]"), None).unwrap();
+        let detail = parse_battle_detail_json(solo_raw, AlbionServer::Americas).unwrap();
+        assert_eq!(list[0].matchup_label, detail.matchup_label);
+        let top_two = [
+            detail.side_a.as_ref().unwrap().primary_guild_name.as_str(),
+            detail.side_b.as_ref().unwrap().primary_guild_name.as_str(),
+        ];
+        assert_eq!(top_two, ["Epros", "EL WEBO MIO"]);
+        assert!(!top_two.contains(&"VATOS LOCOS"));
+
+        // Real Battle 2 (alliance variant where Epros + X EL ULTIMO REINO X share an alliance
+        // and VATOS LOCOS has a 2-player ally pushing raw headcount to 30 vs EL WEBO MIO's 28):
+        // EL WEBO MIO (28p, 18k, 4.49M) must still beat VATOS LOCOS (30p, 9k, 2.69M).
+        let allied_raw = r#"{
+            "id": 9202,
+            "alliances": {
+                "rx": { "name": "REINO", "players": 45, "kills": 36, "killFame": 20780000 },
+                "va": { "name": "LOCO", "players": 30, "kills": 9, "killFame": 2690000 }
+            },
+            "guilds": {
+                "ep": { "name": "Epros", "allianceId": "rx", "players": 22, "kills": 22, "killFame": 10520000 },
+                "ur": { "name": "X EL ULTIMO REINO X", "allianceId": "rx", "players": 23, "kills": 14, "killFame": 10260000 },
+                "wm": { "name": "EL WEBO MIO", "players": 28, "kills": 18, "killFame": 4490000 },
+                "vl": { "name": "VATOS LOCOS", "allianceId": "va", "players": 28, "kills": 9, "killFame": 2690000 },
+                "vl2": { "name": "Vatos Alt", "allianceId": "va", "players": 2, "kills": 0, "killFame": 0 }
+            }
+        }"#;
+        let list_allied = parse_battles_list_json(&format!("[{allied_raw}]"), None).unwrap();
+        let detail_allied = parse_battle_detail_json(allied_raw, AlbionServer::Americas).unwrap();
+        assert_eq!(list_allied[0].matchup_label, detail_allied.matchup_label);
+        assert_eq!(
+            detail_allied.side_b.as_ref().unwrap().primary_guild_name,
+            "EL WEBO MIO"
+        );
+        assert_ne!(
+            detail_allied.side_b.as_ref().unwrap().primary_guild_name,
+            "VATOS LOCOS"
+        );
     }
 }

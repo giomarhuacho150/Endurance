@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sessionLootType, buildAlbionItemIconUrl, buildEnchantedItemId, canonicalItemId, parseItemTier, parseEnchantmentFromItemId, replaceItemTier, stripEnchantmentFromItemId, liveLootDisplay } from "../src/lib/albionItems.ts";
+import { sortSessionLoot, lootIconLabel, buildAlbionItemIconUrl, buildEnchantedItemId, canonicalItemId, parseItemTier, parseEnchantmentFromItemId, replaceItemTier, stripEnchantmentFromItemId, liveLootDisplay } from "../src/lib/albionItems.ts";
 
 test("TREASURE_TRIBAL_RARITY1 uses localized Albion names in both live and legacy loot", () => {
   for (const id of ["TREASURE_TRIBAL_RARITY1", "Treasure Tribal Rarity 1", ""]) {
@@ -44,20 +44,20 @@ test("cold, malformed and unlock identifiers never request a remote icon", () =>
   assert.match(buildAlbionItemIconUrl("T6_ORE@1", 5), /ORE_LEVEL1%401.png\?quality=1/);
 });
 
-test("session tabs classify equipment from mob bags by type, independently of source", () => {
+test("both session sorts keep every pickup and preserve the original order on ties", () => {
   const loot = [
-    { itemId: "T4_OFF_TORCH", source: "bag" },
-    { itemId: "T8_2H_CLAYMORE@2", source: "bag" },
-    { itemId: "T4_SILVERBAG_NONTRADABLE", source: "chest" },
-    { itemId: "T8_RUNE", source: "pickup" },
+    { itemId: "T4_OFF_TORCH", estimatedSilver: 500 },
+    { itemId: "T8_2H_CLAYMORE@2", estimatedSilver: 900000 },
+    { itemId: "T4_SILVERBAG_NONTRADABLE", estimatedSilver: 500 },
+    { itemId: "T8_RUNE", estimatedSilver: 30 },
   ];
-  const tab = type => loot.filter(item => sessionLootType(item.itemId) === type);
-  assert.deepEqual(tab("items"), loot.slice(0, 2));
-  assert.deepEqual(tab("drops"), loot.slice(2));
-  for (const id of ["T4_SOUL", "T5_RELIC", "OvergivenTomeMeta", "T4_SKILLBOOK_STANDARD", "T8_RANDOM_DUNGEON_SOLO_TOKEN_1@2"]) {
-    assert.equal(sessionLootType(id), "drops");
-  }
-  for (const id of ["T4_OFF_TOME", "T6_ARTEFACT_OFF_TORCH", "T5_ORE", "T6_POTION_HEAL", "T4_BAG"]) {
-    assert.equal(sessionLootType(id), "items");
-  }
+  const original = [...loot];
+  assert.deepEqual(sortSessionLoot(loot, true), [original[1], original[0], original[2], original[3]]);
+  assert.deepEqual(sortSessionLoot(loot, false), original);
+});
+
+test("loot icon captions omit redundant tier and enchantment only with artwork", () => {
+  assert.equal(lootIconLabel("Arco largo T8.2", "T8_2H_LONGBOW@2"), "Arco largo");
+  assert.equal(lootIconLabel("Longbow .2", "T8_2H_LONGBOW@2"), "Longbow");
+  assert.equal(lootIconLabel("Longbow .2", ""), "Longbow .2");
 });

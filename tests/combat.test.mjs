@@ -9,6 +9,7 @@ import {
   partyRowsFor,
 } from "../src/lib/party.ts";
 import { canonicalItemId } from "../src/lib/albionItems.ts";
+import { mergeSession, normalizeLiveSession } from "../src/lib/session.ts";
 
 test("rates, percentages and even shares remain finite at boundaries", () => {
   for (const invalid of [-1, 0, NaN, Infinity, -Infinity]) {
@@ -198,4 +199,48 @@ test("IP fairness includes both 100-point boundaries and follows killer minus vi
   assert.deepEqual(compareItemPower(1120, 1300), { kind: "lower", delta: -180 });
   assert.equal(compareItemPower(1401, 1300).kind, "higher");
   assert.equal(compareItemPower(1199, 1300).kind, "lower");
+});
+
+test("every Roaming member takes damage and tanks lead the frontline", () => {
+  const { rows } = createExampleParty(1_750_000_000_000, true);
+  assert.equal(rows.length, 12);
+  assert.ok(rows.every(({ member }) => member.damage_taken > 0));
+  const top = rows.sort((a, b) => b.member.damage_taken - a.member.damage_taken).slice(0, 3);
+  assert.ok(top.every(({ member }) => member.role === "tank"));
+});
+
+test("live session preserves and propagates cross-character/server profileMismatch through mergeSession", () => {
+  const base = normalizeLiveSession({
+    status: "active",
+    totalFame: 100,
+    estimatedSilver: 500_000,
+    detectedPlayerName: "giomarhuacho",
+  });
+  assert.equal(base.profileMismatch, null);
+
+  const paused = normalizeLiveSession({
+    status: "waiting",
+    totalFame: 100,
+    estimatedSilver: 500_000,
+    detectedPlayerName: "giomarhuacho",
+    profileMismatch: {
+      detectedPlayerName: "IlIArthasIlI",
+      detectedServer: "europe",
+      activeProfileName: "giomarhuacho",
+      activeServer: "americas",
+    },
+  });
+  const merged = mergeSession(base, paused);
+  assert.notEqual(merged, base);
+  assert.deepEqual(merged.profileMismatch, {
+    detectedPlayerName: "IlIArthasIlI",
+    detectedServer: "europe",
+    activeProfileName: "giomarhuacho",
+    activeServer: "americas",
+  });
+
+  // Identical mismatch keeps referential stability; clearing it updates cleanly.
+  assert.equal(mergeSession(merged, paused), merged);
+  const resumed = mergeSession(merged, base);
+  assert.equal(resumed.profileMismatch, null);
 });

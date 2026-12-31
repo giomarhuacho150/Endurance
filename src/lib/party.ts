@@ -22,26 +22,26 @@ export function partyRowsFor(members: LiveCombatPlayer[]) {
 // View-only fixtures. Never dispatch them to the live listener or observeParty.
 export function createExampleParty(now = Date.now(), zvz = false) {
   const members: LiveCombatPlayer[] = [];
-  function add(name: string, role: PartyRole, weapon: string, damage: number, healing: number, silver: number) {
+  function add(name: string, role: PartyRole, weapon: string, damage: number, healing: number, silver: number, damage_taken: number) {
     members.push({
       player_id: null, player_name: name, is_leader: members.length === 0,
-      role, weapon_id: weapon, damage, healing, direct_silver: silver, looted_items: [],
+      role, weapon_id: weapon, damage, healing, damage_taken, direct_silver: silver, looted_items: [],
     });
   }
-  add("Rookfall", "tank", "T8_MAIN_MACE_HELL@2", 47340, 1800, 28124);
-  add("Sylva", "healer", "T8_MAIN_HOLYSTAFF_AVALON@2", 6480, 188280, 22040);
-  add("Valen", "dps", "T8_2H_CLEAVER_HELL@2", 234900, 3240, 20200);
-  add("Kaelia", "dps", "T8_2H_BOW_KEEPER@3", 281160, 1080, 16400);
-  add("Aster", "support", "T8_2H_ENIGMATICORB_MORGANA@2", 28620, 2160, 15136);
+  add("Rookfall", "tank", "T8_MAIN_MACE_HELL@2", 47340, 1800, 28124, 156420);
+  add("Sylva", "healer", "T8_MAIN_HOLYSTAFF_AVALON@2", 6480, 188280, 22040, 38940);
+  add("Valen", "dps", "T8_2H_CLEAVER_HELL@2", 234900, 3240, 20200, 87860);
+  add("Kaelia", "dps", "T8_2H_BOW_KEEPER@3", 281160, 1080, 16400, 39250);
+  add("Aster", "support", "T8_2H_ENIGMATICORB_MORGANA@2", 28620, 2160, 15136, 57140);
 
   if (zvz) {
-    add("Calder", "tank", "T8_2H_MACE@1", 43110, 0, 11200);
-    add("Míriel", "healer", "T7_2H_HOLYSTAFF_HELL@2", 8240, 223910, 16700);
-    add("Tamar", "dps", "T8_2H_HALBERD@1", 195300, 1270, 35000);
-    add("Nox", "dps", "T7_2H_LONGBOW@2", 195920, 680, 18300);
-    add("Eira", "support", "T7_2H_ARCANESTAFF@2", 30500, 1840, 14800);
-    add("Kepler", "dps", "T8_2H_FIRESTAFF@1", 290520, 0, 18500);
-    add("Senda", "tank", "T7_2H_HAMMER@2", 73820, 1210, 9500);
+    add("Calder", "tank", "T8_2H_MACE@1", 43110, 0, 11200, 134730);
+    add("Míriel", "healer", "T7_2H_HOLYSTAFF_HELL@2", 8240, 223910, 16700, 45920);
+    add("Tamar", "dps", "T8_2H_HALBERD@1", 195300, 1270, 35000, 93560);
+    add("Nox", "dps", "T7_2H_LONGBOW@2", 195920, 680, 18300, 31650);
+    add("Eira", "support", "T7_2H_ARCANESTAFF@2", 30500, 1840, 14800, 49680);
+    add("Kepler", "dps", "T8_2H_FIRESTAFF@1", 290520, 0, 18500, 36210);
+    add("Senda", "tank", "T7_2H_HAMMER@2", 73820, 1210, 9500, 120890);
   }
 
   const feed: PartyLootFeedItem[] = [];
@@ -64,15 +64,17 @@ export function createExampleParty(now = Date.now(), zvz = false) {
   drop(4, "T7_SOUL", "Alma del gran maestro", "Grandmaster’s Soul", 1, 15, 3500);
   drop(2, "T6_RUNE", "Runa del maestro", "Master’s Rune", 1, 42, 320);
   if (zvz) {
-    drop(5, "T8_2H_HALBERD@1", "Alabarda del anciano", "Elder’s Halberd", 3, 1, 415000);
-    drop(6, "T7_HEAD_PLATE_SET3@2", "Casco de guardián del gran maestro", "Grandmaster’s Guardian Helmet", 4, 1, 145000);
-    drop(7, "T8_2H_LONGBOW@2", "Arco largo del anciano", "Elder’s Longbow", 4, 1, 793000);
+    // Illustrative unit prices shared by Roaming and CTA. Two-handed weapons
+    // use 32 refined materials, helmets and capes use eight.
+    drop(5, "T8_2H_HALBERD@1", "Alabarda del anciano", "Elder’s Halberd", 3, 1, 598_000);
+    drop(6, "T7_HEAD_PLATE_SET3@2", "Casco de guardián del gran maestro", "Grandmaster’s Guardian Helmet", 4, 1, 168_000);
+    drop(7, "T8_2H_LONGBOW@2", "Arco largo del anciano", "Elder’s Longbow", 4, 1, 1_890_000);
     drop(8, "T7_BAG@1", "Bolsa del gran maestro", "Grandmaster’s Bag", 3, 2, 98200);
     drop(9, "T8_ARMOR_CLOTH_SET2@1", "Túnica de clérigo del anciano", "Elder’s Cleric Robe", 2, 1, 288500);
     drop(10, "T6_POTION_HEAL", "Poción de curación mayor", "Major Healing Potion", 1, 11, 4210);
     drop(11, "T8_SHOES_PLATE_SET1@1", "Botas de soldado del anciano", "Elder’s Soldier Boots", 3, 1, 175900);
-    drop(3, "T7_2H_HALBERD@2", "Alabarda del gran maestro", "Grandmaster’s Halberd", 4, 1, 453600);
-    drop(1, "T7_CAPE@2", "Capa del gran maestro", "Grandmaster’s Cape", 2, 1, 149000);
+    drop(3, "T7_2H_HALBERD@2", "Alabarda del gran maestro", "Grandmaster’s Halberd", 4, 1, 648_000);
+    drop(1, "T7_CAPE@2", "Capa del gran maestro", "Grandmaster’s Cape", 2, 1, 162_000);
     drop(0, "T8_RELIC", "Reliquia del anciano", "Elder’s Relic", 1, 8, 22300);
     drop(7, "T8_BAG", "Bolsa del anciano", "Elder’s Bag", 2, 1, 96000);
     drop(10, "T8_ARMOR_PLATE_SET2", "Armadura de caballero del anciano", "Elder’s Knight Armor", 3, 1, 187000);

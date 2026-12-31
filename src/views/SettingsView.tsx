@@ -339,6 +339,11 @@ export function SettingsView({
         setListenerStatus(updated);
         if (updated.diagnostic) setDiagnostic(updated.diagnostic);
       }
+      onCaptureSaved({
+        live_capture_enabled: updated.enabled,
+        capture_adapter: config.capture_adapter ?? null,
+        capture_debug_log: config.capture_debug_log ?? false,
+      });
       await loadCaptureInfo();
       if (updated.state === "waiting" || updated.state === "connected") {
         setShowSetupGuide(false);
@@ -585,6 +590,7 @@ export function SettingsView({
                       {statusMeta.label}
                     </span>
                   </div>
+                  <p className="text-xs text-zinc-400">{t.captureAutoStartHint}</p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3.5">

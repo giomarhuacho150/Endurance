@@ -8,13 +8,33 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::capture::source::{CaptureSourceError, PacketSource, PcapPacketSource, RawUdpDatagram};
+use crate::core::config::AlbionServer;
 
 pub const HELPER_MAGIC: &[u8; 4] = b"PND1";
 pub const FRAME_HEARTBEAT: u8 = 0x00;
 pub const FRAME_DATAGRAM: u8 = 0x01;
+pub const FRAME_DATAGRAM_WITH_SERVER: u8 = 0x02;
 pub const FRAME_ERROR: u8 = 0xFF;
 const MAX_FRAME_PAYLOAD_LEN: usize = 262_144;
 const MAX_MESSAGE_LEN: usize = 4_096;
+
+fn encode_server_tag(server: Option<AlbionServer>) -> u8 {
+    match server {
+        None => 0,
+        Some(AlbionServer::Americas) => 1,
+        Some(AlbionServer::Europe) => 2,
+        Some(AlbionServer::Asia) => 3,
+    }
+}
+
+fn decode_server_tag(tag: u8) -> Option<AlbionServer> {
+    match tag {
+        1 => Some(AlbionServer::Americas),
+        2 => Some(AlbionServer::Europe),
+        3 => Some(AlbionServer::Asia),
+        _ => None,
+    }
+}
 
 /// Encodes a single `RawUdpDatagram` frame for the capture helper stdout pipe.
 pub fn encode_datagram_frame(dgram: &RawUdpDatagram, out: &mut impl Write) -> io::Result<()> {
@@ -22,7 +42,11 @@ pub fn encode_datagram_frame(dgram: &RawUdpDatagram, out: &mut impl Write) -> io
     if payload_len > MAX_FRAME_PAYLOAD_LEN {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Oversized UDP frame"));
     }
-    out.write_all(&[FRAME_DATAGRAM])?;
+    if dgram.server_hint.is_some() {
+        out.write_all(&[FRAME_DATAGRAM_WITH_SERVER, encode_server_tag(dgram.server_hint)])?;
+    } else {
+        out.write_all(&[FRAME_DATAGRAM])?;
+    }
     out.write_all(&dgram.src_port.to_le_bytes())?;
     out.write_all(&dgram.dst_port.to_le_bytes())?;
     out.write_all(&dgram.timestamp_ms.to_le_bytes())?;
@@ -76,7 +100,16 @@ pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram
 
     match tag[0] {
         FRAME_HEARTBEAT => Ok(None),
-        FRAME_DATAGRAM => {
+        FRAME_DATAGRAM | FRAME_DATAGRAM_WITH_SERVER => {
+            let server_hint = if tag[0] == FRAME_DATAGRAM_WITH_SERVER {
+                let mut srv = [0u8; 1];
+                reader
+                    .read_exact(&mut srv)
+                    .map_err(|e| CaptureSourceError::CaptureFailed(e.to_string()))?;
+                decode_server_tag(srv[0])
+            } else {
+                None
+            };
             let mut hdr = [0u8; 16];
             reader
                 .read_exact(&mut hdr)
@@ -101,6 +134,7 @@ pub fn decode_next_frame(reader: &mut impl Read) -> Result<Option<RawUdpDatagram
                 dst_port,
                 payload,
                 timestamp_ms,
+                server_hint,
             }))
         }
         FRAME_ERROR => {
@@ -468,9 +502,18 @@ mod tests {
             dst_port: 54321,
             payload: vec![0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02],
             timestamp_ms: 1_750_000_123_456,
+            server_hint: None,
+        };
+        let eu_sample = RawUdpDatagram {
+            src_port: 5056,
+            dst_port: 54321,
+            payload: vec![0xCA, 0xFE],
+            timestamp_ms: 1_750_000_123_999,
+            server_hint: Some(AlbionServer::Europe),
         };
         encode_heartbeat_frame(&mut buf).expect("heartbeat");
         encode_datagram_frame(&sample, &mut buf).expect("datagram");
+        encode_datagram_frame(&eu_sample, &mut buf).expect("eu datagram");
         encode_error_frame("Operation not permitted (EPERM)", &mut buf).expect("error");
 
         let mut cursor = Cursor::new(buf);
@@ -479,6 +522,10 @@ mod tests {
             .expect("decode dgram")
             .expect("some dgram");
         assert_eq!(decoded, sample);
+        let decoded_eu = decode_next_frame(&mut cursor)
+            .expect("decode eu dgram")
+            .expect("some eu dgram");
+        assert_eq!(decoded_eu, eu_sample);
         let err = decode_next_frame(&mut cursor).expect_err("decode err");
         assert!(matches!(err, CaptureSourceError::PermissionDenied(_)));
     }

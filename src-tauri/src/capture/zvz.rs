@@ -14,7 +14,7 @@ use crate::core::config::AlbionServer;
 use crate::economy::nontradable::{bag_silver, nontradable};
 use crate::storage::db::Database;
 
-const COMBAT_WINDOW_MS: i64 = 25_000;
+const COMBAT_WINDOW_MS: i64 = 15_000;
 const CHEST_BURST_MS: i64 = 5_000;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -42,6 +42,8 @@ pub struct ZvzLoot {
     pub source: LootKind,
     pub looted_from: Option<String>,
     pub looted_in_combat: bool,
+    #[serde(default)]
+    pub is_ally: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,7 +54,6 @@ pub struct ZvzSnapshot {
     pub guild_name: Option<String>,
     pub alliance_name: Option<String>,
     pub roster_count: usize,
-    pub loot_phase_open: bool,
     pub anti_trash: bool,
     pub chests_opened: u32,
     pub objectives: u32,
@@ -64,7 +65,6 @@ pub struct ZvzSnapshot {
 pub struct ZvzControls {
     pub session_id: String,
     pub scope: Option<ZvzScope>,
-    pub loot_phase_open: Option<bool>,
     pub anti_trash: Option<bool>,
     pub objective_delta: Option<i32>,
 }
@@ -185,7 +185,6 @@ pub(super) struct ZvzLedger {
     looters: HashSet<String>,
     victims: HashSet<String>,
     scope: ZvzScope,
-    loot_phase_open: bool,
     anti_trash: bool,
     last_combat_ms: Option<i64>,
     last_chest_ms: Option<i64>,
@@ -205,7 +204,6 @@ impl Default for ZvzLedger {
             looters: HashSet::new(),
             victims: HashSet::new(),
             scope: ZvzScope::Guild,
-            loot_phase_open: false,
             anti_trash: true,
             last_combat_ms: None,
             last_chest_ms: None,
@@ -289,9 +287,6 @@ impl ZvzLedger {
         if let Some(scope) = update.scope {
             self.scope = scope;
         }
-        if let Some(open) = update.loot_phase_open {
-            self.loot_phase_open = open;
-        }
         if let Some(enabled) = update.anti_trash {
             self.anti_trash = enabled;
         }
@@ -365,7 +360,7 @@ impl ZvzLedger {
             .or(self.guild.alliance.as_deref())
     }
 
-    fn included(&self, pickup: &Pickup) -> bool {
+    fn classify_membership(&self, pickup: &Pickup) -> ScopeMembership {
         let affiliation = self.characters.get(&pickup.key);
         let observed = affiliation.and_then(|a| a.guild.as_deref());
         // A live, explicitly different guild supersedes an obsolete offline entry.
@@ -377,13 +372,17 @@ impl ZvzLedger {
             || ((observed.is_none() || self.guild_name().is_none())
                 && self.guild.roster.contains(&pickup.key))
         {
-            return true;
+            return ScopeMembership::Guild;
         }
-        self.scope == ZvzScope::Alliance
+        if self.scope == ZvzScope::Alliance
             && matches_name(
                 affiliation.and_then(|a| a.alliance.as_deref()),
                 self.alliance_name(),
             )
+        {
+            return ScopeMembership::Ally;
+        }
+        ScopeMembership::External
     }
 
     pub fn combat(&mut self, now: i64, victim: Option<&str>) {
@@ -446,16 +445,16 @@ impl ZvzLedger {
             key: player.trim().to_lowercase(),
             local,
             trash: false,
-            combat_at_pickup: !self.loot_phase_open
-                && self
-                    .last_combat_ms
-                    .is_some_and(|t| (0..=COMBAT_WINDOW_MS).contains(&now.saturating_sub(t))),
+            combat_at_pickup: self
+                .last_combat_ms
+                .is_some_and(|t| (0..=COMBAT_WINDOW_MS).contains(&now.saturating_sub(t))),
             loot: ZvzLoot {
                 player_name: player.to_owned(),
                 item,
                 source: origin,
                 looted_from: clean(Some(from)),
                 looted_in_combat: false,
+                is_ally: false,
             },
         };
         pickup.classify(origin);
@@ -541,12 +540,23 @@ impl ZvzLedger {
             if self.anti_trash && pickup.trash {
                 continue;
             }
-            if self.included(pickup) {
-                guild_loot.push(pickup.loot.clone());
-            } else {
-                let mut row = pickup.loot.clone();
-                row.looted_in_combat = false;
-                external_loot.push(row);
+            match self.classify_membership(pickup) {
+                ScopeMembership::Guild => {
+                    let mut row = pickup.loot.clone();
+                    row.is_ally = false;
+                    guild_loot.push(row);
+                }
+                ScopeMembership::Ally => {
+                    let mut row = pickup.loot.clone();
+                    row.is_ally = true;
+                    guild_loot.push(row);
+                }
+                ScopeMembership::External => {
+                    let mut row = pickup.loot.clone();
+                    row.is_ally = false;
+                    row.looted_in_combat = false;
+                    external_loot.push(row);
+                }
             }
         }
         ZvzSnapshot {
@@ -556,7 +566,6 @@ impl ZvzLedger {
             guild_name: self.guild_name().map(str::to_owned),
             alliance_name: self.alliance_name().map(str::to_owned),
             roster_count: self.guild.roster.len(),
-            loot_phase_open: self.loot_phase_open,
             anti_trash: self.anti_trash,
             chests_opened: self.chests_opened,
             objectives: self.chests_opened,
@@ -564,4 +573,11 @@ impl ZvzLedger {
             external_loot,
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScopeMembership {
+    Guild,
+    Ally,
+    External,
 }

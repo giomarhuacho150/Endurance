@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardList,
   Download,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -14,8 +15,10 @@ import {
 import { activityLabel, formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
 import {
+  addCombatLoss,
   appendChestPage,
   itemName,
+  removeCombatLoss,
   withdrawalLabel,
   lootOverview,
   resolveAuditIconId,
@@ -33,6 +36,7 @@ import { downloadAuditPng } from "../lib/receiptPng";
 import { personalLoot } from "../lib/zvz";
 import type {
   ActivityProfile,
+  AuditItemRecord,
   AuditReport,
   ChestDetectedWindow,
   ChestParseResult,
@@ -96,7 +100,6 @@ interface CardThumbnail {
   key: string;
   name: string;
   iconId: string;
-  enchantment: number;
   quality: number;
   countLabel: string;
   isAlert: boolean;
@@ -137,7 +140,6 @@ function buildCardThumbnails(
       key: `miss-${item.item_key}`,
       name: label,
       iconId,
-      enchantment: item.enchantment,
       quality: item.quality || 1,
       countLabel: `−${item.quantity_missing}`,
       isAlert: !isClearing,
@@ -160,7 +162,6 @@ function buildCardThumbnails(
       key: `wd-${w.item_name}-${w.enchantment}-${w.quality ?? 0}-${w.timestamp}`,
       name: label,
       iconId,
-      enchantment: w.enchantment,
       quality: w.quality || 1,
       countLabel: `−${w.net_withdrawn}`,
       isAlert: !isClearing,
@@ -198,7 +199,6 @@ function buildCardThumbnails(
       key: `ok-${item.item_key}`,
       name: label,
       iconId,
-      enchantment: item.enchantment,
       quality: item.quality || 1,
       countLabel: `×${qty}`,
       isAlert: false,
@@ -238,6 +238,7 @@ export const SplitChest = memo(function SplitChest({
   const t = TEXT[language];
   const activity = selectedActivity ?? chest.activity;
   const [deaths, setDeaths] = useState(chest.deaths);
+  const prevDeathsRef = useRef(deaths);
   const [notice, setNotice] = useState("");
   const [lastResult, setResult] = useState<{
     selection: WindowSelection;
@@ -485,6 +486,8 @@ export const SplitChest = memo(function SplitChest({
       });
     }
 
+    const deathsChanged = prevDeathsRef.current !== deaths;
+    prevDeathsRef.current = deaths;
     const timer = setTimeout(
       () =>
         check().catch(() => {
@@ -498,7 +501,7 @@ export const SplitChest = memo(function SplitChest({
                 : "Could not complete the review.",
             });
         }),
-      120,
+      deathsChanged ? 0 : 120,
     );
     return () => {
       cancelled = true;
@@ -515,6 +518,16 @@ export const SplitChest = memo(function SplitChest({
     language,
     es,
   ]);
+
+  function handleMarkLoss(item: AuditItemRecord) {
+    setNotice("");
+    setDeaths((prev) => addCombatLoss(prev, item));
+  }
+
+  function handleUndoLoss(item: AuditItemRecord) {
+    setNotice(t.chestLostRestored);
+    setDeaths((prev) => removeCombatLoss(prev, item));
+  }
 
   // Both the tab button and the footer return to the same synchronized draft.
   useEffect(() => {
@@ -1083,6 +1096,9 @@ export const SplitChest = memo(function SplitChest({
                     const isAlert = row.status === 0;
                     const isLoss = row.status === 1;
                     const isClearing = row.status === 3;
+                    const lostItems = row.items.filter(
+                      (item) => item.quantity_lost_on_death > 0,
+                    );
                     const { visible: thumbs, overflow } = buildCardThumbnails(
                       row,
                       catalog,
@@ -1104,128 +1120,163 @@ export const SplitChest = memo(function SplitChest({
                         key={row.key}
                         className="wl-defer py-1 first:pt-0 [contain-intrinsic-block-size:auto_124px]"
                       >
-                        <button
-                          type="button"
-                          aria-label={`${actionLabel} · ${row.name} · ${silverLabel} · ${amount}`}
-                          aria-haspopup="dialog"
-                          onClick={() => {
-                            setNotice("");
-                            setDetail(row.key);
-                          }}
-                          className="pandora-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left hover:bg-white/[0.05] focus-visible:bg-white/[0.06]"
-                        >
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
-                              <strong
-                                className="font-display truncate text-[16px] font-semibold tracking-tight text-white"
-                                title={row.name}
-                              >
-                                {row.name}
-                              </strong>
-
-                              {isAlert ? (
-                                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium tabular-nums">
-                                  {row.missing > 0 && (
-                                    <span className="font-semibold text-crimson">
-                                      {es ? "Faltan" : "Missing"} {row.missing}
-                                    </span>
-                                  )}
-                                  {row.missing > 0 && row.withdrawn > 0 && (
-                                    <span aria-hidden className="text-zinc-500">·</span>
-                                  )}
-                                  {row.withdrawn > 0 && (
-                                    <span className="font-semibold text-crimson">
-                                      {withdrawalLabel(row.withdrawn, language)}
-                                    </span>
-                                  )}
-                                </span>
-                              ) : isClearing ? (
-                                <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium text-zinc-300 tabular-nums">
-                                  <span className="font-semibold text-zinc-100">
-                                    {TEXT[language].chestClearing}
-                                  </span>
-                                  <span aria-hidden className="text-zinc-500">·</span>
-                                  <span>−{row.withdrawn}</span>
-                                  {row.deposited > 0 && (
-                                    <>
-                                      <span aria-hidden className="text-zinc-500">·</span>
-                                      <span>+{row.deposited}</span>
-                                    </>
-                                  )}
-                                </span>
-                              ) : (
-                                <span className="text-[12.5px] font-medium text-zinc-300 tabular-nums">
-                                  {row.deposited > 0
-                                    ? `${row.deposited} ${
-                                        row.deposited === 1
-                                          ? es
-                                            ? "ítem depositado"
-                                            : "item deposited"
-                                          : es
-                                            ? "ítems depositados"
-                                            : "items deposited"
-                                      }`
-                                    : isLoss
-                                      ? `${t.chestLostCombat} · ${row.lost}`
-                                      : es
-                                        ? "Al día"
-                                        : "Clear"}
-                                  {isLoss && row.deposited > 0
-                                    ? ` · ${es ? "Perdido" : "Lost"} ${row.lost}`
-                                    : ""}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="ml-auto flex shrink-0 items-center gap-2">
-                              <strong title={`${silverLabel} · ${amount}`}
-                                className={`font-display text-right text-[clamp(24px,2vw,34px)] leading-tight tabular-nums ${isAlert ? "text-crimson" : "text-ice"}`}>
-                                {silver ? formatCompactSilver(silver, language, true) : amount}
-                              </strong>
-                              <ChevronRight size={15} aria-hidden className="text-zinc-400 group-hover:text-white" />
-                            </div>
-                          </div>
-
-                          {/* Larger Official Albion Item Art without Nested Boxes */}
-                          {thumbs.length > 0 && (
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              {thumbs.map((thumb) => (
-                                <div
-                                  key={thumb.key}
-                                  title={thumb.tooltip}
-                                  className="relative"
+                        <div className="rounded-xl hover:bg-white/[0.04]">
+                          <button
+                            type="button"
+                            aria-label={`${actionLabel} · ${row.name} · ${silverLabel} · ${amount}`}
+                            aria-haspopup="dialog"
+                            onClick={() => {
+                              setNotice("");
+                              setDetail(row.key);
+                            }}
+                            className="pandora-sunlight-hover group relative flex w-full flex-col gap-3 rounded-xl px-3.5 py-3.5 pl-4.5 text-left focus-visible:bg-white/[0.06]"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                                <strong
+                                  className="font-display truncate text-[16px] font-semibold tracking-tight text-white"
+                                  title={row.name}
                                 >
-                                  <AlbionItemIcon
-                                    itemId={thumb.iconId}
-                                    alt={thumb.name}
-                                    quality={thumb.quality}
-                                    size={54}
-                                    className="border-0! bg-transparent!"
-                                  />
-                                  {thumb.enchantment > 0 && (
-                                    <span className="tabular-nums absolute bottom-0.5 left-0.5 rounded bg-black/80 px-1 text-[10px] leading-tight font-bold text-zinc-100">
-                                      .{thumb.enchantment}
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`tabular-nums absolute right-0.5 bottom-0.5 rounded px-1.5 py-0.25 text-[10.5px] leading-tight font-bold ${
-                                      thumb.isAlert
-                                        ? "bg-rose-950/95 text-rose-100 ring-1 ring-rose-400/45"
-                                        : "bg-black/80 text-zinc-100"
-                                    }`}
-                                  >
-                                    {thumb.countLabel}
+                                  {row.name}
+                                </strong>
+
+                                {isAlert ? (
+                                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium tabular-nums">
+                                    {row.missing > 0 && (
+                                      <span className="font-semibold text-crimson">
+                                        {es ? "Faltan" : "Missing"} {row.missing}
+                                      </span>
+                                    )}
+                                    {row.missing > 0 && row.withdrawn > 0 && (
+                                      <span aria-hidden className="text-zinc-500">·</span>
+                                    )}
+                                    {row.withdrawn > 0 && (
+                                      <span className="font-semibold text-crimson">
+                                        {withdrawalLabel(row.withdrawn, language)}
+                                      </span>
+                                    )}
                                   </span>
-                                </div>
-                              ))}
-                              {overflow > 0 && (
-                                <span className="font-display inline-flex h-[54px] min-w-[44px] items-center justify-center rounded-lg bg-white/[0.06] px-2 text-[13px] font-semibold text-zinc-200 group-hover:bg-white/[0.10] group-hover:text-white">
-                                  +{overflow}
-                                </span>
-                              )}
+                                ) : isClearing ? (
+                                  <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium text-zinc-300 tabular-nums">
+                                    <span className="font-semibold text-zinc-100">
+                                      {TEXT[language].chestClearing}
+                                    </span>
+                                    <span aria-hidden className="text-zinc-500">·</span>
+                                    <span>−{row.withdrawn}</span>
+                                    {row.deposited > 0 && (
+                                      <>
+                                        <span aria-hidden className="text-zinc-500">·</span>
+                                        <span>+{row.deposited}</span>
+                                      </>
+                                    )}
+                                  </span>
+                                ) : (
+                                  <span className="text-[12.5px] font-medium text-zinc-300 tabular-nums">
+                                    {row.deposited > 0
+                                      ? `${row.deposited} ${
+                                          row.deposited === 1
+                                            ? es
+                                              ? "ítem depositado"
+                                              : "item deposited"
+                                            : es
+                                              ? "ítems depositados"
+                                              : "items deposited"
+                                        }`
+                                      : isLoss
+                                        ? `${t.chestLostCombat} · ${row.lost}`
+                                        : es
+                                          ? "Al día"
+                                          : "Clear"}
+                                    {isLoss && row.deposited > 0
+                                      ? ` · ${t.chestLostCombat} (${row.lost})`
+                                      : ""}
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="ml-auto flex shrink-0 items-center gap-2">
+                                <strong title={`${silverLabel} · ${amount}`}
+                                  className={`font-display text-right text-[clamp(24px,2vw,34px)] leading-tight tabular-nums ${isAlert ? "text-crimson" : "text-ice"}`}>
+                                  {silver ? formatCompactSilver(silver, language, true) : amount}
+                                </strong>
+                                <ChevronRight size={15} aria-hidden className="text-zinc-400 group-hover:text-white" />
+                              </div>
+                            </div>
+
+                            {/* Larger Official Albion Item Art without Nested Boxes */}
+                            {thumbs.length > 0 && (
+                              <div className="flex flex-wrap items-center gap-2.5">
+                                {thumbs.map((thumb) => (
+                                  <div
+                                    key={thumb.key}
+                                    title={thumb.tooltip}
+                                    className="relative"
+                                  >
+                                    <AlbionItemIcon
+                                      itemId={thumb.iconId}
+                                      alt={thumb.name}
+                                      quality={thumb.quality}
+                                      size={54}
+                                      className="border-0! bg-transparent!"
+                                    />
+                                    <span
+                                      className={`tabular-nums absolute right-0.5 bottom-0.5 rounded px-1.5 py-0.25 text-[10.5px] leading-tight font-bold ${
+                                        thumb.isAlert
+                                          ? "bg-rose-950/95 text-rose-100 ring-1 ring-rose-400/45"
+                                          : "bg-black/80 text-zinc-100"
+                                      }`}
+                                    >
+                                      {thumb.countLabel}
+                                    </span>
+                                  </div>
+                                ))}
+                                {overflow > 0 && (
+                                  <span className="font-display inline-flex h-[54px] min-w-[44px] items-center justify-center rounded-lg bg-white/[0.06] px-2 text-[13px] font-semibold text-zinc-200 group-hover:bg-white/[0.10] group-hover:text-white">
+                                    +{overflow}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </button>
+
+                          {lostItems.length > 0 && (
+                            <div className="space-y-1.5 px-4 pb-3">
+                              {lostItems.map((lostItem) => {
+                                const lostSilver =
+                                  lostItem.quantity_lost_on_death *
+                                  (lostItem.estimated_unit_value ?? 0);
+                                return (
+                                  <div
+                                    key={`lost-${lostItem.item_key}`}
+                                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-white/[0.10] bg-white/[0.04] px-3 py-2 text-[12.5px]"
+                                  >
+                                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                      <span className="inline-flex shrink-0 items-center rounded-md border border-amber-300/30 bg-amber-400/12 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
+                                        {t.chestLostCombat}
+                                      </span>
+                                      <span className="truncate font-medium text-zinc-100">
+                                        {itemName(lostItem)} ×{lostItem.quantity_lost_on_death}
+                                      </span>
+                                      {lostSilver > 0 && (
+                                        <span className="font-display text-xs font-semibold tabular-nums text-ice">
+                                          {formatCompactSilver(lostSilver, language)}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleUndoLoss(lostItem)}
+                                      className="wl-btn-secondary inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold text-zinc-100 hover:text-white"
+                                    >
+                                      <RotateCcw size={13} aria-hidden />
+                                      {t.chestUndo}
+                                    </button>
+                                  </div>
+                                );
+                              })}
                             </div>
                           )}
-                        </button>
+                        </div>
                       </li>
                     );
                   })}
@@ -1282,22 +1333,8 @@ export const SplitChest = memo(function SplitChest({
           notice={notice}
           onClose={() => setDetail(undefined)}
           onShare={(card, png) => share(card, png)}
-          onLoss={(item) => {
-            setDetail(undefined);
-            setResult(undefined);
-            setDeaths((prev) => [
-              ...prev,
-              {
-                player: item.player_name,
-                item_id: item.item_id,
-                item_name: item.item_name,
-                enchantment: item.enchantment,
-                quality: item.quality,
-                quantity: item.quantity_missing,
-                kill_event_id: null,
-              },
-            ]);
-          }}
+          onLoss={handleMarkLoss}
+          onUndoLoss={handleUndoLoss}
         />
       )}
     </div>

@@ -28,6 +28,7 @@ import {
   isBlackMarketEligible,
   isRawAlbionItemId,
   itemSupportsEnchantment,
+  itemSupportsQuality,
   maxEnchantmentForItem,
   parseEnchantmentFromItemId,
   parseItemTier,
@@ -35,7 +36,7 @@ import {
   stripEnchantmentFromItemId,
 } from "../lib/albionItems";
 import { fuzzySearchMarketCatalog } from "../lib/catalogSearch";
-import { formatCompactSilver, formatExactUtcTooltip, formatSilver, qualityShortLabel } from "../lib/i18n";
+import { formatCompactSilver, formatExactUtcTooltip, formatSilver, qualityLabel, qualityShortLabel, TEXT } from "../lib/i18n";
 import { materialQuote, sellQuotes } from "../lib/marketQuotes";
 import { useQuoteClock } from "../lib/useQuoteClock";
 import { GlassSelect } from "./GlassSelect";
@@ -50,6 +51,7 @@ import type {
 } from "../types/pandora";
 
 export interface CraftingInitialItem {
+  quality?: number;
   baseId: string;
   enchantment?: number;
   nameEn?: string;
@@ -71,7 +73,12 @@ interface DropdownRect {
 
 const TIERS = [4, 5, 6, 7, 8] as const;
 const ENCHANTS = [0, 1, 2, 3, 4] as const;
+const CRAFT_QUALITIES = [0, 1, 2, 3, 4] as const;
 const QUICK_QUANTITIES = [1, 10, 50] as const;
+
+function normalizeCraftQuality(raw?: number): number {
+  return raw !== undefined && raw >= 1 && raw <= 4 ? raw : 0;
+}
 
 const CRAFTING_CITIES = [
   "Lymhurst",
@@ -325,6 +332,12 @@ export const CraftingCalculator = memo(function CraftingCalculator({
   const [selectedNameEs, setSelectedNameEs] = useState(firstItem.nameEs ?? "");
   const [selectedNameEn, setSelectedNameEn] = useState(firstItem.nameEn ?? "");
   const [enchantment, setEnchantment] = useState(firstItem.enchantment ?? 0);
+  const [quality, setQuality] = useState(() =>
+    normalizeCraftQuality(initialItem?.quality),
+  );
+  const supportsQuality = itemSupportsQuality(selectedBaseId);
+  const saleQuality = supportsQuality ? quality : 1;
+  const t = TEXT[language];
   const [expanded, setExpanded] = useState(false);
   useDismissLayer(expanded, () => setExpanded(false), false);
   const [qtyDraft, setQtyDraft] = useState<string | null>(null);
@@ -459,6 +472,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     if (initialItem.nameEs) setSelectedNameEs(initialItem.nameEs);
     if (initialItem.nameEn) setSelectedNameEn(initialItem.nameEn);
     setEnchantment(nextEnch);
+    setQuality(normalizeCraftQuality(initialItem.quality));
     setSellPriceOverride(null);
     setMaterialPriceOverrides({});
   }, [initialItem]);
@@ -651,7 +665,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
           server: targetServer,
           item_ids: ids,
           locations: [],
-          quality: 0,
+          quality: saleQuality,
           force_refresh: forceRefresh,
           cache_only: false,
         });
@@ -699,7 +713,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
         }
       }
     },
-    [isEs],
+    [isEs, saleQuality],
   );
 
   // Clear the previous item before fetching. Never erase a manual price
@@ -866,16 +880,40 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     [blackMarketEligible],
   );
 
-  const finishedItem = recipe ? quotesByItemId[recipe.item_id] : undefined;
+  const output = recipe ? quotesByItemId[recipe.item_id] : undefined;
+  const finishedItem = output?.quality === saleQuality ? output : undefined;
+  const qualityAvailabilityMap = useMemo(() => {
+    const map = new Map<number, { activeCities: number; bestPrice: number }>();
+    for (const entry of output?.available_qualities ?? []) {
+      map.set(entry.quality, {
+        activeCities: includeSetupFee
+          ? entry.active_sell_cities
+          : entry.active_buy_cities,
+        bestPrice: includeSetupFee
+          ? entry.best_sell_price
+          : entry.best_buy_price,
+      });
+    }
+    return map;
+  }, [output?.available_qualities, includeSetupFee]);
+  const hasQualityAvailability = qualityAvailabilityMap.size > 0;
+  const totalActiveQualityCities = useMemo(() => {
+    let total = 0;
+    for (const entry of qualityAvailabilityMap.values()) {
+      total += entry.activeCities;
+    }
+    return total;
+  }, [qualityAvailabilityMap]);
   const cityQuotes = useMemo(
     () => sellQuotes(finishedItem, availableSellCities, includeSetupFee, now),
     [finishedItem, availableSellCities, includeSetupFee, now],
   );
+  const recommended = cityQuotes.find(q => !q.stale && !q.outlier);
   const effectiveSellCity = (availableSellCities as readonly string[]).includes(sellCity)
     ? sellCity
-    : cityQuotes[0]?.city ?? (craftingCity !== HIDEOUT_LOCATION_ID ? craftingCity : "Caerleon");
+    : recommended?.city ?? (craftingCity !== HIDEOUT_LOCATION_ID ? craftingCity : "Caerleon");
   const autoSellInfo = cityQuotes.find(q => q.city === effectiveSellCity);
-  const alternative = cityQuotes.find(q => !q.stale && q.city !== effectiveSellCity);
+  const alternative = cityQuotes.find(q => !q.stale && !q.outlier && q.city !== effectiveSellCity);
   const effectiveSellUnitPrice = sellPriceOverride ?? autoSellInfo?.unitPrice ?? 0;
   const missingSellPrice = effectiveSellUnitPrice <= 0;
   const staleSale = sellPriceOverride === null && !!autoSellInfo?.stale;
@@ -997,14 +1035,15 @@ export const CraftingCalculator = memo(function CraftingCalculator({
   const profitReport =
     calculation?.recipe === recipe ? calculation.report : null;
   const sellCityComparisons = useMemo(() => {
-    if (!calculation || !profitReport) return [];
+    if (!calculation || !profitReport || calculation.quotes !== cityQuotes) return [];
     return calculation.quotes
       .map((quote, i) => ({
         ...quote,
         netProfit: profitReport.comparison_profits[i],
       }))
-      .sort((a, b) => Number(a.stale) - Number(b.stale) || b.netProfit - a.netProfit);
-  }, [profitReport, calculation]);
+      .sort((a, b) => Number(a.stale) - Number(b.stale) ||
+        Number(a.outlier) - Number(b.outlier) || b.netProfit - a.netProfit);
+  }, [profitReport, calculation, cityQuotes]);
 
   const isHideoutMode = craftingCity === HIDEOUT_LOCATION_ID;
   const displayTitle =
@@ -1172,7 +1211,13 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     <section className="grid gap-5 border-b border-white/[0.08] pb-4 text-[13px] lg:grid-cols-2">
       <div className="min-w-0 space-y-3">
         <div className="flex min-w-0 items-center gap-3">
-          <AlbionItemIcon itemId={targetItemId} size={96} className="border-0! bg-transparent!" alt={displayTitle} />
+          <AlbionItemIcon
+            itemId={targetItemId}
+            quality={saleQuality || autoSellInfo?.quality || 1}
+            size={96}
+            className="border-0! bg-transparent!"
+            alt={displayTitle}
+          />
           <div className="grid min-w-0 flex-1 items-center gap-2">
             <h2 className="font-display text-2xl leading-tight font-bold wrap-anywhere text-white">
               {displayTitle}
@@ -1257,6 +1302,108 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               ))}
             </div>
           </div>
+        </div>
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span>{t.qualityLabel}</span>
+            {!supportsQuality ? (
+              <span className="text-xs text-zinc-400">{t.qualityFixedNote}</span>
+            ) : saleQuality === 0 && autoSellInfo?.quality ? (
+              <span className="text-xs text-zinc-300">
+                {t.craftQualityAuto} · {qualityLabel(autoSellInfo.quality, language)}
+              </span>
+            ) : null}
+          </div>
+          <div
+            className="grid grid-cols-5 gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] p-1"
+            role="group"
+            aria-label={t.qualityLabel}
+          >
+            {CRAFT_QUALITIES.map((q) => {
+              const selected = supportsQuality ? saleQuality === q : q === 1;
+              const avail = q > 0 ? qualityAvailabilityMap.get(q) : undefined;
+              const activeCities = avail?.activeCities ?? 0;
+              const knownEmpty =
+                supportsQuality && hasQualityAvailability && q > 0 && activeCities === 0;
+              const knownActive =
+                supportsQuality && hasQualityAvailability && q > 0 && activeCities > 0;
+              const pillLabel =
+                q === 0 ? t.craftQualityAuto : qualityLabel(q, language);
+              const pillTooltip = !supportsQuality
+                ? t.qualityFixedNote
+                : q === 0
+                  ? t.craftQualityAutoHint
+                  : !hasQualityAvailability
+                    ? pillLabel
+                    : activeCities === 0
+                      ? `${pillLabel} · ${t.craftQualityNoPrices}`
+                      : `${pillLabel} · ${
+                          activeCities === 1
+                            ? t.craftQualityOneCity
+                            : t.craftQualityCities.replace("{count}", String(activeCities))
+                        }${avail?.bestPrice ? ` · ${fmt(avail.bestPrice)}` : ""}`;
+              return (
+                <button
+                  key={q}
+                  type="button"
+                  disabled={!supportsQuality}
+                  aria-pressed={selected}
+                  title={pillTooltip}
+                  onClick={() => {
+                    setSellPriceOverride(null);
+                    setQuality(q);
+                  }}
+                  className={`pandora-press relative flex min-w-0 items-center justify-center gap-1 rounded-md px-1.5 py-2 text-[12px] font-semibold transition-colors disabled:opacity-35 ${
+                    selected
+                      ? "bg-white/[0.12] text-ice shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]"
+                      : knownEmpty
+                        ? "text-zinc-500 hover:bg-white/[0.04] hover:text-zinc-300"
+                        : "text-zinc-300 hover:bg-white/[0.06] hover:text-ice"
+                  }`}
+                >
+                  <span className="truncate">{pillLabel}</span>
+                  {knownActive && (
+                    <span
+                      aria-hidden
+                      className="inline-flex shrink-0 items-center gap-0.5 text-[10.5px] font-semibold tabular-nums text-emerald-300"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                      {activeCities}
+                    </span>
+                  )}
+                  {knownEmpty && (
+                    <span
+                      aria-hidden
+                      className="shrink-0 text-[10.5px] font-medium tabular-nums text-zinc-500"
+                    >
+                      0
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          {supportsQuality &&
+            hasQualityAvailability &&
+            saleQuality > 0 &&
+            (qualityAvailabilityMap.get(saleQuality)?.activeCities ?? 0) === 0 &&
+            totalActiveQualityCities > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-400">
+                <span>
+                  {qualityLabel(saleQuality, language)} · {t.craftQualityNoPrices}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSellPriceOverride(null);
+                    setQuality(0);
+                  }}
+                  className="font-semibold text-ice underline underline-offset-4 hover:text-white"
+                >
+                  {tr("Cambiar a Automático", "Switch to Auto")}
+                </button>
+              </div>
+            )}
         </div>
         <div className="flex items-center justify-between gap-2">
           <label htmlFor="crafts">{tr("Cantidad", "Quantity")}</label>
@@ -1474,7 +1621,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     ...sellCityComparisons,
     ...availableSellCities
       .filter((city) => !sellCityComparisons.some((q) => q.city === city))
-      .map((city) => ({ city, unitPrice: null, netProfit: null, stale: false, quality: 0, date: "" })),
+      .map((city) => ({ city, unitPrice: null, netProfit: null, stale: false, outlier: false, quality: 0, date: "" })),
   ];
   const breakdown = [
     [tr("Venta estimada", "Estimated sales") + " · " + fmt(r.total_output_units) + tr(" uds.", " units"),
@@ -1564,10 +1711,17 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                       "Añade un precio para calcular la ganancia.",
                       "Enter a price to calculate profit.",
                     )
-                  : tr("plata por unidad", "silver per unit")}
+                  : `${tr("plata por unidad", "silver per unit")}${
+                      saleQuality === 0 && autoSellInfo?.quality
+                        ? ` · ${qualityLabel(autoSellInfo.quality, language)}`
+                        : ""
+                    }`}
               </span>
               {staleSale && <span className="text-sapphire">{staleLabel}</span>}
-              {(missingSellPrice || staleSale) && alternative && (
+              {autoSellInfo?.outlier && sellPriceOverride === null && (
+                <span role="status" className="text-rose-300">{t.craftOutlier} · {t.craftReference}</span>
+              )}
+              {(missingSellPrice || staleSale || autoSellInfo?.outlier) && alternative && (
                 <button
                   type="button"
                   className="shrink-0 text-zinc-200 underline underline-offset-4"
@@ -1712,7 +1866,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
             <div className={"divide-y divide-white/[0.06] " + transitionDim}>
               {markets.map((c, i) => {
                 const hasQuote =
-                  priced && !c.stale &&
+                  priced && !c.stale && !c.outlier &&
                   c.unitPrice !== null &&
                   c.unitPrice > 0 &&
                   c.netProfit !== null;
@@ -1734,6 +1888,9 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     </span>
                     <span className="ml-auto text-right text-slate-300" title={formatExactUtcTooltip(c.date)}>
                       {c.unitPrice && c.unitPrice > 0 ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}
+                      {c.outlier && <span className="block text-[11px] font-medium text-rose-300" title={t.craftReference}>
+                        {t.craftOutlier}
+                      </span>}
                       {c.stale && <span className="block text-[11px] font-medium text-sapphire">
                         {formatExactUtcTooltip(c.date) ? tr("Antiguo · >24 h", "Old · >24 h") : tr("Sin fecha", "Undated")}
                       </span>}

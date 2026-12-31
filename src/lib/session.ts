@@ -1,11 +1,13 @@
-import { computeHourlyRate, nonNegative } from "./combatMath";
+import { computeHourlyRate, nonNegative } from "./combatMath.ts";
 export { computeHourlyRate };
 import { listen } from "@tauri-apps/api/event";
-import { isUnlockNotification } from "./albionItems";
+import { isUnlockNotification } from "./albionItems.ts";
 import type {
+  AlbionServer,
   CombatLootLiveUpdate,
   LanQrStatus,
   ListenerStatusPayload,
+  ProfileMismatchInfo,
 } from "../types/pandora";
 
 export type ChestRarity = "green" | "blue" | "purple" | "gold";
@@ -51,6 +53,7 @@ export interface LiveSessionState {
   recentPickups: LiveLootHighlight[];
   zoneName: string | null;
   detectedPlayerName?: string | null;
+  profileMismatch?: ProfileMismatchInfo | null;
 }
 
 const STORAGE_KEY = "pandora_live_session_v2";
@@ -89,7 +92,50 @@ export function createIdleLiveSession(): LiveSessionState {
     recentPickups: [],
     zoneName: null,
     detectedPlayerName: null,
+    profileMismatch: null,
   };
+}
+
+function normalizeServer(raw: unknown): AlbionServer | null {
+  return raw === "americas" || raw === "europe" || raw === "asia" ? raw : null;
+}
+
+export function normalizeProfileMismatch(
+  raw: unknown,
+): ProfileMismatchInfo | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  const activeServer = normalizeServer(obj.activeServer ?? obj.active_server);
+  if (!activeServer) return null;
+  const detectedPlayerRaw = obj.detectedPlayerName ?? obj.detected_player_name;
+  const activeProfileRaw = obj.activeProfileName ?? obj.active_profile_name;
+  const detectedServer = normalizeServer(obj.detectedServer ?? obj.detected_server);
+  return {
+    detectedPlayerName:
+      typeof detectedPlayerRaw === "string" && detectedPlayerRaw.trim()
+        ? detectedPlayerRaw.trim()
+        : null,
+    detectedServer,
+    activeProfileName:
+      typeof activeProfileRaw === "string" && activeProfileRaw.trim()
+        ? activeProfileRaw.trim()
+        : null,
+    activeServer,
+  };
+}
+
+export function sameProfileMismatch(
+  a?: ProfileMismatchInfo | null,
+  b?: ProfileMismatchInfo | null,
+): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    (a.detectedPlayerName ?? null) === (b.detectedPlayerName ?? null) &&
+    (a.detectedServer ?? null) === (b.detectedServer ?? null) &&
+    (a.activeProfileName ?? null) === (b.activeProfileName ?? null) &&
+    a.activeServer === b.activeServer
+  );
 }
 
 function clampNonNegInt(val: unknown): number {
@@ -221,6 +267,7 @@ export function normalizeLiveSession(
       raw.detectedPlayerName.trim().length > 0
         ? raw.detectedPlayerName.trim()
         : null,
+    profileMismatch: normalizeProfileMismatch(raw.profileMismatch),
   };
 }
 
@@ -241,6 +288,7 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
   if (recentPickups === previous.recentPickups && highlightedLoot === previous.highlightedLoot &&
       previous.status === next.status && previous.startedAt === next.startedAt &&
       previous.detectedPlayerName === next.detectedPlayerName && previous.zoneName === next.zoneName &&
+      sameProfileMismatch(previous.profileMismatch, next.profileMismatch) &&
       previous.damageTaken === next.damageTaken && previous.damageDealt === next.damageDealt &&
       previous.healingDone === next.healingDone && previous.totalFame === next.totalFame &&
       previous.dungeonsCompleted === next.dungeonsCompleted && previous.estimatedSilver === next.estimatedSilver &&

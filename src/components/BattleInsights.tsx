@@ -146,7 +146,7 @@ export function KillInspector({
             <X size={18} />
           </button>
         </header>
-        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain [&_.duel-grid_svg.absolute]:max-w-full">
+        <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
           {failed ? (
             <div
               role="alert"

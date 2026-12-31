@@ -8,7 +8,8 @@ use crate::capture::photon::wire::{
 };
 use crate::capture::photon::{PhotonDecoder, PhotonMessage, Protocol16Value};
 use crate::capture::source::{
-    extract_albion_udp_from_frame, MockPacketSource, PacketSource, RawUdpDatagram,
+    detect_albion_server_from_ipv4, extract_albion_udp_from_frame,
+    extract_albion_udp_with_server_from_frame, MockPacketSource, PacketSource, RawUdpDatagram,
 };
 use crate::capture::tracker::{
     classify_artifact_relic, classify_chest_rarity, format_debug_log_line, ArtifactRelicKind,
@@ -313,24 +314,28 @@ fn tracker_registers_rough_stone_pickup_via_mock_source_and_deduplicates() {
             dst_port: 52000,
             payload: wrap_reliable_udp(1, 1, &join_msg),
             timestamp_ms: 1_000,
+            server_hint: None,
         },
         RawUdpDatagram {
             src_port: 5056,
             dst_port: 52000,
             payload: wrap_reliable_udp(1, 2, &spawn_stone),
             timestamp_ms: 2_000,
+            server_hint: None,
         },
         RawUdpDatagram {
             src_port: 5056,
             dst_port: 52000,
             payload: wrap_unreliable_udp(1, 3, &put_stone),
             timestamp_ms: 2_050,
+            server_hint: None,
         },
         RawUdpDatagram {
             src_port: 5056,
             dst_port: 52000,
             payload: wrap_reliable_udp(1, 4, &dup_harvest),
             timestamp_ms: 2_200,
+            server_hint: None,
         },
     ]);
 
@@ -1651,7 +1656,7 @@ fn reset_or_region_change_cannot_credit_an_old_quote_or_reuse_a_party() {
 }
 
 #[test]
-fn same_region_character_change_flushes_old_profile_and_resets_the_decoder_epoch() {
+fn same_region_character_change_flushes_old_profile_and_pauses_until_adopted() {
     use Protocol16Value::{Int, Long, String};
     let (catalog, db) = build_test_catalog_and_db();
     let server = AlbionServer::Americas;
@@ -1665,32 +1670,174 @@ fn same_region_character_change_flushes_old_profile_and_resets_the_decoder_epoch
     let old = tracker.generation();
     tracker.process_message(&local_join(), 50, &catalog, &db);
     assert_eq!(tracker.generation(), old, "same player changing zone");
+
+    // Logging into another character on the same region must pause without polluting eldrinsilver.
     let mut other = local_join();
     if let PhotonMessage::OperationResponse { parameters, .. } = &mut other {
         parameters.insert(2, String("Mara".into()));
         parameters.insert(0, Long(81000));
     }
     let change = tracker.process_message(&other, 60, &catalog, &db);
-    assert!(change.detected_player_changed && change.combat_loot_changed);
-    assert_ne!(tracker.generation(), old);
-    let session = tracker.build_live_session_payload(65);
-    assert_eq!(session.total_fame, 0);
-    assert_eq!(session.estimated_silver, 0);
-    assert!(session.recent_pickups.is_empty());
-    assert_eq!(session.detected_player_name.as_deref(), Some("Mara"));
-    assert!(tracker.build_combat_loot_update(65).party_members.is_empty());
-    assert!(!tracker.process_message(&rock, 70, &catalog, &db).loot_changed);
+    assert!(change.session_changed);
+    assert!(!change.detected_player_changed);
+    assert_eq!(tracker.generation(), old);
+    let paused = tracker.build_live_session_payload(65);
+    assert_eq!(paused.status, "waiting");
+    assert_eq!(paused.total_fame, 20);
+    assert_eq!(paused.estimated_silver, 54);
+    assert_eq!(paused.detected_player_name.as_deref(), Some("eldrinsilver"));
+    let mismatch = paused.profile_mismatch.expect("mismatch reported");
+    assert_eq!(mismatch.detected_player_name.as_deref(), Some("Mara"));
+    assert_eq!(mismatch.active_profile_name.as_deref(), Some("eldrinsilver"));
+    assert_eq!(mismatch.active_server, server);
+
+    // Subsequent events from Mara while paused must not pollute eldrinsilver's stats.
+    let mara_fame = event(82, [(0, Long(81000)), (2, Long(9_990_000))]);
+    let mara_rock = event(278, [(0, Int(81000)), (4, Int(754)), (5, Int(10))]);
+    assert!(!tracker.process_message(&mara_fame, 68, &catalog, &db).session_changed);
+    assert!(!tracker.process_message(&mara_rock, 70, &catalog, &db).loot_changed);
+    let still_clean = tracker.build_live_session_payload(75);
+    assert_eq!(still_clean.total_fame, 20);
+    assert_eq!(still_clean.estimated_silver, 54);
+
+    // Old profile farming stats were already flushed cleanly to SQLite.
     let dec = db.farming_month(server, "eldrinsilver", "1970-01").unwrap();
     let value = serde_json::to_value(dec).unwrap();
     assert_eq!(value["fame"], 20);
     assert_eq!(value["estimated_silver"], 54);
-    assert!(!tracker.select_profile(&db, server, Some("mara".into()), None, 80));
-    assert!(tracker.select_profile(&db, server, Some("NewPlayer".into()), None, 90));
-    assert!(!tracker.process_message(&other, 89, &catalog, &db).detected_player_changed);
+
+    // Adopting the detected character starts a clean isolated session with a fresh decoder epoch.
+    let adopted = tracker.adopt_detected_session(&db, 80);
+    assert_eq!(adopted, Some((server, Some("Mara".into()))));
+    assert_ne!(tracker.generation(), old);
+    let fresh = tracker.build_live_session_payload(85);
+    assert_eq!(fresh.total_fame, 0);
+    assert_eq!(fresh.estimated_silver, 0);
+    assert!(fresh.recent_pickups.is_empty());
+    assert!(fresh.profile_mismatch.is_none());
+    assert_eq!(fresh.detected_player_name.as_deref(), Some("Mara"));
+    assert!(tracker.build_combat_loot_update(85).party_members.is_empty());
+    assert!(!tracker.select_profile(&db, server, Some("mara".into()), None, 90));
+    assert!(tracker.select_profile(&db, server, Some("NewPlayer".into()), None, 95));
+    assert!(!tracker.process_message(&other, 94, &catalog, &db).detected_player_changed);
     assert!(tracker.detected_local_player().is_none());
     assert!(tracker.select_profile(&db, AlbionServer::Asia, Some("NewPlayer".into()), None, 110));
     assert_eq!(tracker.server(), AlbionServer::Asia);
     assert!(tracker.select_profile(&db, AlbionServer::Asia, None, None, 120));
+}
+
+#[test]
+fn cross_character_and_cross_server_packets_do_not_pollute_active_profile() {
+    use Protocol16Value::{Float, Int, Long, String};
+    let (catalog, db) = build_test_catalog_and_db();
+
+    // Verify Albion IPv4 subnet detection for all 3 regions and safe None for unknown IPs.
+    assert_eq!(
+        detect_albion_server_from_ipv4([5, 188, 125, 42]),
+        Some(AlbionServer::Americas)
+    );
+    assert_eq!(
+        detect_albion_server_from_ipv4([193, 169, 238, 19]),
+        Some(AlbionServer::Europe)
+    );
+    assert_eq!(
+        detect_albion_server_from_ipv4([5, 45, 187, 77]),
+        Some(AlbionServer::Asia)
+    );
+    assert_eq!(detect_albion_server_from_ipv4([10, 0, 0, 1]), None);
+
+    // Raw IPv4 frame from Europe Albion server (193.169.238.19:5056 -> 192.168.1.50:55000).
+    let mut eu_frame = build_ipv4_udp_packet(5056, 55000, b"PING");
+    eu_frame[12..16].copy_from_slice(&[193, 169, 238, 19]);
+    let (_, _, _, detected_srv) =
+        extract_albion_udp_with_server_from_frame(101, &eu_frame).expect("eu raw ipv4");
+    assert_eq!(detected_srv, Some(AlbionServer::Europe));
+
+    // Active profile: giomarhuacho on Americas.
+    let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    tracker.set_local_player_hint(Some("giomarhuacho".into()));
+    let mut gio_join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut gio_join {
+        parameters.insert(2, String("giomarhuacho".into()));
+        parameters.insert(0, Long(1001));
+    }
+    assert!(!tracker.observe_packet_server(Some(AlbionServer::Americas), 1_000, &db));
+    tracker.process_message(&gio_join, 1_000, &catalog, &db);
+    tracker.process_message(&event(82, [(0, Long(1001)), (2, Long(1_000_000))]), 2_000, &catalog, &db);
+    tracker.process_message(
+        &event(6, [(0, Long(9000)), (2, Float(-500.0)), (6, Long(1001))]),
+        2_500,
+        &catalog,
+        &db,
+    );
+    tracker.process_message(
+        &event(278, [(0, Int(1001)), (4, Int(754)), (5, Int(2))]),
+        3_000,
+        &catalog,
+        &db,
+    );
+
+    let baseline = tracker.build_live_session_payload(3_500);
+    assert_eq!(baseline.status, "active");
+    assert_eq!(baseline.total_fame, 100);
+    assert_eq!(baseline.damage_dealt, 500);
+    assert_eq!(baseline.estimated_silver, 36);
+    assert!(baseline.profile_mismatch.is_none());
+
+    // User logs into IlIArthasIlI on Europe during Americas maintenance.
+    assert!(tracker.observe_packet_server(Some(AlbionServer::Europe), 5_000, &db));
+    let mut arthas_join = local_join();
+    if let PhotonMessage::OperationResponse { parameters, .. } = &mut arthas_join {
+        parameters.insert(2, String("IlIArthasIlI".into()));
+        parameters.insert(0, Long(2002));
+    }
+    let join_flags = tracker.process_message(&arthas_join, 5_100, &catalog, &db);
+    assert!(join_flags.session_changed);
+
+    // Europe fame, damage, and loot must NOT accumulate into giomarhuacho's session.
+    tracker.process_message(&event(82, [(0, Long(2002)), (2, Long(50_000_000))]), 6_000, &catalog, &db);
+    tracker.process_message(
+        &event(6, [(0, Long(9001)), (2, Float(-12_000.0)), (6, Long(2002))]),
+        6_500,
+        &catalog,
+        &db,
+    );
+    tracker.process_message(
+        &event(278, [(0, Int(2002)), (4, Int(754)), (5, Int(50))]),
+        7_000,
+        &catalog,
+        &db,
+    );
+
+    let after = tracker.build_live_session_payload(10_000);
+    assert_eq!(after.status, "waiting");
+    assert_eq!(after.total_fame, 100, "Europe fame must not pollute Americas profile");
+    assert_eq!(after.damage_dealt, 500, "Europe damage must not pollute Americas profile");
+    assert_eq!(after.estimated_silver, 36, "Europe loot must not pollute Americas profile");
+    assert_eq!(after.elapsed_ms, 4_000, "session clock must pause at mismatch timestamp");
+    let mismatch = after.profile_mismatch.expect("cross-server mismatch active");
+    assert_eq!(mismatch.detected_player_name.as_deref(), Some("IlIArthasIlI"));
+    assert_eq!(mismatch.detected_server, Some(AlbionServer::Europe));
+    assert_eq!(mismatch.active_profile_name.as_deref(), Some("giomarhuacho"));
+    assert_eq!(mismatch.active_server, AlbionServer::Americas);
+
+    // Adopting the detected character starts an isolated Europe session for IlIArthasIlI.
+    let adopted = tracker.adopt_detected_session(&db, 11_000);
+    assert_eq!(adopted, Some((AlbionServer::Europe, Some("IlIArthasIlI".into()))));
+    assert_eq!(tracker.server(), AlbionServer::Europe);
+    assert!(tracker.profile_mismatch().is_none());
+    tracker.process_message(&arthas_join, 11_100, &catalog, &db);
+    tracker.process_message(&event(82, [(0, Long(2002)), (2, Long(5_000_000))]), 12_000, &catalog, &db);
+    let eu_session = tracker.build_live_session_payload(12_500);
+    assert_eq!(eu_session.status, "active");
+    assert_eq!(eu_session.total_fame, 500);
+    assert_eq!(eu_session.detected_player_name.as_deref(), Some("IlIArthasIlI"));
+
+    // Americas farming totals for giomarhuacho remain completely unpolluted in SQLite.
+    let americas_month = db.farming_month(AlbionServer::Americas, "giomarhuacho", "1970-01").unwrap();
+    let v = serde_json::to_value(americas_month).unwrap();
+    assert_eq!(v["fame"], 100);
+    assert_eq!(v["estimated_silver"], 36);
 }
 
 #[test]
@@ -3326,35 +3473,50 @@ fn zvz_uses_live_affiliation_without_gameinfo_and_never_admits_blank_guilds() {
 }
 
 #[test]
-fn zvz_combat_flags_are_historical_pvp_gear_only_and_expire_after_25_seconds() {
-    use super::zvz::{LootKind, ZvzControls};
+fn zvz_combat_flags_are_automatic_15s_window_for_damage_healing_and_deaths() {
+    use super::zvz::LootKind;
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     tracker.zvz.guild.roster.insert("scout".into());
     let loot = zvz_pickup("Scout", "Fallen", "T5_HEAD_PLATE_SET2");
     tracker.process_message(&event(29, [(0, Int(11)), (1, String("Fallen".into()))]), 0, &catalog, &db);
-    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(50)), (6, Int(12))]), 1, &catalog, &db);
+
+    // Passive self-regen (causer == target) must NOT open the combat window.
+    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(50)), (6, Int(11))]), 1, &catalog, &db);
     tracker.process_message(&loot, 2, &catalog, &db);
-    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(-50)), (6, Int(12))]), 3, &catalog, &db);
-    tracker.process_message(&loot, 4, &catalog, &db);
-    tracker.process_message(&zvz_pickup("Scout", "Morgana Boss", "T5_HEAD_PLATE_SET2"), 5, &catalog, &db);
-    tracker.process_message(&zvz_pickup("Scout", "Fallen", "T4_SILVERBAG_NONTRADABLE"), 6, &catalog, &db);
-    tracker.process_message(&loot, 25_004, &catalog, &db);
-    tracker.process_message(&event(164, [(2, String("Fallen".into()))]), 25_005, &catalog, &db);
-    tracker.process_message(&loot, 25_006, &catalog, &db);
-    tracker.zvz.set_controls(ZvzControls {
-        session_id: tracker.zvz.session_id.clone(), loot_phase_open: Some(true), ..Default::default()
-    });
-    tracker.process_message(&loot, 25_007, &catalog, &db);
+
+    // Active healing cast by another player (causer != target) DOES open the 15s combat window.
+    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(120)), (6, Int(12))]), 1_000, &catalog, &db);
+    tracker.process_message(&loot, 2_000, &catalog, &db);
+
+    // After >15s of combat silence (1_000 + 15_001 = 16_001), pickup is automatic post-fight loot (NOT flagged).
+    tracker.process_message(&loot, 16_001, &catalog, &db);
+
+    // Damage re-opens the 15s combat window: PvP gear flagged, mob/non-tradable bag excluded.
+    tracker.process_message(&event(6, [(0, Int(11)), (2, Int(-50)), (6, Int(12))]), 20_000, &catalog, &db);
+    tracker.process_message(&loot, 25_000, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Scout", "Morgana Boss", "T5_HEAD_PLATE_SET2"), 25_001, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Scout", "Fallen", "T4_SILVERBAG_NONTRADABLE"), 25_002, &catalog, &db);
+
+    // After >15s of silence from last damage (20_000 + 15_001 = 35_001), pickup is NOT flagged.
+    tracker.process_message(&loot, 35_001, &catalog, &db);
+
+    // Death event re-opens the 15s window (flagged at +10s, expires cleanly at +15_001ms).
+    tracker.process_message(&event(164, [(2, String("Fallen".into()))]), 40_000, &catalog, &db);
+    tracker.process_message(&loot, 50_000, &catalog, &db);
+    tracker.process_message(&loot, 55_001, &catalog, &db);
+
     let entries = tracker.zvz.snapshot().guild_loot;
-    assert_eq!(entries.iter().map(|p| p.looted_in_combat).collect::<Vec<_>>(),
-        [false, true, false, false, false, true, false]);
+    assert_eq!(
+        entries.iter().map(|p| p.looted_in_combat).collect::<Vec<_>>(),
+        [false, true, false, true, false, false, false, true, false]
+    );
     assert_eq!(entries[0].source, LootKind::Pvp);
-    assert_eq!(entries[2].source, LootKind::Objective);
-    assert_eq!(entries[3].source, LootKind::Nontradable);
-    assert_eq!(entries[3].item.nontradable_silver, 20_000);
-    assert_eq!(entries[3].item.estimated_unit_value, 0);
+    assert_eq!(entries[4].source, LootKind::Objective);
+    assert_eq!(entries[5].source, LootKind::Nontradable);
+    assert_eq!(entries[5].item.nontradable_silver, 20_000);
+    assert_eq!(entries[5].item.estimated_unit_value, 0);
 }
 
 #[test]
@@ -3385,7 +3547,7 @@ fn zvz_chest_bursts_combine_with_explicit_open_and_manual_corrections() {
 
 #[test]
 fn zvz_numeric_pickups_wait_for_gear_identity_and_keep_the_original_phase() {
-    use super::zvz::{LootKind, ZvzControls};
+    use super::zvz::LootKind;
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let cold = ItemCatalog::with_item_indices(vec![], HashMap::new(), CatalogSource::Fallback);
@@ -3398,9 +3560,6 @@ fn zvz_numeric_pickups_wait_for_gear_identity_and_keep_the_original_phase() {
     let before = tracker.zvz.snapshot();
     assert_eq!(before.guild_loot.len(), 3);
     assert!(before.guild_loot.iter().all(|p| !p.looted_in_combat));
-    tracker.zvz.set_controls(ZvzControls {
-        session_id: before.session_id, loot_phase_open: Some(true), ..Default::default()
-    });
     assert!(tracker.upgrade_unresolved_numeric_items(&catalog, &db, 60_000));
     let after = tracker.zvz.snapshot();
     assert_eq!(after.guild_loot.len(), 2);
@@ -3426,18 +3585,21 @@ fn zvz_character_switch_drops_affiliations_and_rejects_late_officer_controls() {
         parameters.insert(2, String("Nix".into()));
         parameters.insert(58, String("East".into()));
     }
+    // Detecting Nix pauses capture; adopting starts a fresh isolated session for Nix.
     tracker.process_message(&join, 3, &catalog, &db);
+    assert!(tracker.is_profile_mismatched());
+    tracker.adopt_detected_session(&db, 4);
+    tracker.process_message(&join, 5, &catalog, &db);
     tracker.zvz.set_controls(ZvzControls {
         session_id: old.session_id.clone(), scope: Some(ZvzScope::Alliance),
-        loot_phase_open: Some(true), objective_delta: Some(5), ..Default::default()
+        objective_delta: Some(5), ..Default::default()
     });
-    tracker.process_message(&zvz_pickup("Carrier", "Boss", "T4_RUNE"), 4, &catalog, &db);
+    tracker.process_message(&zvz_pickup("Carrier", "Boss", "T4_RUNE"), 6, &catalog, &db);
     let current = tracker.zvz.snapshot();
     assert_ne!(old.session_id, current.session_id);
     assert_eq!(current.guild_name.as_deref(), Some("East"));
     assert_eq!(current.alliance_name, None);
     assert_eq!(current.scope, ZvzScope::Guild);
-    assert!(!current.loot_phase_open);
     assert_eq!(current.objectives, 0);
     assert!(current.guild_loot.is_empty());
     assert_eq!(current.external_loot.len(), 1);
@@ -3445,7 +3607,7 @@ fn zvz_character_switch_drops_affiliations_and_rejects_late_officer_controls() {
 
 #[test]
 fn zvz_inventory_and_world_echo_recover_the_corpse_once_in_either_order() {
-    use super::zvz::{LootKind, ZvzControls};
+    use super::zvz::LootKind;
     use Protocol16Value::{ByteArray, Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     for inventory_first in [true, false] {
@@ -3463,17 +3625,15 @@ fn zvz_inventory_and_world_echo_recover_the_corpse_once_in_either_order() {
         let inventory = event(26, [(0, Int(1))]);
         let world = world_drop("eldrinsilver", "Fallen", Int(3529), 1);
         let (first, last) = if inventory_first { (inventory, world) } else { (world, inventory) };
-        tracker.process_message(&first, 2, &catalog, &db);
-        tracker.zvz.set_controls(ZvzControls {
-            session_id: tracker.zvz.session_id.clone(), loot_phase_open: Some(true), ..Default::default()
-        });
-        tracker.process_message(&last, 3, &catalog, &db);
+        tracker.process_message(&first, 14_900, &catalog, &db);
+        // Second message arriving after the 15s window still keeps the original pickup timestamp's combat flag.
+        tracker.process_message(&last, 15_100, &catalog, &db);
         let loot = tracker.zvz.snapshot().guild_loot;
         assert_eq!(loot.len(), 1);
         assert_eq!(loot[0].source, LootKind::Pvp);
         assert_eq!(loot[0].looted_from.as_deref(), Some("Fallen"));
         assert!(loot[0].looted_in_combat);
-        assert_eq!(tracker.build_live_session_payload(4).recent_pickups.len(), 1);
+        assert_eq!(tracker.build_live_session_payload(15_101).recent_pickups.len(), 1);
     }
 }
 
@@ -3498,16 +3658,18 @@ fn zvz_full_guild_and_other_allied_parties_survive_scope_round_trip_without_capp
         tracker.process_message(&zvz_pickup(&name, "Chest", "T4_RUNE"), id + 300, &catalog, &db);
     }
     tracker.process_message(&zvz_pickup("Rat", "Chest", "T4_RUNE"), 376, &catalog, &db);
-    for (scope, guild, external) in [
-        (ZvzScope::Guild, 300, 76),
-        (ZvzScope::Alliance, 375, 1),
-        (ZvzScope::Guild, 300, 76),
+    for (scope, guild, external, allies_expected) in [
+        (ZvzScope::Guild, 300, 76, 0),
+        (ZvzScope::Alliance, 375, 1, 75),
+        (ZvzScope::Guild, 300, 76, 0),
     ] {
         tracker.zvz.set_controls(ZvzControls {
             session_id: session_id.clone(), scope: Some(scope), ..Default::default()
         });
         let snap = tracker.zvz.snapshot();
         assert_eq!((snap.guild_loot.len(), snap.external_loot.len()), (guild, external));
+        assert_eq!(snap.guild_loot.iter().filter(|e| e.is_ally).count(), allies_expected);
+        assert_eq!(snap.guild_loot.iter().filter(|e| !e.is_ally).count(), 300);
         assert_eq!(snap.objectives, 1);
         assert!(snap.guild_loot.iter().all(|e| e.player_name != "Rat"));
     }

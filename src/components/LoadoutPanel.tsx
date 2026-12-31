@@ -174,22 +174,6 @@ function PaperDoll({
         {player.guild}
       </p>
       <div className="relative mx-auto grid w-full max-w-[316px] grid-cols-3 gap-3 xl:gap-4 2xl:max-w-[340px] 2xl:gap-5">
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 250 270"
-          className="pointer-events-none absolute top-0 left-1/2 h-full -translate-x-1/2 overflow-visible"
-        >
-          <path
-            fill="#ffffff06"
-            stroke="#ffffff16"
-            d="M125 5l23 9 5 19-9 21 9 6 36 4 22 17-6 28 15 34-13 22-18-9-13-34-18 17 11 35-6 41 12 35-24 8-18-44-8-35-8 35-18 44-24-8 12-35-6-41 11-35-18-17-13 34-18 9-13-22 15-34-6-28 22-17 36-4 9-6-9-21 5-19Z"
-          />
-          <path
-            stroke="#ffffff18"
-            fill="none"
-            d="M28 103l45-24 52 21 52-21 45 24M72 112l53 27 53-27M99 164l26 10 26-10"
-          />
-        </svg>
         {slots.map(([key, spanish, english], index) => (
           <GearSlot
             key={key + language + (player.equipment?.[key]?.Type ?? "")}

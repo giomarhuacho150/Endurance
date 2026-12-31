@@ -184,6 +184,12 @@ test("CTA sample shares 68 guild looters and 12 allies, tradable pot and 3 objec
   const guildOnly = summarizeLoot(local.guild_loot);
   assert.equal(guildOnly.rows.length, 68);
   assert.equal(snapshot.allies.size, 12);
+  const myGuildSplit = summarizeLoot(snapshot.guild_loot.filter(item => !item.is_ally));
+  const alliesSplit = summarizeLoot(snapshot.guild_loot.filter(item => Boolean(item.is_ally)));
+  assert.equal(myGuildSplit.rows.length, 68);
+  assert.equal(alliesSplit.rows.length, 12);
+  assert.equal(myGuildSplit.value + alliesSplit.value, guild.value);
+  assert.ok(alliesSplit.value > 0);
   assert.ok(guildOnly.value < guild.value);
   assert.deepEqual(guildOnly.rows, guild.rows.filter(row => !snapshot.allies.has(row.name)));
   const scopedSplit = ctaChest("es", local, false);
@@ -208,4 +214,17 @@ test("CTA sample shares 68 guild looters and 12 allies, tradable pot and 3 objec
     const depositors = new Set(chest.raw.split("\n").slice(1).map(row => row.split("\t")[1]));
     assert.equal(depositors.size, 77);
   }
+});
+
+test("Roaming and CTA carry the same enchanted gear values through the chest audit", () => {
+  const party = createZvZParty();
+  const cta = createCtaSample();
+  const bow = party.feed.find(item => item.item_id === "T8_2H_LONGBOW@2");
+  const halberd = party.feed.find(item => item.item_id === "T7_2H_HALBERD@2");
+  assert.ok(bow.unit_price > 1_000_000 && bow.unit_price > halberd.unit_price);
+  const copies = cta.guild_loot.filter(item => item.item_id === bow.item_id);
+  assert.ok(copies.length > 0);
+  assert.ok(copies.every(item => item.estimated_unit_value === bow.unit_price));
+  const audit = ctaChest("es", cta, true).chest;
+  assert.ok(audit.feed.some(item => item.item_id === bow.item_id && item.total_price === item.quantity * bow.unit_price));
 });

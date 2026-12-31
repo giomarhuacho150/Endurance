@@ -170,6 +170,7 @@ impl CaptureManager {
             debug_log_path: Some(debug_log_path.display().to_string()),
             opcodes_config_path: Some(opcodes_path.display().to_string()),
             detected_player_name: None,
+            profile_mismatch: None,
         };
 
         let (snapshot_tx, _) = broadcast::channel(64);
@@ -265,19 +266,52 @@ impl CaptureManager {
 
     pub fn select_profile(&self, server: AlbionServer, name: Option<String>, weapon: Option<String>) {
         let guild = GuildContext::load(&self.db, server, name.as_deref());
-        {
+        let cleared_mismatch = {
             let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            let had_mismatch = tracker.is_profile_mismatched();
             let changed = tracker.select_profile(&self.db, server, name, weapon, Utc::now().timestamp_millis());
             if tracker.detected_local_player().is_none_or(|(_, live)| {
                 guild.player.as_ref().is_none_or(|p| p.eq_ignore_ascii_case(&live))
             }) {
                 tracker.zvz.configure(guild);
             }
-            if !changed {
+            let cleared = had_mismatch && !tracker.is_profile_mismatched();
+            if !changed && !cleared {
                 return;
             }
             let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
-            st.detected_player_name = None;
+            st.profile_mismatch = tracker.profile_mismatch().cloned();
+            if changed {
+                st.detected_player_name = None;
+                st.packets_seen = 0;
+                st.events_decoded = 0;
+                st.loot_events = 0;
+                st.last_packet_at_ms = None;
+                if st.state == ListenerConnectionState::Connected {
+                    st.state = ListenerConnectionState::Waiting;
+                }
+            }
+            cleared
+        };
+        let _ = cleared_mismatch;
+        self.emit_all();
+    }
+
+    pub fn adopt_detected_session(&self) -> LiveTelemetrySnapshot {
+        let now_ms = Utc::now().timestamp_millis();
+        let adopted = {
+            let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+            tracker.adopt_detected_session(&self.db, now_ms)
+        };
+        if let Some((server, name)) = adopted {
+            let guild = GuildContext::load(&self.db, server, name.as_deref());
+            {
+                let mut tracker = self.tracker.lock().unwrap_or_else(|e| e.into_inner());
+                tracker.zvz.configure(guild);
+            }
+            let mut st = self.status.write().unwrap_or_else(|e| e.into_inner());
+            st.profile_mismatch = None;
+            st.detected_player_name = name;
             st.packets_seen = 0;
             st.events_decoded = 0;
             st.loot_events = 0;
@@ -287,6 +321,7 @@ impl CaptureManager {
             }
         }
         self.emit_all();
+        self.current_snapshot()
     }
 
     // Keep large officer logs out of the combat and LAN telemetry paths.
@@ -826,15 +861,27 @@ fn run_capture_loop_with_source(
                     .debug_log_enabled;
 
                 let mut loot_events = 0u64;
-                let (session_changed, combat_changed, detected_player_update, debug_lines) = {
+                let (
+                    session_changed,
+                    combat_changed,
+                    detected_player_update,
+                    current_mismatch,
+                    debug_lines,
+                ) = {
                     let mut guard = tracker
                         .lock()
                         .unwrap_or_else(|poisoned| poisoned.into_inner());
                     if guard.generation() != generation {
                         continue;
                     }
-                    let mut s_changed = guard.set_connected(true, now_ms);
-                    let mut c_changed = s_changed;
+                    let mut s_changed =
+                        guard.observe_packet_server(datagram.server_hint, now_ms, &db);
+                    let mut c_changed = false;
+                    if !guard.is_profile_mismatched() {
+                        let connected_changed = guard.set_connected(true, now_ms);
+                        s_changed |= connected_changed;
+                        c_changed |= connected_changed;
+                    }
                     let mut d_changed = false;
                     let mut lines = Vec::new();
 
@@ -858,12 +905,13 @@ fn run_capture_loop_with_source(
                         generation = guard.generation();
                         decoder = PhotonDecoder::new();
                     }
-                    let detected_update = if d_changed {
+                    let mismatch = guard.profile_mismatch().cloned();
+                    let detected_update = if d_changed && mismatch.is_none() {
                         guard.detected_local_player()
                     } else {
                         None
                     };
-                    (s_changed, c_changed, detected_update, lines)
+                    (s_changed, c_changed, detected_update, mismatch, lines)
                 };
 
                 if !debug_lines.is_empty() {
@@ -882,7 +930,7 @@ fn run_capture_loop_with_source(
                 pending_session_emit |= session_changed;
                 pending_combat_emit |= combat_changed;
 
-                let status_changed = {
+                let (status_changed, mismatch_changed_now) = {
                     let current = tracker.lock().unwrap_or_else(|e| e.into_inner());
                     if generation != current.generation() {
                         continue;
@@ -896,25 +944,40 @@ fn run_capture_loop_with_source(
                         st.detected_player_name = Some(detected_name.clone());
                         player_changed = true;
                     }
-                    st.state = ListenerConnectionState::Connected;
+                    let mismatch_changed = st.profile_mismatch != current_mismatch;
+                    if mismatch_changed {
+                        st.profile_mismatch = current_mismatch.clone();
+                    }
+                    let next_state = if st.profile_mismatch.is_some() {
+                        ListenerConnectionState::Waiting
+                    } else {
+                        ListenerConnectionState::Connected
+                    };
+                    st.state = next_state;
                     st.packets_seen = st.packets_seen.saturating_add(1);
                     let events = messages.iter().filter(|m| matches!(m, photon::PhotonMessage::EventData { .. })).count();
                     st.events_decoded = st.events_decoded.saturating_add(events as u64);
                     st.loot_events = st.loot_events.saturating_add(loot_events);
                     st.last_packet_at_ms = Some(now_ms);
-                    player_changed
-                        || prev_state != ListenerConnectionState::Connected
-                        || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
+                    (
+                        player_changed
+                            || mismatch_changed
+                            || prev_state != next_state
+                            || now_ms.saturating_sub(last_status_emit_ms) >= 2_000,
+                        mismatch_changed,
+                    )
                 };
 
-                // Status heartbeats must not bypass the combat burst limit.
-                let telemetry_due = (pending_session_emit || pending_combat_emit)
-                    && now_ms.saturating_sub(last_telemetry_emit_ms)
-                        >= UI_TELEMETRY_EMIT_INTERVAL_MS;
+                // Status heartbeats must not bypass the combat burst limit, except when a
+                // profile mismatch banner appears/changes so the user sees it immediately.
+                let telemetry_due = mismatch_changed_now
+                    || ((pending_session_emit || pending_combat_emit)
+                        && now_ms.saturating_sub(last_telemetry_emit_ms)
+                            >= UI_TELEMETRY_EMIT_INTERVAL_MS);
 
                 if telemetry_due || status_changed {
                     let snap = build_snapshot_now(&tracker, &status, now_ms);
-                    if pending_session_emit && telemetry_due {
+                    if (pending_session_emit || mismatch_changed_now) && telemetry_due {
                         let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
                         pending_session_emit = false;
                     }

@@ -11,9 +11,9 @@ export const PRESETS = {
   tracking: { hint: "trackingWorkflow", reserveBps: 0, scouts: false, bags: true, objectives: false },
   ganking: { hint: "gankingWorkflow", reserveBps: 0, scouts: true, bags: false, objectives: false },
   avalonian: { hint: "avaWorkflow", reserveBps: 0, scouts: true, bags: true, objectives: false },
-  world_boss: { hint: "bossWorkflow", reserveBps: 1000, scouts: true, bags: false, objectives: false },
+  world_boss: { hint: "bossWorkflow", reserveBps: 0, scouts: true, bags: false, objectives: false },
   castles: { hint: "castleWorkflow", reserveBps: 0, scouts: false, bags: true, objectives: true },
-  zvz: { hint: "ctaWorkflow", reserveBps: 10_000, scouts: false, bags: false, objectives: true },
+  zvz: { hint: "ctaWorkflow", reserveBps: 0, scouts: false, bags: false, objectives: true },
   static_dungeon: { hint: "dungeonWorkflow", reserveBps: 0, scouts: false, bags: false, objectives: false },
 } as const satisfies Record<ActivityProfile, {
   hint: string; reserveBps: number; scouts: boolean; bags: boolean; objectives: boolean;

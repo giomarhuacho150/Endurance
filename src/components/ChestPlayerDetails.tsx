@@ -1,7 +1,7 @@
 import { LootList } from "./LootList";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Check, Copy, Download, X } from "lucide-react";
-import { itemSupportsQuality } from "../lib/albionItems";
+import { Check, Copy, Download, RotateCcw, X } from "lucide-react";
+import { itemSupportsQuality, lootIconLabel } from "../lib/albionItems";
 import type { AuditCardData } from "../lib/auditCard";
 import {
   itemName,
@@ -15,24 +15,24 @@ import type { AuditItemRecord, Language } from "../types/pandora";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 
 function itemSummary(item: AuditItemRecord, language: Language) {
-  const es = language === "es";
+  const t = TEXT[language];
   if (item.clearing_sweep && item.quantity_withdrawn > 0) {
     return TEXT[language].chestClearing + " ×" + (item.quantity_missing || item.quantity_withdrawn);
   }
   if (!item.quantity_looted && item.quantity_missing && item.quantity_withdrawn)
     return withdrawalLabel(item.quantity_missing, language);
   return [
-    item.quantity_looted && (es ? "Recogido" : "Picked up") + " ×" + item.quantity_looted,
-    item.quantity_deposited && (es ? "Depositado" : "Deposited") + " ×" + item.quantity_deposited,
-    item.quantity_withdrawn && (es ? "Retirado" : "Withdrawn") + " ×" + item.quantity_withdrawn,
-    item.quantity_resolved && (es ? "Devuelto" : "Returned") + " ×" + item.quantity_resolved,
-    item.quantity_lost_on_death && TEXT[language].chestLostCombat + " ×" + item.quantity_lost_on_death,
-    item.quantity_missing && (es ? "Pendiente" : "Missing") + " ×" + item.quantity_missing,
-  ].filter(Boolean).join(" · ") || (es ? "Sin movimiento neto" : "No net change");
+    item.quantity_looted && t.homeSourcePickup + " ×" + item.quantity_looted,
+    item.quantity_deposited && t.auditDeposited + " ×" + item.quantity_deposited,
+    item.quantity_withdrawn && t.auditWithdrawnLabel + " ×" + item.quantity_withdrawn,
+    item.quantity_resolved && t.auditReturnedLabel + " ×" + item.quantity_resolved,
+    item.quantity_lost_on_death && t.chestLostCombat + " ×" + item.quantity_lost_on_death,
+    item.quantity_missing && t.auditPending + " ×" + item.quantity_missing,
+  ].filter(Boolean).join(" · ") || t.auditNoNetChange;
 }
 
 export function ChestPlayerDetails({
-  row, language, context, status, tone, catalog, notice, onClose, onLoss, onShare,
+  row, language, context, status, tone, catalog, notice, onClose, onLoss, onUndoLoss, onShare,
 }: {
   row: PlayerReview;
   language: Language;
@@ -43,6 +43,7 @@ export function ChestPlayerDetails({
   notice: string;
   onClose: () => void;
   onLoss: (item: AuditItemRecord) => void;
+  onUndoLoss: (item: AuditItemRecord) => void;
   onShare: (card: AuditCardData, png: boolean) => Promise<string | boolean> | string | boolean | void;
 }) {
   const es = language === "es";
@@ -183,43 +184,78 @@ export function ChestPlayerDetails({
         ref={shellRef}
         tabIndex={-1}
         data-modal-shell=""
-        className="chest-player-card mx-auto flex max-h-[min(calc(100vh-56px),720px)] w-full min-w-0 max-w-[660px] flex-col overflow-hidden rounded-2xl text-[13px] focus:outline-none"
+        className="chest-player-card mx-auto flex max-h-[min(calc(100vh-48px),780px)] w-full min-w-0 max-w-2xl flex-col overflow-hidden rounded-2xl text-sm focus:outline-none"
       >
-        <header className="flex shrink-0 items-start gap-4 border-b border-white/[0.10] bg-white/[0.025] px-6 py-4.5">
+        <header className="flex shrink-0 items-start gap-4 border-b border-white/[0.10] bg-white/[0.025] px-6 py-5">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-              <h2 id="audit-player-title" className="font-display truncate text-[23px] font-semibold tracking-tight text-white sm:text-[25px]" title={row.name}>{row.name}</h2>
-              <span className="shrink-0 text-[12.5px] font-semibold" style={{ color: tone }}>{status}</span>
+              <h2 id="audit-player-title" className="font-display truncate text-[24px] font-semibold tracking-tight text-white sm:text-[26px]" title={row.name}>{row.name}</h2>
+              <span className="shrink-0 text-[13px] font-semibold" style={{ color: tone }}>{status}</span>
             </div>
-            <p className="mt-1 text-[13px] text-zinc-300">{summary}</p>
+            <p className="mt-1 text-[13.5px] text-zinc-300">{summary}</p>
           </div>
           <button type="button" className="pandora-press pandora-sunlight-hover relative rounded-lg p-2 text-zinc-300 hover:text-white" onClick={onClose}
-            aria-label={es ? "Cerrar detalle" : "Close details"}><X size={18} /></button>
+            aria-label={es ? "Cerrar detalle" : "Close details"}><X size={20} /></button>
         </header>
         <LootList language={language} items={items} className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto overscroll-contain px-6">
-          {({ missing, record }, i) => {
+          {({ missing, record, detail }, i) => {
             const item = card.items[i];
+            const deposited = record && record.quantity_deposited > 0 &&
+              (!record.quantity_looted || record.quantity_looted === record.quantity_deposited) &&
+              !record.quantity_withdrawn && !record.quantity_resolved &&
+              !record.quantity_lost_on_death && !record.quantity_missing;
             return (
               <li key={i} className="flex items-center gap-4 py-4">
                 <AlbionItemIcon
                   itemId={item.id}
                   alt={item.name}
                   quality={item.quality}
-                  size={54}
+                  size={48}
                   className="shrink-0 border-0! bg-transparent!"
                 />
                 <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-semibold wrap-anywhere text-white">{item.name}</p>
-                  <p className={"mt-1 text-[12.5px] leading-relaxed wrap-anywhere " + (missing ? "text-rose-200" : "text-zinc-300")}>{item.detail}</p>
-                </div>
-                {missing && record && record.quantity_looted > 0 && (
-                  <div className="shrink-0 text-right">
-                    {record.estimated_missing_value > 0 && (
-                      <p className="mb-1.5 font-semibold text-white">{formatSilver(record.estimated_missing_value, language)} {es ? "plata" : "silver"}</p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-[15px] font-semibold wrap-anywhere text-white sm:text-base" title={item.name}>
+                      {lootIconLabel(item.name, item.id)}
+                    </p>
+                    {record && record.quantity_lost_on_death > 0 && (
+                      <span className="inline-flex shrink-0 items-center rounded-md border border-amber-300/30 bg-amber-400/12 px-2 py-0.5 text-xs font-semibold text-amber-200">
+                        {TEXT[language].chestLostCombat}
+                      </span>
                     )}
-                    <button type="button" className="wl-btn-secondary rounded-lg px-2.5 py-1.5 text-[11.5px]" onClick={() => onLoss(record)}>
-                      {TEXT[language].chestLostCombat}
-                    </button>
+                  </div>
+                  <p title={item.detail} className={"mt-1 text-[13.5px] leading-relaxed wrap-anywhere " + (missing ? "text-rose-200" : "text-zinc-300")}>
+                    {deposited ? TEXT[language].auditDeposited + " ×" + formatSilver(record.quantity_deposited, language) : detail}
+                  </p>
+                </div>
+                {record && ((missing && record.quantity_looted > 0) || record.quantity_lost_on_death > 0) && (
+                  <div className="flex shrink-0 flex-col items-end gap-2 text-right">
+                    {missing && record.estimated_missing_value > 0 ? (
+                      <p className="font-display text-base font-semibold tabular-nums text-ice">
+                        {formatSilver(record.estimated_missing_value, language)} {es ? "plata" : "silver"}
+                      </p>
+                    ) : record.quantity_lost_on_death > 0 && record.estimated_unit_value > 0 ? (
+                      <p className="font-display text-base font-semibold tabular-nums text-ice">
+                        {formatSilver(record.quantity_lost_on_death * record.estimated_unit_value, language)} {es ? "plata" : "silver"}
+                      </p>
+                    ) : null}
+                    <div className="flex flex-wrap items-center justify-end gap-2">
+                      {missing && record.quantity_looted > 0 && (
+                        <button type="button" className="wl-btn-secondary rounded-lg px-3.5 py-2 text-[13px] font-semibold" onClick={() => onLoss(record)}>
+                          {TEXT[language].chestLostCombat}
+                        </button>
+                      )}
+                      {record.quantity_lost_on_death > 0 && (
+                        <button
+                          type="button"
+                          className="wl-btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-semibold text-zinc-100 hover:text-white"
+                          onClick={() => onUndoLoss(record)}
+                        >
+                          <RotateCcw size={14} aria-hidden />
+                          {TEXT[language].chestUndo}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
               </li>

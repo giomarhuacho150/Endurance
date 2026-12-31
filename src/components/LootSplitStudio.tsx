@@ -11,6 +11,7 @@ import {
   User,
   UserMinus,
   ChevronDown,
+  Minus,
   Plus,
   ReceiptText,
   Save,
@@ -32,7 +33,6 @@ import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
 import { ACTIVITIES, PRESETS, buildInitialRoster, addUnnamedPlayers } from "../lib/presets";
 import { createZvZParty, exampleChest } from "../lib/zvzExample";
 import { personalLoot } from "../lib/zvz";
-import { ObjectiveCounter } from "./ZvzWorkspace";
 import { preloadBannerGallery } from "../lib/profileShowcase";
 import {
   buildSavePayload,
@@ -60,6 +60,26 @@ import type {
   SplitParticipantRole,
   SplitResult,
 } from "../types/pandora";
+
+const step = "pandora-press rounded-md p-1.5 hover:bg-white/10 disabled:opacity-35";
+
+function ObjectiveCounter({ count, language, onChange }: {
+  count: number;
+  language: Language;
+  onChange: (delta: number) => void;
+}) {
+  const t = TEXT[language];
+  return (
+    <div className="flex items-center gap-1 text-[13px] text-zinc-300">
+      <span className="mr-1">{t.officerObjectives}</span>
+      <button type="button" className={step} disabled={count <= 0}
+        aria-label={t.officerOneLess} onClick={() => onChange(-1)}><Minus size={15} /></button>
+      <output className="font-display min-w-5 text-center text-base font-semibold tabular-nums text-zinc-50">{count}</output>
+      <button type="button" className={step}
+        aria-label={t.officerOneMore} onClick={() => onChange(1)}><Plus size={15} /></button>
+    </div>
+  );
+}
 
 interface LootSplitStudioProps {
   chest: SplitChestSnapshot;
@@ -355,13 +375,13 @@ function StudioDraft({
   );
   const [bankRepair, setBankRepair] = useState(0);
   const [advancedOpen, setAdvancedOpen] = useState<boolean>();
-  const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: sample ? 0 : preset.reserveBps });
+  const [tax, setTax] = useState<RoleBonus>({ kind: "percent", bps: preset.reserveBps });
   const [addRole, setAddRole] = useState<SplitParticipantRole>("member");
   function selectActivity(next: ActivityProfile) {
     if (next === studioActivity) return;
     const defaults = PRESETS[next];
     setStudioActivity(next);
-    setTax({ kind: "percent", bps: sample ? 0 : defaults.reserveBps });
+    setTax({ kind: "percent", bps: defaults.reserveBps });
     setAdvancedOpen(undefined);
     setAddRole("member");
   }
@@ -785,8 +805,7 @@ function StudioDraft({
     fineDestination !== "redistribute" || hasFines ||
     [callerBonus, scoutBonus].some(value => value.kind === "fixed" || value.bps !== 0);
   const adjusted = otherAdjustments || tax.kind !== "percent" || tax.bps !== 0;
-  const defaultReserve = sample ? 0 : preset.reserveBps;
-  const advanced = advancedOpen ?? (otherAdjustments || tax.kind !== "percent" || tax.bps !== defaultReserve);
+  const advanced = advancedOpen ?? adjusted;
   const grid = advanced
     ? "grid grid-cols-[minmax(124px,1fr)_116px_minmax(174px,0.8fr)_28px] @[650px]:grid-cols-[minmax(150px,1fr)_266px_minmax(174px,0.8fr)_28px] items-center gap-3"
     : "grid grid-cols-[minmax(120px,1fr)_140px_28px] @[650px]:grid-cols-[minmax(150px,1fr)_310px_28px] items-center gap-3";
@@ -1099,6 +1118,11 @@ function StudioDraft({
                       value={tax}
                       onChange={setTax}
                     />
+                    {(worldBoss || studioActivity === "zvz") && (
+                      <p className="text-[11.5px] leading-snug font-normal text-zinc-400">
+                        {t.presetReserveHelp}
+                      </p>
+                    )}
                   </div>
                   <div className={field}>
                     {es ? "Aplicar reparaciones" : "Apply repairs"}

@@ -100,8 +100,8 @@ pub struct AppConfig {
     /// Per-region linked character sessions keyed by server code ("americas", "europe", "asia").
     #[serde(default)]
     pub region_sessions: BTreeMap<String, RegionPlayerSession>,
-    /// Whether passive local game-event detection is enabled.
-    #[serde(default = "default_live_capture_enabled")]
+    /// Whether passive local game-event detection is enabled and auto-starts on launch.
+    #[serde(default = "default_live_capture_enabled", alias = "auto_start_capture")]
     pub live_capture_enabled: bool,
     /// Preferred network adapter identifier (`None` = automatic selection).
     #[serde(default)]
@@ -189,7 +189,9 @@ impl AppConfig {
                 })+
             };
         }
-        cfg.live_capture_enabled = object.get("live_capture_enabled")
+        cfg.live_capture_enabled = object
+            .get("live_capture_enabled")
+            .or_else(|| object.get("auto_start_capture"))
             .is_none_or(|value| value.as_bool() == Some(true));
         read_fields!(language, active_server, active_profile_id, price_cache_ttl_secs,
             cta_min_assists, dedupe_window_secs, player_name, player_id, player_main_weapon,
@@ -428,6 +430,26 @@ mod tests {
         assert!(!cfg.live_capture_enabled);
         assert!(!AppConfig::from_storage("{").live_capture_enabled);
         assert_eq!(AppConfig::from_storage("{}"), AppConfig::default());
+        assert!(!AppConfig::from_storage(r#"{"auto_start_capture":false}"#).live_capture_enabled);
+        assert!(AppConfig::from_storage(r#"{"auto_start_capture":true}"#).live_capture_enabled);
+    }
+
+    #[test]
+    fn live_capture_enabled_persists_across_database_reloads() {
+        let db = crate::storage::db::Database::open_in_memory().expect("in-memory db");
+        let disabled = AppConfig {
+            live_capture_enabled: false,
+            ..AppConfig::default()
+        };
+        db.save_app_config(&disabled).expect("save disabled");
+        assert!(!db.get_app_config().expect("reload disabled").live_capture_enabled);
+
+        let enabled = AppConfig {
+            live_capture_enabled: true,
+            ..AppConfig::default()
+        };
+        db.save_app_config(&enabled).expect("save enabled");
+        assert!(db.get_app_config().expect("reload enabled").live_capture_enabled);
     }
 
     #[test]

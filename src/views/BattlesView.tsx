@@ -589,7 +589,9 @@ export function BattlesView({
   ];
 
   const battleStart = parseUtcDate(detail?.start_time);
-  const [sideA, sideB] = detail ? battleHeadline(detail) : [];
+  const [sideA, sideB, matchupLabel] = detail
+    ? battleHeadline(battles.find(row => row.id === detail.id) ?? detail, detail)
+    : [];
   const combinedFame = (sideA?.kill_fame ?? 0) + (sideB?.kill_fame ?? 0);
   const fameShare = sideA && sideB && combinedFame > 0
     ? Math.round(100 * fraction(sideA.kill_fame, combinedFame))
@@ -756,7 +758,7 @@ export function BattlesView({
                 <BattleRow
                   key={battle.id}
                   battle={battle}
-                  detail={detail?.id === battle.id ? detail : null}
+                  detail={detail?.id === battle.id ? detail : battleDetailSessionCache.get(`${server}:${battle.id}`) ?? null}
                   selected={battle.id === effectiveBattleId}
                   scope={scope}
                   language={language}
@@ -889,7 +891,7 @@ export function BattlesView({
                       <button
                         type="button"
                         disabled={povCooldown}
-                        onClick={() => void handleSearchYoutubePov(detail)}
+                        onClick={() => void handleSearchYoutubePov({ ...detail, side_a: sideA ?? null, side_b: sideB ?? null })}
                         className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-zinc-300 hover:bg-white/[0.06] hover:text-white disabled:opacity-50"
                       >
                         <Play className="h-3 w-3 text-zinc-400" />
@@ -1044,7 +1046,7 @@ export function BattlesView({
                   ) : (
                     <div className="flex items-center gap-3.5">
                       <h2 className="font-display text-xl font-bold leading-tight tracking-[-0.02em] text-white xl:text-2xl">
-                        {renderStyledMatchupLabel(detail.matchup_label, {
+                        {renderStyledMatchupLabel(matchupLabel ?? detail.matchup_label, {
                           tagClassName:
                             "font-medium text-zinc-400 text-[0.82em] tracking-normal",
                           nameClassName: "font-bold text-white",
@@ -1334,8 +1336,7 @@ const BattleRow = memo(function BattleRow({
 }) {
   const isEs = language === "es";
   const timeInfo = formatHumanTimestamp(battleTime(battle), language);
-  const [first, second] = battleHeadline(battle, detail);
-  const label = detail?.matchup_label ?? battle.matchup_label;
+  const [first, second, label] = battleHeadline(battle, detail);
   const entityTone = {
     tagClassName: "font-medium text-zinc-400",
     nameClassName: selected

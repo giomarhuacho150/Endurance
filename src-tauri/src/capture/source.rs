@@ -10,6 +10,8 @@ mod windows;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::core::config::AlbionServer;
+
 /// Strict Albion Online Photon UDP ports (100% passive listening only).
 pub const ALBION_PHOTON_PORTS: [u16; 3] = [5055, 5056, 5058];
 
@@ -22,6 +24,18 @@ pub struct RawUdpDatagram {
     pub dst_port: u16,
     pub payload: Vec<u8>,
     pub timestamp_ms: i64,
+    pub server_hint: Option<AlbionServer>,
+}
+
+/// Identifies the Albion Online server region from known official IPv4 server subnets.
+/// Unknown IPs (VPN/tunnel/IPv6) return `None` so callers never raise false mismatches.
+pub fn detect_albion_server_from_ipv4(ip: [u8; 4]) -> Option<AlbionServer> {
+    match ip {
+        [5, 188, 125, _] => Some(AlbionServer::Americas),
+        [193, 169, 238, _] => Some(AlbionServer::Europe),
+        [5, 45, 187, _] => Some(AlbionServer::Asia),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -412,8 +426,8 @@ impl InterfaceCapture {
             .saturating_mul(1000)
             .saturating_add(frame.micros / 1000);
         Ok(
-            extract_albion_udp_from_frame(self.datalink, frame.data).map(
-                |(src_port, dst_port, payload)| RawUdpDatagram {
+            extract_albion_udp_with_server_from_frame(self.datalink, frame.data).map(
+                |(src_port, dst_port, payload, server_hint)| RawUdpDatagram {
                     src_port,
                     dst_port,
                     payload,
@@ -422,6 +436,7 @@ impl InterfaceCapture {
                     } else {
                         Utc::now().timestamp_millis()
                     },
+                    server_hint,
                 },
             ),
         )
@@ -791,6 +806,15 @@ pub fn choose_best_adapter_id(adapters: &[NetworkAdapterInfo]) -> Option<String>
 /// Extracts `(src_port, dst_port, udp_payload)` from a raw link-layer frame captured by libpcap,
 /// strictly verifying Albion Online UDP ports (`5055`, `5056`, `5058`).
 pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16, u16, Vec<u8>)> {
+    extract_albion_udp_with_server_from_frame(datalink, frame)
+        .map(|(src, dst, payload, _)| (src, dst, payload))
+}
+
+/// Extracts `(src_port, dst_port, udp_payload, server_hint)` from a raw link-layer frame.
+pub fn extract_albion_udp_with_server_from_frame(
+    datalink: i32,
+    frame: &[u8],
+) -> Option<(u16, u16, Vec<u8>, Option<AlbionServer>)> {
     let (ethertype, ip_slice) = match datalink {
         1 => parse_ethernet_payload(frame)?,
         // DLT_NULL uses host byte order, DLT_LOOP uses big-endian.
@@ -820,9 +844,12 @@ pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16
         276 => unwrap_vlan_tags(be16(frame, 0)?, frame.get(20..)?)?,
         _ => return None,
     };
-    let udp = match ethertype {
-        0x0800 => parse_ipv4_udp(ip_slice)?,
-        0x86DD => parse_ipv6_udp(ip_slice)?,
+    let (udp, ipv4_peers) = match ethertype {
+        0x0800 => {
+            let (src_ip, dst_ip, udp) = parse_ipv4_udp_with_addrs(ip_slice)?;
+            (udp, Some((src_ip, dst_ip)))
+        }
+        0x86DD => (parse_ipv6_udp(ip_slice)?, None),
         _ => return None,
     };
     let src = be16(udp, 0)?;
@@ -830,8 +857,17 @@ pub fn extract_albion_udp_from_frame(datalink: i32, frame: &[u8]) -> Option<(u16
     if !ALBION_PHOTON_PORTS.contains(&src) && !ALBION_PHOTON_PORTS.contains(&dst) {
         return None;
     }
+    let server_hint = ipv4_peers.and_then(|(src_ip, dst_ip)| {
+        if ALBION_PHOTON_PORTS.contains(&src) {
+            detect_albion_server_from_ipv4(src_ip)
+                .or_else(|| detect_albion_server_from_ipv4(dst_ip))
+        } else {
+            detect_albion_server_from_ipv4(dst_ip)
+                .or_else(|| detect_albion_server_from_ipv4(src_ip))
+        }
+    });
     let len = usize::from(be16(udp, 4)?);
-    Some((src, dst, udp.get(8..len)?.to_vec()))
+    Some((src, dst, udp.get(8..len)?.to_vec(), server_hint))
 }
 
 fn be16(bytes: &[u8], offset: usize) -> Option<u16> {
@@ -853,14 +889,17 @@ fn unwrap_vlan_tags(mut kind: u16, mut slice: &[u8]) -> Option<(u16, &[u8])> {
     Some((kind, slice))
 }
 
-fn parse_ipv4_udp(ip: &[u8]) -> Option<&[u8]> {
+fn parse_ipv4_udp_with_addrs(ip: &[u8]) -> Option<([u8; 4], [u8; 4], &[u8])> {
     let first = ip.first()?;
     let ihl = usize::from(first & 0x0F).checked_mul(4)?;
     // Never forward an incomplete IP fragment as a complete UDP message.
     if first >> 4 != 4 || ihl < 20 || *ip.get(9)? != 17 || be16(ip, 6)? & 0x3fff != 0 {
         return None;
     }
-    ip.get(ihl..usize::from(be16(ip, 2)?))
+    let src_ip: [u8; 4] = *ip.get(12..16)?.first_chunk()?;
+    let dst_ip: [u8; 4] = *ip.get(16..20)?.first_chunk()?;
+    let udp = ip.get(ihl..usize::from(be16(ip, 2)?))?;
+    Some((src_ip, dst_ip, udp))
 }
 
 fn parse_ipv6_udp(ip: &[u8]) -> Option<&[u8]> {

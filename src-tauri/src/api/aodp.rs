@@ -317,6 +317,9 @@ pub fn aggregate_history_points_with_scale(
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CityPriceQuote {
+    /// Conservative unit price for an inflated crafting ask. Keep the actual order intact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub craft_sell_reference: Option<i64>,
     pub city: String,
     pub quality: u8,
     #[serde(default)]
@@ -333,6 +336,15 @@ pub struct CityPriceQuote {
     pub buy_stale: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QualityAvailability {
+    pub quality: u8,
+    pub active_sell_cities: usize,
+    pub active_buy_cities: usize,
+    pub best_sell_price: i64,
+    pub best_buy_price: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ItemMarketComparison {
     pub item_id: String,
@@ -343,6 +355,8 @@ pub struct ItemMarketComparison {
     #[serde(default = "default_supports_enchantment")]
     pub supports_enchantment: bool,
     pub quotes: Vec<CityPriceQuote>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub available_qualities: Vec<QualityAvailability>,
     pub cheapest_sell_city: Option<String>,
     pub cheapest_sell_price: i64,
     #[serde(default)]
@@ -662,6 +676,83 @@ fn quote_stale(date: &str, now: i64) -> bool {
     quote_timestamp(date).is_none_or(|t| !(-300..=MAX_QUOTE_AGE_SECS).contains(&now.saturating_sub(t)))
 }
 
+fn flag_craft_outliers(quotes: &mut [CityPriceQuote], history: &[PriceHistoryPoint], today: chrono::NaiveDate) {
+    let mut units = 0i128;
+    let mut sales = 0i128;
+    for point in history {
+        let date = point.timestamp.get(..10).and_then(|d| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+        let Some(day) = date else { continue };
+        let age = (today - day).num_days();
+        if (0..7).contains(&age) && point.item_count > 0 && point.avg_price > 0 {
+            units += i128::from(point.item_count);
+            sales = sales.saturating_add(i128::from(point.avg_price) * i128::from(point.item_count));
+        }
+    }
+    let mut active: Vec<_> = quotes.iter()
+        .filter(|q| !q.sell_stale && q.sell_price_min > 0 && q.city != "Black Market" && q.city != "Brecilien")
+        .map(|q| q.sell_price_min)
+        .collect();
+    active.sort_unstable();
+    // With only two markets the inflated listing would skew their midpoint.
+    let median = match active.len() {
+        0 | 1 => None,
+        2 => Some(active[0]),
+        n => Some(active[(n - 1) / 2].midpoint(active[n / 2])),
+    };
+    let average = sales.checked_div(units).map(|p| p as i64);
+    let Some(reference) = average.into_iter().chain(median).min() else { return };
+    for quote in quotes {
+        if i128::from(quote.sell_price_min) * 5 >= i128::from(reference) * 8 {
+            quote.craft_sell_reference = Some(reference);
+        }
+    }
+}
+
+fn compute_crafting_quality_availability(
+    entries: &[PriceCacheEntry],
+    target_cities: &[String],
+    now: i64,
+    ttl: i64,
+    history: &[PriceHistoryPoint],
+    today: chrono::NaiveDate,
+) -> Vec<QualityAvailability> {
+    (1u8..=4u8)
+        .map(|q| {
+            let mut quotes = aggregate_city_quotes(entries, target_cities, q, true, now, ttl);
+            flag_craft_outliers(&mut quotes, history, today);
+            let mut active_sell_cities = 0usize;
+            let mut active_buy_cities = 0usize;
+            let mut best_sell_price = 0i64;
+            let mut best_buy_price = 0i64;
+            for quote in &quotes {
+                if !quote.city.eq_ignore_ascii_case("Black Market")
+                    && !quote.sell_stale
+                    && quote.sell_price_min > 0
+                    && quote.craft_sell_reference.is_none()
+                {
+                    active_sell_cities += 1;
+                    if best_sell_price == 0 || quote.sell_price_min < best_sell_price {
+                        best_sell_price = quote.sell_price_min;
+                    }
+                }
+                if !quote.buy_stale && quote.buy_price_max > 0 {
+                    active_buy_cities += 1;
+                    if quote.buy_price_max > best_buy_price {
+                        best_buy_price = quote.buy_price_max;
+                    }
+                }
+            }
+            QualityAvailability {
+                quality: q,
+                active_sell_cities,
+                active_buy_cities,
+                best_sell_price,
+                best_buy_price,
+            }
+        })
+        .collect()
+}
+
 fn best_ask(quotes: &[CityPriceQuote]) -> Option<&CityPriceQuote> {
     quotes.iter().filter(|q| !q.city.eq_ignore_ascii_case("Black Market") && q.sell_price_min > 0)
         .min_by_key(|q| (q.sell_stale, q.sell_price_min))
@@ -740,6 +831,7 @@ pub fn aggregate_city_quotes(
         };
 
         ordered_quotes.push(CityPriceQuote {
+            craft_sell_reference: None,
             city: city.clone(),
             quality: resolved_quality,
             sell_quality,
@@ -1146,7 +1238,46 @@ impl AodpClient {
         catalog: &ItemCatalog,
         req: &MarketPriceRequest<'_>,
     ) -> Result<MarketQueryResponse, AodpError> {
-        self.fetch_price_batch(db, catalog, req, true).await
+        let mut response = self.fetch_price_batch(db, catalog, req, true).await?;
+        let today = Utc::now().date_naive();
+        let now = Utc::now().timestamp();
+        let ttl = req.ttl_secs.max(60);
+        let target_cities: Vec<String> = if req.locations.is_empty() {
+            MARKET_CITIES.iter().map(|c| (*c).to_string()).collect()
+        } else {
+            req.locations.to_vec()
+        };
+        // The first ID is the output. Materials keep their purchase quotes.
+        // Always apply outlier protection (including quality=0 / Automatic) so
+        // inflated listings never produce fake multi-million crafting profits.
+        if let Some(output) = response.items.first_mut() {
+            let history = if req.cache_only || !output.quotes.iter().any(|q| q.sell_price_min > 0) {
+                Vec::new()
+            } else {
+                let cities: Vec<_> = output.quotes.iter()
+                    .filter(|q| q.city != "Black Market" && q.city != "Brecilien")
+                    .map(|q| q.city.clone()).collect();
+                self.fetch_item_price_history(&MarketHistoryRequest {
+                    server: req.server, item_id: &output.item_id, locations: &cities,
+                    quality: output.quality, days: 7, time_scale: 24,
+                }).await.map(|response| response.aggregated).unwrap_or_default()
+            };
+            flag_craft_outliers(&mut output.quotes, &history, today);
+            if output.supports_quality {
+                let cached_output = db
+                    .get_cached_prices(req.server, std::slice::from_ref(&output.item_id))
+                    .unwrap_or_default();
+                output.available_qualities = compute_crafting_quality_availability(
+                    &cached_output,
+                    &target_cities,
+                    now,
+                    ttl,
+                    &history,
+                    today,
+                );
+            }
+        }
+        Ok(response)
     }
 
     async fn fetch_price_batch(
@@ -1389,14 +1520,28 @@ impl AodpClient {
         }
 
         let mut comparisons = Vec::with_capacity(normalized_ids.len());
-        for id in &normalized_ids {
-            let effective_q = effective_quality_for_item(id, quality);
+        for (index, id) in normalized_ids.iter().enumerate() {
+            let requested = if combine_qualities && index > 0 { 0 } else { quality };
+            let effective_q = effective_quality_for_item(id, requested);
             let supports_q = item_supports_quality(id);
             let supports_ench = item_supports_enchantment(id);
             let entries = cache_by_item.get(id).map(Vec::as_slice).unwrap_or(&[]);
+            // In crafting Automatic (quality=0) mode on the output item, aggregate across
+            // standard craftable qualities 1..=4 so rare RNG Masterpiece (5) quotes never skew profit.
+            let craft_auto_entries: Vec<PriceCacheEntry>;
+            let aggregation_entries = if combine_qualities && index == 0 && supports_q && effective_q == 0 {
+                craft_auto_entries = entries
+                    .iter()
+                    .filter(|e| (1..=4).contains(&e.quality))
+                    .cloned()
+                    .collect();
+                craft_auto_entries.as_slice()
+            } else {
+                entries
+            };
 
             let ordered_quotes =
-                aggregate_city_quotes(entries, &target_cities, effective_q, supports_q, now, ttl);
+                aggregate_city_quotes(aggregation_entries, &target_cities, effective_q, supports_q, now, ttl);
 
             let ask = best_ask(&ordered_quotes);
             let bid = best_bid(&ordered_quotes);
@@ -1423,6 +1568,7 @@ impl AodpClient {
                 black_market_buy_quality: black_market.map_or(0, |q| q.buy_quality),
                 black_market_sell_price: black_market.map_or(0, |q| q.sell_price_min),
                 quotes: ordered_quotes,
+                available_qualities: Vec::new(),
                 arbitrage_profit_silver,
                 resale,
                 premium_resale,
@@ -2049,6 +2195,35 @@ mod tests {
         assert!(best_resale(&entries, &cities, 0, true, now).is_none());
     }
 
+    #[test]
+    fn crafting_replaces_inflated_asks_before_calculating_profit() {
+        use crate::api::recipes::{calculate_crafting_profit, CraftingProfitInput};
+        let now = Utc::now();
+        let cities = ["Lymhurst".to_owned(), "Fort Sterling".to_owned()];
+        let entries = [19_999_994, 8_199_000].into_iter().enumerate().map(|(i, sell_price_min)| PriceCacheEntry {
+            server: AlbionServer::Europe, item_id: "T8_2H_HOLYSTAFF@3".into(),
+            city: cities[i].clone(), quality: 1, sell_price_min, sell_price_min_date: now.to_rfc3339(),
+            buy_price_max: 0, buy_price_max_date: String::new(), fetched_at: now.timestamp(),
+        }).collect::<Vec<_>>();
+        let mut quotes = aggregate_city_quotes(&entries, &cities, 1, true, now.timestamp(), 900);
+        let history = [PriceHistoryPoint { timestamp: now.to_rfc3339(), avg_price: 8_150_000, item_count: 7 }];
+        flag_craft_outliers(&mut quotes, &history, now.date_naive());
+        assert_eq!(quotes[0].craft_sell_reference, Some(8_150_000));
+        assert_eq!(quotes[1].craft_sell_reference, None);
+        let report = calculate_crafting_profit(&CraftingProfitInput {
+            crafts: 1, amount_crafted: 1, premium_tax: true, include_setup_fee: true,
+            recipe_silver_cost: 15_800_000,
+            sell_unit_price_silver: quotes[0].craft_sell_reference.unwrap_or(quotes[0].sell_price_min),
+            comparison_prices: vec![quotes[1].sell_price_min],
+            ..Default::default()
+        });
+        assert_eq!(report.net_profit, -8_179_750);
+        assert_eq!(report.comparison_profits, vec![-8_133_935]);
+        let mut no_history = aggregate_city_quotes(&entries, &cities, 1, true, now.timestamp(), 900);
+        flag_craft_outliers(&mut no_history, &[], now.date_naive());
+        assert_eq!(no_history[0].craft_sell_reference, Some(8_199_000));
+    }
+
     #[tokio::test]
     async fn crafted_halberds_keep_correct_tier_enchantment_city_and_quality() {
         let db = Database::open_in_memory().unwrap();
@@ -2087,6 +2262,10 @@ mod tests {
             assert_eq!((cmp.black_market_buy_price, cmp.black_market_buy_quality), (500000, 3));
             assert!(cmp.resale.is_none());
         }
+        let excellent = aodp.fetch_crafting_prices_batched(&db, &catalog,
+            &MarketPriceRequest { quality: 4, cache_only: true, ..req }).await.unwrap();
+        assert_eq!(excellent.items[0].cheapest_sell_price, 0);
+        assert_eq!(excellent.items[1].cheapest_sell_quality, 2);
         let normal = aodp.fetch_multi_city_prices(&db, &catalog,
             &MarketPriceRequest { quality: 1, ..req }).await.unwrap();
         assert!(normal.items.iter().all(|i| i.cheapest_sell_price == 0 && i.highest_buy_price == 0));
@@ -2987,6 +3166,118 @@ mod tests {
         assert_eq!(history_bucket_key(malformed, 24).chars().count(), 10);
         assert!(history_bucket_key(malformed, 6).ends_with(":00:00"));
         assert_eq!(history_bucket_key("", 24), "");
+    }
+
+    #[tokio::test]
+    async fn crafting_auto_quality_protects_outliers_excludes_masterpiece_and_reports_availability() {
+        let db = Database::open_in_memory().expect("in-memory db");
+        let catalog = ItemCatalog::default();
+        let aodp = AodpClient::new();
+        let now = Utc::now().timestamp();
+        let fresh = Utc::now().to_rfc3339();
+        let item_id = "T8_2H_CLEAVER_HELL@2";
+        seed_empty_market(&db, AlbionServer::Americas, item_id, now);
+
+        // Normal (Q1) has NO active orders at all.
+        // Good (Q2) has 2 realistic cities + 1 fake 20M outlier in Lymhurst.
+        // Outstanding (Q3) has 1 realistic city in Bridgewatch.
+        // Excellent (Q4) has 0 active orders.
+        // Masterpiece (Q5) has a 25M quote that must be excluded from Automatic crafting mode.
+        db.upsert_cached_prices(&[
+            PriceCacheEntry {
+                server: AlbionServer::Americas,
+                item_id: item_id.into(),
+                city: "Martlock".into(),
+                quality: 2,
+                sell_price_min: 1_200_000,
+                sell_price_min_date: fresh.clone(),
+                buy_price_max: 1_050_000,
+                buy_price_max_date: fresh.clone(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Americas,
+                item_id: item_id.into(),
+                city: "Fort Sterling".into(),
+                quality: 2,
+                sell_price_min: 1_250_000,
+                sell_price_min_date: fresh.clone(),
+                buy_price_max: 0,
+                buy_price_max_date: String::new(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Americas,
+                item_id: item_id.into(),
+                city: "Lymhurst".into(),
+                quality: 2,
+                sell_price_min: 20_000_000,
+                sell_price_min_date: fresh.clone(),
+                buy_price_max: 0,
+                buy_price_max_date: String::new(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Americas,
+                item_id: item_id.into(),
+                city: "Bridgewatch".into(),
+                quality: 3,
+                sell_price_min: 1_300_000,
+                sell_price_min_date: fresh.clone(),
+                buy_price_max: 1_100_000,
+                buy_price_max_date: fresh.clone(),
+                fetched_at: now,
+            },
+            PriceCacheEntry {
+                server: AlbionServer::Americas,
+                item_id: item_id.into(),
+                city: "Thetford".into(),
+                quality: 5,
+                sell_price_min: 25_000_000,
+                sell_price_min_date: fresh.clone(),
+                buy_price_max: 18_000_000,
+                buy_price_max_date: fresh,
+                fetched_at: now,
+            },
+        ])
+        .unwrap();
+
+        let ids = vec![item_id.to_string()];
+        let req = MarketPriceRequest {
+            server: AlbionServer::Americas,
+            item_ids: &ids,
+            locations: &[],
+            quality: 0,
+            force_refresh: false,
+            cache_only: true,
+            ttl_secs: 900,
+        };
+        let resp = aodp
+            .fetch_crafting_prices_batched(&db, &catalog, &req)
+            .await
+            .expect("crafting auto query");
+        let item = &resp.items[0];
+        assert_eq!(item.quality, 0);
+
+        // Outlier 20M in Lymhurst MUST still be flagged in quality=0 mode!
+        let lym = item.quotes.iter().find(|q| q.city == "Lymhurst").unwrap();
+        assert!(
+            lym.craft_sell_reference.is_some(),
+            "20M outlier must be flagged even in Automatic (quality=0) crafting mode"
+        );
+
+        // Masterpiece (Q5) in Thetford must be excluded from Automatic crafting quotes.
+        let thet = item.quotes.iter().find(|q| q.city == "Thetford").unwrap();
+        assert_eq!(thet.sell_price_min, 0);
+        assert_eq!(thet.buy_price_max, 0);
+
+        // Per-quality availability accurately reflects active realistic cities across Q1..Q4.
+        assert_eq!(item.available_qualities.len(), 4);
+        assert_eq!(item.available_qualities[0].active_sell_cities, 0); // Q1 Normal
+        assert_eq!(item.available_qualities[1].active_sell_cities, 2); // Q2 Good (2 real, 20M outlier excluded)
+        assert_eq!(item.available_qualities[1].active_buy_cities, 1);
+        assert_eq!(item.available_qualities[2].active_sell_cities, 1); // Q3 Outstanding
+        assert_eq!(item.available_qualities[3].active_sell_cities, 0); // Q4 Excellent
     }
 
     #[tokio::test]

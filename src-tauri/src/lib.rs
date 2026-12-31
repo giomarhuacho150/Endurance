@@ -1295,23 +1295,32 @@ async fn cmd_authorize_live_capture(
     state: State<'_, AppState>,
 ) -> Result<ListenerStatusPayload, String> {
     let _update = state.config_revision.lock().await;
-    if let Ok(raw_cfg) = state.db.get_app_config() {
-        if let Ok(mut cfg) = raw_cfg.sanitized() {
-            if !cfg.live_capture_enabled {
-                cfg.live_capture_enabled = true;
-                let _ = state.db.save_app_config(&cfg);
+    let capture = Arc::clone(&state.capture);
+    let db = Arc::clone(&state.db);
+    tokio::task::spawn_blocking(move || {
+        let status = capture.authorize_live_capture()?;
+        if let Ok(raw_cfg) = db.get_app_config() {
+            if let Ok(mut cfg) = raw_cfg.sanitized() {
+                if cfg.live_capture_enabled != status.enabled {
+                    cfg.live_capture_enabled = status.enabled;
+                    let _ = db.save_app_config(&cfg);
+                }
             }
         }
-    }
-    let capture = Arc::clone(&state.capture);
-    tokio::task::spawn_blocking(move || capture.authorize_live_capture())
-        .await
-        .map_err(|e| format!("Error iniciando autorización ({e})"))?
+        Ok(status)
+    })
+    .await
+    .map_err(|e| format!("Error iniciando autorización ({e})"))?
 }
 
 #[tauri::command]
 fn cmd_reset_live_session(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
     state.capture.reset_session()
+}
+
+#[tauri::command]
+fn cmd_adopt_detected_capture(state: State<'_, AppState>) -> LiveTelemetrySnapshot {
+    state.capture.adopt_detected_session()
 }
 
 #[tauri::command]
@@ -2217,6 +2226,7 @@ pub fn run() {
             cmd_configure_live_capture,
             cmd_authorize_live_capture,
             cmd_reset_live_session,
+            cmd_adopt_detected_capture,
             cmd_get_audit_sprite,
             cmd_save_audit_card,
             economy::receipt::cmd_preview_receipt,

@@ -2,9 +2,6 @@ import { memo, useId, useRef, useState } from "react";
 import {
   Backpack,
   Castle,
-  Coins,
-  Star,
-  Swords,
   Timer,
   Gem,
   MapPin,
@@ -15,7 +12,7 @@ import { BannerArt } from "./BannerArt";
 import { SlidingIndicator } from "./TopNav";
 import { perSecond } from "../lib/combatMath";
 import { api } from "../lib/tauri";
-import { liveLootDisplay, sessionLootType } from "../lib/albionItems";
+import { liveLootDisplay, sortSessionLoot } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import {
   computeHourlyRate,
@@ -27,10 +24,10 @@ import {
 import type { Language } from "../types/pandora";
 
 const chests = [
-  ["green", "Verde", "Green", "#80ad95"],
-  ["blue", "Azul", "Blue", "#60a5fa"],
-  ["purple", "Morado", "Purple", "#ae94bb"],
-  ["gold", "Dorado", "Gold", "#f4f6fb"],
+  ["green", "Verde", "Green", "#22c55e"],
+  ["blue", "Azul", "Blue", "#3b82f6"],
+  ["purple", "Morado", "Purple", "#a855f7"],
+  ["gold", "Dorado", "Gold", "#f5b82e"],
 ] as const;
 
 interface SessionProps {
@@ -50,10 +47,7 @@ const SessionLoot = memo(function SessionLoot({
   const [byValue, setByValue] = useState(false);
   const [limit, setLimit] = useState(50);
   const t = TEXT[language];
-  const filters = { all: t.lootFilterAll, items: t.lootFilterItems, drops: t.lootFilterDrops };
-  const [filter, setFilter] = useState<keyof typeof filters>("all");
-  const loot = byValue ? highlighted : recent;
-  const items = filter === "all" ? loot : loot.filter(item => sessionLootType(item.itemId) === filter);
+  const items = sortSessionLoot(recent.length ? recent : highlighted, byValue);
   const es = language === "es";
   const number = (value: number) => formatSilver(value, language);
   const sources = es
@@ -65,22 +59,7 @@ const SessionLoot = memo(function SessionLoot({
       className="session-loot relative isolate flex min-h-0 flex-col pandora-glass rounded-2xl"
     >
       <header className="relative isolate flex shrink-0 flex-wrap items-center justify-between gap-2 px-5 py-3">
-        <h2
-          id="loot-heading"
-          className="sr-only"
-        >
-          {es ? "Botín de la sesión" : "Session loot"}
-        </h2>
-        <div role="group" aria-labelledby="loot-heading" className="relative flex items-center">
-          <SlidingIndicator active={filter} underline />
-          {(Object.keys(filters) as (keyof typeof filters)[]).map(index => (
-            <button type="button" key={index} aria-pressed={filter === index}
-              className="pandora-press px-2.5 py-3 text-[13px] font-semibold text-zinc-300 hover:text-ice aria-pressed:text-sapphire"
-              onClick={() => { setFilter(index); setLimit(50); }}>
-              {filters[index]}
-            </button>
-          ))}
-        </div>
+        <h2 id="loot-heading" className="font-display text-base font-semibold">{t.sessionLoot}</h2>
         <div
           role="group"
           aria-labelledby="loot-heading"
@@ -95,18 +74,12 @@ const SessionLoot = memo(function SessionLoot({
               onClick={() => { setByValue(value); setLimit(50); }}
               className="relative pandora-press pandora-sunlight-hover rounded-full px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-zinc-50 aria-pressed:text-sapphire"
             >
-              {value
-                ? es
-                  ? "Mayor valor"
-                  : "Highest value"
-                : es
-                  ? "Reciente"
-                  : "Recent"}
+              {value ? t.lootHighestValue : t.lootRecent}
             </button>
           ))}
         </div>
       </header>
-      <div key={filter + String(byValue)} className="min-h-0 flex-1 overflow-auto rounded-b-2xl border-t border-white/[0.08]">
+      <div key={String(byValue)} className="min-h-0 flex-1 overflow-auto rounded-b-2xl border-t border-white/[0.08]">
         {!!items.length && (
           <table className="w-full min-w-[560px] table-fixed text-left text-[13px]">
             <thead className="sticky top-0 z-10 bg-[rgba(24,29,41,0.94)] text-xs text-slate-300">
@@ -183,9 +156,7 @@ const SessionLoot = memo(function SessionLoot({
             </tbody>
           </table>
         )}
-        {!items.length && (filter !== "all" || byValue) ? (
-          <p role="status" className="p-6 text-center text-sm text-zinc-300">{t.lootNoMatches}</p>
-        ) : !items.length && (
+        {!items.length && (
           <div className="relative isolate flex min-h-full flex-col items-start justify-end overflow-hidden p-[clamp(28px,3vw,60px)]">
             <div className="absolute inset-0 -z-20 opacity-70">
               <BannerArt src="/assets/banners/banner-26.jpg" />
@@ -246,21 +217,21 @@ export const CombatLootSession = memo(function CombatLootSession({
     },
     {
       label: t.sessionEstSilver,
-      icon: Coins,
+      icon: "/assets/icons/albion/icon_module_silver.png",
       value: session.estimatedSilver,
       detail: t.sessionRateSilver,
       rate: computeHourlyRate(session.estimatedSilver, elapsedMs),
     },
     {
       label: t.sessionFame,
-      icon: Star,
+      icon: "/assets/icons/albion/icon_module_fame.png",
       value: session.totalFame,
       detail: t.sessionRateFame,
       rate: fameRate,
     },
     {
       label: t.sessionDamage,
-      icon: Swords,
+      icon: "/assets/icons/albion/icon_module_attack.png",
       value: session.damageDealt,
       detail: t.sessionDps,
       combat: true,
@@ -286,7 +257,9 @@ export const CombatLootSession = memo(function CombatLootSession({
               className="min-w-0 px-[clamp(8px,1vw,20px)] first:pl-0 last:pr-0"
             >
               <dt className="flex items-center gap-2 text-xs font-medium text-zinc-300">
-                <Icon aria-hidden size={18} className="shrink-0 text-ice" />
+                {typeof Icon === "string"
+                  ? <img src={Icon} alt="" width={24} height={24} className="size-6 shrink-0 object-contain" />
+                  : <Icon aria-hidden size={18} className="shrink-0 text-ice" />}
                 {label}
               </dt>
               <dd className="font-display my-0.5 whitespace-nowrap text-[clamp(22px,2.1vw,36px)] leading-tight font-bold tabular-nums text-ice"
@@ -341,24 +314,24 @@ export const CombatLootSession = memo(function CombatLootSession({
           language={language}
         />
 
-        <aside className="pandora-glass max-h-full min-h-0 self-start overflow-y-auto rounded-2xl px-4 py-3 2xl:px-5">
-          <h3 className="font-display mb-2 text-base font-semibold">{t.sessionChestDrops}</h3>
-          <dl className="space-y-1">
+        <aside className="pandora-glass flex h-full min-h-0 flex-col overflow-y-auto rounded-2xl px-4 py-4 2xl:px-5">
+          <h3 className="font-display mb-3 text-base font-semibold text-white">{t.sessionChestDrops}</h3>
+          <dl className="space-y-2">
             {chests.map(([key, spanish, english, color]) => (
               <div key={key} className="flex items-center justify-between gap-2">
-                <dt className="flex items-center gap-2.5 text-xs text-zinc-300">
+                <dt className="flex items-center gap-2.5 text-[13px] text-zinc-300">
                   <span aria-hidden className="size-2 rounded-full" style={{ backgroundColor: color }} />
                   {language === "es" ? spanish : english}
                 </dt>
-                <dd className="font-display font-semibold">{number(session.chests[key])}</dd>
+                <dd className="font-display text-[15px] font-semibold tabular-nums text-ice">{number(session.chests[key])}</dd>
               </div>
             ))}
           </dl>
-          <dl className="mt-3 space-y-1 border-t border-white/10 pt-3">
+          <dl className="mt-4 flex flex-1 flex-col justify-between gap-2 border-t border-white/10 pt-4">
             {counters.map(([title, n, itemId, FallbackIcon]) => (
               <div key={title} className="flex items-center justify-between gap-2"
                 title={title === t.mapCounter ? t.mapCountHint : undefined}>
-                <dt className="flex items-center gap-2 text-xs text-zinc-300">
+                <dt className="flex items-center gap-2.5 text-[13px] text-zinc-300">
                   {itemId.startsWith("/") ? (
                     <img loading="lazy" decoding="async" src={itemId} width={32} height={32} alt="" />
                   ) : (
@@ -367,7 +340,7 @@ export const CombatLootSession = memo(function CombatLootSession({
                   )}
                   {title}
                 </dt>
-                <dd className="font-display font-semibold">{number(n)}</dd>
+                <dd className="font-display text-[15px] font-semibold tabular-nums text-ice">{number(n)}</dd>
               </div>
             ))}
           </dl>

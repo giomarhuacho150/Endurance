@@ -110,6 +110,18 @@ pub struct LiveLootHighlight {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ProfileMismatchInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_player_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detected_server: Option<AlbionServer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_profile_name: Option<String>,
+    pub active_server: AlbionServer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LiveSessionPayload {
     #[serde(skip)]
     pub(crate) server: AlbionServer,
@@ -132,6 +144,8 @@ pub struct LiveSessionPayload {
     pub zone_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_player_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_mismatch: Option<ProfileMismatchInfo>,
 }
 
 impl Default for LiveSessionPayload {
@@ -155,6 +169,7 @@ impl Default for LiveSessionPayload {
             recent_pickups: Vec::new(),
             zone_name: None,
             detected_player_name: None,
+            profile_mismatch: None,
         }
     }
 }
@@ -305,6 +320,8 @@ pub struct ListenerStatusPayload {
     pub opcodes_config_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_player_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_mismatch: Option<ProfileMismatchInfo>,
 }
 
 impl Default for ListenerStatusPayload {
@@ -324,6 +341,7 @@ impl Default for ListenerStatusPayload {
             debug_log_path: None,
             opcodes_config_path: None,
             detected_player_name: None,
+            profile_mismatch: None,
         }
     }
 }
@@ -659,6 +677,9 @@ pub struct SessionTracker {
     local_player_name: Option<String>,
     fallback_player_hint: Option<String>,
     fallback_weapon_hint: Option<String>,
+    detected_server: Option<AlbionServer>,
+    profile_mismatch: Option<ProfileMismatchInfo>,
+    mismatched_object_id: Option<i64>,
 
     // Entity registry (IDs -> names & main-hand weapons only; never positions)
     entity_names: HashMap<i64, String>,
@@ -740,6 +761,9 @@ impl SessionTracker {
             local_player_name: None,
             fallback_player_hint: None,
             fallback_weapon_hint: None,
+            detected_server: None,
+            profile_mismatch: None,
+            mismatched_object_id: None,
             entity_names: HashMap::new(),
             entity_weapons: HashMap::new(),
             spawned_items: HashMap::new(),
@@ -957,42 +981,200 @@ impl SessionTracker {
         if changed {
             self.flush_farming(db, now_ms, true);
             self.replace_session(server, now_ms);
+        } else if self.profile_mismatch.is_some() {
+            self.profile_mismatch = None;
+            self.mismatched_object_id = None;
+            if let Some(paused_at) = self.paused_at_ms.take() {
+                self.paused_ms = self
+                    .paused_ms
+                    .saturating_add(now_ms.saturating_sub(paused_at).max(0));
+            }
         }
         self.set_local_player_hint(name);
         self.set_local_player_weapon_hint(weapon);
         changed
     }
 
-    // Only successful Join responses or a NewCharacter matching an ID-only
-    // Join establish identity. Nearby players and zone changes never reset it.
-    fn isolate_character(&mut self, msg: &PhotonMessage, db: &Database, now_ms: i64) -> bool {
-        let (name, id_only) = match msg {
-            PhotonMessage::OperationResponse { albion_code, parameters, return_code: 0, .. }
-                if self.opcodes.join_response.op_codes.contains(albion_code) =>
-                (first_str(parameters, &self.opcodes.join_response.player_name_keys), false),
-            PhotonMessage::EventData { albion_code, parameters, .. }
-                if self.local_player_name.is_none() && self.local_object_id.is_some()
-                    && self.opcodes.new_character.event_codes.contains(albion_code)
-                    && self.local_object_id == first_i64(parameters, &self.opcodes.new_character.object_id_keys) =>
-                (first_str(parameters, &self.opcodes.new_character.player_name_keys), true),
-            _ => return false,
+    pub fn profile_mismatch(&self) -> Option<&ProfileMismatchInfo> {
+        self.profile_mismatch.as_ref()
+    }
+
+    pub fn is_profile_mismatched(&self) -> bool {
+        self.profile_mismatch.is_some()
+    }
+
+    fn expected_profile_name(&self) -> Option<&str> {
+        self.fallback_player_hint
+            .as_deref()
+            .or(self.local_player_name.as_deref())
+    }
+
+    fn pause_for_profile_mismatch(
+        &mut self,
+        detected_player_name: Option<String>,
+        detected_server: Option<AlbionServer>,
+        db: &Database,
+        now_ms: i64,
+    ) -> bool {
+        let was_mismatched = self.profile_mismatch.is_some();
+        if !was_mismatched {
+            self.flush_farming(db, now_ms, true);
+            if self.started_at_ms.is_some() && self.paused_at_ms.is_none() {
+                self.paused_at_ms = Some(now_ms);
+            }
+            self.last_active_tick_ms = None;
+        }
+        let next = ProfileMismatchInfo {
+            detected_player_name: detected_player_name
+                .or_else(|| self.profile_mismatch.as_ref().and_then(|m| m.detected_player_name.clone())),
+            detected_server: detected_server
+                .or(self.detected_server)
+                .or_else(|| self.profile_mismatch.as_ref().and_then(|m| m.detected_server)),
+            active_profile_name: self.expected_profile_name().map(str::to_owned),
+            active_server: self.server,
         };
-        let Some(name) = name.filter(|s| !s.trim().is_empty()) else { return false };
-        if self.local_player_name.as_deref().or(self.fallback_player_hint.as_deref())
-            .is_none_or(|old| old.eq_ignore_ascii_case(name)) {
+        let changed = self.profile_mismatch.as_ref() != Some(&next);
+        self.profile_mismatch = Some(next);
+        changed
+    }
+
+    /// Observes the Albion server region inferred from the IPv4 header of a UDP datagram.
+    /// Pauses live capture without touching the active profile's stats if traffic arrives
+    /// from a different Albion server than `self.server`.
+    pub fn observe_packet_server(
+        &mut self,
+        server: Option<AlbionServer>,
+        now_ms: i64,
+        db: &Database,
+    ) -> bool {
+        let Some(srv) = server else {
             return false;
+        };
+        self.detected_server = Some(srv);
+        if srv != self.server {
+            return self.pause_for_profile_mismatch(None, Some(srv), db, now_ms);
         }
+        // Server now matches again; auto-resume only when no conflicting character was seen.
+        if let Some(ref mismatch) = self.profile_mismatch {
+            if mismatch.detected_player_name.is_none() {
+                self.profile_mismatch = None;
+                self.mismatched_object_id = None;
+                if let Some(paused_at) = self.paused_at_ms.take() {
+                    self.paused_ms = self
+                        .paused_ms
+                        .saturating_add(now_ms.saturating_sub(paused_at).max(0));
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Flushes the active profile's accumulated stats and starts a fresh, isolated live session
+    /// for the detected character/server from the current profile mismatch.
+    pub fn adopt_detected_session(
+        &mut self,
+        db: &Database,
+        now_ms: i64,
+    ) -> Option<(AlbionServer, Option<String>)> {
+        let mismatch = self.profile_mismatch.take()?;
+        let target_server = mismatch.detected_server.unwrap_or(self.server);
+        let target_name = mismatch
+            .detected_player_name
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty());
         self.flush_farming(db, now_ms, true);
-        let id = self.local_object_id;
-        let inventory = self.inventory_guid;
-        let hint = self.fallback_player_hint.take();
-        self.replace_session(self.server, now_ms);
-        self.fallback_player_hint = hint;
-        if id_only {
-            self.local_object_id = id;
-            self.inventory_guid = inventory;
+        self.replace_session(target_server, now_ms);
+        self.set_local_player_hint(target_name.clone());
+        if let Some(ref name) = target_name {
+            self.local_player_name = Some(name.clone());
+            self.zvz.bind_local(name);
         }
-        true
+        Some((target_server, target_name))
+    }
+
+    // Only successful Join responses or a NewCharacter matching an ID-only Join
+    // establish local identity. When a different character or server is detected,
+    // pause capture without mutating or mixing into the active profile's session.
+    fn check_profile_mismatch(
+        &mut self,
+        msg: &PhotonMessage,
+        db: &Database,
+        now_ms: i64,
+    ) -> (bool, bool) {
+        let detected_name: Option<String> = match msg {
+            PhotonMessage::OperationResponse {
+                albion_code,
+                parameters,
+                return_code: 0,
+                ..
+            } if self.opcodes.join_response.op_codes.contains(albion_code) => {
+                let obj_id = first_i64(parameters, &self.opcodes.join_response.local_object_id_keys)
+                    .filter(|&id| id > 0);
+                let name = first_str(parameters, &self.opcodes.join_response.player_name_keys)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                if name.is_none() && self.profile_mismatch.is_some() {
+                    self.mismatched_object_id = obj_id;
+                }
+                name
+            }
+            PhotonMessage::EventData {
+                albion_code,
+                parameters,
+                ..
+            } if self.opcodes.new_character.event_codes.contains(albion_code) => {
+                let obj_id = first_i64(parameters, &self.opcodes.new_character.object_id_keys);
+                let matches_mismatched = self.profile_mismatch.is_some()
+                    && self.mismatched_object_id.is_some()
+                    && self.mismatched_object_id == obj_id;
+                let matches_id_only_local = self.profile_mismatch.is_none()
+                    && self.local_player_name.is_none()
+                    && self.local_object_id.is_some()
+                    && self.local_object_id == obj_id;
+                if matches_mismatched || matches_id_only_local {
+                    first_str(parameters, &self.opcodes.new_character.player_name_keys)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .map(str::to_owned)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+
+        let server_mismatched = self
+            .detected_server
+            .is_some_and(|srv| srv != self.server);
+
+        if let Some(name) = detected_name {
+            let name_matches = self
+                .expected_profile_name()
+                .is_none_or(|expected| expected.eq_ignore_ascii_case(&name));
+            if !name_matches || server_mismatched {
+                let changed = self.pause_for_profile_mismatch(
+                    Some(name),
+                    self.detected_server.or(Some(self.server)),
+                    db,
+                    now_ms,
+                );
+                return (true, changed);
+            }
+            if self.profile_mismatch.is_some() {
+                self.profile_mismatch = None;
+                self.mismatched_object_id = None;
+                if let Some(paused_at) = self.paused_at_ms.take() {
+                    self.paused_ms = self
+                        .paused_ms
+                        .saturating_add(now_ms.saturating_sub(paused_at).max(0));
+                }
+                return (false, true);
+            }
+        }
+
+        (self.profile_mismatch.is_some(), false)
     }
 
     pub fn set_local_player_hint(&mut self, name: Option<String>) {
@@ -1114,7 +1296,7 @@ impl SessionTracker {
         });
         LiveSessionPayload {
             server: self.server,
-            status: if self.connected {
+            status: if self.connected && self.profile_mismatch.is_none() {
                 "active".to_string()
             } else {
                 "waiting".to_string()
@@ -1136,6 +1318,7 @@ impl SessionTracker {
             recent_pickups: self.recent_pickups.iter().cloned().collect(),
             zone_name: self.current_zone_name.clone(),
             detected_player_name: self.local_player_name.clone(),
+            profile_mismatch: self.profile_mismatch.clone(),
         }
     }
 
@@ -1218,8 +1401,12 @@ impl SessionTracker {
         if !self.accepts_packet(now_ms) {
             return flags;
         }
-        if self.isolate_character(msg, db, now_ms) {
-            flags.combat_loot_changed = true;
+        let (paused_for_mismatch, mismatch_changed) = self.check_profile_mismatch(msg, db, now_ms);
+        if mismatch_changed {
+            flags.session_changed = true;
+        }
+        if paused_for_mismatch {
+            return flags;
         }
         if !self.connected {
             self.set_connected(true, now_ms);
@@ -2038,6 +2225,10 @@ impl SessionTracker {
             if causer_id.is_some_and(|id| id > 0) {
                 self.zvz.combat(self.last_activity_ms.unwrap_or_default(), None);
             }
+        } else if target_id != causer_id && causer_id.is_some_and(|id| id > 0) {
+            // Active healing cast onto another player indicates ongoing combat
+            // (passive self-regeneration where causer == target or causer <= 0 is ignored).
+            self.zvz.combat(self.last_activity_ms.unwrap_or_default(), None);
         }
         // Never substitute the recipient for a missing or unknown healer.
         let Some(actor) = causer_id.and_then(|id| self.actor_by_id(id)) else {

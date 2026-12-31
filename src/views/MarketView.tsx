@@ -1438,6 +1438,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   function handleSendToCrafting() {
     if (!focusedItem) return;
     setCraftingInitialItem({
+      quality: effectiveQuality >= 1 && effectiveQuality <= 4 ? effectiveQuality : 0,
       baseId: focusedItem.baseId,
       enchantment: effectiveEnchantment,
       nameEn: focusedItem.nameEn,

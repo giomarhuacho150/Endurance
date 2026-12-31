@@ -53,6 +53,8 @@ struct Entry {
 struct Payout {
     name: String,
     badge: String,
+    #[serde(default)]
+    pending: String,
     attention: bool,
     #[serde(default)]
     silver: i64,

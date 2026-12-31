@@ -52,6 +52,10 @@ export interface ReceiptMissingPlayer {
   missingSilver: number;
 }
 
+export function pendingPlayerNames(players: ReceiptMissingPlayer[]) {
+  return new Set(players.filter(p => p.missingCount > 0).map(p => p.playerName.trim().toLowerCase()));
+}
+
 export interface SplitReceiptData {
   guildName?: string;
   remainder?: number;
@@ -456,6 +460,7 @@ export function formatReceiptDiscordText(
 ) {
   const es = language === "es";
   const money = (n: number) => formatSilver(n, language);
+  const pending = pendingPlayerNames(data.missingPlayers);
   const title = data.title || activityLabel(data.activity, language);
   const { ledger, bonuses, redistributed, total, remainder, deficit } =
     receiptBreakdown(data, language);
@@ -492,6 +497,7 @@ export function formatReceiptDiscordText(
     lines.push(
       [
         p.name,
+        pending.has(p.name.trim().toLowerCase()) ? TEXT[language].missingLoot : null,
         p.role !== "member" ? participantRoleLabel(p.role, language) : null,
         money(p.finalPayout),
         adjustment === "—" ? null : adjustment,
@@ -644,6 +650,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
         ]
       : [];
 
+  const pending = pendingPlayerNames(data.missingPlayers);
   const guild = data.guildName?.trim();
   const region = data.server ? serverLabel(data.server, language) : "";
   return {
@@ -670,6 +677,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
           ? TEXT[language].boundBags + " −" + formatSilver(p.nontradableDeducted, language)
           : ""].filter(Boolean).join(" · "),
         attention: fineAmount > 0,
+        pending: pending.has(p.name.trim().toLowerCase()) ? TEXT[language].receiptMissing : "",
       };
     }),
     pending: data.missingPlayers.length ? pendingReturns(data, language) : "",

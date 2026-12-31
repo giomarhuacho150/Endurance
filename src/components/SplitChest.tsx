@@ -42,6 +42,7 @@ import type {
 } from "../types/pandora";
 import {
   auditPendingReturns,
+  chestLogIsStale,
   formatDetectedWindowLabel,
   formatWindowClockRange,
   isValidUtcRangeInput,
@@ -69,7 +70,7 @@ export interface SplitChestSnapshot extends PartyAuditSource {
 
 
 const statuses = [
-  ["Pendiente", "Pending", "#dc6b75"],
+  ["Pendiente", "Pending", "#e05d6f"],
   ["Con pérdidas", "With losses", "#E2E8F0"],
   ["Entregado", "Delivered", "#65C89C"],
   [TEXT.es.chestClearing, TEXT.en.chestClearing, "#CBD5E1"],
@@ -262,9 +263,21 @@ export const SplitChest = memo(function SplitChest({
   const hasLog = !!raw.trim();
 
   const sessionEndMs = useMemo(() => {
-    if (!chest.feed.length) return chest.filter.first;
-    return chest.feed.reduce((end, item) => Math.max(end, item.picked_at_ms), 0);
-  }, [chest.feed, chest.filter.first]);
+    let latest = 0;
+    for (const event of chest.feed) {
+      if (event.picked_at_ms > latest) latest = event.picked_at_ms;
+    }
+    for (const member of chest.members) {
+      for (const item of member.looted_items) {
+        const timestamp = Date.parse(item.timestamp_utc);
+        if (timestamp > latest) latest = timestamp;
+      }
+    }
+    return latest || null;
+  }, [chest.feed, chest.members]);
+  const staleLog = !chest.sample && result && chestLogIsStale(result.detectedWindows, sessionEndMs);
+  const showPageHint = (result?.parsed?.time_filter?.total_entries ?? result?.parsed?.entries.length ?? 0) >= 90 &&
+    !!report?.counts_by_status.missing;
 
   const invalidCustomRange =
     selection.kind === "custom" &&
@@ -342,6 +355,7 @@ export const SplitChest = memo(function SplitChest({
       setShowCustomRange(false);
     }
     setResult(undefined);
+    if (!next.trim()) onSync([], personalLoot(chest.members));
     setRaw(next);
   }
 
@@ -360,7 +374,8 @@ export const SplitChest = memo(function SplitChest({
   }, [active, raw, detail, chest.sample, appending, selection]);
 
   useEffect(() => {
-    if (!active || invalidCustomRange || !hasLog) return;
+    // Finish a pasted log even if the player immediately returns to the split.
+    if (invalidCustomRange || !hasLog) return;
     let cancelled = false;
 
     async function check() {
@@ -490,7 +505,6 @@ export const SplitChest = memo(function SplitChest({
       clearTimeout(timer);
     };
   }, [
-    active,
     hasLog,
     raw,
     selection,
@@ -504,10 +518,9 @@ export const SplitChest = memo(function SplitChest({
 
   // Both the tab button and the footer return to the same synchronized draft.
   useEffect(() => {
-    if (active && report) {
-      onSync(auditPendingReturns(report, chest.members), bound);
-    }
-  }, [active, report, chest.members, bound, onSync]);
+    if (report) onSync(auditPendingReturns(report, chest.members), bound);
+    else if (hasLog) onSync([], bound);
+  }, [report, hasLog, chest.members, bound, onSync]);
 
   const players = useMemo(() => (report ? reviewPlayers(report) : []), [report]);
   const missingPlayers = useMemo(
@@ -756,8 +769,6 @@ export const SplitChest = memo(function SplitChest({
 
   const empty =
     "flex flex-1 flex-col items-center justify-center gap-3 2xl:gap-4 text-center text-[13.5px] text-zinc-200";
-  const field =
-    "flex min-w-0 flex-col gap-1.5 text-xs font-medium text-zinc-200";
 
   return (
     <div
@@ -767,7 +778,9 @@ export const SplitChest = memo(function SplitChest({
       aria-labelledby="studio-tab-1"
       className="grid min-h-0 flex-1 grid-cols-[minmax(0,38fr)_minmax(0,62fr)] grid-rows-[auto_minmax(0,1fr)] gap-x-4 gap-y-3 pt-4 tabular-nums"
     >
-      <p className="col-span-2 text-[13px] text-zinc-300">{t.chestGuide}</p>
+      <p role="status" className="col-span-2 text-[13px] leading-relaxed text-zinc-300">
+        {staleLog ? <span className="border-l-2 border-sapphire pl-2 text-ice">{t.chestLogStale}</span> : t.chestGuide}
+      </p>
       <section className="loot-surface flex min-h-0 min-w-0 flex-col gap-4 overflow-y-auto rounded-2xl p-5 2xl:p-6 [&>*]:shrink-0">
         <dl className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-2 border-b border-white/10 pb-4 text-xs text-zinc-300">
           {([
@@ -782,12 +795,12 @@ export const SplitChest = memo(function SplitChest({
               </dd>
             </div>
           ))}
-          <div className={totals.unpriced ? "text-champagne" : "text-zinc-400"}>
+          <div className={totals.unpriced ? "text-sapphire" : "text-zinc-400"}>
             <dt className="sr-only">{t.officerUnknownValue}</dt>
             <dd>{formatSilver(totals.unpriced, language)} {t.chestUnpriced}</dd>
           </div>
         </dl>
-        <div className={field + " grow"}>
+        <div className="flex min-w-0 grow flex-col gap-2.5 text-xs font-medium text-zinc-200 [&>*]:shrink-0">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="chest-log-textarea">
               {t.chestLogLabel}
@@ -809,7 +822,9 @@ export const SplitChest = memo(function SplitChest({
             spellCheck={false}
             value={appending ? "" : raw}
             aria-label={appending ? t.pasteNextChestPage : t.chestLogLabel}
-            className="wl-input min-h-32 flex-1 resize-none rounded-lg p-2.5 text-xs leading-relaxed"
+            aria-describedby={showPageHint ? "chest-page-hint" : undefined}
+            rows={5}
+            className="wl-input block min-h-32 w-full grow resize-none overflow-y-auto rounded-lg p-2.5 text-xs leading-relaxed"
             placeholder={appending ? t.pasteNextChestPage : t.chestLogPaste}
             onChange={(e) => updateLog(e.target.value, appending)}
           />
@@ -819,11 +834,12 @@ export const SplitChest = memo(function SplitChest({
               {appending ? t.cancelChestPage : t.appendChestPage}
             </button>
           )}
-          {(result?.parsed?.time_filter?.total_entries ?? result?.parsed?.entries.length ?? 0) >= 90 &&
-            !!report?.counts_by_status.missing && (
-              <p className="text-xs leading-relaxed text-zinc-300">{t.chestPageHint}</p>
-            )}
         </div>
+        {showPageHint && (
+          <p id="chest-page-hint" className="shrink-0 text-xs leading-relaxed text-zinc-300">
+            {t.chestPageHint}
+          </p>
+        )}
 
         {/* Single Sleek Inline Window Dropdown + Subtle Expandable Time Adjust */}
         {hasLog && (detectedWindows.length > 0 || showCustomRange) && (
@@ -919,7 +935,7 @@ export const SplitChest = memo(function SplitChest({
         <dl className="flex shrink-0 flex-wrap items-end gap-x-6 gap-y-2 border-b border-white/10 pb-3 text-xs text-zinc-300">
           <div className="mr-auto">
             <dt>{t.pendingSilver}</dt>
-            <dd className="font-display mt-1 text-[clamp(28px,2.4vw,38px)] leading-tight font-bold text-champagne">
+            <dd className="font-display mt-1 text-[clamp(28px,2.4vw,38px)] leading-tight font-bold text-ice">
               {report ? formatSilver(report.total_estimated_missing_silver, language) : "—"}
             </dd>
           </div>
@@ -1111,7 +1127,7 @@ export const SplitChest = memo(function SplitChest({
                             aria-hidden="true"
                             className={`absolute inset-y-3 left-0.5 w-[2.5px] rounded-full ${
                               isAlert
-                                ? "bg-rose-400/90"
+                                ? "bg-crimson"
                                 : isLoss || isClearing
                                   ? "bg-zinc-300/55"
                                   : "bg-emerald-400/75"
@@ -1131,7 +1147,7 @@ export const SplitChest = memo(function SplitChest({
                               {isAlert ? (
                                 <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium tabular-nums">
                                   {row.missing > 0 && (
-                                    <span className="font-semibold text-rose-200">
+                                    <span className="font-semibold text-crimson">
                                       {es ? "Faltan" : "Missing"} {row.missing}
                                     </span>
                                   )}
@@ -1139,14 +1155,14 @@ export const SplitChest = memo(function SplitChest({
                                     <span aria-hidden className="text-zinc-500">·</span>
                                   )}
                                   {row.withdrawn > 0 && (
-                                    <span className="font-semibold text-amber-200">
+                                    <span className="font-semibold text-crimson">
                                       {withdrawalLabel(row.withdrawn, language)}
                                     </span>
                                   )}
                                   {missingSilver > 0 && (
                                     <>
                                       <span aria-hidden className="text-zinc-500">·</span>
-                                      <span className="text-rose-200/85">
+                                      <span className="text-crimson">
                                         ~{formatCompactSilver(missingSilver, language)}
                                       </span>
                                     </>
@@ -1282,7 +1298,7 @@ export const SplitChest = memo(function SplitChest({
           )}
           <button
             type="button"
-            className="wl-gold-action flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5"
+            className="wl-pearl-action flex shrink-0 items-center gap-2 rounded-lg px-4 py-2.5"
             disabled={hasLog && !report}
             onClick={onReturn}
           >

@@ -6,7 +6,7 @@ import { ACTIVITIES, PRESETS, addUnnamedPlayers, buildInitialRoster } from "../s
 import { freezeOfficerLoot, personalLoot, summarizeLoot } from "../src/lib/zvz.ts";
 import { appendChestPage, lootOverview, reviewPlayers } from "../src/lib/chestReview.ts";
 import { sameParty, pickupsSince } from "../src/lib/partyHistory.ts";
-import { auditPendingReturns } from "../src/lib/partyAudit.ts";
+import { auditPendingReturns, chestLogIsStale } from "../src/lib/partyAudit.ts";
 import {
   auditReceiptSpec, buildSavePayload, computeReceiptLayoutFromData, formatReceiptDiscordText,
   pingRecordToCardData, receiptSpec,
@@ -94,6 +94,16 @@ test("single-carrier handoff keeps the guild ledger and period bag balances inde
     [{ player_name: "Mara", silver: 20000, bags: 2, tomes: 4 }]);
 });
 
+test("stale logs use all UTC windows at second precision, even across midnight", () => {
+  const pickup = Date.parse("2026-12-30T00:00:02.880Z");
+  const old = { end_utc: "2026-12-29 23:59:52" };
+  assert.equal(chestLogIsStale([old], pickup), true);
+  assert.equal(chestLogIsStale([{ end_utc: "2026-12-30 00:00:02" }, old], pickup), false);
+  assert.equal(chestLogIsStale([old, { end_utc: "2026-12-30 00:00:13" }], pickup), false);
+  assert.equal(chestLogIsStale([old], null), false);
+  assert.equal(chestLogIsStale([], pickup), false);
+});
+
 test("351 players and offsets survive history, text, receipt and audit projection without truncation", () => {
   const count = 351;
   const { names, silver } = freezeOfficerLoot({
@@ -125,6 +135,15 @@ test("351 players and offsets survive history, text, receipt and audit projectio
   }
   assert.equal(spec.payouts[count - 1].amount, 50);
   assert.equal(spec.payouts[count - 1].attention, false);
+  assert.equal(spec.payouts[count - 1].pending, "Falta loot");
+  const singlePending = { ...loaded, missingPlayers: [
+    { playerName: " " + names[0].toLowerCase() + " ", missingCount: 1, missingSilver: 0 },
+    { playerName: names[1], missingCount: 0, missingSilver: 0 },
+  ] };
+  const en = receiptSpec(singlePending, "en");
+  assert.equal(en.payouts[0].pending, "Missing");
+  assert.equal(en.payouts.filter(p => p.pending).length, 1);
+  assert.ok(formatReceiptDiscordText(singlePending, "en").includes(names[0] + " · Missing loot"));
   assert.equal(spec.summary.find(e => e.label === TEXT.es.boundRetained).amount, -100);
   assert.equal(computeReceiptLayoutFromData(loaded, "es").rows, 88);
   assert.match(formatReceiptDiscordText(loaded, "en"), /3 castle chests/);

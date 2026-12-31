@@ -21,7 +21,7 @@ import type {
 } from "../types/pandora";
 
 const skeleton =
-  "pandora-glass rounded-xl before:block before:h-3/5 before:rounded-t-xl before:bg-white/[0.06] motion-safe:before:animate-pulse after:mx-5 after:mt-5 after:block after:h-3 after:w-2/3 after:rounded after:bg-white/10";
+  "news-card rounded-xl before:block before:h-3/5 before:rounded-t-xl before:bg-white/[0.06] motion-safe:before:animate-pulse after:mx-5 after:mt-5 after:block after:h-3 after:w-2/3 after:rounded after:bg-white/10";
 const newsAction =
   "pandora-press pandora-sunlight-hover relative border border-white/10 bg-white/5 font-medium text-zinc-200 hover:text-white focus-visible:text-ice disabled:opacity-50";
 
@@ -561,16 +561,17 @@ const FeaturedNewsHero = memo(function FeaturedNewsHero({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="pandora-glass pandora-sunlight-hover pandora-press relative focus-visible:outline-ice group grid w-full grid-cols-1 overflow-hidden rounded-xl text-left lg:grid-cols-12"
+      className="news-card pandora-sunlight-hover pandora-press relative focus-visible:outline-ice group grid w-full grid-cols-1 overflow-hidden rounded-xl text-left lg:grid-cols-12"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden bg-white/[0.03] lg:col-span-7 lg:aspect-auto lg:h-full lg:min-h-[300px] xl:min-h-[340px]">
         {isFallbackArt ? (
-          <CardArt src={resolvedImg} className="brightness-[0.82] saturate-[0.9]" />
+          <CardArt loading="lazy" src={resolvedImg} className="brightness-[0.82] saturate-[0.9]" />
         ) : (
           <img
             src={resolvedImg}
             alt=""
             draggable={false}
+            loading="lazy"
             decoding="async"
             onError={() => setImgFailed(true)}
             className="absolute inset-0 h-full w-full object-cover object-center motion-safe:transition-transform motion-safe:duration-500 motion-safe:ease-(--wl-ease) motion-safe:group-hover:scale-[1.02] motion-safe:group-focus-visible:scale-[1.02]"
@@ -651,11 +652,12 @@ const NewsGridCard = memo(function NewsGridCard({
     <button
       type="button"
       onClick={() => onSelect(item)}
-      className="wl-defer [contain-intrinsic-block-size:auto_300px] group flex flex-col overflow-hidden pandora-glass pandora-sunlight-hover pandora-press relative focus-visible:outline-ice rounded-xl text-left"
+      className="group flex flex-col overflow-hidden news-card pandora-sunlight-hover pandora-press relative focus-visible:outline-ice rounded-xl text-left"
     >
       <div className="relative aspect-[16/9] w-full overflow-hidden border-b border-white/[0.06] bg-white/[0.04]">
         <CardArt
           src={resolvedImg}
+          loading="lazy"
           onError={() => setImgFailed(true)}
           className={`show-art motion-safe:group-hover:scale-[1.03] motion-safe:group-focus-visible:scale-[1.03] ${isFallbackArt ? "brightness-[0.82] saturate-[0.9]" : ""}`}
         />

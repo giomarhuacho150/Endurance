@@ -149,11 +149,13 @@ export const CardArt = memo(function CardArt({
   src,
   className = "",
   crop,
+  loading = "eager",
   onLoad,
   onError,
 }: {
   src: string;
   className?: string;
+  loading?: "eager" | "lazy";
   crop?: keyof typeof focalCrops;
   onLoad?: () => void;
   onError?: () => void;
@@ -172,8 +174,8 @@ export const CardArt = memo(function CardArt({
         src={src}
         alt=""
         draggable={false}
-        loading="eager"
-        decoding={src.startsWith("/assets/") ? "sync" : "async"}
+        loading={loading}
+        decoding={loading === "eager" && src.startsWith("/assets/") ? "sync" : "async"}
         onLoad={onLoad}
         onError={onError}
         className={hd ? "server-art absolute top-1/2 h-auto max-w-none" : crop

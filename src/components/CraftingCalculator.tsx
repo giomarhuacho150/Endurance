@@ -1393,7 +1393,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
               {bonusCity && location === "city" && bonusCity !== craftingCity && (
                 <button
                   type="button"
-                  className={craftAction + " rounded-full px-3 py-1 text-xs text-champagne!"}
+                  className={craftAction + " rounded-full px-3 py-1 text-xs text-ice!"}
                   onClick={() => setCraftingCity(bonusCity)}
                 >
                   {tr("Bono en", "Bonus in")} {bonusCity} · {tr("Aplicar", "Apply")}
@@ -1566,7 +1566,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     )
                   : tr("plata por unidad", "silver per unit")}
               </span>
-              {staleSale && <span className="text-amber-200">{staleLabel}</span>}
+              {staleSale && <span className="text-sapphire">{staleLabel}</span>}
               {(missingSellPrice || staleSale) && alternative && (
                 <button
                   type="button"
@@ -1597,7 +1597,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                 {copied ? tr("Copiado ✓", "Copied ✓") : tr("Copiar lista", "Copy list")}
               </button>
               <span
-                className="rounded-full bg-champagne/10 px-3 py-1 text-[11px] font-semibold text-champagne"
+                className="rounded-full bg-sapphire/10 px-3 py-1 text-[11px] font-semibold text-ice"
                 title={String(r.effective_rrr_pct) + "%"}
               >
                 {parsedRrrOverride !== null
@@ -1641,7 +1641,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                             ? "Manual"
                             : city || tr("Sin precio", "No price")}
                           {resolvedMaterialsPricing.stale.has(m.item_id) &&
-                            <span className="ml-1 text-amber-200">· {staleLabel}</span>}
+                            <span className="ml-1 text-sapphire">· {staleLabel}</span>}
                           {!m.returnable && tr(" · Sin retorno", " · No returns")}
                         </span>
                       </div>
@@ -1734,7 +1734,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                     </span>
                     <span className="ml-auto text-right text-slate-300" title={formatExactUtcTooltip(c.date)}>
                       {c.unitPrice && c.unitPrice > 0 ? fmt(c.unitPrice) : tr("Sin precio", "No quote")}
-                      {c.stale && <span className="block text-[11px] font-medium text-amber-200">
+                      {c.stale && <span className="block text-[11px] font-medium text-sapphire">
                         {formatExactUtcTooltip(c.date) ? tr("Antiguo · >24 h", "Old · >24 h") : tr("Sin fecha", "Undated")}
                       </span>}
                     </span>
@@ -1993,7 +1993,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
             )}
           </div>
           <div className="flex items-center justify-between gap-4 text-xs text-zinc-400">
-            <span className="text-champagne">
+            <span className="text-ice">
               {tr("Bono de producción", "Production bonus")} ·{" "}
               {pct(r.total_production_bonus_pct)}
               {!isHideoutMode && displayRecipe.bonus_pct > 0 && displayRecipe.bonus_city &&

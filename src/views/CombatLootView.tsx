@@ -940,7 +940,7 @@ export function CombatLootView({
     });
   }
 
-  const openOfficerStudio = useCallback((snapshot: ZvzSnapshot, mode: "castles" | "zvz", review: boolean, sample: boolean) => {
+  const openOfficerStudio = useCallback((snapshot: ZvzSnapshot, review: boolean, sample: boolean) => {
     if (sample) {
       setSplit(ctaChest(language, snapshot, review));
       return;
@@ -949,7 +949,7 @@ export function CombatLootView({
     setSplit({
       names, silver, missing: [],
       chest: {
-        members, feed, activity: mode, raw: "", guild: names, deaths: [], resolutions: [],
+        members, feed, activity: "zvz", raw: "", guild: names, deaths: [], resolutions: [],
         filter: { period: "session", time: sessionUtcHHMM, first: firstPartyPickup(members, feed) },
         activeParty: latestParty.current?.live.party_members.filter(m => !m.departed).map(m => m.player_name),
         officer: true, objectives: snapshot.chests_opened, initialReview: review,
@@ -1018,7 +1018,7 @@ export function CombatLootView({
             {inParty && detail && (
               <button
                 type="button"
-                className="wl-gold-action flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs"
+                className="wl-pearl-action flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs"
                 onClick={() => openSplit(true)}
               >
                 <Coins size={14} />
@@ -1308,7 +1308,7 @@ export function CombatLootView({
               type="button"
               disabled={busy}
               onClick={() => openSplit(false)}
-              className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 whitespace-nowrap ${height} ${expanded ? "wl-gold-action flex-1" : "wl-btn-secondary"}`}
+              className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 whitespace-nowrap ${height} ${expanded ? "wl-pearl-action flex-1" : "wl-btn-secondary"}`}
             >
               <Coins size={16} />
               {expanded

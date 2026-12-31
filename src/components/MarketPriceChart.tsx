@@ -73,7 +73,7 @@ interface LegendSnapshot {
 const CHART_HEIGHT = 276;
 const PRIMARY_COLOR = "#F8FAFC";
 const COMPARE_CITY_COLOR = "#CBD5E1";
-const COMPARE_BM_COLOR = "#dfc184";
+const COMPARE_BM_COLOR = "#60a5fa";
 
 const MONTHS_ES = [
   "Ene",

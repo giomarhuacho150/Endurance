@@ -930,7 +930,7 @@ export function BattlesView({
                             {side.alliance_name && (
                               <span className="block truncate text-xs font-medium text-zinc-400">[{side.alliance_name}]</span>
                             )}
-                            <span className={`font-display block truncate text-2xl xl:text-3xl ${i ? "font-semibold text-crimson" : "font-bold text-champagne"}`}>
+                            <span className={`font-display block truncate text-2xl xl:text-3xl ${i ? "font-semibold text-crimson" : "font-bold text-sapphire"}`}>
                               {side.guild_name}
                             </span>
                           </h2>
@@ -939,7 +939,7 @@ export function BattlesView({
                       {fameShare !== null && (
                         <div className="my-3">
                           <div className="font-display mb-2 grid grid-cols-[1fr_auto_1fr] items-center text-2xl font-bold tabular-nums xl:text-3xl">
-                            <span className="text-champagne">
+                            <span className="text-sapphire">
                               {fameShare}%
                             </span>
                             <span className="text-sm font-semibold text-zinc-200 xl:text-base">{isEs ? "Reparto de fama" : "Fame share"}</span>

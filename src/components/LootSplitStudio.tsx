@@ -38,6 +38,7 @@ import {
   formatReceiptDiscordText,
   generateFolioId,
   participantRoleLabel,
+  pendingPlayerNames,
   formatParticipantAdjustment,
   type FineDestinationMode,
   type ReceiptMissingPlayer,
@@ -222,7 +223,7 @@ function Money({
         onChange={onChange}
         autoFocus={hero}
         ariaLabel={label}
-        className={control + (hero ? " !text-[22px] !text-champagne" : "")}
+        className={control + (hero ? " !text-[22px] !text-ice" : "")}
       />
       <span className="rounded-full bg-white/[0.07] px-2 py-1 text-[11px] text-zinc-300">
         {language === "es" ? "plata" : "silver"}
@@ -385,6 +386,12 @@ function StudioDraft({
   const [roster, setRoster] = useState(() =>
     buildInitialRoster(initialParticipantNames?.length ? initialParticipantNames : chest.members.map(m => m.player_name)),
   );
+  // Keep the payout index stable for copy, edits and rounding while surfacing pending players.
+  const displayRoster = useMemo(() => {
+    const pending = pendingPlayerNames(missingPlayers);
+    return roster.map((player, index) => ({ player, index, missing: pending.has(player.id) }))
+      .sort((a, b) => Number(b.missing) - Number(a.missing));
+  }, [roster, missingPlayers]);
   const syncAudit = useCallback((pending: ReceiptMissingPlayer[], bound: NontradableTotal[]) => {
     setMissingPlayers(pending);
     setPersonal(bound);
@@ -812,7 +819,7 @@ function StudioDraft({
         aria-hidden="true"
         className="pandora-modal-scrim pointer-events-none fixed inset-0"
       />
-      <div className="studio-workspace relative z-10 flex flex-col [&_#studio-panel-1_span.font-display]:text-white">
+      <div className="studio-workspace relative z-10 flex flex-col [&_#studio-panel-1_span.font-display]:text-ice">
         <style>{`
           .pandora-studio {
             --color-inset: rgba(8, 12, 20, 0.34);
@@ -993,8 +1000,8 @@ function StudioDraft({
                   <ChevronDown size={15} className={advanced ? "rotate-180" : ""} />
                   {t.advancedSplit}
                   {!advanced && tax.kind === "percent" && tax.bps > 0 &&
-                    <span className="text-xs text-champagne">{taxLabel} · {tax.bps / 100}%</span>}
-                  {adjusted && <span className="size-1.5 rounded-full bg-champagne" />}
+                    <span className="text-xs text-sapphire">{taxLabel} · {tax.bps / 100}%</span>}
+                  {adjusted && <span className="size-1.5 rounded-full bg-sapphire" />}
                 </button>
                 {preset.objectives && (
                   <ObjectiveCounter language={language} count={objectives}
@@ -1248,7 +1255,7 @@ function StudioDraft({
                   </div>
                 )}
                 <ul className="divide-y divide-white/[0.06]">
-                  {roster.map((p, index) => {
+                  {displayRoster.map(({ player: p, index, missing }) => {
                     const payout = data?.participants?.[index];
                     const legacyScout = cta && p.role === "scout";
                     const RoleIcon = roleIcons[p.role];
@@ -1272,7 +1279,14 @@ function StudioDraft({
                                 <Copy size={14} className="hidden group-enabled:group-hover:block group-focus-visible:block" />
                               </>}
                             </button>
-                            <span className="truncate">{p.name}</span>
+                            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="truncate">{p.name}</span>
+                              {missing && (
+                                <span className="shrink-0 rounded-full border border-crimson/40 bg-crimson/10 px-2 py-0.5 text-[11px] font-semibold text-crimson">
+                                  {t.missingLoot}
+                                </span>
+                              )}
+                            </span>
                           </span>
                           <div className={legacyScout ? "" : "@[650px]:hidden"}>
                             <GlassSelect<SplitParticipantRole>

@@ -201,7 +201,7 @@ export function ReceiptExportActions({
       </button>
       <button
         type="button"
-        className={button + " wl-gold-action"}
+        className={button + " wl-pearl-action"}
         disabled={!data || disabled || busy}
         onClick={() => void run("png")}
       >

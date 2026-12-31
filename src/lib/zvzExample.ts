@@ -52,7 +52,8 @@ function sampleLog(language: Language, feed: PartyLootFeedItem[], cta = false) {
 }
 
 // Never publish a fixture to the capture stream or use the live roster for it.
-export function createCtaSample(now = Date.now()): ZvzSnapshot {
+export function createCtaSample(now = Date.now(), scope: ZvzSnapshot["scope"] = "alliance") {
+  const allies = new Set<string>();
   const gear = createZvZParty(now).feed.filter(item => item.quality > 1);
   const guild_loot: ZvzLoot[] = [];
   const roots = ["Ash", "Thorn", "Wolf", "Hawk", "Storm", "Raven", "Iron", "Flint", "Frost", "Ember"];
@@ -63,6 +64,10 @@ export function createCtaSample(now = Date.now()): ZvzSnapshot {
     for (const [e, ending] of endings.entries()) {
       const i = r * endings.length + e;
       const player_name = root + ending;
+      if (i >= 68) {
+        if (scope === "guild") continue;
+        allies.add(player_name);
+      }
       const timestamp_utc = time(i);
       if (i % 3 !== 1) {
         const { item_id, name_es, name_en, enchantment, quality, quantity, unit_price } = gear[i % gear.length];
@@ -92,13 +97,13 @@ export function createCtaSample(now = Date.now()): ZvzSnapshot {
     }
   }
   return {
-    session_id: "local-cta", revision: 1, scope: "guild", guild_name: "Valle de Ceniza",
-    alliance_name: null, roster_count: 80, loot_phase_open: true, anti_trash: true,
+    session_id: "local-cta", revision: 1, scope, guild_name: "Valle de Ceniza",
+    alliance_name: "Vanguardia", allies, roster_count: 68 + allies.size, loot_phase_open: false, anti_trash: true,
     chests_opened: 3, objectives: 3, guild_loot,
     external_loot: ["Vesper", "Duskveil", "Corvin"].map((player_name, i) => ({
       ...guild_loot[i * 3], player_name, looted_in_combat: false,
     })),
-  };
+  } satisfies ZvzSnapshot & { allies: Set<string> };
 }
 
 export function ctaChest(language: Language, snapshot: ZvzSnapshot, initialReview: boolean) {

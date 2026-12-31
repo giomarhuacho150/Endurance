@@ -3,7 +3,8 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Check,
-  ChevronDown,
+  ChevronRight,
+  X,
   Coins,
   Copy,
   Crown,
@@ -68,7 +69,7 @@ const ROLE_STYLES: Record<
     icon: Shield,
   },
   support: {
-    color: "#d9aa52",
+    color: "#b6a4ed",
     es: "Soporte",
     en: "Support",
     icon: HandHeart,
@@ -105,7 +106,7 @@ function PlayerLoot({ member, language }: { member: LiveCombatPlayer; language: 
             </span>}
           </span>
           <span className="text-right text-zinc-300">×{formatSilver(item.quantity, language)}</span>
-          <strong className="min-w-20 text-right font-display text-champagne">
+          <strong className="min-w-20 text-right font-display text-ice">
             {item.value > 0 ? formatSilver(item.value, language) : t.officerUnknownValue}
           </strong>
         </li>
@@ -133,7 +134,12 @@ export function PartyWorkspace({
 }) {
   const es = language === "es";
   const t = TEXT[language];
-  const [expanded, setExpanded] = useState<string>();
+  const inspector = useRef<HTMLDialogElement>(null);
+  const [playerId, setPlayerId] = useState<string>();
+  const inspected = rows.find(({ member }) => (member.player_id ?? member.player_name) === playerId);
+  useEffect(() => {
+    if (!inspected) inspector.current?.close();
+  }, [inspected]);
   const activeRows = rows.filter(row => !row.member.departed);
   const composition = ([
     ["tank", t.partyTanks], ["healer", t.partyHealers], ["dps", "DPS"], ["support", t.partySupports],
@@ -246,6 +252,34 @@ export function PartyWorkspace({
 
   return (
     <>
+      <dialog ref={inspector} aria-labelledby="party-player-title"
+        className="chest-player-card m-auto max-h-[85vh] w-[min(520px,92vw)] rounded-2xl p-0 text-ice backdrop:bg-black/50"
+        onClose={() => setPlayerId(undefined)}
+        onClick={event => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}>
+        <div className="flex max-h-[84vh] flex-col">
+          <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
+            <h2 id="party-player-title" className="truncate text-lg font-semibold">
+              {t.partyLootDetails.replace("{player}", inspected?.member.player_name ?? "")}
+            </h2>
+            <button type="button" aria-label={t.close} onClick={() => inspector.current?.close()}
+              className="rounded-full p-1.5 hover:bg-white/10"><X size={16} /></button>
+          </header>
+          {inspected && <>
+            <PlayerLoot member={inspected.member} language={language} />
+            <dl className="space-y-1 border-t border-white/10 px-4 py-3 text-xs text-zinc-300">
+              {inspected.member.direct_silver > 0 && (
+                <div className="flex justify-between"><dt>{t.partyDirectSilver}</dt><dd>{fmt(inspected.member.direct_silver)}</dd></div>
+              )}
+              <div className="flex items-baseline justify-between gap-3">
+                <dt>{t.partyLootTotal}</dt>
+                <dd className="font-display text-xl font-semibold text-ice">{fmt(inspected.silver)}</dd>
+              </div>
+            </dl>
+          </>}
+        </div>
+      </dialog>
       <section className="pandora-glass my-4 flex shrink-0 flex-wrap items-center gap-4 rounded-2xl px-5 py-3.5 tabular-nums">
         <dl className="grid min-w-0 flex-[1_1_37rem] grid-cols-[1fr_1fr_minmax(19rem,1.4fr)] items-center divide-x divide-white/[0.08] [&>div]:px-[clamp(10px,1.4vw,28px)] [&>div:first-child]:pl-1">
           <div>
@@ -253,7 +287,7 @@ export function PartyWorkspace({
               <Coins size={15} />
               {es ? "Botín total del grupo" : "Total party loot"}
             </dt>
-            <dd className={figure + " text-champagne"}>{fmt(silver)}</dd>
+            <dd className={figure + " text-ice"}>{fmt(silver)}</dd>
           </div>
           <div>
             <dt className={label}>
@@ -403,12 +437,14 @@ export function PartyWorkspace({
                     : fmt(perSecond(value, elapsedMs)) + (mode === "damage_taken" ? " " + TEXT[language].partyPerSecond : mode === "damage" ? " DPS" : " HPS");
 
                   const id = member.player_id ?? member.player_name;
-                  const open = expanded === id;
                   return (
                     <li key={id} className="shrink-0 rounded-xl border border-white/[0.06] bg-white/[0.035]">
-                      <button type="button" aria-expanded={open}
+                      <button type="button" aria-haspopup="dialog"
                         title={t.partyLootDetails.replace("{player}", member.player_name)}
-                        onClick={() => setExpanded(open ? undefined : id)}
+                        onClick={() => {
+                          setPlayerId(id);
+                          inspector.current?.showModal();
+                        }}
                         className="relative flex min-h-[58px] w-full items-center gap-2.5 overflow-hidden rounded-xl py-2 pr-3.5 pl-2.5 text-left hover:bg-white/[0.06]"
                       >
                         {/* Full-width translucent role-colored contribution bar */}
@@ -457,7 +493,7 @@ export function PartyWorkspace({
                               <Crown
                                 size={13}
                                 aria-label={es ? "Líder" : "Leader"}
-                                className="shrink-0 text-amber-300"
+                                className="shrink-0 text-sapphire"
                               />
                             )}
                             <span
@@ -486,7 +522,7 @@ export function PartyWorkspace({
                           <strong
                             className="font-display block text-[15.5px] leading-tight font-bold 2xl:text-[17px]"
                             style={{
-                              color: value > 0 ? roleMeta.color : "#94A3B8",
+                              color: mode === "silver" ? "var(--color-ice)" : value > 0 ? roleMeta.color : "#94A3B8",
                             }}
                           >
                             {fmt(value)}
@@ -495,9 +531,8 @@ export function PartyWorkspace({
                             {es ? pct.replace(".", ",") : pct}%
                           </span>
                         </span>
-                        <ChevronDown size={14} className={open ? "relative shrink-0 rotate-180" : "relative shrink-0"} />
+                        <ChevronRight size={14} className="relative shrink-0" />
                       </button>
-                      {open && <PlayerLoot member={member} language={language} />}
                     </li>
                   );
                 },
@@ -512,7 +547,7 @@ export function PartyWorkspace({
                   ? ["Daño total", "Curación total", TEXT.es.partyTakenTotal, "Botín total"][selected]
                   : ["Total damage", "Total healing", TEXT.en.partyTakenTotal, "Total loot"][selected]}
               </span>
-              <strong className="font-display text-base text-white">
+              <strong className="font-display text-base text-ice">
                 {fmt(total)}
               </strong>
             </div>

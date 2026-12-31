@@ -39,6 +39,7 @@ fn example(count: usize) -> Receipt {
             Payout {
                 name: name.into(),
                 badge: badge.into(),
+                pending: String::new(),
                 attention: i == 7,
                 silver: 0,
                 missing: Vec::new(),
@@ -177,16 +178,14 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
                 image
                     .pixel(i, j)
                     .is_some_and(|p| {
-                        let pearl = p.red() > 185 && p.green() > 185 && p.blue() > 190;
-                        let gold = p.red() > 180 && p.green() > 150 && p.blue() > 95 && p.blue() < 150;
-                        pearl || gold
+                        p.red() > 185 && p.green() > 185 && p.blue() > 190
                     })
             })
             .count();
         assert!(pixels > 90, "missing receipt glyphs at {x},{y}: {pixels}");
     }
 
-    for rgb in [[244, 244, 247], [223, 193, 132], [220, 107, 117]] {
+    for rgb in [[244, 246, 251], [96, 165, 250], [224, 93, 111]] {
         assert!(image.pixels().iter().any(|p| [p.red(), p.green(), p.blue()] == rgb),
             "missing receipt palette color {rgb:?}");
     }
@@ -252,7 +251,7 @@ fn real_png_has_text_in_each_region_and_repeatable_bytes() {
 
     // Lock the same encoded bytes on the Windows and Linux CI runners.
     #[cfg(target_arch = "x86_64")]
-    assert_eq!(crc32fast::hash(&png), 0xc028_2264, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
+    assert_eq!(crc32fast::hash(&png), 0x52f8_fb26, "receipt rendering drift: 0x{:08x}", crc32fast::hash(&png));
 }
 
 #[test]
@@ -382,6 +381,38 @@ fn alliance_receipt_over_three_hundred_composites_the_officer_banner() {
 }
 
 #[test]
+fn pending_pill_stays_between_name_and_transfer_in_split_png() {
+    for (count, language, label) in [(5, Language::Es, "Falta loot"), (106, Language::En, "Missing")] {
+        let mut receipt = example(count);
+        receipt.language = language;
+        let player = &mut receipt.payouts[0];
+        player.name = "VanguardiaDelNorte".repeat(4);
+        player.pending = label.into();
+        player.amount = i64::MAX;
+        let (svg, _) = layout::foreground_svg(&receipt).unwrap();
+        assert!(svg.contains(&format!(">{label}</text>")));
+        let (layer, layout) = layout::foreground(&receipt).unwrap();
+        let image = Pixmap::decode_png(&layer.encode_png().unwrap()).unwrap();
+        let left = layout.edge;
+        let right = left + layout.column_width;
+        let row = layout.body_y..layout.body_y + layout.row_height;
+        let columns = |rgb| {
+            (left..right).filter(|&x| row.clone().any(|y| {
+                image.pixel(x, y).is_some_and(|p| [p.red(), p.green(), p.blue()] == rgb)
+            })).collect::<Vec<_>>()
+        };
+        let crimson = columns([224, 93, 111]);
+        let pearl = columns([244, 246, 251]);
+        assert!(crimson.len() > 15 && pearl.len() > 60);
+        let start = crimson[0];
+        let end = *crimson.last().unwrap();
+        assert!(pearl[0] + 60 < start && end + 80 < right);
+        assert!(pearl.iter().all(|&x| x + 10 < start || x > end + 10));
+        assert!(*pearl.last().unwrap() > right - 10);
+    }
+}
+
+#[test]
 fn castle_split_keeps_the_activity_roles_and_footer_in_full() {
     let mut receipt = example(5);
     receipt.title = "Castillos / Roaming".into();
@@ -397,7 +428,7 @@ fn castle_split_keeps_the_activity_roles_and_footer_in_full() {
     let footer = (layout.height - 50..layout.height - 20)
         .flat_map(|y| (layout.edge..layout.edge + 310).map(move |x| (x, y)));
     assert!(footer.filter_map(|(x, y)| png.pixel(x, y))
-        .any(|p| [p.red(), p.green(), p.blue()] == [220, 107, 117]));
+        .any(|p| [p.red(), p.green(), p.blue()] == [224, 93, 111]));
 }
 
 #[test]

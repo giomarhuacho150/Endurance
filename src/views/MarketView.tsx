@@ -276,7 +276,7 @@ function QuoteAge({ side, language }: {
   const { label, exactUtc } = formatHumanTimestamp(side.date, language);
   return (
     <span title={exactUtc} className={"block text-[11px] font-medium " +
-      (side.stale ? "text-amber-200" : "text-slate-400")}>
+      (side.stale ? "text-sapphire" : "text-slate-400")}>
       {side.stale ? (language === "es" ? "Antiguo" : "Old") + " · " : ""}
       {exactUtc ? label : language === "es" ? "Sin fecha" : "Undated"}
     </span>
@@ -285,7 +285,7 @@ function QuoteAge({ side, language }: {
 
 function TileAge({ price, language }: { price?: CatalogSlicePriceQuote; language: Language }) {
   if (!price || !(price.best_sell_price > 0 ? price.sell_stale : price.buy_stale)) return null;
-  return <small className="ml-1 text-[10px] text-amber-200">{language === "es" ? "Antiguo" : "Old"}</small>;
+  return <small className="ml-1 text-[10px] text-sapphire">{language === "es" ? "Antiguo" : "Old"}</small>;
 }
 
 // Retain the landing page and bounded, region-keyed quotes, never the full catalog.
@@ -1500,7 +1500,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
   const staleMark = (city: string | null | undefined, ask: boolean) => {
     const quote = activeItem?.quotes.find(q => q.city === city);
     if (!quote || !quoteSide(quote, ask, now).stale) return null;
-    return <span className="text-[11px] text-amber-200">{isEs ? "Antiguo" : "Old"}</span>;
+    return <span className="text-[11px] text-sapphire">{isEs ? "Antiguo" : "Old"}</span>;
   };
   const hasOldQuotes = activeItem?.quotes.some(q =>
     quoteSide(q, true, now).stale || quoteSide(q, false, now).stale);
@@ -2538,7 +2538,7 @@ export function MarketView({ language, server, onNotify }: MarketViewProps) {
                     ) : (
                       <div className="overflow-x-auto">
                         {hasOldQuotes && (
-                          <p className="px-2 pt-2 text-[11px] text-amber-200">
+                          <p className="px-2 pt-2 text-[11px] text-sapphire">
                             {isEs ? "La reventa excluye precios de más de 24 h o sin fecha válida."
                               : "Resale excludes quotes older than 24 h or without a valid date."}
                           </p>

@@ -170,6 +170,18 @@ function parseWindowUtcMs(stamp: string): number {
   return Date.parse(stamp.replace(" ", "T") + "Z");
 }
 
+// All detected windows survive filtering and retain seconds. The summary
+// rounds to minutes, which would flag fresh deposits in the same minute.
+export function chestLogIsStale(windows: readonly ChestDetectedWindow[], pickupMs: number | null) {
+  if (!pickupMs || !Number.isFinite(pickupMs)) return false;
+  let latest = 0;
+  for (const window of windows) {
+    const end = parseWindowUtcMs(window.end_utc);
+    if (end > latest) latest = end;
+  }
+  return latest > 0 && latest < Math.floor(pickupMs / 1000) * 1000;
+}
+
 /**
  * Selects the best automatically detected chest window on paste:
  * - When opened from a live/recorded party session, matches the deposit burst

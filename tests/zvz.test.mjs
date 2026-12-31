@@ -176,10 +176,20 @@ test("officer clearing sweep receives neutral status and exact chest item IDs st
   );
 });
 
-test("CTA sample shares 80 guild looters, tradable pot and 3 objectives across audit and split", () => {
+test("CTA sample shares 68 guild looters and 12 allies, tradable pot and 3 objectives across audit and split", () => {
   const snapshot = createCtaSample(Date.parse("2027-01-01T00:09:00Z"));
   const guild = summarizeLoot(snapshot.guild_loot);
   assert.equal(guild.rows.length, 80);
+  const local = createCtaSample(Date.parse("2027-01-01T00:09:00Z"), "guild");
+  const guildOnly = summarizeLoot(local.guild_loot);
+  assert.equal(guildOnly.rows.length, 68);
+  assert.equal(snapshot.allies.size, 12);
+  assert.ok(guildOnly.value < guild.value);
+  assert.deepEqual(guildOnly.rows, guild.rows.filter(row => !snapshot.allies.has(row.name)));
+  const scopedSplit = ctaChest("es", local, false);
+  assert.equal(scopedSplit.silver, guildOnly.value);
+  assert.equal(scopedSplit.names.length, 68);
+  assert.ok(scopedSplit.chest.feed.every(item => !snapshot.allies.has(item.player_name)));
   assert.equal(guild.rows.filter(row => row.combat).length, 3);
   assert.equal(snapshot.external_loot.length, 3);
   assert.ok(guild.bound.silver > 0);

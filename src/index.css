@@ -3,10 +3,10 @@
 @import "@fontsource-variable/space-grotesk";
 
 @theme {
-  --color-ice: #f4f4f7;
-  --color-champagne: #dfc184;
-  --color-gold: #cfa968;
-  --color-crimson: #dc6b75;
+  --color-ice: #f4f6fb;
+  --color-sapphire: #60a5fa;
+  --color-sapphire-deep: #4f86f7;
+  --color-crimson: #e05d6f;
   --color-graphite: rgba(25, 25, 31, 0.62);
   --color-canvas: #161B26;
   --color-surface: #1E2534;
@@ -48,7 +48,7 @@
     --wl-text-primary: #FFFFFF;
     --wl-text-secondary: #d4d4d8;
     --wl-text-muted: #b7c3d6;
-    --wl-silver: var(--color-champagne);
+    --wl-silver: var(--color-ice);
     --wl-green: #52b788;
     --wl-red: var(--color-crimson);
     --font-ui: "Plus Jakarta Sans Variable", sans-serif;
@@ -577,7 +577,7 @@ dialog.bg-surface,
     rotate 360ms var(--wl-ease), translate 360ms var(--wl-ease);
 }
 
-.wl-gold-action {
+.wl-pearl-action {
   background: var(--color-ice);
   color: var(--color-canvas);
   font-weight: 700;
@@ -585,13 +585,13 @@ dialog.bg-surface,
     transform 320ms var(--wl-ease),
     opacity 320ms var(--wl-ease);
 }
-.wl-gold-action:hover:not(:disabled) {
+.wl-pearl-action:hover:not(:disabled) {
   opacity: 0.92;
 }
-.wl-gold-action:active:not(:disabled) {
+.wl-pearl-action:active:not(:disabled) {
   transform: scale(0.985);
 }
-.wl-gold-action:disabled {
+.wl-pearl-action:disabled {
   opacity: 0.45;
 }
 
@@ -1049,12 +1049,12 @@ dialog.pandora-scrim::backdrop {
   box-shadow: 0 0 10px rgba(248, 250, 252, 0.24);
 }
 
-/* Champagne and rose fame distribution in BattlesView.
+/* Sapphire and crimson fame distribution in BattlesView.
    Strictly GPU transform + opacity inside overflow:hidden (WebKitGTK-safe). */
 .pandora-fame-track {
   position: relative;
   overflow: hidden;
-  background: var(--color-crimson);
+  background: linear-gradient(95deg, #aa344e, var(--color-crimson) 70%, #cb465d);
   box-shadow: inset 0 1px 2px rgba(4, 8, 16, 0.36);
 }
 
@@ -1065,11 +1065,11 @@ dialog.pandora-scrim::backdrop {
   border-radius: inherit;
   background: linear-gradient(
     95deg,
-    var(--color-gold) 0%,
-    var(--color-champagne) 65%,
-    var(--color-ice) 100%
+    #285dcc,
+    var(--color-sapphire-deep) 65%,
+    var(--color-sapphire)
   );
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65);
+  box-shadow: inset 0 1px 0 #ffffff66, 0 0 12px #4f86f780;
 }
 
 .pandora-fame-sheen {
@@ -1079,8 +1079,8 @@ dialog.pandora-scrim::backdrop {
   background: linear-gradient(
     108deg,
     transparent 20%,
-    rgba(255, 255, 255, 0.68) 48%,
-    rgba(226, 232, 240, 0.38) 58%,
+    rgba(255, 255, 255, 0.42) 48%,
+    rgba(189, 221, 255, 0.25) 58%,
     transparent 80%
   );
   transform: translate3d(-110%, 0, 0);
@@ -1395,14 +1395,14 @@ dialog.pandora-modal-dialog,
   backdrop-filter: none !important;
 }
 
-.combat-loot :is(.wl-gold-action, .wl-btn-primary) {
+.combat-loot :is(.wl-pearl-action, .wl-btn-primary) {
   background: rgba(255, 255, 255, 0.10);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
   color: #ffffff;
   font-weight: 600;
 }
-.combat-loot :is(.wl-gold-action, .wl-btn-primary):hover:enabled {
+.combat-loot :is(.wl-pearl-action, .wl-btn-primary):hover:enabled {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(244,244,247, 0.35);
   color: var(--color-ice);
@@ -1483,6 +1483,14 @@ dialog.pandora-scrim.pandora-glass-elevated {
 .craft-segment .pandora-indicator {
   inset-block: 2px;
   border-radius: 6px;
+}
+
+.news-card {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 360px;
+  background: linear-gradient(150deg, #171f30b8, #10141ea8);
+  border: 1px solid var(--pandora-edge);
+  box-shadow: inset 0 1px 0 #ffffff1a;
 }
 
 /* Paint each row highlight on the cells so table layout stays untouched. */
@@ -1628,7 +1636,7 @@ dialog.pandora-scrim.pandora-glass-elevated {
   .wl-panel-interactive:hover,
   .wl-btn-primary:active,
   .wl-btn-secondary:active,
-  .wl-gold-action:active,
+  .wl-pearl-action:active,
   .server-strips .server-strip[data-active-hover="true"] .server-strip-label {
     transform: none !important;
   }

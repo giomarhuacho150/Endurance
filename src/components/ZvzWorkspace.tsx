@@ -10,7 +10,6 @@ import type { Language, ZvzControls, ZvzSnapshot } from "../types/pandora";
 import { AlbionItemIcon } from "./AlbionItemIcon";
 import { BannerArt } from "./BannerArt";
 
-type Mode = "castles" | "zvz";
 type Controls = Omit<ZvzControls, "session_id">;
 
 function useOfficerLedger(active: boolean) {
@@ -93,7 +92,7 @@ function useOfficerLedger(active: boolean) {
   return { snapshot, pending, change: request, offline };
 }
 
-const tab = "pandora-press border-b-2 border-transparent py-2 text-[13px] font-medium text-zinc-300 hover:text-white aria-pressed:border-zinc-100 aria-pressed:text-white";
+const tab = "pandora-press border-b-2 border-transparent py-2 text-[13px] font-medium text-zinc-300 hover:text-white aria-pressed:border-sapphire-deep aria-pressed:text-sapphire";
 const action = "pandora-press rounded-lg border px-4 py-2.5 text-[13px] font-semibold disabled:opacity-50";
 const primary = action + " border-white/50 bg-zinc-100 text-zinc-950 hover:bg-white";
 const secondary = action + " border-white/25 bg-white/[0.07] text-zinc-100 hover:bg-white/[0.14]";
@@ -120,7 +119,7 @@ export function ObjectiveCounter({ count, language, disabled, onChange }: {
 
 const looterGrid = "grid grid-cols-[minmax(0,1.3fr)_6rem_minmax(0,1.6fr)_minmax(8rem,0.9fr)_minmax(8rem,0.9fr)_15px] items-center gap-4";
 
-function Looter({ row, language }: { row: OfficerRow; language: Language }) {
+function Looter({ row, language, ally }: { row: OfficerRow; language: Language; ally?: boolean }) {
   const t = TEXT[language];
   const [open, setOpen] = useState(false);
   const source = {
@@ -139,8 +138,11 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
         className={looterGrid + " w-full py-2.5 text-left text-[13px] tabular-nums hover:text-white"}>
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           <span className="wrap-anywhere font-semibold text-zinc-100">{row.name}</span>
+          {ally && <span className="rounded-full border border-sapphire/30 bg-sapphire/10 px-2 py-0.5 text-[11px] text-sapphire">
+            {t.officerAlly}
+          </span>}
           {row.combat > 0 && <span title={t.officerCombatHint}
-            className="rounded border border-crimson/30 bg-crimson/10 px-1.5 py-0.5 text-[11px] text-rose-200">
+            className="rounded border border-crimson/30 bg-crimson/10 px-1.5 py-0.5 text-[11px] text-crimson">
             {t.officerCombat} · {fmt(row.combat)}
           </span>}
         </span>
@@ -149,7 +151,7 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
           <AlbionItemIcon itemId={drop.icon} quality={top.quality} size={32} alt={drop.name} />
           <span className="wrap-anywhere">{drop.name}{top.enchantment > 0 && !drop.name.endsWith("." + top.enchantment) && ` .${top.enchantment}`}</span>
         </span>
-        <span className="font-display text-right font-semibold text-champagne" title={t.officerTradable}>
+        <span className="font-display text-right font-semibold text-ice" title={t.officerTradable}>
           {row.quantity ? fmt(row.value) : "—"}
         </span>
         <span className="font-display text-right text-zinc-200" title={t.officerPersonal}>
@@ -168,7 +170,7 @@ function Looter({ row, language }: { row: OfficerRow; language: Language }) {
               <span className="truncate" title={item.name}>{item.name}</span>
               <span>×{fmt(event.quantity)}</span>
               <span className="ml-auto truncate text-zinc-400">{source[event.source]}{event.looted_from && ' · ' + event.looted_from}</span>
-              {event.looted_in_combat && <span className="text-rose-200">{t.officerCombat}</span>}
+              {event.looted_in_combat && <span className="text-crimson">{t.officerCombat}</span>}
               <span className="min-w-20 text-right">
                 {event.source === "nontradable"
                   ? event.nontradable_silver ? fmt(event.nontradable_silver) : "—"
@@ -186,12 +188,15 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   language: Language;
   active: boolean;
   zone: string | null;
-  onStart: (data: ZvzSnapshot, activity: Mode, review: boolean, sample: boolean) => void;
+  onStart: (data: ZvzSnapshot, review: boolean, sample: boolean) => void;
 }) {
   const t = TEXT[language];
-  const [mode, setMode] = useState<Mode>("castles");
   const [showExternal, setShowExternal] = useState(false);
-  const [demo, setDemo] = useState<ZvzSnapshot>();
+  const [sample, setSample] = useState<{ now: number; scope: ZvzSnapshot["scope"]; chests: number }>();
+  const demo = useMemo(() => sample && {
+    ...createCtaSample(sample.now, sample.scope),
+    chests_opened: sample.chests, objectives: sample.chests,
+  }, [sample]);
   const live = useOfficerLedger(active && !demo);
   const snapshot = demo ?? live.snapshot;
   const offline = !demo && live.offline;
@@ -199,12 +204,11 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
   const guild = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);
   const external = useMemo(() => summarizeLoot(snapshot?.external_loot ?? []), [snapshot]);
   const disabled = !demo && (live.pending || !snapshot);
-  const cta = mode === "zvz";
   const fmt = (n: number) => formatSilver(n, language);
   const scope = snapshot?.scope ?? "guild";
   async function open(review: boolean) {
     const latest = demo ?? await change();
-    if (latest) onStart(latest, mode, review, !!demo);
+    if (latest) onStart(latest, review, !!demo);
   }
 
   return (
@@ -214,24 +218,24 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
         <div className="pointer-events-none absolute inset-0 bg-linear-to-r from-[#0c0b10]/85 via-black/25 to-transparent" />
         <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-[#101014]/95 via-black/10 to-black/45" />
         <div className="relative flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-col items-start gap-2">
-            <div className="flex gap-1 rounded-full border border-white/15 bg-zinc-950/65 p-1 shadow-sm [&>button]:rounded-full [&>button]:border-0 [&>button]:px-4 [&>button[aria-pressed=true]]:bg-white/15" role="group" aria-label={t.officerModes}>
-              <button type="button" className={tab} aria-pressed={!cta} onClick={() => { setDemo(undefined); setMode("castles"); }}>{t.officerCastles}</button>
-              <button type="button" className={tab} aria-pressed={cta} onClick={() => setMode("zvz")}>{t.officerCta}</button>
-            </div>
-            <p className="text-xs text-zinc-300">{t.officerModeHint}</p>
+          <div className="flex gap-5 rounded-xl bg-black/35 px-4" role="group" aria-label={t.officerScope}>
+            {(["guild", "alliance"] as const).map(value => (
+              <button type="button" key={value} className={tab} disabled={disabled} aria-pressed={scope === value}
+                onClick={() => {
+                  if (sample) setSample({ ...sample, scope: value });
+                  else void change({ scope: value });
+                }}>
+                {value === "guild" ? t.scopeGuild : t.scopeAlliance}
+              </button>
+            ))}
           </div>
           <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-200">
             {demo ? <span role="status">{t.localSample}</span> : zone && <span>{zone}</span>}
-            <button type="button" className={secondary + " bg-zinc-950/55"} disabled={live.pending}
+            <button type="button" className={demo ? secondary : action + " border-sapphire/60 bg-[#173461]/95 text-ice hover:bg-[#244e89]"} disabled={live.pending}
               title={t.localSample}
               onClick={() => {
                 setShowExternal(false);
-                if (demo) setDemo(undefined);
-                else {
-                  setMode("zvz");
-                  setDemo(createCtaSample());
-                }
+                setSample(demo ? undefined : { now: Date.now(), scope: "alliance", chests: 3 });
               }}>
               {demo ? t.leaveSample : t.ctaLoad}
             </button>
@@ -240,18 +244,19 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
         <div className="relative flex flex-wrap items-end justify-between gap-4">
           <div className="min-w-0">
             <h2 className="font-display text-[clamp(24px,2.4vw,42px)] leading-tight font-semibold tracking-tight text-white">
-              {snapshot?.guild_name || (cta ? t.officerCta : t.officerCastles)}
+              {snapshot?.guild_name || t.combatTabZvz}
               {scope === "alliance" && snapshot?.alliance_name && <span className="ml-3 text-[0.65em] font-normal text-zinc-300">{snapshot.alliance_name}</span>}
             </h2>
-            <dl className="mt-4 flex flex-wrap gap-y-3 divide-x divide-white/15">
+            <dl aria-live="polite" className="mt-4 flex flex-wrap gap-y-3 divide-x divide-white/15">
               {([
+                [t.officerLooters, guild.rows.length, ""],
                 [t.officerTradable, guild.value, '×' + fmt(guild.quantity)],
                 [t.officerPersonal, guild.bound.silver, '×' + fmt(guild.bound.bags)],
                 [t.boundTomes, guild.bound.tomes, ""],
               ] as const).map(([label, amount, units]) => (
                 <div key={label} className="px-5 first:pl-0 last:pr-0 xl:px-7">
                   <dt className="text-xs text-zinc-300">{label}</dt>
-                  <dd className="font-display mt-1 flex items-baseline gap-2 text-2xl font-semibold text-champagne 2xl:text-3xl" title={fmt(amount)}>
+                  <dd className="font-display mt-1 flex items-baseline gap-2 text-2xl font-semibold text-ice 2xl:text-3xl" title={fmt(amount)}>
                     {formatCompactSilver(amount, language)}
                     <span className="text-xs font-medium text-zinc-300">{units}</span>
                   </dd>
@@ -270,26 +275,22 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
 
       <div className="px-6 pb-5 xl:px-9">
         <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-white/10 py-3 text-[13px] text-zinc-300">
-          {demo ? <span>{t.scopeGuild} · {fmt(demo.roster_count)}</span> :
-          <div className="flex gap-5" role="group" aria-label={t.officerScope}>
-            {(["guild", "alliance"] as const).map((value) => (
-              <button type="button" key={value} className={tab} disabled={disabled} aria-pressed={scope === value}
-                onClick={() => void change({ scope: value })}>{value === "guild" ? t.scopeGuild : t.scopeAlliance}</button>
-            ))}
-          </div>}
           <ObjectiveCounter count={snapshot?.chests_opened ?? 0} language={language} disabled={disabled}
             onChange={(objective_delta) => {
-              if (demo) setDemo({ ...demo, chests_opened: Math.max(0, demo.chests_opened + objective_delta) });
+              if (sample) setSample({ ...sample, chests: Math.max(0, sample.chests + objective_delta) });
               else void change({ objective_delta });
             }} />
+          <span title={t.officerCombatHint} className={guild.rows.some(row => row.combat) ? "font-semibold text-crimson" : "text-zinc-300"}>
+            {t.officerCombat} · {fmt(guild.rows.reduce((sum, row) => sum + row.combat, 0))}
+          </span>
           {!demo && <div className="flex flex-wrap items-center gap-4">
             <label className="flex cursor-pointer items-center gap-2" title={t.officerPhaseHint}>
-              <input type="checkbox" className="accent-zinc-200" checked={snapshot?.loot_phase_open ?? false} disabled={disabled}
+              <input type="checkbox" className="accent-sapphire" checked={snapshot?.loot_phase_open ?? false} disabled={disabled}
                 onChange={(event) => void change({ loot_phase_open: event.target.checked })} />
               {t.officerLootPhase}
             </label>
             <label className="flex cursor-pointer items-center gap-2">
-              <input type="checkbox" className="accent-zinc-200" checked={snapshot?.anti_trash ?? true} disabled={disabled}
+              <input type="checkbox" className="accent-sapphire" checked={snapshot?.anti_trash ?? true} disabled={disabled}
                 onChange={(event) => void change({ anti_trash: event.target.checked })} />
               {t.officerTrash}
             </label>
@@ -324,7 +325,7 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({ language, active, zone,
           </div>
         )}
         <LootList language={language} items={guild.rows} className="text-zinc-200">
-          {row => <Looter key={row.name} row={row} language={language} />}
+          {row => <Looter key={row.name} row={row} language={language} ally={demo?.allies.has(row.name)} />}
         </LootList>
         {!guild.rows.length && !offline && <p className="py-6 text-center text-[13px] text-zinc-400">
           {!snapshot ? t.officerWaiting : snapshot.guild_name || snapshot.roster_count ? t.officerNoLoot : t.officerNoGuild}

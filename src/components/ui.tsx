@@ -183,7 +183,7 @@ export function MetricBand({
         {items.map((item, idx) => {
           const valueColor =
             item.tone === "gold"
-              ? "text-champagne"
+              ? "text-ice"
               : item.tone === "emerald"
                 ? "text-[#52B788]"
                 : item.tone === "rose"
@@ -231,7 +231,7 @@ export function KpiCard({
 }) {
   const valueColor =
     tone === "gold"
-      ? "text-champagne"
+      ? "text-ice"
       : tone === "emerald"
         ? "text-[#52B788]"
         : tone === "rose"

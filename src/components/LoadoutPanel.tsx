@@ -156,7 +156,7 @@ function PaperDoll({
   const es = language === "es";
   return (
     <div className="min-w-0 px-2 py-6 text-center">
-      <div className={killer ? "text-champagne" : "text-crimson"}>
+      <div className={killer ? "text-sapphire" : "text-crimson"}>
         <span className="text-xs font-semibold">
           {killer ? (es ? "Asesino" : "Killer") : es ? "Víctima" : "Victim"}
         </span>
@@ -335,7 +335,7 @@ function Contributors({
                 <div className="shrink-0 text-zinc-300">
                   {a.damage_pct != null && a.damage_pct > 0 && (
                     <div
-                      className="flex items-center justify-end gap-1 text-champagne"
+                      className="flex items-center justify-end gap-1 text-sapphire"
                       title={es ? "Daño" : "Damage"}
                     >
                       <Sword size={12} />
@@ -428,7 +428,7 @@ export function KillDuel({
           <span className="text-xs text-zinc-400">
             {es ? "Fama de baja" : "Kill fame"}
           </span>
-          <strong className="font-display text-[32px] leading-tight font-bold text-champagne">
+          <strong className="font-display text-[32px] leading-tight font-bold text-sapphire">
             {formatSilver(fame, language)}
           </strong>
           {(killer.ip > 0 || victim.ip > 0) && (
@@ -441,13 +441,13 @@ export function KillDuel({
               {comparison && (
                 <>
                   <div className="mt-1.5 flex h-[3px] gap-0.5 overflow-hidden rounded-full">
-                    <span className="bg-champagne" style={{ flex: killer.ip }} />
+                    <span className="bg-sapphire" style={{ flex: killer.ip }} />
                     <span className="bg-crimson" style={{ flex: victim.ip }} />
                   </div>
                   <span title={t.ipDifference}
                     className={"mt-2 inline-flex rounded-full border px-3 py-1 text-xs font-semibold " +
                       (comparison.kind === "fair" ? "border-white/10 bg-white/5 text-ice"
-                        : comparison.kind === "higher" ? "border-champagne/25 bg-champagne/10 text-champagne"
+                        : comparison.kind === "higher" ? "border-sapphire/25 bg-sapphire/10 text-sapphire"
                         : "border-crimson/25 bg-crimson/10 text-crimson")}>
                     {comparison.kind === "fair" ? t.fairIp :
                       (comparison.delta > 0 ? "+" : "-") + Math.round(Math.abs(comparison.delta)) + " IP"}

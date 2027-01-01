@@ -1,3 +1,4 @@
+import { formatUtcStamp } from "./clock.ts";
 import { canonicalItemId, itemSupportsQuality } from "./albionItems";
 import { api, copyToClipboard } from "./tauri";
 import { isTauriRuntime } from "./webAdapter.ts";
@@ -114,7 +115,7 @@ export async function downloadAuditCard(card: AuditCardData) {
         line(row.detail, 94, y + 48, "600 14px " + ui, "#D4D4D8", 590);
     });
     line(
-        "Endurance   ·   " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+        "Endurance   ·   " + formatUtcStamp(new Date()),
         32,
         height - 20,
         "600 13px " + ui,

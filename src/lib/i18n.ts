@@ -1,3 +1,4 @@
+import { formatClock, formatUtcStamp } from "./clock.ts";
 import type { ActivityProfile, AlbionServer, Language } from "../types/endurance";
 
 export function formatSilver(amount: number, lang: Language): string {
@@ -86,12 +87,7 @@ export function formatExactUtcTooltip(
 ): string | undefined {
   const dt = parseUtcDate(raw);
   if (!dt) return undefined;
-  const y = dt.getUTCFullYear();
-  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const d = String(dt.getUTCDate()).padStart(2, "0");
-  const hh = String(dt.getUTCHours()).padStart(2, "0");
-  const mm = String(dt.getUTCMinutes()).padStart(2, "0");
-  return `${y}-${m}-${d} ${hh}:${mm} UTC`;
+  return formatUtcStamp(dt);
 }
 
 export function formatHumanTimestamp(
@@ -128,9 +124,7 @@ export function formatHumanTimestamp(
     };
   }
 
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const mm = String(dt.getMinutes()).padStart(2, "0");
-  const timePart = `${hh}:${mm}`;
+  const timePart = formatClock(dt);
 
   const todayStart = new Date(
     nowDate.getFullYear(),

@@ -1,3 +1,4 @@
+import { formatClock } from "../lib/clock.ts";
 import { ChevronDown, Copy, Minus, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, X } from "lucide-react";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -592,10 +593,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                 setQuotesByItemId(map);
                 setCooldownRemaining(res.rate_limited ? Math.max(0, res.cooldown_secs || 5) : 0);
 
-                const nowTime = new Date().toLocaleTimeString(isEs ? "es-ES" : "en-GB", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                });
+                const nowTime = formatClock(new Date());
                 setLastUpdatedLabel(
                     res.rate_limited
                         ? isEs

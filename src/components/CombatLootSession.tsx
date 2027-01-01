@@ -35,6 +35,8 @@ interface SessionProps {
   session: LiveSessionState;
   elapsedMs: number;
   language: Language;
+  custody?: LiveSessionState["recentPickups"];
+  custodySilver?: number;
 }
 
 // Keep the scrollable list independent of the one-second clock.
@@ -168,6 +170,8 @@ const SessionLoot = memo(function SessionLoot({
 
 export const CombatLootSession = memo(function CombatLootSession({
   session,
+  custody,
+  custodySilver = 0,
   elapsedMs,
   language,
 }: SessionProps) {
@@ -317,6 +321,14 @@ export const CombatLootSession = memo(function CombatLootSession({
         />
 
         <aside className="endurance-glass flex max-h-full min-h-0 self-start flex-col overflow-y-auto rounded-2xl px-4 py-4 2xl:px-5 [@media(max-height:750px)]:py-2">
+          {custody && custody.length > 0 && (
+            <details className="mb-3 border-b border-white/10 pb-3 text-xs">
+              <summary className="cursor-pointer font-semibold text-ice">
+                {language === "es" ? "En custodia (Grupo)" : "In custody (Party)"} · {number(custodySilver)}
+              </summary>
+              <PickupRows items={custody} language={language} grouped={false} />
+            </details>
+          )}
           <h3 className="font-display mb-3 text-base font-semibold text-white [@media(max-height:750px)]:mb-1">{t.sessionChestDrops}</h3>
           <dl className="space-y-2 [@media(max-height:750px)]:space-y-0.5">
             {chests.map(([key, spanish, english, color]) => (

@@ -1,3 +1,4 @@
+import { createPriceCache, DEFAULT_PRICE_TTL_MS, marketRequestKey, normalizeMarketRequest, publishLootPrices, type MarketRequest } from "./aodpCache.ts";
 import { reconcileChest } from "./chestMatch.ts";
 import { depositLog } from "./chestLog.ts";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
@@ -46,6 +47,7 @@ import type {
     MarketplaceCommentRecord,
     MarketplaceListingRecord,
     MarketQueryResponse,
+    ItemMarketComparison,
     MobileViewMode,
     NetworkAdapterInfo,
     NewsArticleBodyResult,
@@ -103,6 +105,48 @@ export function invokeRuntime<T>(command: string, args?: unknown): Promise<T> {
 
 function invoke<T>(command: string, args?: unknown): Promise<T> {
     return invokeRuntime<T>(command, args);
+}
+
+const desktopPrices = createPriceCache<ItemMarketComparison | undefined>();
+let priceTtl = DEFAULT_PRICE_TTL_MS;
+
+export function configurePriceCache(ttlSeconds: number) {
+    if (Number.isFinite(ttlSeconds) && ttlSeconds >= 0) priceTtl = ttlSeconds * 1000;
+}
+
+async function fetchPrices(command: string, request: MarketRequest) {
+    const payload = normalizeMarketRequest(request);
+    const load = (item_ids = payload.item_ids) => invoke<MarketQueryResponse>(command, { payload: { ...payload, item_ids } });
+    if (!isTauriRuntime() || payload.cache_only || !payload.item_ids.length) {
+        const data = await load();
+        publishLootPrices(data);
+        return data;
+    }
+    const missing: string[] = [];
+    let batch: Promise<MarketQueryResponse> | undefined;
+    let metadata: MarketQueryResponse | undefined;
+    const items = await Promise.all(payload.item_ids.map(id => desktopPrices.get(
+        command + marketRequestKey({ ...payload, item_ids: [id] }),
+        async () => {
+            missing.push(id);
+            batch ??= Promise.resolve().then(() => load(missing)).then(result => {
+                metadata = result;
+                publishLootPrices(result);
+                return result;
+            });
+            const result = await batch;
+            return result.items.find(item => item.item_id.toUpperCase() === id);
+        },
+        priceTtl, payload.force_refresh,
+        item => !metadata?.rate_limited && !metadata?.warning && !!item?.quotes.some(quote =>
+            quote.sell_price_min > 0 || quote.buy_price_max > 0),
+    )));
+    return {
+        server: payload.server,
+        from_cache_only: true, fetched_live_count: 0, warning: null, rate_limited: false, cooldown_secs: 0,
+        ...metadata,
+        items: items.filter(item => item !== undefined),
+    };
 }
 
 export const api = {
@@ -202,23 +246,9 @@ export const api = {
 
     ensureMarketCatalog: (forceRefresh = false) => invoke<CatalogStatus>("cmd_ensure_market_catalog", { forceRefresh }),
 
-    fetchMarketPrices: (payload: {
-        server: AlbionServer;
-        item_ids: string[];
-        locations: string[];
-        quality: number;
-        force_refresh: boolean;
-        cache_only?: boolean;
-    }) => invoke<MarketQueryResponse>("cmd_fetch_market_prices", { payload }),
+    fetchMarketPrices: (payload: MarketRequest) => fetchPrices("cmd_fetch_market_prices", payload),
 
-    fetchCraftingPrices: (payload: {
-        server: AlbionServer;
-        item_ids: string[];
-        locations: string[];
-        quality: number;
-        force_refresh: boolean;
-        cache_only?: boolean;
-    }) => invoke<MarketQueryResponse>("cmd_fetch_crafting_prices", { payload }),
+    fetchCraftingPrices: (payload: MarketRequest) => fetchPrices("cmd_fetch_crafting_prices", payload),
 
     fetchCatalogSlicePrices: (payload: {
         server: AlbionServer;
@@ -253,7 +283,11 @@ export const api = {
 
     getCacheStats: () => invoke<CacheStats>("cmd_get_cache_stats"),
 
-    clearPriceCache: () => invoke<number>("cmd_clear_price_cache"),
+    clearPriceCache: async () => {
+        const cleared = await invoke<number>("cmd_clear_price_cache");
+        desktopPrices.clear();
+        return cleared;
+    },
 
     searchKillboardGuilds: (server: AlbionServer, query: string) =>
         invoke<GuildSearchHit[]>("cmd_search_killboard_guilds", { server, query }),

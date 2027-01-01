@@ -39,7 +39,7 @@ import {
     type AppNotification,
     type NotificationCategory,
 } from "./lib/notifications";
-import { observeParty } from "./lib/partyHistory";
+import { startLootCapture } from "./lib/lootCapture";
 import { loadPlayerShowcase, subscribeShowcaseChange } from "./lib/profileShowcase";
 import {
     loadSavedProfiles,
@@ -51,12 +51,11 @@ import {
 import {
     recordSessionPace,
     sameProfileMismatch,
-    subscribeCombatLootUpdates,
     subscribeListenerStatus,
     subscribeLiveSessionUpdates,
 } from "./lib/session";
 import { useShellShortcuts } from "./lib/shortcuts";
-import { api } from "./lib/tauri";
+import { api, configurePriceCache } from "./lib/tauri";
 import { isTauriRuntime } from "./lib/webAdapter.ts";
 import type {
     AlbionServer,
@@ -417,11 +416,8 @@ function EnduranceClient() {
         return snap.player_id === activePlayerId ? snap : null;
     }, [regionSnapshots, activeServer, activePlayerId]);
 
-    // Keep the party buffer alive even while CombatLoot is in recovery.
-    // observeParty ignores duplicate events, without rerendering the shell.
-    useEffect(() => {
-        return listenWithSnapshot(subscribeCombatLootUpdates, api.getCombatLootLiveState, observeParty);
-    }, []);
+    useEffect(() => startLootCapture(activeServer, activePlayerName), [activeServer, activePlayerName]);
+    useEffect(() => configurePriceCache(config.price_cache_ttl_secs), [config.price_cache_ttl_secs]);
 
     // Subscribe to genuinely meaningful player alerts only:
     // Albion live session connected/disconnected & high-value loot drop milestones.
@@ -1167,7 +1163,7 @@ function EnduranceClient() {
                                     <RetainedView active={activeTab === "mobileqr"}>
                                         <div className={roomClass}>
                                             <ErrorBoundary {...recover}>
-                                                <MobileWorkspace language={config.language} onNotify={notify} />
+                                                <MobileWorkspace key={activeServer + ":" + activePlayerId} server={activeServer} player={activePlayerName} language={config.language} onNotify={notify} />
                                             </ErrorBoundary>
                                         </div>
                                     </RetainedView>

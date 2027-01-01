@@ -1,3 +1,4 @@
+import { formatRecordedClock } from "../lib/clock.ts";
 import { LootList } from "./LootList";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Check, Copy, Download, RotateCcw, X } from "lucide-react";
@@ -138,7 +139,7 @@ export function ChestPlayerDetails({
     })),
     ...row.withdrawals.map(w => ({
       name: itemName(w),
-      detail: (w.clearing_sweep ? clearingLabel + " ×" + w.net_withdrawn : withdrawalLabel(w.net_withdrawn, language)) + (w.timestamp ? " · " + w.timestamp : ""),
+      detail: (w.clearing_sweep ? clearingLabel + " ×" + w.net_withdrawn : withdrawalLabel(w.net_withdrawn, language)) + (w.timestamp ? " · " + formatRecordedClock(w.timestamp) : ""),
       id: resolveAuditIconId(w.item_id, w.item_name, w.enchantment, catalog),
       quality: w.quality ?? 0,
       missing: !w.clearing_sweep,

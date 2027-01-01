@@ -1,3 +1,4 @@
+import { formatUtcStamp } from "./clock.ts";
 import type { ActivityProfile, Language } from "../types/endurance";
 import { getBannerSafeArea, resolveReceiptBanner } from "./bannerCatalog";
 import { activityLabel, formatSilver } from "./i18n.ts";
@@ -141,7 +142,7 @@ async function renderWebReceipt(data: SplitReceiptData, language: Language): Pro
         text(spec.pending, edge, layout.height - 38, "600 16px 'Plus Jakarta Sans Variable', sans-serif", "#ffdddd");
     }
     text(
-        "Endurance · " + new Date().toISOString().slice(0, 16).replace("T", " ") + " UTC",
+        "Endurance · " + formatUtcStamp(new Date()),
         edge,
         layout.height - 12,
         "500 13px 'Plus Jakarta Sans Variable', sans-serif",

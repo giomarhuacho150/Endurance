@@ -36,7 +36,7 @@ export interface LiveLootBagsSummary {
 }
 
 export const spendingCategories = ["repairs", "purchases", "trades", "taxes", "other"] as const;
-type Spending = Record<(typeof spendingCategories)[number] | "withheld", number>;
+type Spending = Record<(typeof spendingCategories)[number] | "withheld", number> & { tradeReceived?: number; saleNet?: number; saleTax?: number; trade_received?: number; sale_net?: number; sale_tax?: number };
 
 export function sessionEconomy({
     estimatedSilver,
@@ -50,7 +50,9 @@ export function sessionEconomy({
 }
 
 export interface LiveSessionState {
+    server?: AlbionServer;
     resources: LiveLootHighlight[];
+    resourcesGrouped?: boolean;
     silverSpent: Spending;
     zoneTier: number | null;
     status: LiveSessionStatus;
@@ -226,11 +228,13 @@ export function normalizeLiveSession(raw: Partial<LiveSessionState> | null | und
 
     return {
         status,
+        server: normalizeServer(raw.server) ?? undefined,
         startedAt,
         elapsedMs: clampNonNegInt(raw.elapsedMs),
         dungeonsCompleted: clampNonNegInt(raw.dungeonsCompleted),
         estimatedSilver: clampNonNegInt(raw.estimatedSilver),
         resources: normalizeLootList(raw.resources ?? raw.recentPickups, false, 2048),
+        resourcesGrouped: raw.resourcesGrouped ?? Array.isArray(raw.resources),
         zoneTier:
             Number.isInteger(raw.zoneTier) && raw.zoneTier && raw.zoneTier > 0 && raw.zoneTier <= 8
                 ? raw.zoneTier
@@ -241,6 +245,9 @@ export function normalizeLiveSession(raw: Partial<LiveSessionState> | null | und
             trades: clampNonNegInt(raw.silverSpent?.trades),
             taxes: clampNonNegInt(raw.silverSpent?.taxes),
             other: clampNonNegInt(raw.silverSpent?.other),
+            tradeReceived: clampNonNegInt(raw.silverSpent?.tradeReceived ?? raw.silverSpent?.trade_received),
+            saleNet: clampNonNegInt(raw.silverSpent?.saleNet ?? raw.silverSpent?.sale_net),
+            saleTax: clampNonNegInt(raw.silverSpent?.saleTax ?? raw.silverSpent?.sale_tax),
             withheld: Math.min(clampNonNegInt(raw.silverSpent?.taxes), clampNonNegInt(raw.silverSpent?.withheld)),
         },
         totalFame: clampNonNegInt(raw.totalFame),
@@ -299,12 +306,12 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
     const recentPickups = reuse(previous.recentPickups, next.recentPickups);
     const highlightedLoot = reuse(previous.highlightedLoot, next.highlightedLoot);
     if (
-        resources === previous.resources &&
+        resources === previous.resources && previous.resourcesGrouped === next.resourcesGrouped &&
         previous.zoneTier === next.zoneTier &&
         JSON.stringify(previous.silverSpent) === JSON.stringify(next.silverSpent) &&
         recentPickups === previous.recentPickups &&
         highlightedLoot === previous.highlightedLoot &&
-        previous.status === next.status &&
+        previous.status === next.status && previous.server === next.server &&
         previous.startedAt === next.startedAt &&
         previous.detectedPlayerName === next.detectedPlayerName &&
         previous.zoneName === next.zoneName &&

@@ -1,3 +1,4 @@
+import { formatClock } from "./clock.ts";
 import type { ActiveTab } from "../components/TopNav";
 import type { Language } from "../types/endurance";
 
@@ -103,9 +104,7 @@ export function formatNotificationTime(
     return language === "es" ? `Hace ${diffHours} h` : `${diffHours}h ago`;
   }
   const dt = new Date(timestampMs);
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const mm = String(dt.getMinutes()).padStart(2, "0");
   const day = dt.getDate();
   const mon = dt.getMonth() + 1;
-  return `${day}/${mon} · ${hh}:${mm}`;
+  return `${day}/${mon} · ${formatClock(dt)}`;
 }

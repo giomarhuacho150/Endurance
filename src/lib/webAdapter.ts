@@ -1,3 +1,5 @@
+import { createPriceCache, MARKET_CITIES, marketCity, marketItemId, marketKey } from "./aodpCache.ts";
+import { parseUtcDate } from "./i18n.ts";
 import { listen as tauriListen } from "@tauri-apps/api/event";
 import type { AlbionServer, AppConfig, CatalogItem, Language, NewsBodyBlock } from "../types/endurance";
 
@@ -14,16 +16,6 @@ const MARKET_SERVICE: Record<AlbionServer, string> = {
     europe: "market-europe",
     asia: "market-asia",
 };
-const MARKET_CITIES = [
-    "Caerleon",
-    "Bridgewatch",
-    "Fort Sterling",
-    "Lymhurst",
-    "Martlock",
-    "Thetford",
-    "Brecilien",
-    "Black Market",
-];
 
 export function proxyUrl(service: string, path: string): string {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
@@ -506,7 +498,10 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
                     const buy = asNumber(row.buy_price_max);
                     const sellDate = asText(row.sell_price_min_date);
                     const buyDate = asText(row.buy_price_max_date);
-                    const stale = (date: string) => !date || now - Date.parse(date) > 86_400_000;
+                    const stale = (date: string) => (() => {
+                        const time = parseUtcDate(date)?.getTime();
+                        return time === undefined || time > now + 300_000 || now - time > 86_400_000;
+                    })();
                     return {
                         city: asText(row.city ?? row.location),
                         quality: asNumber(row.quality),
@@ -538,13 +533,15 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
                     sell_stale: true,
                     buy_stale: true,
                 };
-                if (quote.sell_price_min > 0 && (!city.sell_price_min || quote.sell_price_min < city.sell_price_min)) {
+                if (quote.sell_price_min > 0 && (!city.sell_price_min || (city.sell_stale && !quote.sell_stale) ||
+                    (city.sell_stale === quote.sell_stale && quote.sell_price_min < city.sell_price_min))) {
                     city.sell_price_min = quote.sell_price_min;
                     city.sell_price_min_date = quote.sell_price_min_date;
                     city.sell_quality = quote.sell_quality;
                     city.sell_stale = quote.sell_stale;
                 }
-                if (quote.buy_price_max > 0 && quote.buy_price_max > city.buy_price_max) {
+                if (quote.buy_price_max > 0 && (!city.buy_price_max || (city.buy_stale && !quote.buy_stale) ||
+                    (city.buy_stale === quote.buy_stale && quote.buy_price_max > city.buy_price_max))) {
                     city.buy_price_max = quote.buy_price_max;
                     city.buy_price_max_date = quote.buy_price_max_date;
                     city.buy_quality = quote.buy_quality;
@@ -938,18 +935,60 @@ function normalizeBattleKills(raw: any[], battleId: number, server: AlbionServer
     return { battle_id: battleId, server, kills: unique.slice(0, 20), cached: false };
 }
 
+const webPrices = createPriceCache<any[]>();
+
+function mergeWebPrices(previous: any[], incoming: any[]) {
+    const rows = new Map(previous.map(row => [asNumber(row.quality), row]));
+    for (const row of incoming) {
+        const quality = asNumber(row.quality);
+        const old = rows.get(quality);
+        const next = { ...row };
+        for (const side of ["sell_price_min", "buy_price_max"]) {
+            const field = side + "_date";
+            const time = (entry: any) => parseUtcDate(asText(entry?.[field]))?.getTime() ?? -Infinity;
+            if (asNumber(old?.[side]) > 0 && (!(asNumber(row[side]) > 0) || time(old) > time(row))) {
+                next[side] = old[side];
+                next[field] = old[field];
+            }
+        }
+        rows.set(quality, next);
+    }
+    return [...rows.values()];
+}
+
 async function fetchMarket(args: WebArgs) {
     await loadWebCatalog().catch(() => []);
     const payload = args.payload ?? {};
     const server: AlbionServer = isAlbionServer(payload.server) ? payload.server : "americas";
-    const ids = Array.isArray(payload.item_ids) ? payload.item_ids.slice(0, 20) : [];
-    if (!ids.length) return marketResponse(server, [], [], payload.quality ?? 1);
-    const requestedLocations = Array.isArray(payload.locations) ? payload.locations : [];
-    const locations = (requestedLocations.length ? requestedLocations : MARKET_CITIES).join(",");
-    const qualities = payload.quality > 0 ? `&qualities=${encodeURIComponent(String(payload.quality))}` : "";
-    const path = `/api/v2/stats/prices/${ids.map(encodeURIComponent).join(",")}.json?locations=${encodeURIComponent(locations)}${qualities}`;
-    const rows = await fetchJson<any[]>(MARKET_SERVICE[server], path);
-    return marketResponse(server, ids, rows, payload.quality ?? 1);
+    const ids = [...new Set<string>((Array.isArray(payload.item_ids) ? payload.item_ids : [])
+        .slice(0, 20).map(marketItemId).filter(Boolean))];
+    const cities: string[] = payload.locations?.length ? payload.locations : MARKET_CITIES;
+    const quality = payload.quality ?? 1;
+    const ttl = readConfig().price_cache_ttl_secs * 1000;
+    const missingIds = new Set<string>();
+    const missingCities = new Map<string, string>();
+    let request: Promise<any[]> | undefined;
+    const rows = await Promise.all(ids.flatMap(id => cities.map(city => webPrices.get(
+        marketKey(server, id, quality, city),
+        () => {
+            missingIds.add(id);
+            missingCities.set(marketCity(city), city);
+            request ??= Promise.resolve().then(() => {
+                const items = [...missingIds].map(encodeURIComponent).join(",");
+                const locations = encodeURIComponent([...missingCities.values()].join(","));
+                const qualities = quality > 0 ? `&qualities=${quality}` : "";
+                return fetchJson<any[]>(MARKET_SERVICE[server],
+                    `/api/v2/stats/prices/${items}.json?locations=${locations}${qualities}`);
+            });
+            return request.then(response => response.filter(row =>
+                marketItemId(asText(row.item_id)) === id && marketCity(asText(row.city ?? row.location)) === marketCity(city)));
+        },
+        ttl, !!payload.force_refresh, undefined, mergeWebPrices,
+    ).catch(error => ({ error })))));
+    const available = rows.flatMap(row => Array.isArray(row) ? row : []);
+    const failure = rows.find(row => !Array.isArray(row));
+    if (failure && !available.length && !Array.isArray(failure)) throw failure.error;
+    return marketResponse(server, ids, available, quality);
 }
 
 function normalizeNewsItem(item: any, source: string) {
@@ -1535,7 +1574,18 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
         case "cmd_get_live_session_state":
             return {} as T;
         case "cmd_get_combat_loot_live_state":
-            return {} as T;
+            return {
+                connected: false, in_party: false, party_member_count: 0, party_started_at_ms: null,
+                zone_name: null, combat_elapsed_ms: 0, party_members: [], party_loot_feed: [], updated_at_ms: 0,
+            } as T;
+        case "cmd_get_farming_month":
+            return { days: [], estimated_silver: 0, fame: null, chests: 0, loot_bags: null, best_session_silver: null } as T;
+        case "cmd_get_farming_summary":
+            return {
+                server: args.server, player_name: args.playerName, range: args.range, estimated_silver: 0,
+                active_minutes: 0, dungeons_completed: 0, chests_green: 0, chests_blue: 0, chests_purple: 0,
+                chests_gold: 0, chests_total: 0, items_looted: 0, active_days: 0, best_drop: null, daily_series: [],
+            } as T;
         case "cmd_get_lan_qr_status":
         case "cmd_start_lan_qr":
         case "cmd_stop_lan_qr":

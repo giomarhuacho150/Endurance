@@ -36,7 +36,7 @@ function unchanged(a: PartyLootFeedItem, b: PartyLootFeedItem) {
 }
 
 export function observeParty(snapshot: CombatLootLiveUpdate): PartyHistory {
-  const members = snapshot.party_members;
+  const members = snapshot.party_members ?? [];
   const feed = snapshot.party_loot_feed ?? [];
   const nextRoster = JSON.stringify(members.map(m => [m.player_name, m.player_id]));
   const sameSession = started === snapshot.party_started_at_ms;

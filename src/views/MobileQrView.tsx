@@ -1,3 +1,5 @@
+import { useQuoteClock } from "../lib/useQuoteClock";
+import { formatClock } from "../lib/clock.ts";
 import {
     BatteryFull,
     Check,
@@ -13,30 +15,32 @@ import {
     Tablet,
     Wifi,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { AstraToggle } from "../components/AstraToggle";
 import { EnduranceShieldMark } from "../components/TopNav";
 import { FameIcon } from "../components/icons/FameIcon";
 import { SilverIcon } from "../components/icons/SilverIcon";
 import { fraction, nonNegative, perSecond } from "../lib/combatMath";
+import { readLootPrices, subscribeLootPrices } from "../lib/aodpCache";
+import { profitRevision, readCustody, subscribeCapture, subscribeProfit } from "../lib/lootCapture";
+import { selectPersonalLoot } from "../lib/lootState";
 import { formatCompactSilver } from "../lib/i18n";
 import { listenWithSnapshot } from "../lib/liveSnapshot";
 import {
     computeHourlyRate,
     formatDurationHms,
     loadLiveSession,
-    normalizeLiveSession,
-    subscribeCombatLootUpdates,
     subscribeLanQrStatus,
-    subscribeLiveSessionUpdates,
     type LiveSessionState,
 } from "../lib/session";
 import { api, copyToClipboard } from "../lib/tauri";
 import { DESKTOP_RELEASES_URL, isTauriRuntime } from "../lib/webAdapter.ts";
-import type { CombatLootLiveUpdate, LanQrStatus, Language, MobileViewMode, PartyRole } from "../types/endurance";
+import type { AlbionServer, CombatLootLiveUpdate, LanQrStatus, Language, MobileViewMode, PartyRole } from "../types/endurance";
 
 interface MobileQrViewProps {
+    server: AlbionServer;
+    player: string | null;
     language: Language;
     onNotify: (msg: string) => void;
 }
@@ -179,7 +183,7 @@ function PreviewPaceChart({ silver, height = 44 }: { silver: number; height?: nu
     );
 }
 
-export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
+export function MobileQrView({ server, player, language, onNotify }: MobileQrViewProps) {
     const isEs = language === "es";
     const isTauri = isTauriRuntime();
     const [status, setStatus] = useState<LanQrStatus>(EMPTY_STATUS);
@@ -193,7 +197,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     const [helpOpen, setHelpOpen] = useState(false);
 
     // The local preview works even when LAN sharing is off.
-    const [session, setSession] = useState<LiveSessionState>(() => loadLiveSession());
+    const [capturedSession, setSession] = useState<LiveSessionState>(() => loadLiveSession());
     const [combatLoot, setCombatLoot] = useState<CombatLootLiveUpdate | null>(null);
     const [nowMs, setNowMs] = useState(() => Date.now());
     const copyUrlTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -234,20 +238,22 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
                 return;
             acceptStatus(next);
         });
-        const unlistenSession = listenWithSnapshot(
-            subscribeLiveSessionUpdates,
-            async () => normalizeLiveSession(await api.getLiveSessionState()),
-            session => setSession(session),
-        );
-        const unlistenCombat = listenWithSnapshot(subscribeCombatLootUpdates, api.getCombatLootLiveState, next =>
-            setCombatLoot(next),
-        );
+        const unlistenCapture = subscribeCapture(({ session, party }) => {
+            if (session) setSession(session);
+            if (party) setCombatLoot(party.live);
+        });
         return () => {
             unlistenQr();
-            unlistenSession();
-            unlistenCombat();
+            unlistenCapture();
         };
     }, [acceptStatus]);
+
+    const prices = useSyncExternalStore(subscribeLootPrices, readLootPrices);
+    const quoteNow = useQuoteClock();
+    useSyncExternalStore(subscribeProfit, profitRevision);
+    const custody = readCustody(server, player ?? "", capturedSession.startedAt);
+    const session = useMemo(() => selectPersonalLoot(capturedSession, custody, server, prices, quoteNow).personal,
+        [capturedSession, custody, server, prices, quoteNow]);
 
     useEffect(() => {
         const interval = session.status === "active" && session.startedAt ? 1_000 : 60_000;
@@ -379,10 +385,7 @@ export function MobileQrView({ language, onNotify }: MobileQrViewProps) {
     const rate = (n: number | null) => (n === null ? "—" : formatCompactSilver(n, language));
     const modeLabel = isEs ? "Vista del móvil" : "Phone view";
     const copyLabel = isEs ? "Copiar enlace" : "Copy link";
-    const phoneTime = new Date(nowMs).toLocaleTimeString("es-ES", {
-        hour: "2-digit",
-        minute: "2-digit",
-    });
+    const phoneTime = formatClock(nowMs);
 
     return (
         <div className="[&_:focus-visible]:outline-ice flex tabular-nums py-[clamp(12px,4vh,56px)] items-center justify-center">

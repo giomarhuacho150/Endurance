@@ -1,3 +1,4 @@
+import { formatClock } from "../lib/clock.ts";
 import { fraction } from "../lib/combatMath";
 import {
   memo,
@@ -867,7 +868,7 @@ export function BattlesView({
                       >
                         {battleStart.toLocaleDateString(isEs ? "es-ES" : "en-GB", {
                           day: "numeric", month: "short", year: "numeric",
-                        })} · {battleStart.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}
+                        })} · {formatClock(battleStart)}
                       </time>
                     )}
                     {detail.duration_secs > 0 && (

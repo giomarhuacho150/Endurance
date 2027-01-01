@@ -1,3 +1,4 @@
+import { formatClock } from "../lib/clock";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AreaSeries,
@@ -136,19 +137,17 @@ function formatAxisTick(
   const months = language === "es" ? MONTHS_ES : MONTHS_EN;
   const day = dt.getDate();
   const mon = months[dt.getMonth()];
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const mm = String(dt.getMinutes()).padStart(2, "0");
 
   if (timeframe === "24H") {
-    if (tickMarkType === TickMarkType.DayOfMonth || (hh === "00" && mm === "00")) {
+    if (tickMarkType === TickMarkType.DayOfMonth || (dt.getHours() === 0 && dt.getMinutes() === 0)) {
       return language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
     }
-    return `${hh}:${mm}`;
+    return formatClock(dt);
   }
 
   if (timeframe === "7D") {
     if (tickMarkType === TickMarkType.Time) {
-      return `${hh}:${mm}`;
+      return formatClock(dt);
     }
     return language === "es" ? `${day} ${mon}` : `${mon} ${day}`;
   }
@@ -170,9 +169,7 @@ function formatCrosshairTime(
   if (timeframe === "30D") {
     return datePart;
   }
-  const hh = String(dt.getHours()).padStart(2, "0");
-  const mm = String(dt.getMinutes()).padStart(2, "0");
-  return `${datePart} · ${hh}:${mm}`;
+  return `${datePart} · ${formatClock(dt)}`;
 }
 
 function getSeriesPoints(

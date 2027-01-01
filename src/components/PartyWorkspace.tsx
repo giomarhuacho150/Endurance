@@ -1,3 +1,4 @@
+import { formatClock } from "../lib/clock.ts";
 import { LootList } from "./LootList";
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -17,7 +18,7 @@ import {
   Users,
 } from "lucide-react";
 import { computeHourlyRate, equalShare, fraction, perSecond } from "../lib/combatMath";
-import { formatSilver, TEXT } from "../lib/i18n";
+import { formatSilver, parseUtcDate, TEXT } from "../lib/i18n";
 import { untradableLoot, isUnlockNotification, liveLootDisplay, lootIconLabel } from "../lib/albionItems";
 import { compareRanking, formatPartyHealingCopy, formatPartyRankingCopyText } from "../lib/party";
 import { api, copyToClipboard } from "../lib/tauri";
@@ -669,7 +670,7 @@ const LootFeed = memo(function LootFeed({
           es,
         );
         const time =
-          item.timestamp.match(/\d{2}:\d{2}:\d{2}/)?.[0] ?? "—";
+          formatClock(item.picked_at_ms || parseUtcDate(item.timestamp), { utc: true, seconds: true });
         return (
           <li
             key={item.picked_at_ms + ":" + item.id}

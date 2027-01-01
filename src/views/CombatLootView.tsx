@@ -1,3 +1,5 @@
+import { useQuoteClock } from "../lib/useQuoteClock";
+import { formatClock, formatRecordedClock } from "../lib/clock";
 import {
     Check,
     CheckCircle2,
@@ -17,7 +19,7 @@ import {
     Users,
     X,
 } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { AlbionItemIcon } from "../components/AlbionItemIcon";
 import { EmptyStateArt } from "../components/BannerArt";
 import { CombatLootSession, EndSessionButton } from "../components/CombatLootSession";
@@ -34,8 +36,10 @@ import { ZvzWorkspace } from "../components/ZvzWorkspace";
 import { cleanLootName } from "../lib/albionItems";
 import { auditKey, auditRows, deliveryLabel, reviewPlayers } from "../lib/chestReview";
 import { activityLabel, formatCompactSilver, formatSilver, serverLabel, TEXT } from "../lib/i18n";
-import { listenWithSnapshot } from "../lib/liveSnapshot";
-import { partyRowsFor, stressParty } from "../lib/party";
+import { readLootPrices, subscribeLootPrices } from "../lib/aodpCache";
+import { profitRevision, readCustody, replaceLootCapture, subscribeCapture, subscribeProfit } from "../lib/lootCapture";
+import { isMarketLoot, selectPartyLoot, selectPersonalLoot } from "../lib/lootState";
+import { stressParty } from "../lib/party";
 import {
     auditPendingReturns,
     auditPeriods,
@@ -53,8 +57,6 @@ import {
     mergeSession,
     normalizeLiveSession,
     saveLiveSession,
-    subscribeCombatLootUpdates,
-    subscribeLiveSessionUpdates,
     type LiveSessionState,
 } from "../lib/session";
 import { useDismissLayer } from "../lib/shortcuts";
@@ -139,8 +141,9 @@ interface UnifiedPlayerRow {
 }
 
 function currentUtcHourHHMM(): string {
-    const hh = String(new Date().getUTCHours()).padStart(2, "0");
-    return `${hh}:00`;
+    const date = new Date();
+    date.setUTCMinutes(0, 0, 0);
+    return formatClock(date, { utc: true });
 }
 
 function shiftUtcHHMM(hhmm: string, deltaHours: number): string {
@@ -235,20 +238,17 @@ export function CombatLootView({
                 setNowMs(prev => (frame.session || now - prev >= 1000 ? now : prev));
             }
         }
-        const stopSession = listenWithSnapshot(
-            subscribeLiveSessionUpdates,
-            async () => normalizeLiveSession(await api.getLiveSessionState()),
-            (value, event) => {
+        const stopCapture = subscribeCapture(({ session: value, party: next }, event) => {
+            if (value) {
                 pending.current.session = value;
                 pending.current.sampledAt = Date.now();
                 pending.current.clearExample ||= event && value.status === "active";
-                if (!event) flush();
-            },
-        );
-        const stopLive = listenWithSnapshot(subscribeCombatLootUpdates, api.getCombatLootLiveState, (live, event) => {
-            latestParty.current = { live, history: observeParty(live) };
-            pending.current.party = latestParty.current;
-            pending.current.clearExample ||= live.in_party || (event && live.connected);
+            }
+            if (next) {
+                latestParty.current = next;
+                pending.current.party = next;
+                pending.current.clearExample ||= next.live.in_party || (event && next.live.connected);
+            }
             if (!event) flush();
         });
         const timer = setInterval(flush, 250);
@@ -256,8 +256,7 @@ export function CombatLootView({
         return () => {
             clearInterval(timer);
             document.removeEventListener("visibilitychange", flush);
-            stopSession();
-            stopLive();
+            stopCapture();
             pending.current = {};
         };
     }, []);
@@ -265,7 +264,9 @@ export function CombatLootView({
     function handleSessionEnded(snap: Awaited<ReturnType<typeof api.resetLiveSession>>) {
         pending.current = {};
         setSampledAt(Date.now());
-        setSession(normalizeLiveSession(snap.session));
+        const reset = normalizeLiveSession(snap.session);
+        replaceLootCapture(reset, snap.combat_loot);
+        setSession(reset);
         onListenerStatus(snap.listener_status);
         latestParty.current = { live: snap.combat_loot, history: observeParty(snap.combat_loot) };
         setParty(latestParty.current);
@@ -383,9 +384,55 @@ export function CombatLootView({
 
     // Photon membership is authoritative. A pasted chest may contain former
     // members or other guild players and must never change this roster.
-    const partyRows = useMemo(() => partyRowsFor(liveCombatLoot?.party_members ?? []), [liveCombatLoot]);
+    const marketServer = server ?? "americas";
+    const prices = useSyncExternalStore(subscribeLootPrices, readLootPrices);
+    const quoteNow = useQuoteClock();
+    useSyncExternalStore(subscribeProfit, profitRevision);
+    const custody = readCustody(marketServer, activePlayerName ?? "", session.startedAt);
+    const personalLoot = useMemo(() => selectPersonalLoot(session, custody, marketServer, prices, quoteNow),
+        [session, custody, marketServer, prices, quoteNow]);
+    const { rows: partyRows, partySilver, feed: pricedFeed } = useMemo(() => selectPartyLoot(
+        liveCombatLoot?.party_members ?? [], partyHistory?.feed ?? [], marketServer, prices, quoteNow,
+    ), [liveCombatLoot?.party_members, partyHistory?.feed, marketServer, prices, quoteNow]);
     const partyCount = example?.rows.length ?? liveCombatLoot?.party_member_count ?? 0;
-    const partySilver = partyRows.reduce((sum, row) => sum + row.silver, 0);
+
+    const lootToPrice = useRef({ session, members: liveCombatLoot?.party_members, custody });
+    lootToPrice.current = { session, members: liveCombatLoot?.party_members, custody };
+    useEffect(() => {
+        if (!isTauri) return;
+        const requested = new Map<string, number>();
+        const refresh = () => {
+            if (document.hidden) return;
+            const now = Date.now();
+            const groups = new Map<number, Set<string>>();
+            const add = (id: string, quality: number) => {
+                if (!isMarketLoot(id) || (requested.get(quality + ":" + id) ?? 0) > now) return;
+                const items = groups.get(quality) ?? new Set<string>();
+                items.add(id);
+                groups.set(quality, items);
+            };
+            const current = lootToPrice.current;
+            for (const item of current.session.recentPickups) add(item.itemId, item.quality);
+            for (const item of current.session.resources) add(item.itemId, item.quality);
+            for (const member of current.members ?? [])
+                for (const item of member.looted_items) add(item.item_id, item.quality);
+            for (const item of current.custody) add(item.itemId, item.quality);
+            let budget = 2;
+            for (const [quality, ids] of groups) {
+                const items = [...ids];
+                for (let offset = 0; offset < items.length && budget > 0; offset += 20) {
+                    const item_ids = items.slice(offset, offset + 20);
+                    budget--;
+                    for (const id of item_ids) requested.set(quality + ":" + id, now + 60_000);
+                    void api.fetchMarketPrices({ server: marketServer, item_ids, locations: [], quality })
+                        .catch(() => undefined);
+                }
+            }
+        };
+        refresh();
+        const timer = setInterval(refresh, 15_000);
+        return () => clearInterval(timer);
+    }, [marketServer, isTauri]);
 
     const partyMembers = useMemo(() => partyRows.map(({ member }) => member), [partyRows]);
     const liveLootSignature = useMemo(
@@ -886,7 +933,7 @@ export function CombatLootView({
                 initialReview,
                 members: partyMembers,
                 zone: activeZone,
-                feed: partyHistory?.feed ?? [],
+                feed: pricedFeed,
                 activity,
                 raw: rawChestLog,
                 pages,
@@ -1015,7 +1062,7 @@ export function CombatLootView({
         rows: partyRows,
         silver: partySilver,
         zone: activeZone,
-        feed: partyHistory?.feed ?? [],
+        feed: pricedFeed,
         elapsedMs: liveCombatLoot?.combat_elapsed_ms ?? 0,
         session: {
             active: isSessionActive,
@@ -1135,7 +1182,7 @@ export function CombatLootView({
                         )}
                         {(inParty || chestPreview) && (
                             <EndSessionButton
-                                session={session}
+                                session={personalLoot.personal}
                                 elapsedMs={effectiveElapsedMs}
                                 language={language}
                                 clearAudit
@@ -1202,7 +1249,7 @@ export function CombatLootView({
                 )}
                 {showSessionReset && (sessionHasData || subTab === "zvz") && (
                     <EndSessionButton
-                        session={session}
+                        session={personalLoot.personal}
                         elapsedMs={effectiveElapsedMs}
                         language={language}
                         onEnded={handleSessionEnded}
@@ -1768,7 +1815,7 @@ export function CombatLootView({
                                             <div className="mt-1 text-xs text-zinc-400">
                                                 {!title.startsWith(activityName) && `${activityName} · `}
                                                 <time className="font-display text-base font-semibold text-zinc-100 tabular-nums">
-                                                    {ping.utc_stamp}
+                                                    {formatRecordedClock(ping.utc_stamp)}
                                                 </time>
                                             </div>
                                         </div>
@@ -2019,7 +2066,7 @@ export function CombatLootView({
 
             <div key={subTab} className="flex min-h-0 flex-1 flex-col">
                 {subTab === "solo" ? (
-                    <CombatLootSession session={session} elapsedMs={effectiveElapsedMs} language={language} />
+                    <CombatLootSession session={personalLoot.personal} custody={personalLoot.custody} custodySilver={personalLoot.custodySilver} elapsedMs={effectiveElapsedMs} language={language} />
                 ) : example ? (
                     <PartyWorkspace
                         key="example"

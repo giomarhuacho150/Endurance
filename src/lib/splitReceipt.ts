@@ -1,3 +1,4 @@
+import { formatClock, formatRecordedClock } from "./clock.ts";
 import type { SplitCost } from "./presets.ts";
 import {
   clampFrame,
@@ -254,7 +255,7 @@ export function pingRecordToCardData(
     roundingDistributed: v2?.roundingDistributed,
     title: record.title,
     activity: Object.hasOwnProperty.call(activityBanners, record.activity_type) ? record.activity_type : "world_boss",
-    utcStamp: record.utc_stamp,
+    utcStamp: record.utc_stamp ? formatRecordedClock(record.utc_stamp) : record.utc_stamp,
     totalDeductions: v2?.totalDeductions,
     guildTax: v2?.guildTax,
     fixedCosts: v2?.fixedCosts,
@@ -376,9 +377,7 @@ export function generateFolioId(seed?: string): string {
     return `#END-${num}`;
   }
   const now = new Date();
-  const hh = String(now.getUTCHours()).padStart(2, "0");
-  const mm = String(now.getUTCMinutes()).padStart(2, "0");
-  return `#END-${hh}${mm}`;
+  return "#END-" + formatClock(now, { utc: true }).replace(":", "");
 }
 
 export function participantRoleLabel(

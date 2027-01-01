@@ -33,6 +33,14 @@
 
 <div align="center">
 
+</div>
+
+> [!WARNING]
+> **Versión Beta activa (`v0.9.0-beta.2` — rumbo a `v1.0.0`)**  
+> Endurance ya es funcional en escritorio y web, pero **aún contiene errores en corrección** detectados en pruebas en vivo (especialmente en el conteo de daño/curación/fama de compañeros en grupo y en algunos totales de la auditoría de cofre). Si encuentras un fallo o quieres sugerir un contenido nuevo, compártelo en el [Discord de la comunidad](https://discord.gg/6tNR5xNu7Y).
+
+<div align="center">
+
 <img src="docs/screenshots/inicio.png" alt="Endurance — Vista de Inicio y Perfil" width="100%" />
 
 </div>

@@ -842,6 +842,8 @@ pub struct SessionTracker {
     // Personal totals span party transitions. Keep half a FixPoint unit
     // so the 50% premium on an odd base never loses precision.
     fame_half_units: i64,
+    latest_fame_total: Option<i64>,
+    completed_station_fame: Option<i64>,
     damage_taken: i64,
     damage_dealt: i64,
     healing_done: i64,
@@ -921,6 +923,8 @@ impl SessionTracker {
             session_unit_prices: HashMap::new(),
             session_priced_quantities: HashMap::new(),
             fame_half_units: 0,
+            latest_fame_total: None,
+            completed_station_fame: None,
             damage_taken: 0,
             damage_dealt: 0,
             healing_done: 0,
@@ -1407,6 +1411,8 @@ impl SessionTracker {
         self.dungeons_completed = 0;
         self.estimated_silver = 0;
         self.fame_half_units = 0;
+        self.latest_fame_total = None;
+        self.completed_station_fame = None;
         self.damage_taken = 0;
         self.damage_dealt = 0;
         self.personal_combat = CombatWindow::default();
@@ -1468,6 +1474,12 @@ impl SessionTracker {
             Some(m) => (m.damage, &self.party_combat),
             None => (self.damage_dealt, &self.personal_combat),
         };
+        let silver_spent = self.wallet.snapshot();
+        // Session spending includes the sale tax. Restore gross proceeds here
+        // without changing party loot or the persisted farming counters.
+        let income = silver_spent.trade_received
+            .saturating_add(silver_spent.sale_net)
+            .saturating_add(silver_spent.sale_tax);
         LiveSessionPayload {
             server: self.server,
             status: if self.connected && self.profile_mismatch.is_none() {
@@ -1478,7 +1490,7 @@ impl SessionTracker {
             started_at: self.started_at_ms,
             elapsed_ms,
             dungeons_completed: self.dungeons_completed,
-            estimated_silver: self.estimated_silver,
+            estimated_silver: self.estimated_silver.saturating_add(income),
             total_fame: self.fame_half_units / FAME_UNITS,
             satchel_fame: self.satchel / FIX_POINT, overheal: self.overheal,
             fame_per_hour: (elapsed_ms >= 60_000)
@@ -1492,7 +1504,7 @@ impl SessionTracker {
             highlighted_loot: self.highlighted_loot.clone(),
             recent_pickups: self.recent_pickups.iter().cloned().collect(),
             resources: self.resources.values().cloned().collect(),
-            silver_spent: self.wallet.snapshot(),
+            silver_spent,
             zone_tier: self.zone_tier,
             zone_name: self.current_zone_name.clone(),
             detected_player_name: self.local_player_name.clone(),
@@ -1668,6 +1680,14 @@ impl SessionTracker {
                     .contains(albion_code)
                 {
                     self.handle_character_equipment_changed(parameters, catalog, &mut flags);
+                }
+                // Multiple legitimate per-item awards share a lifetime total.
+                // E71 closes that batch before any retransmission arrives.
+                if self.opcodes.silver_spent.station_finished_events.contains(albion_code)
+                    && self.local_object_id.is_some()
+                    && first_i64(parameters, &[self.opcodes.silver_spent.actor_key]) == self.local_object_id
+                {
+                    self.completed_station_fame = self.latest_fame_total;
                 }
                 if self.opcodes.update_fame.event_codes.contains(albion_code) {
                     self.handle_update_fame(parameters, &mut flags);
@@ -2118,6 +2138,8 @@ impl SessionTracker {
         self.inventory_guid = first_guid(params, &self.opcodes.join_response.inventory_guid_keys);
         self.pending_batch = None;
         self.attached_loot = None;
+        self.latest_fame_total = None;
+        self.completed_station_fame = None;
         self.local_object_id = obj_id.filter(|&id| id > 0);
         self.local_guid = None;
         if let Some(name) = player_name {
@@ -2431,11 +2453,15 @@ impl SessionTracker {
         let gain = base
             .saturating_mul(if premium { 3 } else { 2 })
             .saturating_add(satchel.saturating_mul(2));
-        if let Some(id) = first_i64(params, &[cfg.object_id_key]).filter(|id| *id > 0) {
-            if self.local_object_id != Some(id) {
-                return;
-            }
+        let actor = first_i64(params, &[cfg.object_id_key]).filter(|id| *id > 0);
+        if actor.is_none() || actor != self.local_object_id {
+            return;
         }
+        let lifetime = first_i64(params, &[1]).filter(|v| *v > 0);
+        if lifetime.is_some() && lifetime == self.completed_station_fame {
+            return;
+        }
+        self.latest_fame_total = lifetime;
         self.satchel = self.satchel.saturating_add(satchel);
         if self.is_in_party() {
             let local = self.ensure_local_party_member();

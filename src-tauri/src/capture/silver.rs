@@ -1,6 +1,5 @@
-//! UpdateMoney is the authoritative debit. Action completions label a debit
-//! in either packet order, never create a second charge. Pickup withholding
-//! happens before the wallet credit and is accounted for separately.
+//! Keep fixed-point amounts until the IPC snapshot. A confirmed trade carries
+//! both legs even when UpdateMoney only reports a net (or unchanged) balance.
 use super::opcodes::{first_i64, first_string_list, PhotonEventsConfig};
 use super::photon::PhotonMessage;
 use serde::{Deserialize, Serialize};
@@ -17,6 +16,16 @@ pub struct SilverSpent {
     pub taxes: i64,
     pub other: i64,
     pub withheld: i64,
+    #[serde(default)]
+    pub trade_received: i64,
+    #[serde(default)]
+    pub sale_net: i64,
+    #[serde(default)]
+    pub sale_tax: i64,
+    #[serde(default)]
+    pub setup_fees: i64,
+    #[serde(default)]
+    pub station_fees: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -26,11 +35,14 @@ enum Category {
     Trades,
     Taxes,
     Other,
+    Station,
+    Setup,
+    SaleTax,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
-struct BuyOrder {
+struct Quote {
     id: i64,
     unit_price_silver: i64,
 }
@@ -44,16 +56,45 @@ struct Sale {
     credit: Option<i64>,
 }
 
+struct Purchase {
+    at: i64,
+    code: i32,
+    principal: i64,
+    order: bool,
+    confirmed: bool,
+    debit: Option<i64>,
+    refund: i64,
+}
+
+impl Purchase {
+    fn matches(&self, amount: i64) -> bool {
+        // The reservation includes 2.5%. Allow whole-silver rounding, but
+        // never claim an unrelated larger withdrawal as an order fee.
+        let fee = amount - self.principal;
+        fee == 0 || (self.order && fee > 0 && fee.abs_diff(self.principal / 40) < SCALE as u64)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Wallet {
     pickups: VecDeque<(i64, i64)>,
     orders: HashMap<i64, i64>,
     sale: Option<Sale>,
     balance: Option<i64>,
-    trade: Option<(i64, i64)>,
+    trade: Option<(i64, i64, i64, i64)>,
+    last_trade: Option<i64>,
+    received: i128,
+    sale_net: i128,
+    asks: HashMap<i64, i64>,
+    purchases: VecDeque<Purchase>,
+    station_fee: Option<(i64, i64)>,
+    last_building: Option<i64>,
+    // Already counted from the confirmation. Consume at most one later
+    // UpdateMoney, whether the server reports the gross leg or net debit.
+    reconciled: VecDeque<(i64, i64, i64)>,
     hints: VecDeque<(i64, Category, Option<i64>)>,
     unmatched: VecDeque<(i64, i64)>,
-    spent: [i128; 5],
+    spent: [i128; 8],
     withheld: i128,
 }
 
@@ -62,17 +103,27 @@ impl Wallet {
         let whole = |n: i128| (n / SCALE).min(i128::from(i64::MAX)) as i64;
         // Carry fractions across categories so the displayed rows sum to the debit.
         let mut sum = 0;
-        let [repairs, purchases, trades, taxes, other] = self.spent.map(|amount| {
-            let previous = whole(sum);
-            sum += amount;
-            whole(sum) - previous
-        });
+        let [repairs, purchases, trades, taxes, other, station_fees, setup_fees, sale_tax] =
+            self.spent.map(|amount| {
+                let previous = whole(sum);
+                sum += amount;
+                whole(sum) - previous
+            });
         let withheld = whole(self.withheld);
         SilverSpent {
             repairs,
             purchases,
             trades,
-            taxes: taxes.saturating_add(withheld),
+            taxes: taxes
+                .saturating_add(withheld)
+                .saturating_add(station_fees)
+                .saturating_add(setup_fees)
+                .saturating_add(sale_tax),
+            station_fees,
+            setup_fees,
+            sale_tax,
+            trade_received: whole(self.received),
+            sale_net: whole(self.sale_net),
             other,
             withheld,
         }
@@ -95,10 +146,16 @@ impl Wallet {
 
     pub fn rebase(&mut self, balance: Option<i64>) {
         self.trade = None;
+        self.last_trade = None;
+        self.asks.clear();
+        self.purchases.clear();
+        self.station_fee = None;
+        self.last_building = None;
         self.balance = balance.filter(|v| *v >= 0);
         self.sale = None;
         self.orders.clear();
         self.pickups.clear();
+        self.reconciled.clear();
         self.hints.clear();
         self.unmatched.clear();
     }
@@ -121,10 +178,29 @@ impl Wallet {
             return false;
         };
         self.sale = None;
-        if net <= 0 || net >= gross {
+        if net <= 0 || net > gross {
             return false;
         }
-        self.spent[Category::Taxes as usize] += i128::from(gross - net);
+        self.sale_net += i128::from(net);
+        self.spent[Category::SaleTax as usize] += i128::from(gross - net);
+        true
+    }
+
+    // A filled limit order can return price improvements in several credits
+    // between the initial reservation and the successful response.
+    fn settle_purchase(&mut self, index: usize) -> bool {
+        let p = &self.purchases[index];
+        let Some(debit) = p.debit.filter(|_| p.confirmed) else {
+            return false;
+        };
+        let Some(i) = self.unmatched.iter().position(|&(_, v)| v == debit) else {
+            return false;
+        };
+        self.unmatched.remove(i);
+        let p = self.purchases.remove(index).unwrap();
+        self.spent[Category::Other as usize] -= i128::from(debit);
+        self.spent[Category::Purchases as usize] += i128::from(p.principal - p.refund);
+        self.spent[Category::Setup as usize] += i128::from(debit - p.principal);
         true
     }
 
@@ -136,21 +212,43 @@ impl Wallet {
             return false;
         }
         if balance > previous {
+            if let Some(order) = self.purchases.iter_mut().find(|p| {
+                p.order
+                    && p.debit.is_some()
+                    && !p.confirmed
+                    && balance - previous <= p.principal - p.refund
+            }) {
+                order.refund += balance - previous;
+                return false;
+            }
             if let Some(sale) = &mut self.sale {
                 sale.credit.get_or_insert(balance - previous);
                 return self.settle_sale();
             }
             return false;
         }
-        if let Some(sale) = self.sale.take() {
-            if sale.confirmed {
-                self.spent[Category::Taxes as usize] += i128::from(previous - balance);
-                return true;
-            }
-        }
         self.expire(now);
         let amount = previous - balance;
-        // An exact trade amount is stronger evidence than a nearby action.
+        if let Some(i) = self
+            .reconciled
+            .iter()
+            .position(|&(_, gross, net)| amount == gross || amount == net)
+        {
+            self.reconciled.remove(i);
+            return false;
+        }
+        if let Some(i) = self
+            .purchases
+            .iter()
+            .position(|p| p.debit.is_none() && p.matches(amount))
+        {
+            self.purchases[i].debit = Some(amount);
+            self.spent[Category::Other as usize] += i128::from(amount);
+            self.unmatched.push_back((now, amount));
+            self.settle_purchase(i);
+            return true;
+        }
+        // An exact station fee is stronger evidence than a nearby action.
         let index = self
             .hints
             .iter()
@@ -185,6 +283,61 @@ impl Wallet {
             .is_some_and(|sale| now.saturating_sub(sale.at) > PAIR_MS)
         {
             self.sale = None;
+        }
+        self.reconciled
+            .retain(|(at, ..)| now.saturating_sub(*at) <= PAIR_MS);
+        self.purchases
+            .retain(|p| now.saturating_sub(p.at) <= PAIR_MS);
+        if let PhotonMessage::OperationRequest { .. } = msg {
+            if code == cfg.station_op {
+                self.station_fee = value(cfg.station_fee_key)
+                    .filter(|v| *v > 0)
+                    .map(|fee| (now, fee));
+            }
+            let order = code == cfg.place_buy_op;
+            let principal = if order {
+                value(cfg.buy_price_key).zip(value(cfg.buy_quantity_key))
+            } else if code == cfg.direct_buy_op {
+                value(cfg.direct_order_key)
+                    .and_then(|id| self.asks.get(&id).copied())
+                    .zip(value(cfg.direct_quantity_key))
+            } else {
+                None
+            };
+            if let Some(principal) = principal
+                .filter(|(price, q)| *price > 0 && *q > 0)
+                .and_then(|(price, q)| price.checked_mul(q))
+            {
+                self.purchases.push_back(Purchase {
+                    at: now,
+                    code,
+                    principal,
+                    order,
+                    confirmed: false,
+                    debit: None,
+                    refund: 0,
+                });
+            }
+        }
+        if let PhotonMessage::OperationResponse { return_code, .. } = msg {
+            if let Some(i) = self
+                .purchases
+                .iter()
+                .position(|p| p.code == code && !p.confirmed)
+            {
+                if *return_code != 0 {
+                    self.purchases.remove(i);
+                    return false;
+                }
+                self.purchases[i].confirmed = true;
+                if !self.purchases[i].order && self.purchases[i].debit.is_none() {
+                    let p = self.purchases.remove(i).unwrap();
+                    self.spent[Category::Purchases as usize] += i128::from(p.principal);
+                    self.reconciled.push_back((now, p.principal, p.principal));
+                    return true;
+                }
+                return self.settle_purchase(i);
+            }
         }
         if cfg.instant_sale_ops.contains(&code) {
             match msg {
@@ -225,18 +378,25 @@ impl Wallet {
                 if config.join_response.op_codes.contains(code) {
                     self.rebase(value(cfg.join_balance_key));
                     return false;
-                } else if cfg.buy_order_list_ops.contains(code) {
-                    self.orders = first_string_list(params, &[cfg.orders_key])
+                } else if cfg.buy_order_list_ops.contains(code)
+                    || cfg.sell_order_list_ops.contains(code)
+                {
+                    let book = if cfg.sell_order_list_ops.contains(code) {
+                        &mut self.asks
+                    } else {
+                        &mut self.orders
+                    };
+                    *book = first_string_list(params, &[cfg.orders_key])
                         .unwrap_or_default()
                         .into_iter()
-                        .filter_map(|json| serde_json::from_str::<BuyOrder>(&json).ok())
+                        .filter_map(|json| serde_json::from_str::<Quote>(&json).ok())
                         .filter(|order| order.id > 0 && order.unit_price_silver > 0)
                         .map(|order| (order.id, order.unit_price_silver))
                         .collect();
                     return false;
                 } else if cfg.purchase_ops.contains(code) {
                     Category::Purchases
-                } else if cfg.tax_ops.contains(code) || cfg.instant_sale_ops.contains(code) {
+                } else if cfg.tax_ops.contains(code) {
                     Category::Taxes
                 } else if cfg.other_ops.contains(code) {
                     Category::Other
@@ -253,30 +413,75 @@ impl Wallet {
                     };
                     return self.update_balance(balance, now);
                 } else if cfg.building_events.contains(code) && actor() {
+                    if let Some(stamp) = value(cfg.building_timestamp_key) {
+                        if self.last_building.replace(stamp) == Some(stamp) {
+                            return false;
+                        }
+                    }
                     match value(cfg.action_key) {
                         Some(action) if cfg.repair_actions.contains(&action) => Category::Repairs,
-                        Some(action) if cfg.station_actions.contains(&action) => Category::Taxes,
+                        Some(action) if cfg.station_actions.contains(&action) => {
+                            expected = self
+                                .station_fee
+                                .take()
+                                .filter(|(at, _)| now.saturating_sub(*at) < 60_000)
+                                .map(|(_, fee)| fee);
+                            Category::Station
+                        }
                         Some(_) => Category::Other,
                         None => return false,
                     }
                 } else if cfg.trade_update_events.contains(code) {
-                    // Only the final offer matters. A trade can be changed or cancelled.
-                    self.trade = value(cfg.trade_id_key).map(|id| {
-                        let given = value(cfg.trade_local_key).unwrap_or_default().max(0);
-                        let received = value(cfg.trade_partner_key).unwrap_or_default().max(0);
-                        (id, given - received)
-                    });
+                    let Some(id) = value(cfg.trade_id_key) else {
+                        return false;
+                    };
+                    let revision = value(cfg.trade_revision_key).unwrap_or_default();
+                    if self
+                        .trade
+                        .is_some_and(|(prev, r, _, _)| prev == id && r > revision)
+                    {
+                        return false;
+                    }
+                    let given = value(cfg.trade_local_key).unwrap_or_default().max(0);
+                    let received = value(cfg.trade_partner_key).unwrap_or_default().max(0);
+                    self.trade = Some((id, revision, given, received));
+                    return false;
+                } else if cfg.trade_cancel_events.contains(code) {
+                    if self
+                        .trade
+                        .is_some_and(|(id, ..)| Some(id) == value(cfg.trade_id_key))
+                    {
+                        self.trade = None;
+                    }
                     return false;
                 } else if cfg.trade_events.contains(code) {
-                    if let Some((_, debit)) = self
-                        .trade
-                        .take()
-                        .filter(|(id, _)| Some(*id) == value(cfg.trade_id_key))
-                    {
-                        if debit <= 0 {
+                    let Some(id) = value(cfg.trade_id_key) else {
+                        return false;
+                    };
+                    if self.last_trade.replace(id) == Some(id) {
+                        return false;
+                    }
+                    if let Some((offer, _, given, received)) = self.trade {
+                        if offer != id {
                             return false;
                         }
-                        expected = Some(debit);
+                        self.trade = None;
+                        self.received += i128::from(received);
+                        self.spent[Category::Trades as usize] += i128::from(given);
+                        self.expire(now);
+                        // The server can transfer both legs separately, in either order.
+                        let net = given - received;
+                        if let Some(i) = self
+                            .unmatched
+                            .iter()
+                            .rposition(|&(_, v)| v == given || v == net)
+                        {
+                            let (_, amount) = self.unmatched.remove(i).unwrap();
+                            self.spent[Category::Other as usize] -= i128::from(amount);
+                        } else if given > 0 {
+                            self.reconciled.push_back((now, given, net));
+                        }
+                        return given > 0 || received > 0;
                     }
                     Category::Trades
                 } else {

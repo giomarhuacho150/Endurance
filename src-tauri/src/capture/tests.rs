@@ -4211,4 +4211,5 @@ fn combat_stress() {
     }
 }
 
+mod economy;
 mod nucleus;

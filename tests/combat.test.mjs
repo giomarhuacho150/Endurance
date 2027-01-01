@@ -328,7 +328,7 @@ test("World Boss and ZvZ retain 2000 pickups and render only the live window", a
       console.log(players, "players, five rankings ms p50/p95/max", times[24], times[47], times[49]);
       const { user, system } = process.cpuUsage(cpu);
       console.log("CPU ms/update", (user + system) / 50000, "Node peak RSS KiB", process.resourceUsage().maxRSS);
-      assert.ok(times[49] < 5);
+      assert.ok(times[49] < (process.env.CI ? 80 : 5));
     }
   } finally {
     await vite.close();

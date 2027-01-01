@@ -14,6 +14,16 @@ const MARKET_SERVICE: Record<AlbionServer, string> = {
     europe: "market-europe",
     asia: "market-asia",
 };
+const MARKET_CITIES = [
+    "Caerleon",
+    "Bridgewatch",
+    "Fort Sterling",
+    "Lymhurst",
+    "Martlock",
+    "Thetford",
+    "Brecilien",
+    "Black Market",
+];
 
 export function proxyUrl(service: string, path: string): string {
     const cleanPath = path.startsWith("/") ? path : `/${path}`;
@@ -188,6 +198,44 @@ function asText(value: unknown): string {
     return typeof value === "string" ? value : "";
 }
 
+function cleanNewsText(value: unknown): string {
+    return asText(value)
+        .replace(/\[img\][\s\S]*?\[\/img\]/gi, " ")
+        .replace(/<br\s*\/?>|<\/?(?:p|div|li|h[1-6])\b[^>]*>/gi, " ")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\[(?:\/?[a-z][^\]]*|\*)\]/gi, " ")
+        .replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {
+            const named: Record<string, string> = {
+                amp: "&",
+                lt: "<",
+                gt: ">",
+                quot: '"',
+                apos: "'",
+                nbsp: " ",
+            };
+            if (code[0] !== "#") return named[code.toLowerCase()] ?? entity;
+            const point =
+                code[1]?.toLowerCase() === "x"
+                    ? Number.parseInt(code.slice(2), 16)
+                    : Number.parseInt(code.slice(1), 10);
+            return Number.isFinite(point) ? String.fromCodePoint(point) : entity;
+        })
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
+function newsImage(item: any): string | null {
+    const explicit = asText(item.image ?? item.image_url).trim();
+    const content = `${asText(item.contents)} ${asText(item.summary)}`;
+    const match = content.match(
+        /\[img\]\s*([\s\S]*?)\s*\[\/img\]|<img\b[^>]*\bsrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>/i,
+    );
+    const embedded = match?.[1] ?? match?.[2] ?? match?.[3] ?? match?.[4] ?? "";
+    const image = explicit || embedded.trim();
+    if (!image) return null;
+    return image.startsWith("//") ? `https:${image}` : image;
+}
+
 function marketResponse(server: AlbionServer, ids: string[], rows: any[], quality: number) {
     const now = Date.now();
     return {
@@ -202,7 +250,7 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
                     const buyDate = asText(row.buy_price_max_date);
                     const stale = (date: string) => !date || now - Date.parse(date) > 86_400_000;
                     return {
-                        city: asText(row.city),
+                        city: asText(row.city ?? row.location),
                         quality: asNumber(row.quality),
                         sell_quality: asNumber(row.quality),
                         buy_quality: asNumber(row.quality),
@@ -254,20 +302,8 @@ async function fetchMarket(args: WebArgs) {
     const server: AlbionServer = isAlbionServer(payload.server) ? payload.server : "americas";
     const ids = Array.isArray(payload.item_ids) ? payload.item_ids.slice(0, 20) : [];
     if (!ids.length) return marketResponse(server, [], [], payload.quality ?? 1);
-    const locations = (
-        Array.isArray(payload.locations)
-            ? payload.locations
-            : [
-                  "Caerleon",
-                  "Bridgewatch",
-                  "Fort Sterling",
-                  "Lymhurst",
-                  "Martlock",
-                  "Thetford",
-                  "Brecilien",
-                  "Black Market",
-              ]
-    ).join(",");
+    const requestedLocations = Array.isArray(payload.locations) ? payload.locations : [];
+    const locations = (requestedLocations.length ? requestedLocations : MARKET_CITIES).join(",");
     const qualities = payload.quality > 0 ? `&qualities=${encodeURIComponent(String(payload.quality))}` : "";
     const path = `/api/v2/stats/prices/${ids.map(encodeURIComponent).join(",")}.json?locations=${encodeURIComponent(locations)}${qualities}`;
     const rows = await fetchJson<any[]>(MARKET_SERVICE[server], path);
@@ -277,10 +313,10 @@ async function fetchMarket(args: WebArgs) {
 function normalizeNewsItem(item: any, source: string) {
     return {
         id: asText(item.gid ?? item.id ?? item.url),
-        title: asText(item.title),
-        summary: asText(item.contents ?? item.summary),
+        title: cleanNewsText(item.title),
+        summary: cleanNewsText(item.contents ?? item.summary),
         url: asText(item.url),
-        image_url: asText(item.image ?? item.image_url) || null,
+        image_url: newsImage(item),
         category: "",
         source,
         published_at_utc: item.date
@@ -403,7 +439,12 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                 playerId = asText(hit?.id ?? hit?.Id);
                 matchedName = asText(hit?.name ?? hit?.Name) || nick;
             }
-            if (!playerId) throw new Error(nick ? `No se encontró «${nick}» en este servidor.` : "Escribe el nombre del personaje para buscarlo.");
+            if (!playerId)
+                throw new Error(
+                    nick
+                        ? `No se encontró «${nick}» en este servidor.`
+                        : "Escribe el nombre del personaje para buscarlo.",
+                );
             const [detail, kills, deaths] = await Promise.all([
                 fetchJson<any>(GAMEINFO_SERVICE[server], `/players/${encodeURIComponent(playerId)}`),
                 fetchJson<any[]>(GAMEINFO_SERVICE[server], `/players/${encodeURIComponent(playerId)}/kills`).catch(
@@ -493,7 +534,8 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
         case "cmd_fetch_market_history": {
             const payload = args.payload ?? {};
             const server: AlbionServer = isAlbionServer(payload.server) ? payload.server : config.active_server;
-            const locations = (payload.locations ?? []).join(",");
+            const requestedLocations = Array.isArray(payload.locations) ? payload.locations : [];
+            const locations = (requestedLocations.length ? requestedLocations : MARKET_CITIES).join(",");
             const scale = [1, 6, 24].includes(payload.time_scale) ? payload.time_scale : 24;
             const query = new URLSearchParams({ "time-scale": String(scale), locations });
             if (payload.quality) query.set("qualities", String(payload.quality));
@@ -502,7 +544,7 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                 `/api/v2/stats/history/${encodeURIComponent(payload.item_id)}.json?${query}`,
             );
             const series = rows.map(row => ({
-                city: asText(row.location),
+                city: asText(row.location ?? row.city),
                 quality: asNumber(row.quality),
                 points: (row.data ?? []).map((point: any) => ({
                     timestamp: asText(point.timestamp),

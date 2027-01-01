@@ -162,9 +162,9 @@ export const TopNav = memo(function TopNav({
             { id: "battles", label: t.navBattles },
             { id: "market", label: t.navMarket },
             { id: "news", label: t.navNews },
-            ...(isTauri ? [{ id: "mobileqr" as const, label: t.navMobileQr }] : []),
+            { id: "mobileqr", label: t.navMobileQr },
         ],
-        [t.navHome, t.navCombatLoot, t.navBattles, t.navMarket, t.navNews, t.navMobileQr, isTauri],
+        [t.navHome, t.navCombatLoot, t.navBattles, t.navMarket, t.navNews, t.navMobileQr],
     );
 
     const playerName = playerSnapshot?.name ?? config.player_name ?? null;

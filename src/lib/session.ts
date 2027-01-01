@@ -36,16 +36,50 @@ export interface LiveLootBagsSummary {
 }
 
 export const spendingCategories = ["repairs", "purchases", "trades", "taxes", "other"] as const;
-type Spending = Record<(typeof spendingCategories)[number] | "withheld", number> & { tradeReceived?: number; saleNet?: number; saleTax?: number; trade_received?: number; sale_net?: number; sale_tax?: number };
+type Spending = Record<(typeof spendingCategories)[number] | "withheld", number> & {
+    tradeReceived?: number;
+    saleNet?: number;
+    saleTax?: number;
+    trade_received?: number;
+    sale_net?: number;
+    sale_tax?: number;
+    autoRespec?: number;
+    auto_respec?: number;
+};
+
+const contentTypes = [
+    "hellgate", "random_dungeon", "corrupted_dungeon", "island", "hideout", "expedition", "arena",
+    "knightfall_abbey", "mists", "abyssal_depths", "ancient_lands", "avalon_tunnel", "static_dungeon",
+    "open_world",
+] as const;
+export type SessionContentType = (typeof contentTypes)[number];
+
+interface SilverPickupTotals {
+    preTaxFp: number;
+    netFp: number;
+    clusterTaxFp: number;
+    guildTaxFp: number;
+    alliancePenaltyFp: number;
+    premium: boolean | null;
+}
+
+interface ReSpecPoints {
+    balanceFp: number | null;
+    gainedFp: number;
+    paidSilverFp: number;
+}
 
 export function sessionEconomy({
     estimatedSilver,
     silverSpent,
-}: Pick<LiveSessionState, "estimatedSilver" | "silverSpent">) {
+    marketMailIncome = 0,
+    marketMailSpent = 0,
+}: Pick<LiveSessionState, "estimatedSilver" | "silverSpent" | "marketMailIncome" | "marketMailSpent">) {
     // Existing estimates already exclude pickup deductions. Restore them once
     // on the earned side so spending can include the full tax breakdown.
-    const earned = estimatedSilver + silverSpent.withheld;
-    const spent = spendingCategories.reduce((sum, key) => sum + silverSpent[key], 0);
+    const earned = estimatedSilver + silverSpent.withheld + marketMailIncome;
+    const spent = spendingCategories.reduce((sum, key) => sum + silverSpent[key], 0)
+        + (silverSpent.autoRespec ?? silverSpent.auto_respec ?? 0) + marketMailSpent;
     return { earned, spent, net: earned - spent };
 }
 
@@ -54,6 +88,14 @@ export interface LiveSessionState {
     resources: LiveLootHighlight[];
     resourcesGrouped?: boolean;
     silverSpent: Spending;
+    silverPickups?: SilverPickupTotals | null;
+    respec?: ReSpecPoints | null;
+    marketMailIncome?: number;
+    marketMailSpent?: number;
+    marketMailCount?: number;
+    contentType?: SessionContentType | null;
+    zoneId?: string | null;
+    zoneParentId?: string | null;
     zoneTier: number | null;
     status: LiveSessionStatus;
     startedAt: number | null;
@@ -113,6 +155,14 @@ export function createIdleLiveSession(): LiveSessionState {
         highlightedLoot: [],
         recentPickups: [],
         zoneName: null,
+        zoneId: null,
+        zoneParentId: null,
+        contentType: null,
+        silverPickups: null,
+        respec: null,
+        marketMailIncome: 0,
+        marketMailSpent: 0,
+        marketMailCount: 0,
         detectedPlayerName: null,
         profileMismatch: null,
     };
@@ -245,11 +295,28 @@ export function normalizeLiveSession(raw: Partial<LiveSessionState> | null | und
             trades: clampNonNegInt(raw.silverSpent?.trades),
             taxes: clampNonNegInt(raw.silverSpent?.taxes),
             other: clampNonNegInt(raw.silverSpent?.other),
+            autoRespec: clampNonNegInt(raw.silverSpent?.autoRespec ?? raw.silverSpent?.auto_respec),
             tradeReceived: clampNonNegInt(raw.silverSpent?.tradeReceived ?? raw.silverSpent?.trade_received),
             saleNet: clampNonNegInt(raw.silverSpent?.saleNet ?? raw.silverSpent?.sale_net),
             saleTax: clampNonNegInt(raw.silverSpent?.saleTax ?? raw.silverSpent?.sale_tax),
             withheld: Math.min(clampNonNegInt(raw.silverSpent?.taxes), clampNonNegInt(raw.silverSpent?.withheld)),
         },
+        silverPickups: raw.silverPickups ? {
+            preTaxFp: clampNonNegInt(raw.silverPickups.preTaxFp),
+            netFp: clampNonNegInt(raw.silverPickups.netFp),
+            clusterTaxFp: clampNonNegInt(raw.silverPickups.clusterTaxFp),
+            guildTaxFp: clampNonNegInt(raw.silverPickups.guildTaxFp),
+            alliancePenaltyFp: clampNonNegInt(raw.silverPickups.alliancePenaltyFp),
+            premium: typeof raw.silverPickups.premium === "boolean" ? raw.silverPickups.premium : null,
+        } : null,
+        respec: raw.respec ? {
+            balanceFp: raw.respec.balanceFp == null ? null : clampNonNegInt(raw.respec.balanceFp),
+            gainedFp: clampNonNegInt(raw.respec.gainedFp),
+            paidSilverFp: clampNonNegInt(raw.respec.paidSilverFp),
+        } : null,
+        marketMailIncome: clampNonNegInt(raw.marketMailIncome),
+        marketMailSpent: clampNonNegInt(raw.marketMailSpent),
+        marketMailCount: clampNonNegInt(raw.marketMailCount),
         totalFame: clampNonNegInt(raw.totalFame),
         famePerHour: raw.famePerHour == null ? null : clampNonNegInt(raw.famePerHour),
         damageTaken: clampNonNegInt(raw.damageTaken),
@@ -272,6 +339,9 @@ export function normalizeLiveSession(raw: Partial<LiveSessionState> | null | und
         highlightedLoot: normalizeLootList(raw.highlightedLoot, true, 12),
         recentPickups: normalizeLootList(raw.recentPickups, false, 200),
         zoneName: storedZoneName(raw.zoneName),
+        zoneId: typeof raw.zoneId === "string" ? raw.zoneId.trim() || null : null,
+        zoneParentId: typeof raw.zoneParentId === "string" ? raw.zoneParentId.trim() || null : null,
+        contentType: contentTypes.find(type => type === raw.contentType) ?? null,
         detectedPlayerName:
             typeof raw.detectedPlayerName === "string" && raw.detectedPlayerName.trim().length > 0
                 ? raw.detectedPlayerName.trim()
@@ -315,6 +385,14 @@ export function mergeSession(previous: LiveSessionState, next: LiveSessionState)
         previous.startedAt === next.startedAt &&
         previous.detectedPlayerName === next.detectedPlayerName &&
         previous.zoneName === next.zoneName &&
+        previous.zoneId === next.zoneId &&
+        previous.zoneParentId === next.zoneParentId &&
+        previous.contentType === next.contentType &&
+        previous.marketMailIncome === next.marketMailIncome &&
+        previous.marketMailSpent === next.marketMailSpent &&
+        previous.marketMailCount === next.marketMailCount &&
+        JSON.stringify(previous.silverPickups) === JSON.stringify(next.silverPickups) &&
+        JSON.stringify(previous.respec) === JSON.stringify(next.respec) &&
         sameProfileMismatch(previous.profileMismatch, next.profileMismatch) &&
         previous.damageTaken === next.damageTaken &&
         previous.damageDealt === next.damageDealt &&

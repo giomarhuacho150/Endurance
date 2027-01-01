@@ -1,7 +1,7 @@
 //! Keep fixed-point amounts until the IPC snapshot. A confirmed trade carries
 //! both legs even when UpdateMoney only reports a net (or unchanged) balance.
-use super::opcodes::{first_i64, first_string_list, PhotonEventsConfig};
-use super::photon::PhotonMessage;
+use super::opcodes::{batch_id, first_bool, first_i64, first_string_list, PhotonEventsConfig, TakeSilverMapping};
+use super::photon::{ParameterMap, PhotonMessage, Protocol16Value};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 
@@ -26,6 +26,48 @@ pub struct SilverSpent {
     pub setup_fees: i64,
     #[serde(default)]
     pub station_fees: i64,
+    #[serde(default)]
+    pub auto_respec: i64,
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SilverPickupTotals {
+    pub pre_tax_fp: i64,
+    pub net_fp: i64,
+    pub cluster_tax_fp: i64,
+    pub guild_tax_fp: i64,
+    pub alliance_penalty_fp: i64,
+    pub premium: Option<bool>,
+}
+
+pub(super) struct TakeSilver {
+    gross: i64,
+    taxes: [i64; 3],
+    premium: Option<bool>,
+}
+
+impl TakeSilver {
+    pub fn parse(params: &ParameterMap, cfg: &TakeSilverMapping) -> Option<Self> {
+        let gross = first_i64(params, &cfg.amount_keys).filter(|&amount| amount >= 0)?;
+        let taxes = std::array::from_fn(|i| {
+            cfg.tax_keys.get(i).and_then(|key| first_i64(params, &[*key])).unwrap_or(0).max(0)
+        });
+        let premium = first_bool(params, &[cfg.premium_key]);
+        (gross > 0 || taxes != [0; 3]).then_some(Self { gross, taxes, premium })
+    }
+
+    pub fn net(&self) -> i64 {
+        self.taxes.iter().fold(self.gross, |net, tax| net.saturating_sub(*tax)).max(0)
+    }
+}
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReSpecPoints {
+    pub balance_fp: Option<i64>,
+    pub gained_fp: i64,
+    pub paid_silver_fp: i64,
 }
 
 #[derive(Clone, Copy)]
@@ -38,6 +80,7 @@ enum Category {
     Station,
     Setup,
     SaleTax,
+    AutoReSpec,
 }
 
 #[derive(Deserialize)]
@@ -89,12 +132,16 @@ pub(super) struct Wallet {
     purchases: VecDeque<Purchase>,
     station_fee: Option<(i64, i64)>,
     last_building: Option<i64>,
+    last_repair_request: Option<i64>,
+    repair_requests: VecDeque<(i64, Option<i64>)>,
+    pub silver_pickups: SilverPickupTotals,
+    pub respec: ReSpecPoints,
     // Already counted from the confirmation. Consume at most one later
     // UpdateMoney, whether the server reports the gross leg or net debit.
     reconciled: VecDeque<(i64, i64, i64)>,
     hints: VecDeque<(i64, Category, Option<i64>)>,
     unmatched: VecDeque<(i64, i64)>,
-    spent: [i128; 8],
+    spent: [i128; 9],
     withheld: i128,
 }
 
@@ -103,7 +150,7 @@ impl Wallet {
         let whole = |n: i128| (n / SCALE).min(i128::from(i64::MAX)) as i64;
         // Carry fractions across categories so the displayed rows sum to the debit.
         let mut sum = 0;
-        let [repairs, purchases, trades, taxes, other, station_fees, setup_fees, sale_tax] =
+        let [repairs, purchases, trades, taxes, other, station_fees, setup_fees, sale_tax, auto_respec] =
             self.spent.map(|amount| {
                 let previous = whole(sum);
                 sum += amount;
@@ -126,11 +173,12 @@ impl Wallet {
             sale_net: whole(self.sale_net),
             other,
             withheld,
+            auto_respec,
         }
     }
 
     // Distinct piles can pay identical amounts in the same frame.
-    pub fn take_silver(&mut self, pickup: Option<(i64, i64)>, tax: i64) -> bool {
+    pub fn take_silver(&mut self, pickup: Option<(i64, i64)>, silver: TakeSilver) -> bool {
         if let Some(key) = pickup {
             if self.pickups.contains(&key) {
                 return false;
@@ -140,8 +188,47 @@ impl Wallet {
             }
             self.pickups.push_back(key);
         }
-        self.withheld += i128::from(tax);
+        let net = silver.net();
+        self.withheld += i128::from(silver.gross - net);
+        let totals = &mut self.silver_pickups;
+        totals.pre_tax_fp = totals.pre_tax_fp.saturating_add(silver.gross);
+        totals.net_fp = totals.net_fp.saturating_add(net);
+        let [cluster, guild, alliance] = silver.taxes;
+        totals.cluster_tax_fp = totals.cluster_tax_fp.saturating_add(cluster);
+        totals.guild_tax_fp = totals.guild_tax_fp.saturating_add(guild);
+        totals.alliance_penalty_fp = totals.alliance_penalty_fp.saturating_add(alliance);
+        totals.premium = silver.premium;
         true
+    }
+
+    fn record_debit(&mut self, category: Category, amount: i64, now: i64) {
+        self.expire(now);
+        if let Some(i) = self.unmatched.iter().rposition(|&(_, v)| v == amount) {
+            self.unmatched.remove(i);
+            self.spent[Category::Other as usize] -= i128::from(amount);
+        } else {
+            self.reconciled.push_back((now, amount, amount));
+        }
+        self.spent[category as usize] += i128::from(amount);
+    }
+
+    fn update_respec(&mut self, params: &ParameterMap, now: i64) -> bool {
+        if !matches!(params.get(&0), Some(Protocol16Value::Array(_) | Protocol16Value::IntArray(_))) {
+            return false;
+        }
+        let Some(balance) = batch_id(params, &[0], 1).filter(|&balance| balance >= 0) else {
+            return false;
+        };
+        let gained = first_i64(params, &[2]).unwrap_or(0).max(0);
+        let paid = first_i64(params, &[3]).unwrap_or(0).max(0);
+        let changed = self.respec.balance_fp != Some(balance) || gained > 0 || paid > 0;
+        self.respec.balance_fp = Some(balance);
+        self.respec.gained_fp = self.respec.gained_fp.saturating_add(gained);
+        self.respec.paid_silver_fp = self.respec.paid_silver_fp.saturating_add(paid);
+        if paid > 0 {
+            self.record_debit(Category::AutoReSpec, paid, now);
+        }
+        changed
     }
 
     pub fn rebase(&mut self, balance: Option<i64>) {
@@ -151,6 +238,8 @@ impl Wallet {
         self.purchases.clear();
         self.station_fee = None;
         self.last_building = None;
+        self.last_repair_request = None;
+        self.repair_requests.clear();
         self.balance = balance.filter(|v| *v >= 0);
         self.sale = None;
         self.orders.clear();
@@ -163,6 +252,7 @@ impl Wallet {
     pub fn reset(&mut self) {
         *self = Self {
             balance: self.balance,
+            respec: ReSpecPoints { balance_fp: self.respec.balance_fp, ..ReSpecPoints::default() },
             ..Self::default()
         };
     }
@@ -290,6 +380,20 @@ impl Wallet {
             .retain(|p| now.saturating_sub(p.at) <= PAIR_MS);
         if let PhotonMessage::OperationRequest { .. } = msg {
             if code == cfg.station_op {
+                if value(2).is_some_and(|action| cfg.repair_actions.contains(&action)) {
+                    let Some(fee) = value(cfg.station_fee_key).filter(|v| *v > 0) else {
+                        return false;
+                    };
+                    if let Some(stamp) = value(0).filter(|&stamp| stamp > 0) {
+                        if self.last_repair_request.replace(stamp) == Some(stamp) {
+                            return false;
+                        }
+                    }
+                    self.repair_requests.retain(|(at, _)| now.saturating_sub(*at) < 60_000);
+                    self.repair_requests.push_back((now, value(1)));
+                    self.record_debit(Category::Repairs, fee, now);
+                    return true;
+                }
                 self.station_fee = value(cfg.station_fee_key)
                     .filter(|v| *v > 0)
                     .map(|fee| (now, fee));
@@ -407,7 +511,9 @@ impl Wallet {
             PhotonMessage::EventData {
                 albion_code: code, ..
             } => {
-                if cfg.balance_events.contains(code) && actor() {
+                if *code == 84 {
+                    return self.update_respec(params, now);
+                } else if cfg.balance_events.contains(code) && actor() {
                     let Some(balance) = value(cfg.balance_key).filter(|v| *v >= 0) else {
                         return false;
                     };
@@ -419,7 +525,16 @@ impl Wallet {
                         }
                     }
                     match value(cfg.action_key) {
-                        Some(action) if cfg.repair_actions.contains(&action) => Category::Repairs,
+                        Some(action) if cfg.repair_actions.contains(&action) => {
+                            let building = value(2);
+                            if let Some(i) = self.repair_requests.iter().position(|&(at, id)| {
+                                now.saturating_sub(at) < 60_000 && (id.is_none() || building.is_none() || id == building)
+                            }) {
+                                self.repair_requests.remove(i);
+                                return false;
+                            }
+                            Category::Repairs
+                        }
                         Some(action) if cfg.station_actions.contains(&action) => {
                             expected = self
                                 .station_fee

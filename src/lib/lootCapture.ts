@@ -99,7 +99,7 @@ function recordProfit() {
   const wallet = session.silverSpent;
   // Farming includes net silver pickups. Wallet transactions are tracked separately.
   const walletTotal = (wallet.tradeReceived ?? 0) + (wallet.saleNet ?? 0) + (wallet.saleTax ?? 0) +
-    wallet.withheld - sessionEconomy(session).spent;
+    wallet.withheld - sessionEconomy({ ...session, marketMailSpent: 0 }).spent;
   const walletDelta = walletTotal - (previous?.walletTotal ?? 0);
   const custody = new Map((previous?.custody ?? []).map(item => [item.id, item]));
   let changed = false;
@@ -145,7 +145,8 @@ export function startLootCapture(server: AlbionServer, player: string | null) {
           previous?.detectedPlayerName !== frame.session?.detectedPlayerName ||
           previous?.recentPickups !== frame.session?.recentPickups ||
           previous?.silverSpent !== frame.session?.silverSpent) recordProfit();
-      if (previous?.startedAt !== session.startedAt) notifyProfit();
+      if (previous?.startedAt !== session.startedAt ||
+          previous?.marketMailCount !== session.marketMailCount) notifyProfit();
       else if (previous?.estimatedSilver !== session.estimatedSilver && !farmingRefresh) {
         farmingRefresh = setTimeout(() => {
           farmingRefresh = undefined;

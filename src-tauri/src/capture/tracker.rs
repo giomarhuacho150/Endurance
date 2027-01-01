@@ -9,13 +9,15 @@ use crate::api::catalog::{
     item_supports_quality, parse_enchantment_from_item_id, parse_tier_from_item_id,
     royal_sigil_display_names, sanitize_market_item_id, trash_display_names, ItemCatalog,
 };
+use crate::capture::market_mail::MailCache;
 use crate::capture::opcodes::{
     batch_id, first_bool, first_f64, first_f64_list, first_i32, first_i64, first_i64_list,
     first_item_ref, first_str, first_u8, PhotonEventsConfig, RawItemRef,
 };
 use crate::capture::photon::{ParameterMap, PhotonMessage, Protocol16Value};
-use crate::capture::silver::{SilverSpent, Wallet};
+use crate::capture::silver::{ReSpecPoints, SilverPickupTotals, SilverSpent, TakeSilver, Wallet};
 use crate::capture::source::PermissionDiagnostic;
+use crate::capture::zone::{self, ContentType};
 use crate::capture::zvz::ZvzLedger;
 use crate::core::config::AlbionServer;
 use crate::economy::nontradable::{bag_silver, nontradable};
@@ -153,8 +155,24 @@ pub struct LiveSessionPayload {
     #[serde(default)]
     pub silver_spent: SilverSpent,
     #[serde(default)]
+    pub silver_pickups: SilverPickupTotals,
+    #[serde(default)]
+    pub respec: ReSpecPoints,
+    #[serde(default)]
+    pub market_mail_income: i64,
+    #[serde(default)]
+    pub market_mail_spent: i64,
+    #[serde(default)]
+    pub market_mail_count: u32,
+    #[serde(default)]
     pub zone_tier: Option<u8>,
     pub zone_name: Option<String>,
+    #[serde(default)]
+    pub zone_id: Option<String>,
+    #[serde(default)]
+    pub zone_parent_id: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<ContentType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detected_player_name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -182,8 +200,16 @@ impl Default for LiveSessionPayload {
             recent_pickups: Vec::new(),
             resources: Vec::new(),
             silver_spent: SilverSpent::default(),
+            silver_pickups: SilverPickupTotals::default(),
+            respec: ReSpecPoints::default(),
+            market_mail_income: 0,
+            market_mail_spent: 0,
+            market_mail_count: 0,
             zone_tier: None,
             zone_name: None,
+            zone_id: None,
+            zone_parent_id: None,
+            content_type: None,
             detected_player_name: None,
             profile_mismatch: None,
         }
@@ -768,6 +794,12 @@ enum SilverSource {
     Party = 4,
 }
 
+struct PendingZone {
+    id: Option<String>,
+    map_type: Option<String>,
+    map_data_type: Option<String>,
+}
+
 struct SilverPickup {
     at_ms: i64,
     raw: i64,
@@ -815,6 +847,10 @@ pub struct SessionTracker {
     // Zone / dungeon state
     current_zone_id: Option<String>,
     current_zone_name: Option<String>,
+    joined_zone_id: Option<String>,
+    zone_parent_id: Option<String>,
+    content_type: Option<ContentType>,
+    pending_zone: Option<PendingZone>,
     in_dungeon: bool,
     dungeon_chest_opened_in_zone: bool,
 
@@ -863,6 +899,10 @@ pub struct SessionTracker {
     recent_silver: VecDeque<SilverPickup>,
     silver_fraction: i64,
     wallet: Wallet,
+    mail_cache: MailCache,
+    market_mail_income_fp: i128,
+    market_mail_spent_fp: i128,
+    market_mail_count: u32,
     zone_tier: Option<u8>,
     resources: BTreeMap<String, LiveLootHighlight>,
 
@@ -903,6 +943,10 @@ impl SessionTracker {
             recent_bag_sources: HashMap::new(),
             current_zone_id: None,
             current_zone_name: None,
+            joined_zone_id: None,
+            zone_parent_id: None,
+            content_type: None,
+            pending_zone: None,
             in_dungeon: false,
             dungeon_chest_opened_in_zone: false,
             last_opened_chest: None,
@@ -944,6 +988,10 @@ impl SessionTracker {
             recent_silver: VecDeque::new(),
             silver_fraction: 0,
             wallet: Wallet::default(),
+            mail_cache: MailCache::default(),
+            market_mail_income_fp: 0,
+            market_mail_spent_fp: 0,
+            market_mail_count: 0,
             zone_tier: None,
             resources: BTreeMap::new(),
             pending_farming: BTreeMap::new(),
@@ -1372,6 +1420,10 @@ impl SessionTracker {
             self.local_object_id = None;
             self.current_zone_id = None;
             self.current_zone_name = None;
+            self.joined_zone_id = None;
+            self.zone_parent_id = None;
+            self.content_type = None;
+            self.pending_zone = None;
             self.zone_tier = None;
             self.wallet.rebase(None);
             self.in_dungeon = false;
@@ -1431,6 +1483,9 @@ impl SessionTracker {
         self.recent_silver.clear();
         self.silver_fraction = 0;
         self.wallet.reset();
+        self.market_mail_income_fp = 0;
+        self.market_mail_spent_fp = 0;
+        self.market_mail_count = 0;
         self.resources.clear();
         self.recent_bag_sources.clear();
         for bag in self.known_bags.values_mut() {
@@ -1505,8 +1560,18 @@ impl SessionTracker {
             recent_pickups: self.recent_pickups.iter().cloned().collect(),
             resources: self.resources.values().cloned().collect(),
             silver_spent,
+            silver_pickups: self.wallet.silver_pickups.clone(),
+            respec: self.wallet.respec.clone(),
+            market_mail_income: (self.market_mail_income_fp / i128::from(FIX_POINT))
+                .min(i128::from(i64::MAX)) as i64,
+            market_mail_spent: (self.market_mail_spent_fp / i128::from(FIX_POINT))
+                .min(i128::from(i64::MAX)) as i64,
+            market_mail_count: self.market_mail_count,
             zone_tier: self.zone_tier,
             zone_name: self.current_zone_name.clone(),
+            zone_id: self.joined_zone_id.clone(),
+            zone_parent_id: self.zone_parent_id.clone(),
+            content_type: self.content_type,
             detected_player_name: self.local_player_name.clone(),
             profile_mismatch: self.profile_mismatch.clone(),
         }
@@ -1640,6 +1705,11 @@ impl SessionTracker {
             } => {
                 if *return_code != 0 {
                     return flags;
+                }
+                if *albion_code == 174 {
+                    self.mail_cache.store(parameters);
+                } else if *albion_code == 176 {
+                    flags.session_changed |= self.read_market_mail(parameters, db, now_ms);
                 }
                 // Operation 231 is PartyMakeLeader. Only event 231 means disband.
                 if self
@@ -1826,7 +1896,7 @@ impl SessionTracker {
                 }
                 if self.opcodes.take_silver.event_codes.contains(albion_code) {
                     let cfg = &self.opcodes.take_silver;
-                    if let Some(gross) = first_i64(parameters, &cfg.amount_keys) {
+                    if let Some(silver) = TakeSilver::parse(parameters, cfg) {
                         let actor = first_i64(parameters, &cfg.object_id_keys);
                         // Preserve the anonymous mid-session ground-silver feed only
                         // when neither a local identity nor a known foreign actor exists.
@@ -1837,15 +1907,12 @@ impl SessionTracker {
                                     && self.fallback_player_hint.is_none()
                                     && !self.obj_to_guid.contains_key(&id))
                         }) {
-                            let net = cfg.tax_keys.iter().fold(gross, |amount, key| {
-                                let tax = first_i64(parameters, &[*key]).unwrap_or(0).max(0);
-                                amount.saturating_sub(tax)
-                            });
+                            let net = silver.net();
                             let pickup = first_i64(parameters, &[cfg.timestamp_key])
                                 .zip(first_i64(parameters, &[cfg.target_key]))
                                 .filter(|&(stamp, target)| stamp > 0 && target > 0);
-                            if gross > 0 && net >= 0 && self.wallet.take_silver(pickup, gross - net) {
-                                flags.session_changed |= gross > net;
+                            if self.wallet.take_silver(pickup, silver) {
+                                flags.session_changed = true;
                                 self.record_silver(net, SilverSource::Take, now_ms, &mut flags);
                             }
                         }
@@ -2115,6 +2182,28 @@ impl SessionTracker {
         }
     }
 
+    fn read_market_mail(&mut self, params: &ParameterMap, db: &Database, now_ms: i64) -> bool {
+        let Some(mail) = self.mail_cache.read(params) else { return false; };
+        let Some(player) = self.farming_target_player_name() else { return false; };
+        let Some(date) = mail.date(now_ms) else { return false; };
+        match db.record_market_mail(self.server, &player, date, &mail) {
+            Ok(inserted) => {
+                self.mail_cache.forget(mail.id);
+                if inserted {
+                    let net_fp = i128::from(mail.net_fp);
+                    self.market_mail_income_fp += net_fp.max(0);
+                    self.market_mail_spent_fp += (-net_fp).max(0);
+                    self.market_mail_count = self.market_mail_count.saturating_add(1);
+                }
+                inserted
+            }
+            Err(error) => {
+                eprintln!("No se pudo guardar el correo de mercado: {error}");
+                false
+            }
+        }
+    }
+
     fn handle_join_response(
         &mut self,
         params: &crate::capture::photon::ParameterMap,
@@ -2189,16 +2278,78 @@ impl SessionTracker {
                     find_special_instance_in_value(v, 0)
                 })
             });
-        if cluster_id.is_some() || cluster_name.is_some() || cluster_type.is_some() {
+        let pending = self.pending_zone.take().filter(|pending| {
+            cluster_id.as_deref().is_none_or(|next| {
+                pending.id.as_deref().is_none_or(|previous| {
+                    next.eq_ignore_ascii_case(previous)
+                        || (looks_like_instance_uuid(next) && !next.contains('@')
+                            && (!looks_like_instance_uuid(previous)
+                                || previous.to_ascii_uppercase().contains(&next.to_ascii_uppercase())))
+                })
+            })
+        });
+        let pending_id = pending.as_ref().and_then(|zone| zone.id.as_deref());
+        let repeated_id = self.joined_zone_id.as_deref().filter(|previous| {
+            cluster_id.as_deref().is_some_and(|next| {
+                next.eq_ignore_ascii_case(previous)
+                    || (looks_like_instance_uuid(next) && !next.contains('@')
+                        && previous.to_ascii_uppercase().contains(&next.to_ascii_uppercase()))
+            })
+        });
+        let id = pending_id.or(repeated_id).or(cluster_id.as_deref());
+        let parents = [first_cluster_token(params, &[65]), first_cluster_token(params, &[66])];
+        let (content, parent) = zone::classify(
+            id,
+            &[
+                cluster_type.as_deref().filter(|raw| strict_special_instance_token(raw).is_some()),
+                pending.as_ref().and_then(|zone| zone.map_type.as_deref()),
+                pending.as_ref().and_then(|zone| zone.map_data_type.as_deref()),
+            ],
+            [parents[0].as_deref(), parents[1].as_deref()],
+        );
+        let repeated = repeated_id.is_some() && pending.is_none();
+        let content = content.or_else(|| repeated.then_some(self.content_type).flatten());
+        let joined_id = id.map(str::to_owned);
+        if cluster_id.is_some() || cluster_name.is_some() || cluster_type.is_some() || joined_id.is_some() {
             self.apply_zone_transition(
-                cluster_id,
+                joined_id.clone().or(cluster_id),
                 cluster_name,
                 cluster_type,
                 true,
                 catalog,
                 flags,
             );
+            if let Some(kind) = content {
+                self.in_dungeon |= kind.is_dungeon();
+                if let Some(label) = kind.label().filter(|_| {
+                    self.current_zone_name.as_deref().is_none_or(|name| {
+                        name == "Mazmorra" || joined_id.as_deref() == Some(name)
+                    })
+                }) {
+                    if self.current_zone_name.as_deref() != Some(label) {
+                        self.current_zone_name = Some(label.to_owned());
+                        flags.session_changed = true;
+                        flags.combat_loot_changed = true;
+                    }
+                }
+            }
+            if self.current_zone_name.is_none() {
+                self.current_zone_name = parent.as_deref().and_then(|id| catalog.resolve_cluster_name(id));
+                flags.session_changed |= self.current_zone_name.is_some();
+                flags.combat_loot_changed |= self.current_zone_name.is_some();
+            }
+            if self.zone_tier.is_none() {
+                self.zone_tier = parent.as_deref().and_then(|id| catalog.resolve_cluster_tier(id));
+                flags.session_changed |= self.zone_tier.is_some();
+            }
         }
+        let parent = parent.or_else(|| repeated.then(|| self.zone_parent_id.clone()).flatten())
+            .or_else(|| joined_id.clone());
+        flags.session_changed |= self.content_type != content || self.zone_parent_id != parent
+            || self.joined_zone_id != joined_id;
+        self.content_type = content;
+        self.zone_parent_id = parent;
+        self.joined_zone_id = joined_id;
     }
 
     fn handle_cluster_change(
@@ -2220,6 +2371,11 @@ impl SessionTracker {
         let cluster_id = first_cluster_token(params, &cfg.cluster_id_keys);
         let cluster_name = first_str(params, &cfg.cluster_name_keys).map(ToOwned::to_owned);
         let cluster_type = first_cluster_token(params, &cfg.cluster_type_keys);
+        self.pending_zone = Some(PendingZone {
+            id: cluster_id.clone(),
+            map_type: cluster_type.clone(),
+            map_data_type: first_cluster_token(params, &[1]),
+        });
         if cluster_id.is_some() || cluster_name.is_some() || cluster_type.is_some() {
             self.apply_zone_transition(
                 cluster_id,

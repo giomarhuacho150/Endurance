@@ -1,10 +1,12 @@
 pub mod debug;
 pub mod helper;
+pub(crate) mod market_mail;
 pub mod opcodes;
 pub mod photon;
 mod silver;
 pub mod source;
 pub mod tracker;
+mod zone;
 pub mod zvz;
 
 #[cfg(test)]

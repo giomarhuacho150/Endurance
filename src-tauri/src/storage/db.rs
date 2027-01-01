@@ -262,6 +262,8 @@ pub struct FarmingDay {
 
 #[derive(Debug, Default, Serialize)]
 pub struct FarmingMonth {
+    market_mail_net: i64,
+    market_mail_net_total: i64,
     days: Vec<FarmingDay>,
     best_session_silver: Option<i64>,
     estimated_silver: i64,
@@ -1516,6 +1518,24 @@ impl Database {
         Ok(())
     }
 
+    pub(crate) fn record_market_mail(
+        &self,
+        server: AlbionServer,
+        player: &str,
+        date: NaiveDate,
+        mail: &crate::capture::market_mail::MarketMail,
+    ) -> Result<bool, StorageError> {
+        let payload = serde_json::to_string(mail)?;
+        let inserted = self.connection()?.execute(
+            "INSERT INTO market_mail (server, player_name_key, mail_id, date_utc, net_fp, payload_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(server, player_name_key, mail_id) DO NOTHING",
+            params![server.as_str(), player.trim().to_ascii_lowercase(), mail.id,
+                date.to_string(), mail.net_fp, payload],
+        )?;
+        Ok(inserted != 0)
+    }
+
     pub fn farming_month(
         &self,
         server: AlbionServer,
@@ -1583,6 +1603,24 @@ impl Database {
             }
             result.days.push(day);
         }
+        let mut mail_query = conn.prepare(
+            "SELECT date_utc, net_fp FROM market_mail WHERE server=?1 AND player_name_key=?2",
+        )?;
+        let mail_rows = mail_query.query_map(
+            params![server.as_str(), player.trim().to_ascii_lowercase()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )?;
+        let (mut mail_month, mut mail_total) = (0i128, 0i128);
+        for row in mail_rows {
+            let (date, net) = row?;
+            if date.starts_with(month) {
+                mail_month += i128::from(net);
+            }
+            mail_total += i128::from(net);
+        }
+        let whole = |fp: i128| (fp / 10_000).clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
+        result.market_mail_net = whole(mail_month);
+        result.market_mail_net_total = whole(mail_total);
         Ok(result)
     }
 

@@ -798,7 +798,7 @@ fn journal_threshold(tier: u8) -> u32 {
     }
 }
 
-pub(super) fn market_fees(gross: i64, bps: i64) -> i64 {
+pub(crate) fn market_fees(gross: i64, bps: i64) -> i64 {
     ((i128::from(gross) * i128::from(bps) + 5_000) / 10_000) as i64
 }
 

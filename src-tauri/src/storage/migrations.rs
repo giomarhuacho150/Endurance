@@ -354,5 +354,25 @@ pub fn run_migrations(conn: &mut Connection) -> Result<(), rusqlite::Error> {
         tx.commit()?;
     }
 
+    if current_version < 10 {
+        let tx = conn.transaction()?;
+        tx.execute_batch(
+            "CREATE TABLE market_mail (
+                server TEXT NOT NULL,
+                player_name_key TEXT NOT NULL,
+                mail_id INTEGER NOT NULL,
+                date_utc TEXT NOT NULL,
+                net_fp INTEGER NOT NULL,
+                payload_json TEXT NOT NULL,
+                PRIMARY KEY(server, player_name_key, mail_id)
+             );",
+        )?;
+        tx.execute(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, ?2)",
+            params![10_i64, Utc::now().to_rfc3339()],
+        )?;
+        tx.commit()?;
+    }
+
     Ok(())
 }

@@ -93,8 +93,8 @@ export function MonthlyProfit({
   }, [month, today, server, player, revision]);
 
   const days = result?.days ?? [];
-  const profit = personalProfit(result?.estimated_silver ?? 0, adjustments, month);
-  const allTime = personalProfit(historical ?? 0, adjustments);
+  const profit = personalProfit((result?.estimated_silver ?? 0) + (result?.market_mail_net ?? 0), adjustments, month);
+  const allTime = personalProfit((historical ?? 0) + (result?.market_mail_net_total ?? 0), adjustments);
 
   const monthLabel = first.toLocaleDateString(locale, {
     month: "long",

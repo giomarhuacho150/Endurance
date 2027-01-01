@@ -308,6 +308,14 @@ export const CombatLootSession = memo(function CombatLootSession({
           <dt className="text-zinc-400">{t[key]}</dt>
           <dd className={session.silverSpent[key] ? "text-crimson" : "text-zinc-500"}>{number(session.silverSpent[key])}</dd>
         </div>)}
+        {(session.silverSpent.autoRespec ?? 0) > 0 && <div className="flex gap-2">
+          <dt className="text-zinc-400">Auto-ReSpec</dt>
+          <dd className="text-crimson">{number(session.silverSpent.autoRespec ?? 0)}</dd>
+        </div>}
+        {(session.marketMailSpent ?? 0) > 0 && <div className="flex gap-2">
+          <dt className="text-zinc-400">{language === "es" ? "Correo de mercado" : "Market mail"}</dt>
+          <dd className="text-crimson">{number(session.marketMailSpent ?? 0)}</dd>
+        </div>}
       </dl>}
       </section>
 

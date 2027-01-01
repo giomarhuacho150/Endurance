@@ -287,6 +287,7 @@ pub struct TakeSilverMapping {
     pub object_id_keys: Vec<u8>,
     pub amount_keys: Vec<u8>,
     pub tax_keys: Vec<u8>,
+    pub premium_key: u8,
 }
 
 // Existing override files predate TakeSilver.
@@ -298,6 +299,7 @@ fn default_take_silver() -> TakeSilverMapping {
         object_id_keys: vec![0],
         amount_keys: vec![3],
         tax_keys: vec![4, 5, 6],
+        premium_key: 7,
     }
 }
 

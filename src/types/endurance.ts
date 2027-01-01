@@ -115,6 +115,8 @@ interface FarmingTotals {
 }
 
 export interface FarmingMonth extends FarmingTotals {
+  market_mail_net?: number;
+  market_mail_net_total?: number;
   best_session_silver: number | null;
   days: (FarmingTotals & { date_utc: string })[];
 }

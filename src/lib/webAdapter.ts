@@ -1572,14 +1572,20 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
             } as T;
         }
         case "cmd_get_live_session_state":
-            return {} as T;
+            return {
+                zoneName: null, zoneId: null, zoneParentId: null, contentType: null,
+                silverPickups: null, respec: null, marketMailIncome: 0, marketMailSpent: 0, marketMailCount: 0,
+            } as T;
         case "cmd_get_combat_loot_live_state":
             return {
                 connected: false, in_party: false, party_member_count: 0, party_started_at_ms: null,
                 zone_name: null, combat_elapsed_ms: 0, party_members: [], party_loot_feed: [], updated_at_ms: 0,
             } as T;
         case "cmd_get_farming_month":
-            return { days: [], estimated_silver: 0, fame: null, chests: 0, loot_bags: null, best_session_silver: null } as T;
+            return {
+                days: [], estimated_silver: 0, fame: null, chests: 0, loot_bags: null, best_session_silver: null,
+                market_mail_net: 0, market_mail_net_total: 0,
+            } as T;
         case "cmd_get_farming_summary":
             return {
                 server: args.server, player_name: args.playerName, range: args.range, estimated_silver: 0,

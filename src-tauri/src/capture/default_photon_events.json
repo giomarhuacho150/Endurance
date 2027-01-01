@@ -33,6 +33,9 @@
       "RD_"
     ]
   },
+  "leave": { "event_codes": [1] },
+  "new_mob": { "event_codes": [123] },
+  "combat_state": { "event_codes": [277] },
   "new_character": {
     "event_codes": [29],
     "object_id_keys": [0],

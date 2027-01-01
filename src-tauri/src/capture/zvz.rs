@@ -63,6 +63,8 @@ pub struct ZvzSnapshot {
 
 #[derive(Default, Deserialize)]
 pub struct ZvzControls {
+    #[serde(default)]
+    pub active: Option<bool>,
     pub session_id: String,
     pub scope: Option<ZvzScope>,
     pub anti_trash: Option<bool>,
@@ -149,7 +151,6 @@ fn mob_source(from: &str) -> bool {
 }
 
 struct Pickup {
-    awaiting_source: bool,
     local_pair: Option<Uuid>,
     key: String,
     local: bool,
@@ -185,6 +186,7 @@ pub(super) struct ZvzLedger {
     pub session_id: String,
     pub revision: u64,
     pub guild: GuildContext,
+    active: bool,
     live: Affiliation,
     characters: HashMap<String, Affiliation>,
     looters: HashSet<String>,
@@ -204,6 +206,7 @@ impl Default for ZvzLedger {
             session_id: Uuid::new_v4().to_string(),
             revision: 0,
             guild: GuildContext::default(),
+            active: false,
             live: Affiliation::default(),
             characters: HashMap::new(),
             looters: HashSet::new(),
@@ -285,9 +288,16 @@ impl ZvzLedger {
         }
     }
 
+    pub fn is_active(&self) -> bool {
+        self.active
+    }
+
     pub fn set_controls(&mut self, update: ZvzControls) {
         if update.session_id != self.session_id {
             return;
+        }
+        if let Some(active) = update.active {
+            self.active = active;
         }
         if let Some(scope) = update.scope {
             self.scope = scope;
@@ -400,6 +410,7 @@ impl ZvzLedger {
     // Explicit, distinct object IDs are counted by the tracker. If the open packet
     // was outside the AOI, count a short burst of named chest loot just once.
     pub fn chest(&mut self, now: i64, explicit: bool) {
+        if !self.active { return; }
         let recent = self
             .last_chest_ms
             .is_some_and(|t| (0..=CHEST_BURST_MS).contains(&(now.saturating_sub(t))));
@@ -415,7 +426,7 @@ impl ZvzLedger {
 
     fn origin(&self, from: &str, chest: bool) -> Option<LootKind> {
         let key = from.trim().to_lowercase();
-        if chest {
+        if chest && self.active {
             return Some(LootKind::Chest);
         }
         if self.characters.contains_key(&key)
@@ -424,6 +435,7 @@ impl ZvzLedger {
         {
             return Some(LootKind::Pvp);
         }
+        if !self.active { return None; }
         if key.contains("chest") || key.contains("cofre") || key.starts_with("treasure_") {
             return Some(LootKind::Chest);
         }
@@ -445,18 +457,12 @@ impl ZvzLedger {
         if mob_source(from) {
             return None;
         }
-        let source = self.origin(from, chest);
-        if source.is_none() && !local {
-            return None;
-        }
-        // Keep the local inventory half private until its world echo identifies it.
-        let origin = source.unwrap_or(LootKind::Objective);
+        let origin = self.origin(from, chest)?;
         if origin == LootKind::Chest {
             self.chest(now, false);
         }
         let local_pair = local.then(Uuid::new_v4);
         let mut pickup = Pickup {
-            awaiting_source: source.is_none(),
             local_pair,
             key: player.trim().to_lowercase(),
             local,
@@ -497,10 +503,9 @@ impl ZvzLedger {
         let Some(pickup) = self.pickups.iter_mut().rev().find(|p| p.local_pair == Some(pair)) else {
             return;
         };
-        if !pickup.awaiting_source && pickup.loot.source != LootKind::Objective {
+        if pickup.loot.source != LootKind::Objective {
             return;
         }
-        pickup.awaiting_source = false;
         pickup.loot.looted_from = clean(Some(from));
         pickup.classify(origin);
         if origin == LootKind::Chest {
@@ -560,7 +565,7 @@ impl ZvzLedger {
         let mut guild_loot = Vec::new();
         let mut external_loot = Vec::new();
         for pickup in &self.pickups {
-            if pickup.awaiting_source || (self.anti_trash && pickup.trash) {
+            if self.anti_trash && pickup.trash {
                 continue;
             }
             match self.classify_membership(pickup) {

@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
+use uuid::Uuid;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -10,7 +11,7 @@ use crate::api::catalog::{
 };
 use crate::capture::opcodes::{
     batch_id, first_bool, first_f64, first_f64_list, first_i32, first_i64, first_i64_list,
-    first_item_ref, first_str, first_string_list, first_u8, PhotonEventsConfig, RawItemRef,
+    first_item_ref, first_str, first_u8, PhotonEventsConfig, RawItemRef,
 };
 use crate::capture::photon::{ParameterMap, PhotonMessage, Protocol16Value};
 use crate::capture::silver::{SilverSpent, Wallet};
@@ -26,7 +27,7 @@ const FAME_UNITS: i64 = 2 * FIX_POINT;
 const MAX_HIGHLIGHTED_LOOT: usize = 12;
 const MAX_RECENT_PICKUPS: usize = 200;
 const MAX_ENTITY_NAMES: usize = 4_096;
-const MAX_ENTITY_WEAPONS: usize = 4_096;
+
 const MAX_ZONE_CONTAINERS: usize = 1_024;
 const MAX_VERIFIED_LOOT_ITEMS: usize = 2_048;
 const MAX_RECENT_BAG_SOURCES: usize = 256;
@@ -133,6 +134,10 @@ pub struct LiveSessionPayload {
     pub dungeons_completed: u32,
     pub estimated_silver: i64,
     pub total_fame: i64,
+    #[serde(default)]
+    pub satchel_fame: i64,
+    #[serde(default)]
+    pub overheal: i64,
     pub fame_per_hour: Option<i64>,
     #[serde(default)]
     pub damage_taken: i64,
@@ -165,7 +170,7 @@ impl Default for LiveSessionPayload {
             elapsed_ms: 0,
             dungeons_completed: 0,
             estimated_silver: 0,
-            total_fame: 0,
+            total_fame: 0, satchel_fame: 0, overheal: 0,
             fame_per_hour: None,
             damage_taken: 0,
             damage_dealt: 0,
@@ -288,6 +293,10 @@ pub struct LiveCombatPlayer {
     pub departed: bool,
     pub damage: i64,
     pub healing: i64,
+    #[serde(default)]
+    pub overheal: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_lethal_equipment: Option<Vec<i32>>,
     #[serde(default)]
     pub estimated_silver: i64,
     pub looted_items: Vec<LiveLootedItem>,
@@ -415,7 +424,7 @@ struct KnownLootBag {
     opened: bool,
 }
 
-type Guid = [u8; 16];
+type Guid = Uuid;
 
 struct VerifiedLoot {
     source: LootSource,
@@ -436,19 +445,34 @@ struct PendingBatch {
     requested_at_ms: i64,
 }
 
-fn guid(value: &Protocol16Value) -> Option<Guid> {
-    match value {
-        Protocol16Value::ByteArray(bytes) => bytes.as_slice().try_into().ok(),
-        _ => None,
-    }
+fn parse_guid(bytes: &[u8]) -> Option<Uuid> {
+    Some(Uuid::from_bytes_le(bytes.try_into().ok()?))
 }
 
-fn party_guid_at(list: &Protocol16Value, index: usize) -> Option<Guid> {
+fn guid_value(value: &Protocol16Value) -> Option<Uuid> {
+    let bytes = match value {
+        Protocol16Value::ByteArray(b) | Protocol16Value::Custom { data: b, .. } => {
+            return parse_guid(b)
+        }
+        Protocol16Value::Array(items) if items.len() == 16 => {
+            let mut b = [0; 16];
+            for (slot, item) in b.iter_mut().zip(items) {
+                *slot = item.as_u8()?;
+            }
+            b
+        }
+        _ => return None,
+    };
+    parse_guid(&bytes)
+}
+
+fn party_guid_at(list: &Protocol16Value, index: usize) -> Option<Uuid> {
     match list {
         Protocol16Value::ByteArray(bytes) => {
-            bytes.get(index.checked_mul(16)?..)?.first_chunk().copied()
+            let bytes = bytes.get(index.checked_mul(16)?..)?.first_chunk::<16>()?;
+            parse_guid(bytes)
         }
-        Protocol16Value::Array(ids) => ids.get(index).and_then(guid),
+        Protocol16Value::Array(ids) => ids.get(index).and_then(guid_value),
         _ => None,
     }
 }
@@ -615,20 +639,28 @@ fn zone_label(raw: &str, catalog: &ItemCatalog) -> Option<String> {
 }
 
 fn first_guid(params: &ParameterMap, keys: &[u8]) -> Option<Guid> {
-    keys.iter().find_map(|k| params.get(k).and_then(guid))
+    keys.iter().find_map(|k| params.get(k).and_then(guid_value))
 }
 
 #[derive(PartialEq)]
 enum Actor {
     Local,
-    Party(String),
+    Party(Uuid),
     Nearby(String),
 }
 
 #[derive(Debug, Clone)]
-struct PartyMemberState {
+struct Player {
     fame_half_units: Option<i64>,
-    shared_base: i64,
+    in_party: bool,
+    in_combat: bool,
+    object: Option<i64>,
+    last_health: Option<f64>,
+    overheal: i64,
+    equipment: Vec<i32>,
+    deaths: Vec<Vec<i32>>,
+    guild: Option<String>,
+    alliance: Option<String>,
     guid: Option<Guid>,
     order: usize,
     is_leader: bool,
@@ -641,16 +673,29 @@ struct PartyMemberState {
     looted_items: Vec<LiveLootedItem>,
 }
 
-impl PartyMemberState {
+impl Player {
     fn has_activity(&self) -> bool {
-        self.fame_half_units.is_some() || self.shared_base > 0 || self.damage > 0 || self.damage_taken > 0 || self.healing > 0
-            || self.silver_units > 0 || !self.looted_items.is_empty()
+        self.fame_half_units.is_some()
+            || self.overheal > 0
+            || self.damage > 0
+            || self.damage_taken > 0
+            || self.healing > 0
+            || self.silver_units > 0
+            || !self.looted_items.is_empty()
     }
 
     fn new(name: &str, weapon_id: Option<String>, order: usize) -> Self {
         Self {
             fame_half_units: None,
-            shared_base: 0,
+            in_party: false,
+            in_combat: false,
+            object: None,
+            last_health: None,
+            overheal: 0,
+            equipment: Vec::new(),
+            deaths: Vec::new(),
+            guild: None,
+            alliance: None,
             guid: None,
             order,
             is_leader: false,
@@ -666,6 +711,14 @@ impl PartyMemberState {
 }
 
 #[derive(Default)]
+struct Mob {
+    index: Option<i32>,
+    last_spell: Option<i16>,
+    health: Option<f64>,
+    max_health: Option<f64>,
+}
+
+#[derive(Default)]
 struct PendingPrice {
     retry_at_ms: i64,
     largest_stack: BTreeMap<i64, i64>,
@@ -677,6 +730,7 @@ struct PendingPrice {
 struct RecentDedupeKey {
     inventory: bool,
     local_pair: Option<uuid::Uuid>,
+    anonymous: Option<LiveLootedItem>,
     ts_ms: i64,
     player_key: String,
     item_id: String,
@@ -688,6 +742,7 @@ struct RecentDedupeKey {
 struct CombatWindow {
     first: Option<i64>,
     last: i64,
+    accumulated: i64,
 }
 
 impl CombatWindow {
@@ -697,7 +752,12 @@ impl CombatWindow {
     }
 
     fn elapsed_ms(&self) -> i64 {
-        self.first.map_or(0, |start| self.last.saturating_sub(start))
+        self.accumulated.saturating_add(self.first.map_or(0, |start| self.last.saturating_sub(start)))
+    }
+
+    fn close(&mut self) {
+        self.accumulated = self.elapsed_ms();
+        self.first = None;
     }
 }
 
@@ -732,12 +792,18 @@ pub struct SessionTracker {
     fallback_player_hint: Option<String>,
     fallback_weapon_hint: Option<String>,
     detected_server: Option<AlbionServer>,
+    region_candidate: Option<(AlbionServer, i64, i64)>,
     profile_mismatch: Option<ProfileMismatchInfo>,
     mismatched_object_id: Option<i64>,
 
-    // Entity registry (IDs -> names & main-hand weapons only; never positions)
-    entity_names: HashMap<i64, String>,
-    entity_weapons: HashMap<String, String>,
+    players: HashMap<Uuid, Player>,
+    obj_to_guid: HashMap<i64, Uuid>,
+    mobs: HashMap<i64, Mob>,
+    // Legacy packets may carry only a name. Never use a name to replace a verified GUID.
+    names: BTreeMap<String, Uuid>,
+    local_guid: Option<Uuid>,
+    satchel: i64,
+    overheal: i64,
     spawned_items: HashMap<i64, SpawnedItem>,
     known_chests: HashMap<i64, KnownChest>,
     known_bags: HashMap<i64, KnownLootBag>,
@@ -785,11 +851,9 @@ pub struct SessionTracker {
     party_id: Option<i64>,
     last_disbanded_id: Option<i64>,
     party_started_at_ms: Option<i64>,
-    inferred_in_party: bool,
+    party_active: bool,
     has_authoritative_party_roster: bool,
     local_party_placeholder_key: Option<String>,
-    party_members: BTreeMap<String, PartyMemberState>,
-    departed: BTreeMap<String, PartyMemberState>,
     party_loot_feed: VecDeque<PartyLootFeedItem>,
     next_party_feed_seq: u64,
     pending_pickups: usize,
@@ -823,10 +887,11 @@ impl SessionTracker {
             fallback_player_hint: None,
             fallback_weapon_hint: None,
             detected_server: None,
+            region_candidate: None,
             profile_mismatch: None,
             mismatched_object_id: None,
-            entity_names: HashMap::new(),
-            entity_weapons: HashMap::new(),
+            players: HashMap::new(), obj_to_guid: HashMap::new(), mobs: HashMap::new(),
+            names: BTreeMap::new(), local_guid: None, satchel: 0, overheal: 0,
             spawned_items: HashMap::new(),
             known_chests: HashMap::new(),
             known_bags: HashMap::new(),
@@ -865,11 +930,9 @@ impl SessionTracker {
             party_id: None,
             last_disbanded_id: None,
             party_started_at_ms: None,
-            inferred_in_party: false,
+            party_active: false,
             has_authoritative_party_roster: false,
             local_party_placeholder_key: None,
-            party_members: BTreeMap::new(),
-            departed: BTreeMap::new(),
             party_loot_feed: VecDeque::new(),
             next_party_feed_seq: 1,
             pending_pickups: 0,
@@ -1106,6 +1169,41 @@ impl SessionTracker {
         changed
     }
 
+    // A successful Join is authoritative. When capture starts mid-zone, require
+    // five seconds of continuous inbound world events before flagging a mismatch.
+    pub(super) fn accept_capture_region(
+        &mut self,
+        server: Option<AlbionServer>,
+        messages: &[PhotonMessage],
+        now: i64,
+        db: &Database,
+    ) -> bool {
+        if self.accept_region(server, messages) {
+            self.region_candidate = None;
+            return true;
+        }
+        let Some(region) = server else { return false };
+        if !messages
+            .iter()
+            .any(|m| matches!(m, PhotonMessage::EventData { .. }))
+        {
+            return false;
+        }
+        let (candidate, start, last) = self.region_candidate.get_or_insert((region, now, now));
+        if *candidate != region || !(0..=5000).contains(&now.saturating_sub(*last)) {
+            self.region_candidate = Some((region, now, now));
+            return false;
+        }
+        *last = now;
+        if now.saturating_sub(*start) < 5000 {
+            return false;
+        }
+        self.detected_server = Some(region);
+        self.region_candidate = None;
+        self.pause_for_profile_mismatch(None, Some(region), db, now);
+        true
+    }
+
     // A region probe is not a login. Only bind the region from the datagram
     // carrying a successful world join, never from a previous packet.
     pub(super) fn accept_region(
@@ -1191,7 +1289,8 @@ impl SessionTracker {
                 let matches_id_only_local = self.profile_mismatch.is_none()
                     && self.local_player_name.is_none()
                     && self.local_object_id.is_some()
-                    && self.local_object_id == obj_id;
+                    && self.local_object_id == obj_id
+                    && self.local_guid.is_none();
                 if matches_mismatched || matches_id_only_local {
                     first_str(parameters, &self.opcodes.new_character.player_name_keys)
                         .map(str::trim)
@@ -1261,9 +1360,11 @@ impl SessionTracker {
                 self.paused_at_ms = Some(now_ms);
             }
             self.last_active_tick_ms = None;
+            self.region_candidate = None;
             self.zvz.clear_zone();
-            // Zone object IDs and party membership cannot be trusted across an
-            // interruption in capture. Require fresh evidence on reconnect.
+            // Object IDs expire on interruption. Only roster events change party membership.
+            self.personal_combat.close();
+            self.party_combat.close();
             self.local_object_id = None;
             self.current_zone_id = None;
             self.current_zone_name = None;
@@ -1271,9 +1372,9 @@ impl SessionTracker {
             self.wallet.rebase(None);
             self.in_dungeon = false;
             self.dungeon_chest_opened_in_zone = false;
-            self.entity_names.clear();
+            self.clear_objects(false);
             self.awaiting_cluster_join = false;
-            self.entity_weapons.clear();
+
             self.recent_dedupe.clear();
             self.recent_silver.clear();
             self.inventory_guid = None;
@@ -1287,12 +1388,6 @@ impl SessionTracker {
             self.recent_bag_sources.clear();
             self.last_opened_bag = None;
             self.last_opened_chest = None;
-            self.party_id = None;
-            self.last_disbanded_id = None;
-            self.inferred_in_party = false;
-            self.has_authoritative_party_roster = false;
-            self.local_party_placeholder_key = None;
-            self.archive_roster();
         }
         changed
     }
@@ -1342,13 +1437,16 @@ impl SessionTracker {
         self.last_opened_bag = None;
         self.party_loot_feed.clear();
         self.pending_pickups = 0;
-        self.departed.clear();
+        self.overheal = 0;
+        self.satchel = 0;
 
         // Keep current party roster names/weapons, but reset their damage, healing, and looted items.
         self.party_started_at_ms = self.is_in_party().then_some(now_ms);
-        for member in self.party_members.values_mut() {
+        for member in self.players.values_mut() {
             member.fame_half_units = None;
-            member.shared_base = 0;
+            member.overheal = 0;
+            member.deaths.clear();
+            member.last_health = None;
             member.damage_taken = 0;
             member.damage = 0;
             member.healing = 0;
@@ -1364,7 +1462,7 @@ impl SessionTracker {
         });
         // Preserve the session counters across joins, but display the same local
         // damage and time window as the active party ranking.
-        let local = self.party_members.get(&self.local_party_key_and_name().0)
+        let local = self.by_name(&self.local_party_key_and_name().0)
             .filter(|_| self.is_in_party());
         let (damage_dealt, combat) = match local {
             Some(m) => (m.damage, &self.party_combat),
@@ -1382,6 +1480,7 @@ impl SessionTracker {
             dungeons_completed: self.dungeons_completed,
             estimated_silver: self.estimated_silver,
             total_fame: self.fame_half_units / FAME_UNITS,
+            satchel_fame: self.satchel / FIX_POINT, overheal: self.overheal,
             fame_per_hour: (elapsed_ms >= 60_000)
                 .then(|| rate(self.fame_half_units, 3_600_000 / FAME_UNITS, elapsed_ms)),
             damage_taken: self.damage_taken,
@@ -1402,7 +1501,7 @@ impl SessionTracker {
     }
 
     pub fn is_in_party(&self) -> bool {
-        self.inferred_in_party || self.party_members.len() >= 2
+        self.party_active
     }
 
     pub fn build_combat_loot_update(&self, now_ms: i64) -> CombatLootLiveUpdate {
@@ -1417,14 +1516,12 @@ impl SessionTracker {
     }
 
     pub(super) fn combat_loot_snapshot(&self, now_ms: i64, feed_size: usize) -> CombatLootLiveUpdate {
-        let mut roster: Vec<_> = self.party_members.values().collect();
-        roster.sort_by_key(|m| m.order);
+        let mut roster: Vec<_> = self.players.values().filter(|p| p.in_party || p.has_activity()).collect();
+        roster.sort_by(|a,b| (!a.in_party, a.order, &a.player_name).cmp(&(!b.in_party, b.order, &b.player_name)));
+        let active = roster.iter().filter(|m| m.in_party).count();
         let (local_key, _, _) = self.local_party_key_and_name();
-        let members: Vec<_> = roster
-            .into_iter()
-            .map(|m| (m, false))
-            .chain(self.departed.values().map(|m| (m, true)))
-            .map(|(m, departed)| {
+        let members: Vec<_> = roster.into_iter().map(|m| {
+                let departed = !m.in_party;
                 let direct_silver = i64::try_from(m.silver_units / i128::from(FIX_POINT))
                     .unwrap_or(i64::MAX);
                 let estimated_silver = m.looted_items.iter().fold(direct_silver, |acc, it| {
@@ -1438,7 +1535,7 @@ impl SessionTracker {
                 let is_local = m.player_name.eq_ignore_ascii_case(&local_key)
                     || (local_key == LOCAL_PARTY_PLACEHOLDER_KEY
                         && m.player_name == "Tú");
-                // An explicit empty slot overrides the saved profile's stale weapon.
+                // Keep the profile fallback until a live main hand is available.
                 let profile_matches = self.fallback_player_hint.as_deref()
                     .is_none_or(|name| name.eq_ignore_ascii_case(&m.player_name));
                 let weapon_id = live_weapon
@@ -1447,8 +1544,10 @@ impl SessionTracker {
                 LiveCombatPlayer {
                     is_local,
                     fame: m.fame_half_units.map(|gain| gain / FAME_UNITS),
-                    estimated_fame: m.shared_base / FIX_POINT,
-                    player_id: m.guid.map(|id| uuid::Uuid::from_bytes_le(id).to_string()),
+                    estimated_fame: 0,
+                    overheal: m.overheal,
+                    last_lethal_equipment: m.deaths.last().cloned(),
+                    player_id: m.guid.map(|id| id.to_string()),
                     departed,
                     is_leader: m.is_leader && !departed,
                     player_name: m.player_name.clone(),
@@ -1472,7 +1571,7 @@ impl SessionTracker {
         CombatLootLiveUpdate {
             connected: self.connected,
             in_party: self.is_in_party(),
-            party_member_count: self.party_members.len(),
+            party_member_count: active,
             party_started_at_ms: self.party_started_at_ms,
             combat_elapsed_ms: self.party_combat.elapsed_ms(),
             party_total_loot_silver,
@@ -1531,9 +1630,6 @@ impl SessionTracker {
                     return flags;
                 }
                 // Operation 231 is PartyMakeLeader. Only event 231 means disband.
-                if self.opcodes.party_updates.leave_ops.contains(albion_code) {
-                    self.handle_party_disbanded(&mut flags);
-                }
                 if self
                     .opcodes
                     .party_updates
@@ -1577,7 +1673,70 @@ impl SessionTracker {
                     self.handle_update_fame(parameters, &mut flags);
                 }
                 if self.opcodes.combat_death.event_codes.contains(albion_code) {
-                    self.zvz.combat(now_ms, first_str(parameters, &self.opcodes.combat_death.victim_name_keys));
+                    if first_bool(parameters, &[17]) != Some(false) {
+                        let name =
+                            first_str(parameters, &self.opcodes.combat_death.victim_name_keys);
+                        let victim = first_i64(parameters, &[0])
+                            .and_then(|o| self.obj_to_guid.get(&o))
+                            .or_else(|| self.names.get(&name?.to_ascii_lowercase()));
+                        let player = victim.and_then(|id| self.players.get_mut(id));
+                        if let Some(p) = player {
+                            if first_bool(parameters, &[17]) == Some(true) {
+                                p.deaths.push(p.equipment.clone());
+                                flags.combat_loot_changed |= p.in_party;
+                            }
+                            self.zvz.combat(now_ms, Some(&p.player_name));
+                        } else if name.is_some() {
+                            self.zvz.combat(now_ms, name);
+                        }
+                    }
+                }
+                if let Some(obj) = first_i64(parameters, &[0]).filter(|v| *v > 0) {
+                    if self.opcodes.leave.event_codes.contains(albion_code) {
+                        self.mobs.remove(&obj);
+                    } else if self.opcodes.new_mob.event_codes.contains(albion_code) {
+                        if self.mobs.len() >= MAX_ENTITY_NAMES {
+                            self.mobs.retain(|_, mob| mob.index.is_some());
+                            if self.mobs.len() >= MAX_ENTITY_NAMES {
+                                self.mobs.clear();
+                            }
+                        }
+                        self.mobs.insert(
+                            obj,
+                            Mob {
+                                index: first_i32(parameters, &[1]),
+                                health: first_f64(parameters, &[13]).filter(|v| v.is_finite()),
+                                max_health: first_f64(parameters, &[14])
+                                    .filter(|v| v.is_finite() && *v > 0.0),
+                                last_spell: None,
+                            },
+                        );
+                    } else if self.opcodes.combat_state.event_codes.contains(albion_code) {
+                        let active = first_bool(parameters, &[1]).unwrap_or(false)
+                            || first_bool(parameters, &[2]).unwrap_or(false);
+                        if let Some(p) = self
+                            .obj_to_guid
+                            .get(&obj)
+                            .and_then(|id| self.players.get_mut(id))
+                            .filter(|p| p.in_party || self.local_object_id == Some(obj))
+                        {
+                            p.in_combat = active;
+                            if self.local_object_id == Some(obj) {
+                                self.personal_combat.record(now_ms);
+                                if !active {
+                                    self.personal_combat.close();
+                                }
+                                flags.session_changed = true;
+                            }
+                            if p.in_party {
+                                self.party_combat.record(now_ms);
+                                if !self.players.values().any(|m| m.in_party && m.in_combat) {
+                                    self.party_combat.close();
+                                }
+                                flags.combat_loot_changed = true;
+                            }
+                        }
+                    }
                 }
                 let health = &self.opcodes.health_update;
                 let batch = health.batch_event_codes.contains(albion_code);
@@ -1656,7 +1815,7 @@ impl SessionTracker {
                                 || (self.local_object_id.is_none()
                                     && self.local_player_name.is_none()
                                     && self.fallback_player_hint.is_none()
-                                    && !self.entity_names.contains_key(&id))
+                                    && !self.obj_to_guid.contains_key(&id))
                         }) {
                             let net = cfg.tax_keys.iter().fold(gross, |amount, key| {
                                 let tax = first_i64(parameters, &[*key]).unwrap_or(0).max(0);
@@ -1726,23 +1885,10 @@ impl SessionTracker {
                     .silver_events
                     .contains(albion_code)
                 {
-                    self.handle_party_silver_gained(&mut flags);
+
                     if let Some(raw) = first_i64(parameters, &[1]) {
                         self.record_silver(raw, SilverSource::Party, now_ms, &mut flags);
                     }
-                }
-                if self
-                    .opcodes
-                    .party_updates
-                    .loot_setting_events
-                    .contains(albion_code)
-                    || self
-                        .opcodes
-                        .party_updates
-                        .player_updated_events
-                        .contains(albion_code)
-                {
-                    self.handle_party_member_updated(parameters, &mut flags);
                 }
                 if self.opcodes.party_joined.event_codes.contains(albion_code) {
                     self.handle_party_joined(parameters, &mut flags);
@@ -1805,8 +1951,7 @@ impl SessionTracker {
 
         if self.is_in_party() {
             self.party_started_at_ms.get_or_insert(now_ms);
-        } else if self.departed.is_empty() {
-            self.party_started_at_ms = None;
+        } else if self.party_started_at_ms.is_none() {
             self.party_combat = CombatWindow::default();
         }
         flags
@@ -1835,8 +1980,8 @@ impl SessionTracker {
         if self.is_local_name(name) {
             return Some(Actor::Local);
         }
-        let key = name.to_ascii_lowercase();
-        (self.is_in_party() && self.party_members.contains_key(&key)).then_some(Actor::Party(key))
+        let id = *self.names.get(&name.to_ascii_lowercase())?;
+        self.players.get(&id)?.in_party.then_some(Actor::Party(id))
     }
 
     fn actor_by_id(&self, id: i64) -> Option<Actor> {
@@ -1846,11 +1991,11 @@ impl SessionTracker {
         if self.local_object_id == Some(id) {
             return Some(Actor::Local);
         }
-        let name = self.entity_names.get(&id)?;
-        match self.actor_by_name(name) {
-            Some(Actor::Local) if self.local_object_id.is_some() => None,
-            actor => actor,
-        }
+        let guid = *self.obj_to_guid.get(&id)?;
+        self.players
+            .get(&guid)?
+            .in_party
+            .then_some(Actor::Party(guid))
     }
 
     fn resolve_item_id(&self, raw: RawItemRef, catalog: &ItemCatalog) -> Option<String> {
@@ -1875,17 +2020,18 @@ impl SessionTracker {
             // Read only slot zero. Filtering nulls shifts an offhand into the
             // main slot. A byte array can also be the character's GUID.
             let index = match val {
+                Protocol16Value::ByteArray(ids) => ids.first().copied().map(i32::from),
                 Protocol16Value::IntArray(ids) => ids.first().copied(),
                 Protocol16Value::Array(items) => {
                     let Some(slot) = items.first() else { continue };
                     if let Some(raw) = slot.as_str() {
-                        return Some(main_hand_id(raw).unwrap_or_default());
+                        return main_hand_id(raw);
                     }
                     slot.as_i32()
                 }
                 Protocol16Value::StringArray(names) => {
                     if let Some(raw) = names.first() {
-                        return Some(main_hand_id(raw).unwrap_or_default());
+                        return main_hand_id(raw);
                     }
                     continue;
                 }
@@ -1893,7 +2039,7 @@ impl SessionTracker {
             };
             if let Some(index) = index {
                 if index <= 0 {
-                    return Some(String::new());
+                    return None;
                 }
                 return Some(match catalog.resolve_by_numeric_id(index) {
                     Some(raw) => main_hand_id(&raw).unwrap_or_default(),
@@ -1914,31 +2060,36 @@ impl SessionTracker {
         let Some(obj_id) = first_i64(params, &cfg.object_id_keys).filter(|&id| id > 0) else {
             return;
         };
-        let Some(weapon) = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog)
-        else {
+        let Some(&id) = self.obj_to_guid.get(&obj_id) else {
             return;
         };
+        let keys = cfg.equipment_keys.clone();
+        self.update_equipment(id, params, &keys, catalog, flags);
+    }
 
-        let target_key = if self.local_object_id == Some(obj_id) {
-            self.local_party_key_and_name().0
-        } else if let Some(name) = self.entity_names.get(&obj_id) {
-            name.trim().to_ascii_lowercase()
-        } else {
+    fn update_equipment(
+        &mut self,
+        id: Uuid,
+        params: &ParameterMap,
+        keys: &[u8],
+        catalog: &ItemCatalog,
+        flags: &mut TrackerUpdateFlags,
+    ) {
+        let weapon = self.extract_main_hand_weapon(params, keys, catalog);
+        let Some(player) = self.players.get_mut(&id) else {
             return;
         };
-
-        if self.entity_weapons.len() >= MAX_ENTITY_WEAPONS
-            && !self.entity_weapons.contains_key(&target_key)
-        {
-            let party_keys = &self.party_members;
-            self.entity_weapons
-                .retain(|k, _| party_keys.contains_key(k));
+        if let Some(mut set) = keys.iter().find_map(|k| params.get(k)?.as_i32_list()) {
+            if let Some(main) = set.first_mut() {
+                if *main <= 0 {
+                    *main = player.equipment.first().copied().unwrap_or_default();
+                }
+                player.equipment = set;
+            }
         }
-        self.entity_weapons
-            .insert(target_key.clone(), weapon.clone());
-        if let Some(member) = self.party_members.get_mut(&target_key) {
-            if member.weapon_id.as_deref() != Some(weapon.as_str()) {
-                member.weapon_id = Some(weapon);
+        if let Some(weapon) = weapon {
+            if player.weapon_id.as_ref() != Some(&weapon) {
+                player.weapon_id = Some(weapon);
                 flags.combat_loot_changed = true;
             }
         }
@@ -1953,36 +2104,27 @@ impl SessionTracker {
         let cfg = &self.opcodes.join_response;
         let obj_id = first_i64(params, &cfg.local_object_id_keys);
         let player_name = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned);
-        let weapon = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog);
+        let equipment_keys = cfg.equipment_keys.clone();
         let guild = first_str(params, &cfg.guild_name_keys)
             .filter(|s| strict_special_instance_token(s).is_none() && !looks_like_instance_uuid(s));
         let alliance = first_str(params, &cfg.alliance_name_keys);
         self.zvz.local_affiliation(guild, alliance);
 
-        let cfg = &self.opcodes.join_response;
         // ChangeCluster already cleared old IDs. Keep NewCharacter packets
         // from the destination that arrived before its Join response.
         if !std::mem::take(&mut self.awaiting_cluster_join) {
-            self.entity_names.clear();
+            self.clear_objects(false);
         }
-        self.inventory_guid = first_guid(params, &cfg.inventory_guid_keys);
+        self.inventory_guid = first_guid(params, &self.opcodes.join_response.inventory_guid_keys);
         self.pending_batch = None;
         self.attached_loot = None;
         self.local_object_id = obj_id.filter(|&id| id > 0);
-        if let Some(id) = self.local_object_id {
-            if let Some(ref name) = player_name {
-                self.entity_names.insert(id, name.clone());
-            }
-        }
+        self.local_guid = None;
         if let Some(name) = player_name {
-            let key = name.to_ascii_lowercase();
-            if let Some(w) = weapon {
-                self.entity_weapons.insert(key.clone(), w.clone());
-                if let Some(member) = self.party_members.get_mut(&key) {
-                    member.weapon_id = Some(w);
-                    flags.combat_loot_changed = true;
-                }
-            }
+            let id = self.identify(&name, first_guid(params, &[1]));
+            self.local_guid = Some(id);
+            if let Some(obj) = self.local_object_id { self.bind_object(id, obj); }
+            self.update_equipment(id, params, &equipment_keys, catalog, flags);
             let changed = self
                 .local_player_name
                 .as_deref()
@@ -2043,8 +2185,11 @@ impl SessionTracker {
         catalog: &ItemCatalog,
         flags: &mut TrackerUpdateFlags,
     ) {
-        self.local_object_id = None;
-        self.entity_names.clear();
+        self.clear_objects(true);
+        self.personal_combat.close();
+        self.party_combat.close();
+        self.zvz.clear_zone();
+        flags.combat_loot_changed = true;
         self.awaiting_cluster_join = true;
         self.inventory_guid = None;
         self.pending_batch = None;
@@ -2206,16 +2351,6 @@ impl SessionTracker {
             self.last_opened_chest = None;
             self.last_opened_bag = None;
             self.recent_bag_sources.clear();
-            if self.entity_weapons.len() > 512 {
-                let local_key = self
-                    .local_player_name
-                    .as_deref()
-                    .map(str::to_ascii_lowercase);
-                let party_keys = &self.party_members;
-                self.entity_weapons.retain(|key, _| {
-                    local_key.as_deref() == Some(key.as_str()) || party_keys.contains_key(key)
-                });
-            }
         }
     }
 
@@ -2229,62 +2364,57 @@ impl SessionTracker {
         let Some(name) = first_str(params, &cfg.player_name_keys).map(ToOwned::to_owned) else {
             return;
         };
-        let obj_id_opt = first_i64(params, &cfg.object_id_keys).filter(|&id| id > 0);
-        if let Some(obj_id) = obj_id_opt {
-            if self.local_object_id == Some(obj_id) {
-                if self.local_player_name.is_none() {
-                    // A Join can supply only an ID. Bind its matching character, never
-                    // the first arbitrary NewCharacter seen on the map.
-                    self.local_player_name = Some(name.clone());
-                    self.reconcile_verified_local_player_in_party(&name, flags);
-                    flags.detected_player_changed = true;
-                    flags.session_changed = true;
-                } else if !self.is_local_name(&name) {
-                    self.local_object_id = None;
-                }
-            }
-            if self.entity_names.len() >= MAX_ENTITY_NAMES
-                && !self.entity_names.contains_key(&obj_id)
-            {
-                let local_id = self.local_object_id;
-                let party_keys = &self.party_members;
-                self.entity_names.retain(|id, nm| {
-                    local_id == Some(*id) || party_keys.contains_key(&nm.to_ascii_lowercase())
-                });
-            }
-            if self.local_player_name.is_some() && self.is_local_name(&name) {
-                self.local_object_id = Some(obj_id);
-            }
-            if self.party_members.contains_key(&name.to_ascii_lowercase()) {
-                self.entity_names.retain(|_, old| !old.eq_ignore_ascii_case(&name));
-            }
-            self.entity_names.insert(obj_id, name.clone());
-        }
-        let cfg = &self.opcodes.new_character;
+        let obj = first_i64(params, &cfg.object_id_keys).filter(|&id| id > 0);
         let guild = first_str(params, &cfg.guild_name_keys);
         let alliance = first_str(params, &cfg.alliance_name_keys);
-        if self.is_local_name(&name) {
-            self.zvz.local_affiliation(guild, alliance);
-            self.zvz.bind_local(&name);
+        let equipment = cfg.equipment_keys.clone();
+        let guid = first_guid(params, &[7]);
+        if self.players.len() >= MAX_ENTITY_NAMES
+            && !self.names.contains_key(&name.to_ascii_lowercase())
+        {
+            // Evict only bystanders without party history.
+            self.players.retain(|id, p| {
+                p.in_party
+                    || p.has_activity()
+                    || !p.deaths.is_empty()
+                    || Some(*id) == self.local_guid
+            });
+            self.names.retain(|_, id| self.players.contains_key(id));
+            self.obj_to_guid
+                .retain(|_, id| self.players.contains_key(id));
+        }
+        let id = self.identify(&name, guid);
+        if let Some(p) = self.players.get_mut(&id) {
+            if let Some(g) = guild {
+                p.guild = Some(g.to_owned());
+            }
+            if let Some(a) = alliance {
+                p.alliance = Some(a.to_owned());
+            }
+        }
+        if let Some(obj) = obj {
+            if self.local_object_id == Some(obj)
+                && self.local_player_name.is_none()
+                && self.local_guid.is_none()
+            {
+                self.local_player_name = Some(name.clone());
+                self.reconcile_verified_local_player_in_party(&name, flags);
+                flags.detected_player_changed = true;
+                flags.session_changed = true;
+            }
+            let verified = self.local_guid.and_then(|key| self.players.get(&key)?.guid);
+            if self.is_local_name(&name) && verified.is_none_or(|key| key == id) {
+                self.local_guid = Some(id);
+                self.local_object_id = Some(obj);
+                self.zvz.local_affiliation(guild, alliance);
+                self.zvz.bind_local(&name);
+            } else if self.local_object_id == Some(obj) {
+                self.local_object_id = None;
+            }
+            self.bind_object(id, obj);
         }
         self.zvz.observe(&name, guild, alliance);
-        if let Some(weapon) = self.extract_main_hand_weapon(params, &cfg.equipment_keys, catalog) {
-            let key = name.to_ascii_lowercase();
-            if self.entity_weapons.len() >= MAX_ENTITY_WEAPONS
-                && !self.entity_weapons.contains_key(&key)
-            {
-                let party_keys = &self.party_members;
-                self.entity_weapons
-                    .retain(|k, _| party_keys.contains_key(k));
-            }
-            self.entity_weapons.insert(key.clone(), weapon.clone());
-            if let Some(member) = self.party_members.get_mut(&key) {
-                if member.weapon_id.as_deref() != Some(weapon.as_str()) {
-                    member.weapon_id = Some(weapon);
-                    flags.combat_loot_changed = true;
-                }
-            }
-        }
+        self.update_equipment(id, params, &equipment, catalog, flags);
     }
 
     fn handle_update_fame(&mut self, params: &ParameterMap, flags: &mut TrackerUpdateFlags) {
@@ -2302,25 +2432,17 @@ impl SessionTracker {
             .saturating_mul(if premium { 3 } else { 2 })
             .saturating_add(satchel.saturating_mul(2));
         if let Some(id) = first_i64(params, &[cfg.object_id_key]).filter(|id| *id > 0) {
-            if let Some(Actor::Party(key)) = self.actor_by_id(id) {
-                if let Some(member) = self.party_members.get_mut(&key) {
-                    let total = member.fame_half_units.get_or_insert(0);
-                    *total = total.saturating_add(gain);
-                    flags.combat_loot_changed = true;
-                }
+            if self.local_object_id != Some(id) {
                 return;
             }
-            if self.local_object_id.is_some_and(|local| local != id) {
-                return;
-            }
-            // This personal notification can arrive before Join on mid-zone startup.
-            self.local_object_id = Some(id);
         }
-        // Estimate only while the member is present, excluding personal bonuses.
-        for member in self.party_members.values_mut() {
-            member.shared_base = member.shared_base.saturating_add(base);
+        self.satchel = self.satchel.saturating_add(satchel);
+        if self.is_in_party() {
+            let local = self.ensure_local_party_member();
+            let total = local.fame_half_units.get_or_insert(0);
+            *total = total.saturating_add(gain);
+            flags.combat_loot_changed = true;
         }
-        flags.combat_loot_changed |= self.is_in_party();
         self.fame_half_units = self.fame_half_units.saturating_add(gain);
         flags.session_changed = true;
     }
@@ -2330,12 +2452,36 @@ impl SessionTracker {
         target_id: Option<i64>,
         causer_id: Option<i64>,
         delta: f64,
+        new_health: Option<f64>,
+        spell: Option<i16>,
         flags: &mut TrackerUpdateFlags,
     ) {
-        if !delta.is_finite() || delta.abs() < 0.5 {
+        if !delta.is_finite() || delta == 0.0 {
             return;
         }
-        let amount = delta.abs().round() as i64;
+        let new_health = new_health.filter(|v| v.is_finite() && *v >= 0.0);
+        let target_guid = target_id.and_then(|id| self.obj_to_guid.get(&id)).copied();
+        let mut effective = delta.abs();
+        if let Some(player) = target_guid.and_then(|id| self.players.get_mut(&id)) {
+            if delta > 0.0 {
+                if let Some((before, after)) = player.last_health.zip(new_health) {
+                    effective = (after - before).clamp(0.0, delta);
+                }
+            }
+            player.last_health = new_health;
+        } else if let Some(obj) =
+            target_id.filter(|id| *id > 0 && Some(*id) != self.local_object_id)
+        {
+            // NewMob may have been outside the captured AOI. An unknown mob has
+            // no catalog index, but its hits still count towards damage dealt.
+            if self.mobs.len() < MAX_ENTITY_NAMES || self.mobs.contains_key(&obj) {
+                let mob = self.mobs.entry(obj).or_default();
+                mob.health = new_health.map(|v| v.min(mob.max_health.unwrap_or(f64::MAX)));
+                mob.last_spell = spell;
+            }
+        }
+        let amount = effective.round() as i64;
+        let excess = (delta - effective).max(0.0).round() as i64;
         if delta < 0.0 {
             // Incoming damage is observable even when the source is outside the AOI.
             if let Some(target) = target_id.and_then(|id| self.actor_by_id(id)) {
@@ -2351,20 +2497,28 @@ impl SessionTracker {
             if target_id == causer_id {
                 return;
             }
-            // Damage nearby matters to the officer even outside the local party.
-            if causer_id.is_some_and(|id| id > 0) {
-                self.zvz.combat(self.last_activity_ms.unwrap_or_default(), None);
+            let source_guid = causer_id.and_then(|id| self.obj_to_guid.get(&id));
+            if (target_guid.is_some()
+                && source_guid.is_some()
+                && target_guid.as_ref() != source_guid)
+                || self.zvz.is_active()
+            {
+                self.zvz
+                    .combat(self.last_activity_ms.unwrap_or_default(), None);
             }
-        } else if target_id != causer_id && causer_id.is_some_and(|id| id > 0) {
-            // Active healing cast onto another player indicates ongoing combat
-            // (passive self-regeneration where causer == target or causer <= 0 is ignored).
-            self.zvz.combat(self.last_activity_ms.unwrap_or_default(), None);
+        } else if self.zvz.is_active()
+            && target_id != causer_id
+            && causer_id.is_some_and(|id| id > 0)
+        {
+            self.zvz
+                .combat(self.last_activity_ms.unwrap_or_default(), None);
         }
         // Never substitute the recipient for a missing or unknown healer.
         let Some(actor) = causer_id.and_then(|id| self.actor_by_id(id)) else {
             return;
         };
         if actor == Actor::Local {
+            self.overheal = self.overheal.saturating_add(excess);
             let total = if delta < 0.0 {
                 &mut self.damage_dealt
             } else {
@@ -2374,6 +2528,7 @@ impl SessionTracker {
             flags.session_changed = true;
         }
         if let Some(member) = self.party_actor(actor) {
+            member.overheal = member.overheal.saturating_add(excess);
             let total = if delta < 0.0 {
                 &mut member.damage
             } else {
@@ -2395,7 +2550,9 @@ impl SessionTracker {
         };
         let target_id = first_i64(params, &cfg.target_id_keys);
         let causer_id = first_i64(params, &cfg.causer_id_keys);
-        self.apply_health_delta(target_id, causer_id, delta, flags);
+        let hp = first_f64(params, &cfg.new_health_keys);
+        let spell = first_i64(params, &[7]).and_then(|n| i16::try_from(n).ok());
+        self.apply_health_delta(target_id, causer_id, delta, hp, spell, flags);
     }
 
     fn handle_health_updates_batch(
@@ -2407,6 +2564,7 @@ impl SessionTracker {
         let Some(deltas) = first_f64_list(params, &cfg.delta_keys) else {
             return;
         };
+        let health = first_f64_list(params, &cfg.new_health_keys).unwrap_or_default();
         let target_keys = cfg.target_id_keys.clone();
         let causer_keys = cfg.causer_id_keys.clone();
         for (idx, delta) in deltas.into_iter().enumerate() {
@@ -2415,17 +2573,19 @@ impl SessionTracker {
             };
             let causer_id = batch_id(params, &causer_keys, idx);
             let target_id = batch_id(params, &target_keys, idx);
-            self.apply_health_delta(target_id, causer_id, delta, flags);
+            let hp = health.get(idx).copied().flatten();
+            let spell = batch_id(params, &[7], idx).and_then(|n| i16::try_from(n).ok());
+            self.apply_health_delta(target_id, causer_id, delta, hp, spell, flags);
         }
     }
 
-    fn party_actor(&mut self, actor: Actor) -> Option<&mut PartyMemberState> {
+    fn party_actor(&mut self, actor: Actor) -> Option<&mut Player> {
         if !self.is_in_party() {
             return None;
         }
         match actor {
             Actor::Local => Some(self.ensure_local_party_member()),
-            Actor::Party(key) => self.party_members.get_mut(&key),
+            Actor::Party(id) => self.players.get_mut(&id),
             Actor::Nearby(_) => None,
         }
     }
@@ -2688,11 +2848,7 @@ impl SessionTracker {
         flags: &mut TrackerUpdateFlags,
     ) {
         let cfg = &self.opcodes.harvest_finished;
-        let Some(actor) =
-            first_i64(params, &cfg.harvester_id_keys).and_then(|id| self.actor_by_id(id))
-        else {
-            return;
-        };
+        if self.local_object_id.is_none() || first_i64(params, &cfg.harvester_id_keys) != self.local_object_id { return; }
         let Some(raw_item) = first_item_ref(params, &cfg.item_type_id_keys) else {
             return;
         };
@@ -2708,12 +2864,10 @@ impl SessionTracker {
             .max(0);
         let total_qty = base_qty
             .saturating_add(bonus_qty)
-            .saturating_add(premium_qty)
-            .max(1);
-
+            .saturating_add(premium_qty);
         self.record_item_acquisition(
             false,
-            actor,
+            Actor::Local,
             &item_id,
             total_qty,
             1,
@@ -2793,8 +2947,8 @@ impl SessionTracker {
             Some(name) => resolve(name),
             None => first_i64(params, &cfg.looter_id_keys).and_then(|id| {
                 self.actor_by_id(id).or_else(|| {
-                    let name = self.entity_names.get(&id)?;
-                    (!self.is_local_name(name)).then(|| resolve(name)).flatten()
+                    let name = &self.players.get(self.obj_to_guid.get(&id)?)?.player_name;
+                    (!is_silver && !self.is_local_name(name)).then(|| Actor::Nearby(name.clone()))
                 })
             }),
         };
@@ -3121,79 +3275,41 @@ impl SessionTracker {
         let leader = first_guid(params, &[3]);
         let leader_name = first_str(params, &cfg.leader_name_keys);
         let party_id = first_i64(params, &[0]);
-        let mut previous = std::mem::take(&mut self.departed);
-        previous.append(&mut self.party_members);
-        if self
-            .party_id
-            .zip(party_id)
-            .is_some_and(|(old, new)| old != new)
-        {
-            for member in previous.values_mut() {
-                member.is_leader = false;
-            }
-        }
-        self.party_id = party_id.or(self.party_id);
-        self.last_disbanded_id = None;
         let mut seen = HashSet::new();
+        let mut roster = Vec::new();
         for (index, name) in names.iter().enumerate() {
             let name = name.trim();
             let id = ids.and_then(|list| party_guid_at(list, index));
             if !is_plausible_character_name(name)
                 || (ids.is_some() && id.is_none())
-                || id.is_some_and(|id| id == [0; 16] || !seen.insert(id))
+                || id.is_some_and(|id| id.is_nil() || !seen.insert(id))
             {
                 continue;
             }
-            let key = name.to_ascii_lowercase();
-            if self.party_members.contains_key(&key) {
+            roster.push((name, id));
+        }
+        if roster.is_empty() && !names.is_empty() {
+            return;
+        }
+        self.archive_roster();
+        self.party_id = party_id.or(self.party_id);
+        self.last_disbanded_id = None;
+        self.has_authoritative_party_roster = true;
+        self.party_active = true;
+        for (order, (name, id)) in roster.into_iter().enumerate() {
+            let key = self.identify(name, id);
+            let Some(player) = self.players.get_mut(&key) else {
                 continue;
-            }
-            if previous.get(&key).is_some_and(|m| m.guid.zip(id).is_some_and(|(a, b)| a != b)) {
-                self.party_loot_feed.retain(|e| !e.player_name.eq_ignore_ascii_case(name));
-            }
-            let mut member = previous
-                .remove(&key)
-                .filter(|m| m.guid.zip(id).is_none_or(|(a, b)| a == b))
-                .unwrap_or_else(|| {
-                    PartyMemberState::new(
-                        name,
-                        self.entity_weapons.get(&key).cloned(),
-                        self.party_members.len(),
-                    )
-                });
-            if member.weapon_id.is_none() {
-                member.weapon_id = self.entity_weapons.get(&key).cloned();
-            }
-            member.order = self.party_members.len();
-            member.guid = id.or(member.guid);
-            if leader.is_some() || leader_name.is_some() {
-                member.is_leader = leader.is_some_and(|l| Some(l) == member.guid)
-                    || leader_name.is_some_and(|l| l.eq_ignore_ascii_case(name));
-            }
-            self.party_members.insert(key, member);
+            };
+            player.in_party = true;
+            player.order = order;
+            player.is_leader = leader.is_some_and(|l| Some(l) == player.guid)
+                || leader_name.is_some_and(|l| l.eq_ignore_ascii_case(name));
         }
-        self.has_authoritative_party_roster = self.party_members.len() >= 2;
-        self.inferred_in_party = self.party_members.len() >= 2;
-        // Preserve unverified local batch pickups until Join supplies the real name.
-        if let Some(key) = self.local_party_placeholder_key.as_ref() {
-            if self.inferred_in_party && !self.party_members.contains_key(key) {
-                if let Some(mut pending) = previous.remove(key) {
-                    pending.order = self.party_members.len();
-                    self.party_members.insert(key.clone(), pending);
-                } else {
-                    self.local_party_placeholder_key = None;
-                }
-            } else {
-                self.local_party_placeholder_key = None;
-            }
+        if self.local_player_name.is_some() || self.local_party_placeholder_key.is_some() {
+            self.ensure_local_party_member();
         }
-        previous.retain(|_, member| member.has_activity());
-        self.departed = previous;
-        if self.inferred_in_party {
-            if let Some(verified_local) = self.local_player_name.clone() {
-                self.ensure_party_member(&verified_local);
-            }
-        } else {
+        if self.party_count() < 2 {
             self.handle_party_disbanded(flags);
         }
         flags.combat_loot_changed = true;
@@ -3205,288 +3321,217 @@ impl SessionTracker {
         flags: &mut TrackerUpdateFlags,
     ) {
         let cfg = &self.opcodes.party_player_joined;
-        let Some(name) = first_str(params, &cfg.player_name_keys) else {
+        let Some(name) =
+            first_str(params, &cfg.player_name_keys).filter(|n| is_plausible_character_name(n))
+        else {
             return;
         };
-        if !is_plausible_character_name(name) {
-            return;
-        }
         let id = first_guid(params, &cfg.player_id_keys);
-        if id.is_some_and(|id| {
-            id == [0; 16] || self.party_members.values().any(|m| m.guid == Some(id))
-                || self.party_members.get(&name.to_ascii_lowercase()).is_some_and(|m| m.guid.is_some())
-        }) {
+        if id.is_some_and(|g| g.is_nil()) {
             return;
         }
-        if !self.is_in_party() {
-            self.inferred_in_party = true;
-            if self.party_id.is_none() {
-                self.party_id = first_i64(params, &[0]);
-            }
+        self.party_id = self.party_id.or_else(|| first_i64(params, &[0]));
+        if !self.party_active {
+            self.party_active = true;
             self.ensure_local_party_member();
         }
-        let member = self.ensure_party_member(name);
-        member.guid = id.or(member.guid);
+        self.identify(name, id);
+        self.ensure_party_member_with_key(&name.to_ascii_lowercase(), name);
         flags.combat_loot_changed = true;
     }
 
-    fn party_member_key(
-        &self,
-        params: &ParameterMap,
-        id_keys: &[u8],
-        name_keys: &[u8],
-    ) -> Option<String> {
-        let id = first_guid(params, id_keys);
+    fn party_member_key(&self, params: &ParameterMap, ids: &[u8], names: &[u8]) -> Option<Uuid> {
+        let id = first_guid(params, ids);
         if let Some(id) = id {
-            if id == [0; 16] {
+            if id.is_nil() {
                 return None;
             }
-            if let Some((key, _)) = self.party_members.iter().find(|(_, m)| m.guid == Some(id)) {
-                return Some(key.clone());
+            if self.players.get(&id).is_some_and(|p| p.in_party) {
+                return Some(id);
             }
         }
-        // Name-only legacy rosters can receive a later GUID-bearing leave.
-        // Never allow a conflicting GUID to evict a verified replacement.
-        first_str(params, name_keys)
-            .map(str::to_ascii_lowercase)
-            .filter(|key| self.party_members.get(key).is_some_and(|m| id.is_none() || m.guid.is_none()))
+        let key = self
+            .names
+            .get(&first_str(params, names)?.to_ascii_lowercase())?;
+        let p = self.players.get(key)?;
+        (p.in_party && (id.is_none() || p.guid.is_none())).then_some(*key)
     }
 
     fn handle_party_player_left(&mut self, params: &ParameterMap, flags: &mut TrackerUpdateFlags) {
         let cfg = &self.opcodes.party_player_left;
-        if let Some(key) = self.party_member_key(params, &cfg.player_id_keys, &cfg.player_name_keys)
+        let Some(key) = self.party_member_key(params, &cfg.player_id_keys, &cfg.player_name_keys)
+        else {
+            return;
+        };
+        let local = self.names.get(&self.local_party_key_and_name().0) == Some(&key);
+        let Some(left) = self.players.get_mut(&key) else {
+            return;
+        };
+        left.in_party = false;
+        left.in_combat = false;
+        let order = left.order;
+        for m in self
+            .players
+            .values_mut()
+            .filter(|p| p.in_party && p.order > order)
         {
-            let Some(left) = self.party_members.remove(&key) else {
-                return;
-            };
-
-            for member in self.party_members.values_mut() {
-                if member.order > left.order {
-                    member.order = member.order.saturating_sub(1);
-                }
-            }
-            if left.has_activity() {
-                self.departed.insert(key.clone(), left);
-            }
-            if self.is_local_name(&key)
-                || key == LOCAL_PARTY_PLACEHOLDER_KEY
-                || self.party_members.len() < 2
-            {
-                self.handle_party_disbanded(flags);
-            }
-            flags.combat_loot_changed = true;
+            m.order -= 1;
         }
-    }
-
-    fn handle_party_leader(&mut self, params: &ParameterMap, flags: &mut TrackerUpdateFlags) {
-        if let Some(leader) = self.party_member_key(params, &[1, 0], &[2, 1, 0]) {
-            for (key, member) in &mut self.party_members {
-                member.is_leader = *key == leader;
-            }
-            flags.combat_loot_changed = true;
-            return;
-        }
-
-        // Mid-party startup: PartyLeaderChanged (235) or PartyMakeLeader (Op 231) only fires
-        // inside an active party. Infer membership safely without admitting solo bystanders.
-        if self.has_authoritative_party_roster {
-            return;
-        }
-        let leader_guid = first_guid(params, &[1, 0]).filter(|&g| g != [0; 16]);
-        let leader_name = first_str(params, &[2, 1]).filter(|s| is_plausible_character_name(s));
-        if leader_guid.is_none() && leader_name.is_none() {
-            return;
-        }
-        if !self.is_in_party() {
-            self.inferred_in_party = true;
-            if self.party_id.is_none() && params.get(&0).and_then(guid).is_none() {
-                self.party_id = first_i64(params, &[0]);
-            }
-            self.ensure_local_party_member();
-        }
-        if let Some(name) = leader_name {
-            let leader_key = name.trim().to_ascii_lowercase();
-            let member = self.ensure_party_member(name.trim());
-            member.guid = leader_guid.or(member.guid);
-            for (key, m) in &mut self.party_members {
-                m.is_leader = *key == leader_key;
-            }
+        if local || self.party_count() < 2 {
+            self.handle_party_disbanded(flags);
         }
         flags.combat_loot_changed = true;
     }
 
+    fn handle_party_leader(&mut self, params: &ParameterMap, flags: &mut TrackerUpdateFlags) {
+        if let Some(leader) = self.party_member_key(params, &[1, 0], &[2, 1, 0]) {
+            for (key, member) in &mut self.players {
+                member.is_leader = *key == leader;
+            }
+            flags.combat_loot_changed = true;
+        }
+    }
+
     fn handle_party_order(&mut self, params: &ParameterMap, flags: &mut TrackerUpdateFlags) {
         let Some(list) = params.get(&1) else { return };
-        let count = self.party_members.len();
-
-        // Mid-party startup: PartyChangedOrder (233) carries the packed GUID list of every
-        // member in the active party (plus optional member names).
-        if !self.has_authoritative_party_roster {
-            let mut guids = Vec::new();
-            let mut seen = HashSet::new();
-            while let Some(g) = party_guid_at(list, guids.len()) {
-                if g == [0; 16] || !seen.insert(g) {
-                    return;
-                }
-                guids.push(g);
-            }
-            if guids.len() >= 2 {
-                self.inferred_in_party = true;
-                if self.party_id.is_none() {
-                    self.party_id = first_i64(params, &[0]);
-                }
-                self.ensure_local_party_member();
-                if let Some(names) = first_string_list(params, &[2, 9, 5]) {
-                    for (idx, raw_name) in names.iter().take(guids.len()).enumerate() {
-                        let clean = raw_name.trim();
-                        if !is_plausible_character_name(clean) {
-                            continue;
-                        }
-                        let g = guids.get(idx).copied();
-                        let member = self.ensure_party_member(clean);
-                        member.guid = g.or(member.guid);
-                    }
-                }
-                flags.combat_loot_changed = true;
-            }
-            return;
-        }
-
-        // An order change on a known roster is never evidence of a join or leave.
-        // Only accept a complete permutation of the current membership.
-        if party_guid_at(list, count).is_some() {
+        let count = self.party_count();
+        if count < 2 || party_guid_at(list, count).is_some() {
             return;
         }
         let order: HashMap<_, _> = (0..count)
             .filter_map(|i| party_guid_at(list, i).map(|id| (id, i)))
             .collect();
-        if count > 1
-            && order.len() == count
-            && self
-                .party_members
-                .values()
-                .all(|m| m.guid.is_some_and(|id| order.contains_key(&id)))
+        if order.len() == count
+            && order
+                .keys()
+                .all(|id| self.players.get(id).is_some_and(|p| p.in_party))
         {
-            for member in self.party_members.values_mut() {
-                if let Some(index) = member.guid.and_then(|id| order.get(&id)) {
-                    member.order = *index;
+            for (id, i) in order {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.order = i;
                 }
             }
-            flags.combat_loot_changed = true;
-        }
-    }
-
-    fn handle_party_silver_gained(&mut self, flags: &mut TrackerUpdateFlags) {
-        // Event 237 (PartySilverGained) only arrives when the local player is in an active party.
-        if !self.is_in_party() {
-            self.inferred_in_party = true;
-            self.ensure_local_party_member();
-            flags.combat_loot_changed = true;
-        }
-    }
-
-    fn handle_party_member_updated(
-        &mut self,
-        params: &ParameterMap,
-        flags: &mut TrackerUpdateFlags,
-    ) {
-        // Events 236 (PartyLootSettingChangedPlayer) and 238 (PartyPlayerUpdated) only fire
-        // for confirmed party members, never for random solo bystanders.
-        if !self.matches_party(params, 0) {
-            return;
-        }
-        let member_guid = first_guid(params, &[1, 0]).filter(|&g| g != [0; 16]);
-        let name = first_str(params, &[2, 1]).filter(|s| is_plausible_character_name(s));
-        if member_guid.is_none() && name.is_none() {
-            return;
-        }
-        let mut changed = false;
-        if !self.is_in_party() {
-            self.inferred_in_party = true;
-            self.party_id = first_i64(params, &[0]);
-            self.ensure_local_party_member();
-            changed = true;
-        }
-        if let Some(name) = name {
-            let clean = name.trim();
-            let key = clean.to_ascii_lowercase();
-            if let Some(member) = self.party_members.get(&key) {
-                if member.guid.zip(member_guid).is_some_and(|(stored, incoming)| stored != incoming) {
-                    return;
-                }
-            } else if self.has_authoritative_party_roster {
-                // Delayed status and loot-setting updates are not joins.
-                return;
-            }
-            if member_guid.is_some_and(|guid| {
-                self.party_members
-                    .iter()
-                    .any(|(other, m)| other != &key && m.guid == Some(guid))
-            }) {
-                return;
-            }
-            let already = self.party_members.contains_key(&key);
-            let member = self.ensure_party_member(clean);
-            if member_guid.is_some() && member.guid != member_guid {
-                member.guid = member_guid;
-                changed = true;
-            }
-            changed |= !already;
-        }
-        if changed {
             flags.combat_loot_changed = true;
         }
     }
 
     fn handle_party_disbanded(&mut self, flags: &mut TrackerUpdateFlags) {
         self.last_disbanded_id = self.party_id.take().or(self.last_disbanded_id);
-        self.inferred_in_party = false;
+        flags.combat_loot_changed |= self.party_active;
+        self.party_active = false;
         self.has_authoritative_party_roster = false;
         self.local_party_placeholder_key = None;
-        flags.combat_loot_changed |=
-            !self.party_members.is_empty() || !self.party_loot_feed.is_empty();
         self.archive_roster();
     }
 
-    // Only the active roster may receive new packets. Archived stacks still
-    // participate in catalog upgrades, repricing, audit and split snapshots.
     fn archive_roster(&mut self) {
-        self.party_members.retain(|_, member| member.has_activity());
-        self.departed.append(&mut self.party_members);
-        if self.departed.is_empty() {
+        for p in self.players.values_mut() {
+            p.in_party = false;
+            p.in_combat = false;
+            p.is_leader = false;
+        }
+        if !self.players.values().any(Player::has_activity) {
             self.party_started_at_ms = None;
         }
     }
 
-    fn ensure_party_member(&mut self, player_name: &str) -> &mut PartyMemberState {
-        let key = player_name.trim().to_ascii_lowercase();
-        self.ensure_party_member_with_key(&key, player_name.trim())
+    fn party_count(&self) -> usize {
+        self.players.values().filter(|p| p.in_party).count()
     }
 
-    fn ensure_party_member_with_key(
-        &mut self,
-        key: &str,
-        display_name: &str,
-    ) -> &mut PartyMemberState {
-        let order = self.party_members.len();
-        let weapon_id = self.entity_weapons.get(key).cloned();
-        let member = self
-            .party_members
-            .entry(key.to_owned())
-            .or_insert_with(|| {
-                if let Some(mut returning) = self.departed.remove(key) {
-                    returning.order = order;
-                    returning.is_leader = false;
-                    returning.weapon_id = weapon_id.or(returning.weapon_id);
-                    returning
-                } else {
-                    PartyMemberState::new(display_name, weapon_id, order)
+    fn by_name(&self, key: &str) -> Option<&Player> {
+        self.players.get(self.names.get(key)?)
+    }
+
+    fn identify(&mut self, name: &str, guid: Option<Uuid>) -> Uuid {
+        let key = name.trim().to_ascii_lowercase();
+        let old = self.names.get(&key).copied();
+        let guid = guid.filter(|id| !id.is_nil());
+        let id = guid.or(old).unwrap_or_else(Uuid::new_v4);
+        if let Some(old) = old.filter(|old| *old != id) {
+            // Promote a name-only record without losing its counters or its current object.
+            if self.players.get(&old).is_some_and(|p| p.guid.is_none())
+                && !self.players.contains_key(&id)
+            {
+                if let Some(p) = self.players.remove(&old) {
+                    if let Some(obj) = p.object {
+                        self.obj_to_guid.insert(obj, id);
+                    }
+                    if self.local_guid == Some(old) {
+                        self.local_guid = Some(id);
+                    }
+                    self.players.insert(id, p);
                 }
-            });
-        if member.weapon_id.is_none() {
-            member.weapon_id = self.entity_weapons.get(key).cloned();
+            }
         }
-        member
+        let p = self
+            .players
+            .entry(id)
+            .or_insert_with(|| Player::new(name, None, 0));
+        if !p.player_name.eq_ignore_ascii_case(name) {
+            self.names.remove(&p.player_name.to_ascii_lowercase());
+            p.player_name = name.to_owned();
+        }
+        p.guid = guid.or(p.guid);
+        self.names.insert(key, id);
+        id
+    }
+
+    fn bind_object(&mut self, id: Uuid, object: i64) {
+        self.mobs.remove(&object);
+        if let Some(old) = self.obj_to_guid.insert(object, id).filter(|g| *g != id) {
+            if let Some(p) = self.players.get_mut(&old) {
+                p.object = None;
+                p.last_health = None;
+            }
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            if let Some(old) = p.object.replace(object).filter(|v| *v != object) {
+                self.obj_to_guid.remove(&old);
+                p.last_health = None;
+            }
+        }
+    }
+
+    fn clear_objects(&mut self, keep_local: bool) {
+        self.mobs.clear();
+        self.obj_to_guid
+            .retain(|_, id| keep_local && Some(*id) == self.local_guid);
+        for (id, p) in &mut self.players {
+            if !keep_local || Some(*id) != self.local_guid {
+                p.object = None;
+            }
+            p.last_health = None;
+            p.in_combat = false;
+        }
+    }
+
+    fn ensure_party_member_with_key(&mut self, key: &str, name: &str) -> &mut Player {
+        let id = if key == LOCAL_PARTY_PLACEHOLDER_KEY {
+            *self
+                .names
+                .entry(key.to_owned())
+                .or_insert_with(Uuid::new_v4)
+        } else {
+            self.names
+                .get(key)
+                .copied()
+                .unwrap_or_else(|| self.identify(name, None))
+        };
+        let order = if self.players.get(&id).is_some_and(|p| p.in_party) {
+            None
+        } else {
+            Some(self.party_count())
+        };
+        let p = self
+            .players
+            .entry(id)
+            .or_insert_with(|| Player::new(name, None, 0));
+        if let Some(order) = order {
+            p.order = order;
+            p.in_party = true;
+        }
+        p
     }
 
     fn local_party_key_and_name(&self) -> (String, String, bool) {
@@ -3501,7 +3546,7 @@ impl SessionTracker {
             if !clean.is_empty() {
                 let hint_key = clean.to_ascii_lowercase();
                 if !self.has_authoritative_party_roster
-                    || self.party_members.contains_key(&hint_key)
+                    || self.by_name(&hint_key).is_some_and(|p| p.in_party)
                 {
                     return (hint_key, clean.to_string(), false);
                 }
@@ -3514,9 +3559,9 @@ impl SessionTracker {
         )
     }
 
-    fn ensure_local_party_member(&mut self) -> &mut PartyMemberState {
+    fn ensure_local_party_member(&mut self) -> &mut Player {
         let (key, display_name, is_verified) = self.local_party_key_and_name();
-        if !is_verified && !self.party_members.contains_key(&key) {
+        if !is_verified && !self.by_name(&key).is_some_and(|p| p.in_party) {
             self.local_party_placeholder_key = Some(key.clone());
         }
         self.ensure_party_member_with_key(&key, &display_name)
@@ -3535,16 +3580,14 @@ impl SessionTracker {
 
         if let Some(placeholder_key) = self.local_party_placeholder_key.take() {
             if placeholder_key != real_key {
-                if let Some(placeholder) = self.party_members.remove(&placeholder_key) {
-                    for m in self.party_members.values_mut() {
+                if let Some(placeholder) = self.names.remove(&placeholder_key).and_then(|id| self.players.remove(&id)) {
+                    for m in self.players.values_mut() {
                         if m.order > placeholder.order {
                             m.order = m.order.saturating_sub(1);
                         }
                     }
                     if self.is_in_party() {
-                        let fallback_weapon = placeholder
-                            .weapon_id
-                            .or_else(|| self.entity_weapons.get(&real_key).cloned());
+                        let fallback_weapon = placeholder.weapon_id;
                         let target = self.ensure_party_member_with_key(&real_key, clean_name);
                         if target.weapon_id.is_none() {
                             target.weapon_id = fallback_weapon;
@@ -3552,6 +3595,8 @@ impl SessionTracker {
                         target.damage_taken = target.damage_taken.saturating_add(placeholder.damage_taken);
                         target.damage = target.damage.saturating_add(placeholder.damage);
                         target.healing = target.healing.saturating_add(placeholder.healing);
+                        target.overheal = target.overheal.saturating_add(placeholder.overheal);
+                        target.fame_half_units = target.fame_half_units.or(placeholder.fame_half_units);
                         target.silver_units = target.silver_units.saturating_add(placeholder.silver_units);
                         for item in placeholder.looted_items {
                             if let Some(existing) = target.looted_items.iter_mut().find(|it| {
@@ -3582,7 +3627,7 @@ impl SessionTracker {
             }
         }
 
-        if self.is_in_party() && !self.party_members.contains_key(&real_key) {
+        if self.is_in_party() && !self.by_name(&real_key).is_some_and(|p| p.in_party) {
             self.ensure_party_member_with_key(&real_key, clean_name);
             flags.combat_loot_changed = true;
         }
@@ -3701,9 +3746,7 @@ impl SessionTracker {
         now_ms: i64,
     ) -> bool {
         let mut weapons_upgraded = false;
-        for weapon in self.entity_weapons.values_mut().chain(
-            self.party_members.values_mut().chain(self.departed.values_mut()).filter_map(|m| m.weapon_id.as_mut())
-        ) {
+        for weapon in self.players.values_mut().filter_map(|m| m.weapon_id.as_mut()) {
             if let Some(index) = weapon.strip_prefix("ITEM_").and_then(|s| s.parse().ok()) {
                 if let Some(raw) = catalog.resolve_by_numeric_id(index) {
                     *weapon = main_hand_id(&raw).unwrap_or_default();
@@ -3740,7 +3783,7 @@ impl SessionTracker {
                 self.highlighted_loot
                     .retain(|i| keep(&i.item_id, i.quality));
                 self.party_loot_feed.retain(|i| keep(&i.item_id, i.quality));
-                for member in self.party_members.values_mut().chain(self.departed.values_mut()) {
+                for member in self.players.values_mut() {
                     member.looted_items.retain(|i| keep(&i.item_id, i.quality));
                 }
                 for stack in pending.local_stacks {
@@ -3770,7 +3813,7 @@ impl SessionTracker {
                     item.quality = quality;
                 }
             }
-            for member in self.party_members.values_mut().chain(self.departed.values_mut()) {
+            for member in self.players.values_mut() {
                 for item in &mut member.looted_items {
                     if item.item_id == old.0 && item.quality == old.1 {
                         item.item_id.clone_from(&id);
@@ -3877,7 +3920,7 @@ impl SessionTracker {
             }
         }
         self.rank_highlights();
-        for member in self.party_members.values_mut().chain(self.departed.values_mut()) {
+        for member in self.players.values_mut() {
             for item in &mut member.looted_items {
                 if item.item_id == id && item.quality == quality && item.estimated_unit_value > 0 {
                     item.estimated_unit_value = new_unit;
@@ -3938,7 +3981,7 @@ impl SessionTracker {
             }
         }
         self.rank_highlights();
-        for member in self.party_members.values_mut().chain(self.departed.values_mut()) {
+        for member in self.players.values_mut() {
             for item in &mut member.looted_items {
                 if item.item_id == id && item.quality == quality && item.estimated_unit_value == 0 {
                     item.estimated_unit_value = unit;
@@ -3978,7 +4021,12 @@ impl SessionTracker {
         }
         let player_name = match &actor {
             Actor::Local => self.effective_local_player_name(),
-            Actor::Party(key) => self.party_members.get(key).map(|p| &p.player_name).unwrap_or(key).clone(),
+            Actor::Party(id) => {
+                let Some(player) = self.players.get(id) else {
+                    return;
+                };
+                player.player_name.clone()
+            }
             Actor::Nearby(name) => name.clone(),
         };
         let player_key = player_name.to_ascii_lowercase();
@@ -4001,9 +4049,20 @@ impl SessionTracker {
                 && k.quality == normalized_quality
                 && k.quantity == quantity
         }) {
-            let pair = self.recent_dedupe.remove(i).and_then(|k| k.local_pair);
-            if let (Some(pair), Some(from)) = (pair, looted_from) {
-                self.zvz.reconcile_source(pair, from, source == LootSource::Chest, now_ms);
+            if let (Some(key), Some(from)) = (self.recent_dedupe.remove(i), looted_from) {
+                if let Some(pair) = key.local_pair {
+                    self.zvz
+                        .reconcile_source(pair, from, source == LootSource::Chest, now_ms);
+                } else if let Some(stack) = key.anonymous {
+                    self.zvz.record(
+                        &player_name,
+                        true,
+                        stack,
+                        from,
+                        source == LootSource::Chest,
+                        key.ts_ms,
+                    );
+                }
             }
             return;
         }
@@ -4011,6 +4070,7 @@ impl SessionTracker {
         self.recent_dedupe.push_back(RecentDedupeKey {
             inventory,
             local_pair: None,
+            anonymous: None,
             ts_ms: now_ms,
             player_key,
             item_id: clean_item_id.clone(),
@@ -4154,6 +4214,9 @@ impl SessionTracker {
             flags.session_changed = true;
         }
 
+        // HarvestFinished is the only non-inventory source without a world origin.
+        if !inventory && looted_from.is_none() { return; }
+
         // Update CombatLoot player row (merges same item_id + quality for clean display)
         // AND push to structured party_loot_feed for both local and teammate drops.
         let ts_utc = DateTime::<Utc>::from_timestamp_millis(now_ms)
@@ -4171,14 +4234,19 @@ impl SessionTracker {
             timestamp_utc: ts_utc.clone(),
         };
         if let (Some(from), Some(key)) = (looted_from, self.recent_dedupe.back_mut()) {
-            key.local_pair = self.zvz.record(
-                &player_name,
-                actor == Actor::Local,
-                stack.clone(),
-                from,
-                source == LootSource::Chest,
-                now_ms,
-            );
+            if inventory && (from.is_empty() || from == "Mob") && source != LootSource::Chest {
+                // Keep the unidentified inventory half in the short dedupe window only.
+                key.anonymous = Some(stack.clone());
+            } else {
+                key.local_pair = self.zvz.record(
+                    &player_name,
+                    actor == Actor::Local,
+                    stack.clone(),
+                    from,
+                    source == LootSource::Chest,
+                    now_ms,
+                );
+            }
         }
         let member_player_name = {
             let Some(member) = self.party_actor(actor) else {

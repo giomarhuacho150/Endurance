@@ -462,6 +462,12 @@ pub struct PhotonEventsConfig {
     pub ignored_debug_event_codes: Vec<i32>,
     pub join_response: JoinResponseMapping,
     pub change_cluster: ChangeClusterMapping,
+    #[serde(default = "default_leave")]
+    pub leave: SimpleEventMapping,
+    #[serde(default = "default_new_mob")]
+    pub new_mob: SimpleEventMapping,
+    #[serde(default = "default_combat_state")]
+    pub combat_state: SimpleEventMapping,
     pub new_character: NewCharacterMapping,
     #[serde(default)]
     pub character_equipment_changed: CharacterEquipmentChangedMapping,
@@ -506,6 +512,9 @@ impl Default for PhotonEventsConfig {
             ignored_debug_event_codes: Vec::new(),
             join_response: JoinResponseMapping::default(),
             change_cluster: ChangeClusterMapping::default(),
+            leave: default_leave(),
+            new_mob: default_new_mob(),
+            combat_state: default_combat_state(),
             new_character: NewCharacterMapping::default(),
             character_equipment_changed: CharacterEquipmentChangedMapping::default(),
             update_fame: UpdateFameMapping::default(),
@@ -678,4 +687,16 @@ pub fn first_item_ref(params: &ParameterMap, keys: &[u8]) -> Option<RawItemRef> 
         }
     }
     None
+}
+
+fn default_leave() -> SimpleEventMapping {
+    SimpleEventMapping { event_codes: vec![1] }
+}
+
+fn default_new_mob() -> SimpleEventMapping {
+    SimpleEventMapping { event_codes: vec![123] }
+}
+
+fn default_combat_state() -> SimpleEventMapping {
+    SimpleEventMapping { event_codes: vec![277] }
 }

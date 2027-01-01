@@ -729,9 +729,10 @@ fn tracker_syncs_party_and_tracks_combat_damage_healing_and_loot() {
     let updated = tracker.build_combat_loot_update(45_300);
     let member = |name| updated.party_members.iter().find(|p| p.player_name == name).unwrap();
     assert_eq!(tracker.build_live_session_payload(45_300).total_fame, 18);
-    assert_eq!(member("IronWall").fame, Some(12));
+    assert_eq!(member("Eldrin").fame, Some(18));
+    assert_eq!(member("IronWall").fame, None);
     assert_eq!(member("HolyLight").fame, None);
-    assert_eq!(member("HolyLight").estimated_fame, 10);
+    assert_eq!(member("HolyLight").estimated_fame, 0);
 
     // PartyDisbanded clears party state
     let disband = encode_albion_event(231, &[]);
@@ -1371,8 +1372,8 @@ fn looted_by_is_key_two_and_party_loot_never_increases_individual_totals() {
         .iter()
         .find(|m| m.player_name == "Ex0ntxz")
         .unwrap();
-    assert_eq!(member.looted_items.len(), 2);
-    assert_eq!(member.looted_items[1].quantity, 3);
+    assert_eq!(member.looted_items.len(), 1);
+    assert_eq!(member.looted_items[0].quantity, 3);
     tracker.process_message(
         &event(234, [(1, ByteArray(vec![2; 16]))]),
         21,
@@ -3028,7 +3029,10 @@ fn mid_party_silver_then_order_and_member_updates_do_not_admit_bystanders() {
     }
     assert!(!tracker.is_in_party());
     tracker.process_message(&event(237, [(1, Int(10000))]), 2, &catalog, &db);
-    assert!(tracker.is_in_party());
+    assert!(!tracker.is_in_party());
+    for name in ["Ally", "Moon", "Sun"] {
+        tracker.process_message(&event(232, [(0, Int(42)), (2, String(name.into()))]), 2, &catalog, &db);
+    }
     tracker.process_message(
         &event(
             233,
@@ -3062,7 +3066,7 @@ fn mid_party_silver_then_order_and_member_updates_do_not_admit_bystanders() {
     }
     let group = tracker.build_combat_loot_update(6);
     assert_eq!(group.party_member_count, 4);
-    assert_eq!(group.party_total_loot_silver, 361);
+    assert_eq!(group.party_total_loot_silver, 360);
     assert_eq!(tracker.build_live_session_payload(6).estimated_silver, 1);
     assert_eq!(
         tracker.build_live_session_payload(6).loot_bags.bags_opened,
@@ -3084,7 +3088,7 @@ fn lore_unlocks_never_reach_solo_or_group_loot_even_after_late_resolution() {
             SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
         for msg in [
             local_join(),
-            event(238, [(2, String("Scout".into()))]),
+            event(232, [(2, String("Scout".into()))]),
             world_drop(
                 "eldrinsilver",
                 "Boss",
@@ -3123,6 +3127,7 @@ fn distinct_bag_bursts_count_once_and_trash_is_localized_without_price_requests(
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     for msg in [
         local_join(),
+        event(232, [(2, String("Scout".into()))]),
         event(237, [(1, Int(500))]),
         event(98, [(0, Int(999)), (3, String("Boss".into()))]),
         event(99, [(0, Int(999))]),
@@ -3151,7 +3156,7 @@ fn late_numeric_catalog_prices_evicted_local_stacks_once_and_counts_true_relics(
     let cold = ItemCatalog::with_item_indices(vec![], HashMap::new(), CatalogSource::Fallback);
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     tracker.process_message(&local_join(), 0, &cold, &db);
-    tracker.process_message(&event(238, [(2, String("Scout".into()))]), 1, &cold, &db);
+    tracker.process_message(&event(232, [(2, String("Scout".into()))]), 1, &cold, &db);
     for ts in 2..302 {
         tracker.process_message(
             &world_drop("eldrinsilver", "Boss", Int(378), 2),
@@ -3210,7 +3215,7 @@ fn protocol18_int2array_equipment_event90_and_cold_catalog_weapon_upgrade() {
     tracker.set_local_player_hint(Some("Eldrin".into()));
     tracker.set_local_player_weapon_hint(Some("T8_2H_BOW_KEEPER".into()));
     tracker.process_message(&decoded[0], 100, &cold, &db);
-    tracker.process_message(&event(238, [(2, String("Ally".into()))]), 101, &cold, &db);
+    tracker.process_message(&event(232, [(2, String("Ally".into()))]), 101, &cold, &db);
     let before = tracker.build_combat_loot_update(102);
     let eldrin_before = before
         .party_members
@@ -3367,7 +3372,9 @@ fn party_sparse_health_and_equipment_columns_keep_their_slots() {
         let swap = event(90, [(0, Int(actor)), (2, IntArray(vec![index]))]);
         tracker.process_message(&swap, 120, &catalog, &db);
     }
-    assert!(tracker.build_combat_loot_update(121).party_members.iter().all(|m| m.weapon_id.is_none()));
+    let after = tracker.build_combat_loot_update(121);
+    assert_eq!(after.party_members[0].weapon_id.as_deref(), Some("T8_MAIN_MACE_HELL"));
+    assert!(after.party_members[1].weapon_id.is_none());
 }
 
 #[test]
@@ -3407,6 +3414,12 @@ fn setup_guide_requires_a_real_path_and_escapes_shell_syntax() {
     assert!(appimage.command_hint.unwrap().ends_with("\"squashfs-root/usr/bin/custom-name\""));
 }
 
+fn activate_zvz(tracker: &mut SessionTracker) {
+    tracker.zvz.set_controls(super::zvz::ZvzControls {
+        session_id: tracker.zvz.session_id.clone(), active: Some(true), ..Default::default()
+    });
+}
+
 fn zvz_pickup(looter: &str, from: &str, item: &str) -> PhotonMessage {
     use Protocol16Value::{Int, String};
     event(278, [
@@ -3421,6 +3434,7 @@ fn zvz_guild_and_alliance_across_parties_isolate_rats_and_late_rosters() {
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    activate_zvz(&mut tracker);
     tracker.zvz.configure(GuildContext {
         id: Some("guild-id".into()),
         name: Some("Snow".into()),
@@ -3472,6 +3486,7 @@ fn zvz_uses_live_affiliation_without_gameinfo_and_never_admits_blank_guilds() {
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    activate_zvz(&mut tracker);
     tracker.process_message(&zvz_pickup("Stranger", "Castle Chest", "T4_RUNE"), 0, &catalog, &db);
     assert!(tracker.zvz.snapshot().guild_loot.is_empty());
     let mut join = local_join();
@@ -3500,6 +3515,7 @@ fn zvz_combat_flags_are_automatic_15s_window_for_damage_healing_and_deaths() {
     use Protocol16Value::{Int, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    activate_zvz(&mut tracker);
     tracker.zvz.guild.roster.insert("scout".into());
     let loot = zvz_pickup("Scout", "Fallen", "T5_HEAD_PLATE_SET2");
     tracker.process_message(&event(29, [(0, Int(11)), (1, String("Fallen".into()))]), 0, &catalog, &db);
@@ -3547,6 +3563,7 @@ fn zvz_chest_bursts_combine_with_explicit_open_and_manual_corrections() {
     use Protocol16Value::Int;
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
+    activate_zvz(&mut tracker);
     tracker.zvz.guild.roster.insert("carrier".into());
     for (ts, id) in [(0, "T4_SKILLBOOK_NONTRADABLE"), (50, "T4_RUNE"), (100, "T5_TRASH")] {
         tracker.process_message(&zvz_pickup("Carrier", "CASTLE_CHEST", id), ts, &catalog, &db);
@@ -3596,6 +3613,7 @@ fn zvz_character_switch_drops_affiliations_and_rejects_late_officer_controls() {
     use Protocol16Value::String;
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    activate_zvz(&mut tracker);
     tracker.process_message(&local_join(), 0, &catalog, &db);
     tracker.zvz.local_affiliation(Some("West"), Some("W"));
     tracker.zvz.guild.roster.insert("carrier".into());
@@ -3624,7 +3642,7 @@ fn zvz_character_switch_drops_affiliations_and_rejects_late_officer_controls() {
     assert_eq!(current.scope, ZvzScope::Guild);
     assert_eq!(current.objectives, 0);
     assert!(current.guild_loot.is_empty());
-    assert_eq!(current.external_loot.len(), 1);
+    assert!(current.external_loot.is_empty());
 }
 
 #[test]
@@ -3667,6 +3685,7 @@ fn zvz_full_guild_and_other_allied_parties_survive_scope_round_trip_without_capp
     use super::zvz::{GuildContext, ZvzControls, ZvzScope};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+    activate_zvz(&mut tracker);
     tracker.zvz.configure(GuildContext {
         name: Some("Snow".into()),
         alliance: Some("West".into()),
@@ -3737,13 +3756,14 @@ fn heals_follow_the_caster_and_damage_follows_the_target_across_clusters() {
 }
 
 #[test]
-fn departed_member_keeps_shared_fame_until_reset() {
+fn departed_member_keeps_activity_without_local_fame_until_reset() {
     use Protocol16Value::{Long, String};
     let (catalog, db) = build_test_catalog_and_db();
     let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Americas);
     for msg in [
         local_join(),
         event(232, [(2, String("FZE".into()))]),
+        world_drop("FZE", "Boss", Long(366), 1),
         event(82, [(2, Long(100_000))]),
         event(234, [(2, String("FZE".into()))]),
     ] {
@@ -3751,7 +3771,7 @@ fn departed_member_keeps_shared_fame_until_reset() {
     }
     let snapshot = tracker.build_combat_loot_update(11);
     assert!(snapshot.party_members.iter().any(|m|
-        m.departed && m.player_name == "FZE" && m.estimated_fame == 10 && m.fame.is_none()
+        m.departed && m.player_name == "FZE" && m.estimated_fame == 0 && m.fame.is_none()
     ));
     tracker.reset_session(12);
     assert!(tracker.build_combat_loot_update(13).party_members.is_empty());
@@ -3789,6 +3809,7 @@ fn confirmed_green_chest_counts_once_for_solo_and_zvz_before_and_after_bursts() 
     let (catalog, db) = build_test_catalog_and_db();
     for before in [true, false] {
         let mut tracker = SessionTracker::new(PhotonEventsConfig::default(), AlbionServer::Europe);
+        activate_zvz(&mut tracker);
         let loot = zvz_pickup("Carrier", "TREASURE_CHEST", "T4_RUNE");
         tracker.zvz.guild.roster.insert("carrier".into());
         if before {
@@ -4041,6 +4062,7 @@ fn live_feed_keeps_overlap_and_all_pickups_for_audit() {
     tracker.process_message(&local_join(), 0, &catalog, &db);
     let take = event(62, [(0, Int(37439)), (3, Long(10_000))]);
     tracker.process_message(&take, 1, &catalog, &db);
+    tracker.process_message(&event(232, [(2, Protocol16Value::String("Scout".into()))]), 1, &catalog, &db);
     tracker.process_message(&event(237, [(1, Int(10_000))]), 2, &catalog, &db);
     assert_eq!(tracker.build_live_session_payload(2).estimated_silver, 1);
     assert_eq!(tracker.build_combat_loot_update(2).party_total_loot_silver, 1);
@@ -4188,3 +4210,5 @@ fn combat_stress() {
         assert!(ingest < 1000. && peak < 15.);
     }
 }
+
+mod nucleus;

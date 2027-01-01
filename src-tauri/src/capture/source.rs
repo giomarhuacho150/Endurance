@@ -15,8 +15,10 @@ use crate::core::config::AlbionServer;
 /// Strict Albion Online Photon UDP ports (100% passive listening only).
 pub const ALBION_PHOTON_PORTS: [u16; 3] = [5055, 5056, 5058];
 
-/// Kernel BPF filter restricting capture exclusively to Albion UDP ports.
-pub const ALBION_BPF_FILTER: &str = "udp and (port 5055 or port 5056 or port 5058)";
+mod ipv4;
+const LEASE_MS: i64 = 20_000;
+// Continuations lack ports. Check the first fragment and the reassembled datagram.
+pub const ALBION_BPF_FILTER: &str = "(udp and (port 5055 or port 5056 or port 5058)) or (ip proto 17 and (ip[6:2] & 0x1fff != 0))";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawUdpDatagram {
@@ -152,6 +154,7 @@ pub struct PcapPacketSource {
     selection: InterfaceSelection,
     last_poll_ms: i64,
     last_scan_ms: i64,
+    fragments: ipv4::Pool,
 }
 
 // Poll handles on one worker. A tunnel and its Ethernet uplink may both
@@ -164,7 +167,11 @@ struct InterfaceSelection {
 
 impl InterfaceSelection {
     fn accepts(&mut self, device: usize, now_ms: i64) -> bool {
-        if device != self.active && self.last_active.is_some_and(|ts| now_ms.saturating_sub(ts) < 3_000) {
+        if device != self.active
+            && self
+                .last_active
+                .is_some_and(|ts| now_ms.saturating_sub(ts) < LEASE_MS)
+        {
             return false;
         }
         self.active = device;
@@ -286,6 +293,7 @@ impl PcapPacketSource {
             selection: InterfaceSelection::default(),
             last_poll_ms: now,
             last_scan_ms: now,
+            fragments: ipv4::Pool::default(),
         })
     }
 
@@ -367,9 +375,8 @@ impl PacketSource for PcapPacketSource {
         if poll_interrupted(previous, now) {
             return Err(CaptureSourceError::NetworkChanged);
         }
-        if now.saturating_sub(self.last_scan_ms) >= 15_000
-            && self.selection.last_active.is_none_or(|ts| now.saturating_sub(ts) > 5_000)
-            && self.candidates[0].kind != AdapterKind::Any {
+        self.fragments.expire(now);
+        if now.saturating_sub(self.last_scan_ms) >= 5_000 {
             self.last_scan_ms = now;
             let current = capture_candidates(list_network_adapters()?, self.preferred.as_deref())?;
             if self.candidates != current {
@@ -379,16 +386,29 @@ impl PacketSource for PcapPacketSource {
         let mut accepted = None;
         let mut idle = true;
         for (index, device) in self.devices.iter_mut().enumerate() {
-            let frame = match device.read() {
+            let frame = match device.read(index, &mut self.fragments, now) {
                 Ok(frame) => frame,
                 // An unplugged secondary adapter must not kill an active feed.
-                Err(_) if index != self.selection.active && self.selection.last_active
-                    .is_some_and(|ts| now.saturating_sub(ts) < 3_000) => continue,
+                Err(_)
+                    if index != self.selection.active
+                        && self
+                            .selection
+                            .last_active
+                            .is_some_and(|ts| now.saturating_sub(ts) < LEASE_MS) =>
+                {
+                    continue
+                }
                 Err(error) => return Err(error),
             };
             if let Some(datagram) = frame {
                 idle = false;
-                if self.selection.accepts(index, now) {
+                let server = ALBION_PHOTON_PORTS.contains(&datagram.src_port);
+                if super::photon::envelope(&datagram.payload).is_none() {
+                    continue;
+                }
+                if (server && self.selection.accepts(index, now))
+                    || (!server && index == self.selection.active && accepted.is_none())
+                {
                     accepted = Some(datagram);
                 }
             }
@@ -401,7 +421,12 @@ impl PacketSource for PcapPacketSource {
 }
 
 impl InterfaceCapture {
-    fn read(&mut self) -> Result<Option<RawUdpDatagram>, CaptureSourceError> {
+    fn read(
+        &mut self,
+        index: usize,
+        fragments: &mut ipv4::Pool,
+        now: i64,
+    ) -> Result<Option<RawUdpDatagram>, CaptureSourceError> {
         #[cfg(not(windows))]
         let packet = match self.capture.next_packet() {
             Ok(packet) => {
@@ -426,7 +451,7 @@ impl InterfaceCapture {
             .saturating_mul(1000)
             .saturating_add(frame.micros / 1000);
         Ok(
-            extract_albion_udp_with_server_from_frame(self.datalink, frame.data).map(
+            extract(self.datalink, frame.data, Some((fragments, index, now))).map(
                 |(src_port, dst_port, payload, server_hint)| RawUdpDatagram {
                     src_port,
                     dst_port,
@@ -815,6 +840,14 @@ pub fn extract_albion_udp_with_server_from_frame(
     datalink: i32,
     frame: &[u8],
 ) -> Option<(u16, u16, Vec<u8>, Option<AlbionServer>)> {
+    extract(datalink, frame, None)
+}
+
+fn extract(
+    datalink: i32,
+    frame: &[u8],
+    pool: Option<(&mut ipv4::Pool, usize, i64)>,
+) -> Option<(u16, u16, Vec<u8>, Option<AlbionServer>)> {
     let (ethertype, ip_slice) = match datalink {
         1 => parse_ethernet_payload(frame)?,
         // DLT_NULL uses host byte order, DLT_LOOP uses big-endian.
@@ -844,7 +877,19 @@ pub fn extract_albion_udp_with_server_from_frame(
         276 => unwrap_vlan_tags(be16(frame, 0)?, frame.get(20..)?)?,
         _ => return None,
     };
+    let assembled;
     let (udp, ipv4_peers) = match ethertype {
+        0x0800 if be16(ip_slice, 6)? & 0x3fff != 0 => {
+            let (pool, device, now) = pool?;
+            assembled = pool.push(device, ip_slice, now)?;
+            (
+                assembled.as_slice(),
+                Some((
+                    ip_slice.get(12..16)?.try_into().ok()?,
+                    ip_slice.get(16..20)?.try_into().ok()?,
+                )),
+            )
+        }
         0x0800 => {
             let (src_ip, dst_ip, udp) = parse_ipv4_udp_with_addrs(ip_slice)?;
             (udp, Some((src_ip, dst_ip)))
@@ -947,8 +992,9 @@ mod interface_tests {
         assert!(selection.accepts(1, 123));
         assert!(!selection.accepts(2, 124));
         assert!(selection.accepts(1, 150));
-        assert!(selection.accepts(0, 3_151));
-        assert!(!selection.accepts(1, 3_152));
+        assert!(!selection.accepts(0, 3_151));
+        assert!(selection.accepts(0, 20_150));
+        assert!(!selection.accepts(1, 20_151));
     }
 
     #[test]

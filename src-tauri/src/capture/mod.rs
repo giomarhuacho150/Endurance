@@ -45,7 +45,11 @@ pub const EVENT_LISTENER_STATUS: &str = "endurance://listener-status";
 
 const DEBUG_LOG_FILENAME: &str = "endurance_events_debug.log";
 const MAX_DEBUG_LOG_BYTES: u64 = 5 * 1024 * 1024;
-const IDLE_DISCONNECT_TIMEOUT_MS: i64 = 45_000;
+const IDLE_DISCONNECT_TIMEOUT_MS: u64 = 15_000;
+
+fn server_timed_out(last_server_packet_utc: Option<i64>, now: i64) -> bool {
+    last_server_packet_utc.is_some_and(|last| now.abs_diff(last) >= IDLE_DISCONNECT_TIMEOUT_MS)
+}
 const FARMING_FLUSH_INTERVAL_MS: i64 = 10_000;
 const UI_INTERVAL: Duration = Duration::from_millis(250);
 const BUSY_UI_INTERVAL: Duration = Duration::from_millis(500);
@@ -809,7 +813,7 @@ fn run_capture_loop_with_source(
 
     let mut decoder = PhotonDecoder::new();
     let mut generation = tracker.lock().unwrap_or_else(|e| e.into_inner()).generation();
-    let mut last_packet_at_ms: Option<i64> = None;
+    let mut last_server_packet_utc: Option<i64> = None;
     let mut last_status_emit_ms: i64 = 0;
     let mut last_emit = Instant::now() - UI_INTERVAL;
     let mut batch_events = 0usize;
@@ -823,6 +827,45 @@ fn run_capture_loop_with_source(
         if stop_flag.stopped.load(Ordering::Acquire) {
             break;
         }
+        let utc = Utc::now().timestamp_millis();
+        decoder.expire(utc);
+        // Run even under continuous outbound, malformed or wrong-region traffic.
+        if server_timed_out(last_server_packet_utc, utc) {
+            last_server_packet_utc = None;
+            decoder.clear_fragments();
+            flush_farming_to_db(&tracker, &db, utc, true);
+            last_farming_flush_ms = utc;
+            tracker.lock().unwrap_or_else(|e| e.into_inner()).set_connected(false, utc);
+            let waiting = {
+                let mut st = status.write().unwrap_or_else(|e| e.into_inner());
+                st.state = ListenerConnectionState::Waiting;
+                st.clone()
+            };
+            let _ = app_handle.emit(EVENT_LISTENER_STATUS, &waiting);
+            pending_session_emit = true;
+            pending_combat_emit = true;
+        }
+        // Flush the previous batch before any early return from packet validation.
+        // One monotonic gate for packets, trailing idle polls and price corrections.
+        let interval = if batch_events >= BUSY_EVENTS_PER_BATCH { BUSY_UI_INTERVAL } else { UI_INTERVAL };
+        if last_emit.elapsed() >= interval {
+            batch_events = 0;
+            if pending_session_emit || pending_combat_emit || pending_status_snapshot {
+                pending_status_snapshot = false;
+                let snap = build_snapshot_now(&tracker, &status, Utc::now().timestamp_millis());
+                if pending_session_emit {
+                    let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
+                    pending_session_emit = false;
+                }
+                if pending_combat_emit {
+                    let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
+                    pending_combat_emit = false;
+                }
+                last_emit = Instant::now();
+                let _ = snapshot_tx.send(snap);
+            }
+        }
+
         match next {
             Ok(Some(datagram)) => {
                 let now_ms = datagram.timestamp_ms;
@@ -830,7 +873,7 @@ fn run_capture_loop_with_source(
                     adapter_id = source.adapter_id().to_owned();
                     decoder = PhotonDecoder::new();
                     let mut current = tracker.lock().unwrap_or_else(|e| e.into_inner());
-                    if last_packet_at_ms.is_some() {
+                    if last_server_packet_utc.take().is_some() {
                         current.flush_farming(&db, now_ms, true);
                         current.set_connected(false, now_ms);
                     }
@@ -855,9 +898,13 @@ fn run_capture_loop_with_source(
                     datagram.src_port,
                     datagram.dst_port,
                     &datagram.payload,
-                    now_ms,
+                    utc,
                 );
 
+                let inbound = source::ALBION_PHOTON_PORTS.contains(&datagram.src_port);
+                if messages.is_empty() || (!inbound && last_server_packet_utc.is_none()) {
+                    continue;
+                }
                 let debug_enabled = status
                     .read()
                     .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -877,10 +924,13 @@ fn run_capture_loop_with_source(
                     if guard.generation() != generation {
                         continue;
                     }
-                    if !guard.accept_region(datagram.server_hint, &messages) {
+                    if inbound && !guard.accept_capture_region(datagram.server_hint, &messages, utc, &db) {
                         continue;
                     }
-                    last_packet_at_ms = Some(now_ms);
+                    if !inbound && !guard.accept_region(datagram.server_hint, &messages) {
+                        continue;
+                    }
+                    if inbound { last_server_packet_utc = Some(utc); }
                     let repriced = std::mem::take(&mut guard.prices_changed);
                     let mut s_changed = repriced;
                     let mut c_changed = repriced;
@@ -966,7 +1016,7 @@ fn run_capture_loop_with_source(
                     batch_events = batch_events.saturating_add(events);
                     st.events_decoded = st.events_decoded.saturating_add(events as u64);
                     st.loot_events = st.loot_events.saturating_add(loot_events);
-                    st.last_packet_at_ms = Some(now_ms);
+                    st.last_packet_at_ms = last_server_packet_utc;
                     pending_session_emit |= mismatch_changed;
                     player_changed || mismatch_changed || prev_state != next_state
                         || now_ms.saturating_sub(last_status_emit_ms) >= 2_000
@@ -979,43 +1029,12 @@ fn run_capture_loop_with_source(
                 }
             }
             Ok(None) => {
-                let now_ms = Utc::now().timestamp_millis();
                 let repriced = std::mem::take(
                     &mut tracker.lock().unwrap_or_else(|e| e.into_inner()).prices_changed,
                 );
                 pending_session_emit |= repriced;
                 pending_combat_emit |= repriced;
 
-                // Periodic idle check: transition back to Waiting if Albion stopped sending packets.
-                if let Some(last_ts) = last_packet_at_ms {
-                    if now_ms.saturating_sub(last_ts) > IDLE_DISCONNECT_TIMEOUT_MS {
-                        let was_connected = {
-                            let mut st = status
-                                .write()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner());
-                            if st.state == ListenerConnectionState::Connected {
-                                st.state = ListenerConnectionState::Waiting;
-                                true
-                            } else {
-                                false
-                            }
-                        };
-                        if was_connected {
-                            decoder = PhotonDecoder::new();
-                            last_packet_at_ms = None;
-                            flush_farming_to_db(&tracker, &db, now_ms, true);
-                            last_farming_flush_ms = now_ms;
-                            tracker
-                                .lock()
-                                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                                .set_connected(false, now_ms);
-                            pending_session_emit = true;
-                            pending_combat_emit = true;
-                            let st = status.read().unwrap_or_else(|e| e.into_inner()).clone();
-                            let _ = app_handle.emit(EVENT_LISTENER_STATUS, &st);
-                        }
-                    }
-                }
             }
             Err(err) => {
                 stop_flag.install(None);
@@ -1023,25 +1042,6 @@ fn run_capture_loop_with_source(
             }
         }
 
-        // One monotonic gate for packets, trailing idle polls and price corrections.
-        let interval = if batch_events >= BUSY_EVENTS_PER_BATCH { BUSY_UI_INTERVAL } else { UI_INTERVAL };
-        if last_emit.elapsed() >= interval {
-            batch_events = 0;
-            if pending_session_emit || pending_combat_emit || pending_status_snapshot {
-                pending_status_snapshot = false;
-                let snap = build_snapshot_now(&tracker, &status, Utc::now().timestamp_millis());
-                if pending_session_emit {
-                    let _ = app_handle.emit(EVENT_LIVE_SESSION, &snap.session);
-                    pending_session_emit = false;
-                }
-                if pending_combat_emit {
-                    let _ = app_handle.emit(EVENT_COMBAT_LOOT_UPDATE, &snap.combat_loot);
-                    pending_combat_emit = false;
-                }
-                last_emit = Instant::now();
-                let _ = snapshot_tx.send(snap);
-            }
-        }
     }
     stop_flag.install(None);
     Ok(())

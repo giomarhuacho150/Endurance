@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, HashMap};
 
 /// Maximum size for a single reassembled Photon fragmented message (2 MiB safety cap).
 const MAX_FRAGMENT_TOTAL_LEN: usize = 2 * 1024 * 1024;
-/// Maximum concurrent incomplete fragment assemblies tracked in memory.
-const MAX_ACTIVE_FRAGMENT_ASSEMBLIES: usize = 256;
+// Reserve 64 assemblies and 4 MiB for IPv4, including in helper mode.
+const MAX_ACTIVE_FRAGMENT_ASSEMBLIES: usize = 192;
 /// Also bound the aggregate while many large assemblies are incomplete.
-const MAX_BUFFERED_FRAGMENT_BYTES: usize = 32 * 1024 * 1024;
-/// Expiry window for incomplete fragment buffers (30 seconds).
-const FRAGMENT_TTL_MS: i64 = 30_000;
+const MAX_BUFFERED_FRAGMENT_BYTES: usize = 12 * 1024 * 1024;
+/// Expiry window for incomplete fragment buffers (15 seconds).
+const FRAGMENT_TTL_MS: i64 = 15_000;
 /// Maximum recursion depth for nested Photon containers.
 const MAX_PROTOCOL_DEPTH: usize = 16;
 
@@ -183,7 +183,8 @@ struct FragmentKey {
 #[derive(Debug)]
 struct FragmentAssembly {
     fragment_count: usize,
-    ranges: HashMap<usize, std::ops::Range<usize>>,
+    ranges: Vec<Option<std::ops::Range<usize>>>,
+    received: usize,
     buffer: Vec<u8>,
     created_at_ms: i64,
 }
@@ -192,6 +193,7 @@ struct FragmentAssembly {
 #[derive(Debug, Default)]
 pub struct PhotonDecoder {
     pub commands_decoded: u64,
+    last_sweep: Option<i64>,
     fragments: HashMap<FragmentKey, FragmentAssembly>,
 }
 
@@ -208,6 +210,14 @@ impl PhotonDecoder {
         self.fragments.len()
     }
 
+    pub(super) fn expire(&mut self, now: i64) {
+        if self.last_sweep.is_none_or(|t| now.abs_diff(t) >= 1000) {
+            self.last_sweep = Some(now);
+            self.fragments
+                .retain(|_, a| now.abs_diff(a.created_at_ms) < FRAGMENT_TTL_MS as u64);
+        }
+    }
+
     /// Decodes a single Photon UDP payload into zero or more Photon messages.
     /// Malformed or encrypted packets are skipped safely without panicking.
     pub fn decode_udp_payload(
@@ -218,29 +228,21 @@ impl PhotonDecoder {
         now_ms: i64,
     ) -> Vec<PhotonMessage> {
         let mut out = Vec::new();
-        let Some((header, mut commands)) = payload.split_first_chunk::<12>() else { return out };
-        let [peer_hi, peer_lo, flags, count, _, _, _, _, a, b, c, d] = *header;
-        let peer_id = u16::from_be_bytes([peer_hi, peer_lo]);
-        if flags == 0x01 || count == 0 {
+        self.expire(now_ms);
+        let Some((header, mut commands)) = envelope(payload) else {
             return out;
-        }
-        if flags == 0xcc {
-            let Some((checksum, rest)) = commands.split_first_chunk::<4>() else { return out };
-            // Photon includes a zeroed CRC field and omits the final IEEE XOR.
-            let mut crc = crc32fast::Hasher::new();
-            crc.update(header);
-            crc.update(&[0; 4]);
-            crc.update(rest);
-            if (!crc.finalize()).to_be_bytes() != *checksum {
-                return out;
-            }
-            commands = rest;
-        }
+        };
+        let [peer_hi, peer_lo, _, count, _, _, _, _, a, b, c, d] = *header;
+        let peer_id = u16::from_be_bytes([peer_hi, peer_lo]);
         for _ in 0..count {
-            let Some(header) = commands.first_chunk::<12>() else { break };
+            let Some(header) = commands.first_chunk::<12>() else {
+                break;
+            };
             let [kind, channel_id, _, _, l0, l1, l2, l3, ..] = *header;
             let len = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
-            let Some((command, rest)) = commands.split_at_checked(len) else { break };
+            let Some((command, rest)) = commands.split_at_checked(len) else {
+                break;
+            };
             let Some(body) = command.get(12..) else { break };
             commands = rest;
             self.commands_decoded = self.commands_decoded.saturating_add(1);
@@ -250,9 +252,14 @@ impl PhotonDecoder {
                 8 | 11 => {
                     let mut reader = Cursor::new(body);
                     let (Some(start_seq_num), Some(count), Some(number), Some(total), Some(offset)) = (
-                        reader.read_i32(), reader.read_i32(), reader.read_i32(),
-                        reader.read_i32(), reader.read_i32(),
-                    ) else { continue };
+                        reader.read_i32(),
+                        reader.read_i32(),
+                        reader.read_i32(),
+                        reader.read_i32(),
+                        reader.read_i32(),
+                    ) else {
+                        continue;
+                    };
                     self.ingest_fragment(
                         FragmentKey {
                             challenge: [a, b, c, d],
@@ -262,8 +269,15 @@ impl PhotonDecoder {
                             channel_id,
                             start_seq_num,
                         },
-                        count, number, total, offset, reader.buf, now_ms,
-                    ).as_deref().and_then(decode_photon_message)
+                        count,
+                        number,
+                        total,
+                        offset,
+                        reader.buf,
+                        now_ms,
+                    )
+                    .as_deref()
+                    .and_then(decode_photon_message)
                 }
                 _ => None,
             };
@@ -307,25 +321,47 @@ impl PhotonDecoder {
         if data.is_empty() || frag_cnt > total_len {
             return None;
         }
-        if self.fragments.get(&key).is_some_and(|a| now_ms.abs_diff(a.created_at_ms) > FRAGMENT_TTL_MS as u64) {
+        if self
+            .fragments
+            .get(&key)
+            .is_some_and(|a| now_ms.abs_diff(a.created_at_ms) >= FRAGMENT_TTL_MS as u64)
+        {
             self.fragments.remove(&key);
         }
         if !self.fragments.contains_key(&key) {
-            self.fragments.retain(|_, asm| now_ms.abs_diff(asm.created_at_ms) <= FRAGMENT_TTL_MS as u64);
-            let mut buffered = self.fragments.values().fold(total_len, |n, asm| n.saturating_add(asm.buffer.len()));
-            while self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES || buffered > MAX_BUFFERED_FRAGMENT_BYTES {
-                let oldest = self.fragments.iter().min_by_key(|(_, asm)| asm.created_at_ms).map(|(key, _)| *key)?;
+            let size = |bytes, count| {
+                bytes + count * std::mem::size_of::<Option<std::ops::Range<usize>>>()
+            };
+            let mut buffered = self
+                .fragments
+                .values()
+                .fold(size(total_len, frag_cnt), |n, a| {
+                    n + size(a.buffer.len(), a.fragment_count)
+                });
+            while self.fragments.len() >= MAX_ACTIVE_FRAGMENT_ASSEMBLIES
+                || buffered > MAX_BUFFERED_FRAGMENT_BYTES
+            {
+                let oldest = self
+                    .fragments
+                    .iter()
+                    .min_by_key(|(_, asm)| asm.created_at_ms)
+                    .map(|(key, _)| *key)?;
                 let removed = self.fragments.remove(&oldest)?;
-                buffered = buffered.saturating_sub(removed.buffer.len());
+                buffered =
+                    buffered.saturating_sub(size(removed.buffer.len(), removed.fragment_count));
             }
         }
 
-        let entry = self.fragments.entry(key).or_insert_with(|| FragmentAssembly {
-            fragment_count: frag_cnt,
-            ranges: HashMap::with_capacity(frag_cnt),
-            buffer: vec![0u8; total_len],
-            created_at_ms: now_ms,
-        });
+        let entry = self
+            .fragments
+            .entry(key)
+            .or_insert_with(|| FragmentAssembly {
+                fragment_count: frag_cnt,
+                ranges: vec![None; frag_cnt],
+                received: 0,
+                buffer: vec![0u8; total_len],
+                created_at_ms: now_ms,
+            });
 
         if entry.buffer.len() != total_len || entry.fragment_count != frag_cnt {
             self.fragments.remove(&key);
@@ -333,19 +369,20 @@ impl PhotonDecoder {
         }
 
         let range = frag_off..frag_off.checked_add(data.len())?;
-        if let Some(old) = entry.ranges.get(&frag_num) {
+        if let Some(old) = entry.ranges[frag_num].as_ref() {
             if old != &range || entry.buffer.get(range) != Some(data) {
                 self.fragments.remove(&key);
             }
             return None;
         }
         entry.buffer.get_mut(range.clone())?.copy_from_slice(data);
-        entry.ranges.insert(frag_num, range);
+        entry.ranges[frag_num] = Some(range);
+        entry.received += 1;
 
-        if entry.ranges.len() == entry.fragment_count {
+        if entry.received == entry.fragment_count {
             let mut end = 0;
             for i in 0..frag_cnt {
-                let r = entry.ranges.get(&i)?;
+                let r = entry.ranges[i].as_ref()?;
                 if r.start != end {
                     self.fragments.remove(&key);
                     return None;
@@ -360,6 +397,51 @@ impl PhotonDecoder {
         }
         None
     }
+}
+
+// Check the complete envelope before admitting any command to the fragment cache.
+pub(super) fn envelope(payload: &[u8]) -> Option<(&[u8; 12], &[u8])> {
+    let (header, mut commands) = payload.split_first_chunk::<12>()?;
+    if header[3] == 0 {
+        return None;
+    }
+    match header[2] {
+        0 => {}
+        0xcc => {
+            let (checksum, rest) = commands.split_first_chunk::<4>()?;
+            // Photon includes a zeroed CRC field and omits the final IEEE XOR.
+            let mut crc = crc32fast::Hasher::new();
+            crc.update(header);
+            crc.update(&[0; 4]);
+            crc.update(rest);
+            if (!crc.finalize()).to_be_bytes() != *checksum {
+                return None;
+            }
+            commands = rest;
+        }
+        _ => return None,
+    }
+    let mut tail = commands;
+    for _ in 0..header[3] {
+        let len = u32::from_be_bytes(tail.get(4..8)?.try_into().ok()?) as usize;
+        if len < 12 {
+            return None;
+        }
+        tail = tail.get(len..)?;
+    }
+    tail.is_empty().then_some((header, commands))
+}
+
+fn ordinal(params: &ParameterMap, key: u8, legacy: u8) -> Option<i32> {
+    use Protocol16Value::*;
+    let code = match params.get(&key) {
+        None => i16::from(legacy),
+        Some(Byte(v)) => i16::from(*v),
+        Some(Short(v)) => *v,
+        Some(Int(v)) => i16::try_from(*v).ok()?,
+        _ => return None,
+    };
+    Some(i32::from(code))
 }
 
 /// Require an exact table boundary so a Protocol16 count cannot look like empty Protocol18.
@@ -379,10 +461,7 @@ fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
         2 | 6 => {
             let op_code = reader.read_u8()?;
             let parameters = params(&mut reader)?;
-            let albion_code = parameters
-                .get(&253)
-                .and_then(Protocol16Value::as_i32)
-                .unwrap_or_else(|| i32::from(op_code));
+            let albion_code = ordinal(&parameters, 253, op_code)?;
             Some(PhotonMessage::OperationRequest {
                 op_code,
                 albion_code,
@@ -396,10 +475,7 @@ fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
             let debug_val = if v18 { reader.typed18(0)? } else { read_typed_value(&mut reader, 0)? };
             let debug_message = debug_val.as_str().map(ToOwned::to_owned);
             let parameters = params(&mut reader)?;
-            let albion_code = parameters
-                .get(&253)
-                .and_then(Protocol16Value::as_i32)
-                .unwrap_or_else(|| i32::from(op_code));
+            let albion_code = ordinal(&parameters, 253, op_code)?;
             Some(PhotonMessage::OperationResponse {
                 op_code,
                 albion_code,
@@ -412,10 +488,7 @@ fn decode_body(msg_type: u8, data: &[u8], v18: bool) -> Option<PhotonMessage> {
         4 => {
             let event_code = reader.read_u8()?;
             let parameters = params(&mut reader)?;
-            let albion_code = parameters
-                .get(&252)
-                .and_then(Protocol16Value::as_i32)
-                .unwrap_or_else(|| i32::from(event_code));
+            let albion_code = ordinal(&parameters, 252, event_code)?;
             Some(PhotonMessage::EventData {
                 event_code,
                 albion_code,

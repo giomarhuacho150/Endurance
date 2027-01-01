@@ -15,9 +15,7 @@
     <img src="https://img.shields.io/badge/Discord-Unirse%20a%20la%20comunidad-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord de Endurance" />
   </a>
 </p>
-> [!WARNING]
-> **Versión Beta activa (`v0.9.0-beta.2` — rumbo a `v1.0.0`)**  
-> Endurance ya es funcional en escritorio y web, pero **aún contiene errores en corrección** detectados en pruebas en vivo (especialmente en el conteo de daño/curación/fama de compañeros en grupo y en algunos totales de la auditoría de cofre). Si encuentras un fallo o quieres sugerir un contenido nuevo, compártelo en el [Discord de la comunidad](https://discord.gg/6tNR5xNu7Y).
+
 <p>
   <img src="https://img.shields.io/badge/Tauri%20v2-Rust%20%2B%20React-f59e0b?style=flat-square&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Plataformas-Windows%20%7C%20Linux%20%7C%20Web-6366f1?style=flat-square" alt="Plataformas" />

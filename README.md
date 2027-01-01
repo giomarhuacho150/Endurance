@@ -11,6 +11,8 @@
   </a>
   <a href="https://endurance-a87.pages.dev">
     <img src="https://img.shields.io/badge/Probar%20Versi%C3%B3n%20Web-Abrir%20ahora-10b981?style=for-the-badge&logo=cloudflarepages&logoColor=white" alt="Probar Versión Web" />
+  <a href="https://discord.gg/6tNR5xNu7Y">
+    <img src="https://img.shields.io/badge/Discord-Unirse%20a%20la%20comunidad-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Discord de Endurance" />
   </a>
 </p>
 

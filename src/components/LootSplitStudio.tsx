@@ -35,7 +35,6 @@ import {
     type SplitReceiptData,
 } from "../lib/splitReceipt";
 import { api, copyToClipboard, exportFolderNotice } from "../lib/tauri";
-import { isTauriRuntime } from "../lib/webAdapter.ts";
 import { personalLoot } from "../lib/zvz";
 import { createZvZParty, exampleChest } from "../lib/zvzExample";
 import type {
@@ -1587,14 +1586,7 @@ function StudioDraft({
                                             key={kind}
                                             type="button"
                                             aria-live="polite"
-                                            disabled={!valid || busy || done || (png && !isTauriRuntime())}
-                                            title={
-                                                png && !isTauriRuntime()
-                                                    ? es
-                                                        ? "Disponible en la app de escritorio"
-                                                        : "Available in the desktop app"
-                                                    : undefined
-                                            }
+                                            disabled={!valid || busy || done}
                                             onClick={() => void exportReceipt(kind)}
                                             className={
                                                 "flex min-h-10 flex-1 items-center justify-center rounded-lg px-2 py-1 text-xs font-semibold 2xl:text-[13px] " +

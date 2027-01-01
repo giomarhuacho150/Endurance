@@ -61,7 +61,7 @@ interface DropdownRect {
     width: number;
 }
 
-const TIERS = [4, 5, 6, 7, 8] as const;
+const TIERS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
 const ENCHANTS = [0, 1, 2, 3, 4] as const;
 const CRAFT_QUALITIES = [0, 1, 2, 3, 4] as const;
 const QUICK_QUANTITIES = [1, 10, 50] as const;
@@ -1047,8 +1047,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
     const syncRecipes = (
         <button
             type="button"
-            disabled={syncingRecipes || !isTauri}
-            title={!isTauri ? tr("Disponible en la app de escritorio", "Available in the desktop app") : undefined}
+            disabled={syncingRecipes}
             onClick={handleSyncFullRecipes}
             className={craftAction + " flex items-center gap-2 rounded-lg px-3 py-2 text-xs"}
         >
@@ -1484,17 +1483,17 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                                     : tr("Sin receta disponible", "No recipe available")}
                             </h3>
                             <p>
-                                {isTauri
+                                {calculationFailed
                                     ? tr(
-                                          "Prueba otro objeto o actualiza las recetas.",
-                                          "Try another item or update recipes.",
+                                          "Revisa los precios y parámetros del cálculo.",
+                                          "Check the prices and calculation settings.",
                                       )
                                     : tr(
-                                          "Las recetas offline están disponibles en la app de escritorio.",
-                                          "Offline recipes are available in the desktop app.",
+                                          "No hay una receta verificada para este objeto.",
+                                          "No verified recipe is available for this item.",
                                       )}
                             </p>
-                            {syncRecipes}
+                            {isTauri && syncRecipes}
                         </>
                     )}
                 </div>
@@ -2123,7 +2122,7 @@ export const CraftingCalculator = memo(function CraftingCalculator({
                                 displayRecipe.bonus_city &&
                                 " · " + tr("Especialidad de ", "Specialty in ") + displayRecipe.bonus_city}
                         </span>
-                        {syncRecipes}
+                        {isTauri && syncRecipes}
                     </div>
                 </div>
             </section>

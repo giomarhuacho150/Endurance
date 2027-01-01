@@ -904,14 +904,6 @@ export function CombatLootView({
     const openOfficerStudio = useCallback(
         (snapshot: ZvzSnapshot, review: boolean, sample: boolean) => {
             if (sample) {
-                if (!isTauri) {
-                    onNotify(
-                        isEs
-                            ? "El reparto avanzado de botín está disponible en la app de escritorio."
-                            : "Advanced loot splitting is available in the desktop app.",
-                    );
-                    return;
-                }
                 setSplit(ctaChest(language, snapshot, review));
                 return;
             }
@@ -2017,14 +2009,6 @@ export function CombatLootView({
                         language={language}
                         {...example}
                         onSplit={review => {
-                            if (!isTauri) {
-                                onNotify(
-                                    isEs
-                                        ? "El reparto avanzado de botín está disponible en la app de escritorio."
-                                        : "Advanced loot splitting is available in the desktop app.",
-                                );
-                                return;
-                            }
                             openSplit(true, review);
                         }}
                     />

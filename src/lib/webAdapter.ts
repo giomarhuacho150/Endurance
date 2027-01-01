@@ -1,5 +1,5 @@
 import { listen as tauriListen } from "@tauri-apps/api/event";
-import type { AlbionServer, AppConfig, Language } from "../types/endurance";
+import type { AlbionServer, AppConfig, CatalogItem, Language, NewsBodyBlock } from "../types/endurance";
 
 export const DESKTOP_RELEASES_URL = "https://github.com/giomarhuacho150/Endurance/releases/latest";
 export const WEB_CONFIG_KEY = "endurance.web.config.v1";
@@ -108,50 +108,32 @@ function isAlbionServer(value: unknown): value is AlbionServer {
     return value === "americas" || value === "europe" || value === "asia";
 }
 
-const WEB_CATALOG = [
-    ["MAIN_SWORD", "Broadsword", "Espada", "weapons"],
-    ["2H_CLAYMORE", "Claymore", "Claymore", "weapons"],
-    ["2H_AXE", "Greataxe", "Hacha de batalla", "weapons"],
-    ["2H_BOW", "Warbow", "Arco de guerra", "weapons"],
-    ["2H_CROSSBOW", "Heavy Crossbow", "Ballesta pesada", "weapons"],
-    ["2H_FIRESTAFF", "Fire Staff", "Bastón de fuego", "weapons"],
-    ["2H_HOLYSTAFF", "Great Holy Staff", "Gran bastón sagrado", "weapons"],
-    ["2H_NATURESTAFF", "Great Nature Staff", "Gran bastón de naturaleza", "weapons"],
-    ["2H_CURSEDSTAFF", "Great Cursed Staff", "Gran bastón maldito", "weapons"],
-    ["ARMOR_CLOTH_SET1", "Scholar Robe", "Túnica de erudito", "armor"],
-    ["HEAD_CLOTH_SET1", "Scholar Cowl", "Capucha de erudito", "armor"],
-    ["SHOES_CLOTH_SET1", "Scholar Sandals", "Sandalias de erudito", "armor"],
-    ["ARMOR_LEATHER_SET1", "Assassin Jacket", "Chaqueta de asesino", "armor"],
-    ["ARMOR_PLATE_SET1", "Soldier Armor", "Armadura de soldado", "armor"],
-    ["CAPE", "Cape", "Capa", "accessories"],
-    ["BAG", "Bag", "Bolsa", "accessories"],
-    ["MOUNT_HORSE", "Horse", "Caballo", "mounts"],
-    ["ORE", "Ore", "Mineral", "resources"],
-    ["WOOD", "Wood", "Madera", "resources"],
-    ["HIDE", "Hide", "Piel", "resources"],
-    ["FIBER", "Fiber", "Fibra", "resources"],
-    ["ROCK", "Rock", "Roca", "resources"],
-    ["MEAL_STEW", "Beef Stew", "Estofado de ternera", "consumables_tools"],
-    ["POTION_HEAL", "Healing Potion", "Poción de curación", "consumables_tools"],
-] as const;
+const WEB_CATALOG_ASSET = "/assets/albion-catalog.json.gz";
+let cachedWebCatalog: CatalogItem[] | null = null;
+let catalogLoad: Promise<CatalogItem[]> | null = null;
 
-function webCatalogItems() {
-    return [4, 5, 6, 7, 8].flatMap(tier =>
-        WEB_CATALOG.map(([suffix, nameEn, nameEs, category]) => ({
-            item_id: `T${tier}_${suffix}`,
-            name_en: `${nameEn} (${tier})`,
-            name_es: `${nameEs} (${tier})`,
-            category,
-            tier,
-            supports_quality: category !== "resources",
-            supports_enchantment: category !== "resources",
-            max_enchantment: category === "resources" ? 1 : 4,
-        })),
-    );
+async function loadWebCatalog(): Promise<CatalogItem[]> {
+    if (cachedWebCatalog) return cachedWebCatalog;
+    if (catalogLoad) return catalogLoad;
+    catalogLoad = (async () => {
+        const response = await fetch(WEB_CATALOG_ASSET);
+        if (!response.ok || !response.body) throw new Error(`Catálogo local no disponible (${response.status}).`);
+        const catalog = response.headers.get("content-encoding")?.toLowerCase().includes("gzip")
+            ? ((await response.json()) as CatalogItem[])
+            : ((await new Response(
+                  response.body.pipeThrough(new DecompressionStream("gzip")),
+              ).json()) as CatalogItem[]);
+        if (!Array.isArray(catalog) || !catalog.length) throw new Error("El catálogo local está vacío.");
+        cachedWebCatalog = catalog;
+        return cachedWebCatalog;
+    })().finally(() => {
+        catalogLoad = null;
+    });
+    return catalogLoad;
 }
 
 function findWebCatalogItem(itemId: string) {
-    return webCatalogItems().find(item => item.item_id.toLowerCase() === itemId.toLowerCase());
+    return cachedWebCatalog?.find(item => item.item_id.toLowerCase() === itemId.toLowerCase());
 }
 
 function persistConfig(config: AppConfig): AppConfig {
@@ -198,30 +180,306 @@ function asText(value: unknown): string {
     return typeof value === "string" ? value : "";
 }
 
-function cleanNewsText(value: unknown): string {
-    return asText(value)
-        .replace(/\[img\][\s\S]*?\[\/img\]/gi, " ")
-        .replace(/<br\s*\/?>|<\/?(?:p|div|li|h[1-6])\b[^>]*>/gi, " ")
-        .replace(/<[^>]*>/g, "")
-        .replace(/\[(?:\/?[a-z][^\]]*|\*)\]/gi, " ")
-        .replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {
-            const named: Record<string, string> = {
-                amp: "&",
-                lt: "<",
-                gt: ">",
-                quot: '"',
-                apos: "'",
-                nbsp: " ",
-            };
-            if (code[0] !== "#") return named[code.toLowerCase()] ?? entity;
-            const point =
-                code[1]?.toLowerCase() === "x"
-                    ? Number.parseInt(code.slice(2), 16)
-                    : Number.parseInt(code.slice(1), 10);
-            return Number.isFinite(point) ? String.fromCodePoint(point) : entity;
+function field(value: any, ...keys: string[]) {
+    for (const key of keys) {
+        if (value?.[key] !== undefined && value[key] !== null) return value[key];
+    }
+    return undefined;
+}
+
+function normalizePlayerCombats(kills: any[], deaths: any[]) {
+    const seen = new Set<number>();
+    return [...kills.map(event => [event, "kill"] as const), ...deaths.map(event => [event, "death"] as const)]
+        .flatMap(([event, outcome]) => {
+            const eventId = asNumber(field(event, "EventId", "eventId", "event_id"));
+            if (!eventId || seen.has(eventId)) return [];
+            seen.add(eventId);
+            const killer = field(event, "Killer", "killer") ?? {};
+            const victim = field(event, "Victim", "victim") ?? {};
+            const player = outcome === "kill" ? killer : victim;
+            const opponent = outcome === "kill" ? victim : killer;
+            const playerEquipment = field(player, "Equipment", "equipment") ?? {};
+            const opponentEquipment = field(opponent, "Equipment", "equipment") ?? {};
+            const inventory = field(victim, "Inventory", "inventory") ?? [];
+            const participants = field(event, "Participants", "participants") ?? [];
+            const groupMembers = field(event, "GroupMembers", "groupMembers", "group_members") ?? [];
+            const playerWeapon = field(field(playerEquipment, "MainHand", "main_hand"), "Type", "type", "item_type");
+            const opponentWeapon = field(
+                field(opponentEquipment, "MainHand", "main_hand"),
+                "Type",
+                "type",
+                "item_type",
+            );
+            return [
+                {
+                    event_id: eventId,
+                    timestamp: asText(field(event, "TimeStamp", "timestamp")),
+                    outcome,
+                    opponent_name: asText(field(opponent, "Name", "name")),
+                    opponent_guild: asText(field(opponent, "GuildName", "guildName", "guild_name")),
+                    opponent_alliance: asText(
+                        field(opponent, "AllianceTag", "allianceTag", "AllianceName", "allianceName", "alliance_name"),
+                    ),
+                    player_weapon: playerWeapon ? asText(playerWeapon) : null,
+                    player_weapon_quality:
+                        asNumber(field(field(playerEquipment, "MainHand", "main_hand"), "Quality", "quality")) || 1,
+                    opponent_weapon: opponentWeapon ? asText(opponentWeapon) : null,
+                    opponent_weapon_quality:
+                        asNumber(field(field(opponentEquipment, "MainHand", "main_hand"), "Quality", "quality")) || 1,
+                    player_item_power: asNumber(
+                        field(player, "AverageItemPower", "averageItemPower", "average_item_power"),
+                    ),
+                    opponent_item_power: asNumber(
+                        field(opponent, "AverageItemPower", "averageItemPower", "average_item_power"),
+                    ),
+                    fame: asNumber(
+                        field(event, "TotalVictimKillFame", "totalVictimKillFame", "total_victim_kill_fame"),
+                    ),
+                    participants_count:
+                        asNumber(field(event, "numberOfParticipants", "NumberOfParticipants", "participants_count")) ||
+                        participants.length ||
+                        groupMembers.length,
+                    reported_participants: asNumber(
+                        field(event, "numberOfParticipants", "NumberOfParticipants", "reported_participants"),
+                    ),
+                    assists: [],
+                    group_members: groupMembers,
+                    player_equipment: playerEquipment,
+                    opponent_equipment: opponentEquipment,
+                    victim_inventory: Array.isArray(inventory)
+                        ? inventory.filter(Boolean).map((item: any) => ({
+                              type_id: asText(field(item, "Type", "type", "item_type", "type_id")),
+                              name_es: "",
+                              name_en: "",
+                              quality: asNumber(field(item, "Quality", "quality")),
+                              count: asNumber(field(item, "Count", "count")),
+                          }))
+                        : [],
+                    estimated_gear_value: 0,
+                },
+            ];
         })
+        .sort((a, b) => b.timestamp.localeCompare(a.timestamp) || b.event_id - a.event_id);
+}
+
+function decodeNewsEntities(text: string): string {
+    return text.replace(/&(#x[\da-f]+|#\d+|amp|lt|gt|quot|apos|nbsp);/gi, (entity, code: string) => {
+        const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+        if (code[0] !== "#") return named[code.toLowerCase()] ?? entity;
+        const point =
+            code[1]?.toLowerCase() === "x" ? Number.parseInt(code.slice(2), 16) : Number.parseInt(code.slice(1), 10);
+        return Number.isFinite(point) ? String.fromCodePoint(point) : entity;
+    });
+}
+
+function isEmbeddedMediaUrl(value: string): boolean {
+    const url = value.trim().toLowerCase();
+    return (
+        /\.(?:mp4|webm|m4v|mov|m3u8)(?:[?#]|$)/.test(url) ||
+        /(?:^|\/\/|\.)(?:youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com)(?:[/?#]|$)/.test(url)
+    );
+}
+
+function stripEmbeddedMediaJson(value: string): string {
+    let output = "";
+    let cursor = 0;
+    while (cursor < value.length) {
+        const start = value.indexOf("{", cursor);
+        if (start < 0) break;
+        let depth = 0;
+        let quoted = false;
+        let escaped = false;
+        let end = -1;
+        for (let index = start; index < value.length; index++) {
+            const char = value[index];
+            if (quoted) {
+                if (escaped) escaped = false;
+                else if (char === "\\") escaped = true;
+                else if (char === '"') quoted = false;
+                continue;
+            }
+            if (char === '"') quoted = true;
+            else if (char === "{") depth++;
+            else if (char === "}" && --depth === 0) {
+                end = index + 1;
+                break;
+            }
+        }
+        if (end < 0) break;
+        const object = value.slice(start, end);
+        if (
+            /(?:"?(?:src|source|sources|contenturl|videourl|embedurl|file|video)"?\s*:)/i.test(object) &&
+            /\.(?:mp4|webm|m4v|mov|m3u8)|youtube\.com|youtu\.be|vimeo\.com/i.test(object)
+        ) {
+            output += value.slice(cursor, start) + " ";
+            cursor = end;
+        } else cursor = start + 1;
+    }
+    return output + value.slice(cursor);
+}
+
+function cleanNewsInline(text: string): string {
+    return decodeNewsEntities(stripEmbeddedMediaJson(text))
+        .replace(/\{[^{}]*(?:"?(?:src|source|sources|contenturl|videourl|embedurl|file)"?)[^{}]*\}/gi, " ")
+        .replace(
+            /\b(?:src|source|sources|contenturl|videourl|embedurl|file)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,}]+)/gi,
+            " ",
+        )
+        .replace(
+            /(?:https?:)?\/\/(?:[^\s<>"')\]]+\.)?(?:youtube\.com|youtu\.be|youtube-nocookie\.com|vimeo\.com)\/[^\s<>"')\]]*/gi,
+            " ",
+        )
+        .replace(/(?:https?:)?\/\/[^\s<>"')\]]+\.(?:mp4|webm|m4v|mov|m3u8)(?:[?#][^\s<>"')\]]*)?/gi, " ")
         .replace(/\s+/g, " ")
+        .replace(/\s+([,.;:!?])/g, "$1")
         .trim();
+}
+
+function normalizeNewsMarkup(value: unknown): string {
+    return stripEmbeddedMediaJson(decodeNewsEntities(asText(value)))
+        .replace(/\[img\][\s\S]*?\[\/img\]/gi, " ")
+        .replace(
+            /\[(?:video|iframe|previewyoutube|youtube)[^\]]*\][\s\S]*?\[\/(?:video|iframe|previewyoutube|youtube)\]/gi,
+            " ",
+        )
+        .replace(/<video\b[^>]*>[\s\S]*?<\/video\s*>/gi, " ")
+        .replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe\s*>/gi, " ")
+        .replace(/<object\b[^>]*>[\s\S]*?<\/object\s*>/gi, " ")
+        .replace(/<embed\b[^>]*\/?>/gi, " ")
+        .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, " ")
+        .replace(
+            /\{[^{}]*(?:"?(?:src|source|sources|contenturl|videourl|embedurl|file)"?)[^{}]*(?:\.mp4|\.webm|youtube|vimeo)[^{}]*\}/gi,
+            " ",
+        )
+        .replace(/\[h([1-6])\]([\s\S]*?)\[\/h\1\]/gi, "<h$1>$2</h$1>")
+        .replace(/\[list\]/gi, "<ul>")
+        .replace(/\[\/list\]/gi, "</ul>")
+        .replace(/\[\*\]/g, "<li>")
+        .replace(/\[\/\*\]/g, "</li>")
+        .replace(/\[\/(?:b|i|u)\]/gi, "")
+        .replace(/\[(?:b|i|u)\]/gi, "")
+        .replace(/\[url=([^\]]+)\]/gi, '<a href="$1">')
+        .replace(/\[\/url\]/gi, "</a>")
+        .replace(/<a\b[^>]*>[\s\S]*?<\/a\s*>/gi, anchor => {
+            const href = anchor.match(/\bhref\s*=\s*(["'])(.*?)\1/i)?.[2] ?? "";
+            return isEmbeddedMediaUrl(href) ? " " : anchor;
+        });
+}
+
+function fallbackNewsBlocks(value: string): NewsBodyBlock[] {
+    const prepared = value
+        .replace(/<(video|iframe|audio|object)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ")
+        .replace(/<(?:source|embed)\b[^>]*\/?>/gi, " ")
+        .replace(
+            /\b(?:src|source|sources|contenturl|videourl|embedurl|file)\s*[:=]\s*(?:"[^"]*"|'[^']*'|[^\s,}]+)/gi,
+            " ",
+        )
+        .replace(/<h[1-6]\b[^>]*>/gi, "\n@@HEADING@@")
+        .replace(/<\/h[1-6]\s*>/gi, "\n")
+        .replace(/<li\b[^>]*>/gi, "\n@@ITEM@@")
+        .replace(/<br\s*\/?>|<\/(?:p|div|li|h[1-6]|ul|ol|blockquote)\s*>/gi, "\n")
+        .replace(/<(?:p|div|ul|ol|blockquote)\b[^>]*>/gi, "\n")
+        .replace(/<[^>]*>/g, " ")
+        .replace(/\[(?:\/?[a-z][^\]]*|\*)\]/gi, " ");
+    const blocks: NewsBodyBlock[] = [];
+    let list: string[] = [];
+    const flushList = () => {
+        if (list.length) blocks.push({ kind: "list", items: list });
+        list = [];
+    };
+    for (const rawLine of prepared.split(/\n+/)) {
+        const line = cleanNewsInline(rawLine.replace(/^\s*\*\*/, ""));
+        if (!line) continue;
+        if (line.startsWith("@@HEADING@@")) {
+            flushList();
+            blocks.push({ kind: "heading", text: cleanNewsInline(line.slice(11)) });
+        } else if (line.startsWith("@@ITEM@@")) {
+            list.push(cleanNewsInline(line.slice(8)));
+        } else {
+            flushList();
+            blocks.push({ kind: "paragraph", text: line });
+        }
+    }
+    flushList();
+    return blocks;
+}
+
+function parseNewsBody(value: unknown): NewsBodyBlock[] {
+    const source = normalizeNewsMarkup(value);
+    if (typeof DOMParser === "undefined") return fallbackNewsBlocks(source);
+    const doc = new DOMParser().parseFromString(source, "text/html");
+    doc.querySelectorAll("script,style,video,source,iframe,audio,object,embed").forEach(node => node.remove());
+    doc.querySelectorAll("a[href]").forEach(node => {
+        if (isEmbeddedMediaUrl((node as HTMLAnchorElement).href)) node.remove();
+    });
+    const blocks: NewsBodyBlock[] = [];
+    const inlineText = (node: Node): string => {
+        if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? "";
+        if (!(node instanceof Element)) return "";
+        if (["VIDEO", "SOURCE", "IFRAME", "AUDIO", "SCRIPT", "STYLE"].includes(node.tagName)) return "";
+        const content = Array.from(node.childNodes)
+            .map(child => inlineText(child))
+            .join("");
+        return node.tagName === "A" && isEmbeddedMediaUrl((node as HTMLAnchorElement).href) ? "" : ` ${content} `;
+    };
+    const emitText = (kind: "paragraph" | "heading", nodes: Node[]) => {
+        const text = cleanNewsInline(nodes.map(inlineText).join(""));
+        if (text) blocks.push({ kind, text });
+    };
+    const walk = (parent: ParentNode) => {
+        let inline: Node[] = [];
+        const flush = () => {
+            emitText("paragraph", inline);
+            inline = [];
+        };
+        for (const node of Array.from(parent.childNodes)) {
+            if (
+                node.nodeType === Node.TEXT_NODE ||
+                (node instanceof Element &&
+                    !/^(P|H[1-6]|UL|OL|LI|BR|IMG|BLOCKQUOTE|ARTICLE|SECTION|DIV)$/.test(node.tagName))
+            ) {
+                inline.push(node);
+                continue;
+            }
+            if (node instanceof Element && node.tagName === "BR") {
+                flush();
+            } else if (node instanceof HTMLImageElement) {
+                flush();
+                const url = node.getAttribute("src") ?? "";
+                if (url && !/\.mp4(?:$|[?#])/i.test(url))
+                    blocks.push({ kind: "image", url: url.startsWith("//") ? `https:${url}` : url });
+            } else if (node instanceof Element && /^H[1-6]$/.test(node.tagName)) {
+                flush();
+                emitText("heading", Array.from(node.childNodes));
+            } else if (node instanceof Element && ["UL", "OL"].includes(node.tagName)) {
+                flush();
+                const items = Array.from(node.children)
+                    .filter(child => child.tagName === "LI")
+                    .map(child => cleanNewsInline(inlineText(child)))
+                    .filter(Boolean);
+                if (items.length) blocks.push({ kind: "list", items });
+            } else if (node instanceof Element && node.tagName === "LI") {
+                flush();
+                emitText("paragraph", Array.from(node.childNodes));
+            } else if (node instanceof Element && ["P", "BLOCKQUOTE"].includes(node.tagName)) {
+                flush();
+                emitText("paragraph", Array.from(node.childNodes));
+            } else if (node instanceof Element) {
+                flush();
+                walk(node);
+            }
+        }
+        flush();
+    };
+    walk(doc.body);
+    return blocks;
+}
+
+function cleanNewsText(value: unknown): string {
+    return parseNewsBody(value)
+        .map(block => (block.kind === "list" ? block.items.join(" ") : block.kind === "image" ? "" : block.text))
+        .filter(Boolean)
+        .join("\n\n");
 }
 
 function newsImage(item: any): string | null {
@@ -241,7 +499,7 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
     return {
         server,
         items: ids.map(itemId => {
-            const quotes = rows
+            const itemRows = rows
                 .filter(row => String(row.item_id).toLowerCase() === itemId.toLowerCase())
                 .map(row => {
                     const sell = asNumber(row.sell_price_min);
@@ -264,29 +522,102 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
                         buy_stale: stale(buyDate),
                     };
                 });
+            const byCity = new Map<string, any>();
+            for (const quote of itemRows) {
+                const city = byCity.get(quote.city) ?? {
+                    city: quote.city,
+                    quality: 0,
+                    sell_quality: 0,
+                    buy_quality: 0,
+                    sell_price_min: 0,
+                    sell_price_min_date: "",
+                    buy_price_max: 0,
+                    buy_price_max_date: "",
+                    fetched_at: now,
+                    is_stale: true,
+                    sell_stale: true,
+                    buy_stale: true,
+                };
+                if (quote.sell_price_min > 0 && (!city.sell_price_min || quote.sell_price_min < city.sell_price_min)) {
+                    city.sell_price_min = quote.sell_price_min;
+                    city.sell_price_min_date = quote.sell_price_min_date;
+                    city.sell_quality = quote.sell_quality;
+                    city.sell_stale = quote.sell_stale;
+                }
+                if (quote.buy_price_max > 0 && quote.buy_price_max > city.buy_price_max) {
+                    city.buy_price_max = quote.buy_price_max;
+                    city.buy_price_max_date = quote.buy_price_max_date;
+                    city.buy_quality = quote.buy_quality;
+                    city.buy_stale = quote.buy_stale;
+                }
+                city.quality = city.sell_quality || city.buy_quality || quote.quality;
+                city.is_stale = city.sell_stale && city.buy_stale;
+                byCity.set(quote.city, city);
+            }
+            const quotes = [...byCity.values()];
             const validAsks = quotes.filter(quote => quote.sell_price_min > 0 && !quote.sell_stale);
             const validBids = quotes.filter(quote => quote.buy_price_max > 0 && !quote.buy_stale);
             const cheapest = validAsks.sort((a, b) => a.sell_price_min - b.sell_price_min)[0];
             const highest = validBids.sort((a, b) => b.buy_price_max - a.buy_price_max)[0];
             const blackMarket = quotes.find(quote => quote.city === "Black Market");
+            const bestRoute = (premium: boolean) =>
+                itemRows
+                    .filter(
+                        ask =>
+                            ask.city !== "Black Market" &&
+                            ask.sell_price_min > 0 &&
+                            !ask.sell_stale &&
+                            ask.quality > 0 &&
+                            (!quality || ask.quality === quality),
+                    )
+                    .flatMap(ask =>
+                        itemRows
+                            .filter(
+                                bid =>
+                                    bid.quality === ask.quality &&
+                                    bid.buy_price_max > 0 &&
+                                    !bid.buy_stale &&
+                                    (!quality || bid.quality === quality),
+                            )
+                            .map(bid => ({
+                                quoted_at:
+                                    Math.min(Date.parse(ask.sell_price_min_date), Date.parse(bid.buy_price_max_date)) /
+                                    1000,
+                                from: ask.city,
+                                to: bid.city,
+                                quality: ask.quality,
+                                cost: ask.sell_price_min,
+                                profit:
+                                    bid.buy_price_max -
+                                    Math.round((bid.buy_price_max * (premium ? 400 : 800)) / 10_000) -
+                                    ask.sell_price_min,
+                            })),
+                    )
+                    .filter(route => Number.isFinite(route.quoted_at))
+                    .sort((a, b) => b.profit - a.profit)[0] ?? null;
+            const resale = bestRoute(false);
+            const premiumResale = bestRoute(true);
+            const catalogItem = findWebCatalogItem(itemId);
             return {
                 item_id: itemId,
-                display_name_en: findWebCatalogItem(itemId)?.name_en ?? itemId,
-                display_name_es: findWebCatalogItem(itemId)?.name_es ?? itemId,
+                display_name_en: catalogItem?.name_en ?? itemId,
+                display_name_es: catalogItem?.name_es ?? itemId,
                 quality,
-                supports_quality: true,
-                supports_enchantment: true,
+                supports_quality: catalogItem?.supports_quality ?? true,
+                supports_enchantment: catalogItem?.supports_enchantment ?? true,
                 quotes,
                 cheapest_sell_city: cheapest?.city ?? null,
                 cheapest_sell_price: cheapest?.sell_price_min ?? 0,
+                cheapest_sell_quality: cheapest?.sell_quality ?? 0,
                 highest_buy_city: highest?.city ?? null,
                 highest_buy_price: highest?.buy_price_max ?? 0,
+                highest_buy_quality: highest?.buy_quality ?? 0,
                 black_market_buy_price: blackMarket?.buy_price_max ?? 0,
-                black_market_buy_quality: blackMarket?.quality ?? null,
+                black_market_buy_quality: blackMarket?.buy_quality ?? null,
                 black_market_sell_price: blackMarket?.sell_price_min ?? 0,
-                arbitrage_profit_silver: 0,
-                resale: null,
-                premium_resale: null,
+                arbitrage_profit_silver: resale?.profit ?? 0,
+                resale,
+                premium_resale: premiumResale,
             };
         }),
         from_cache_only: false,
@@ -297,7 +628,318 @@ function marketResponse(server: AlbionServer, ids: string[], rows: any[], qualit
     };
 }
 
+function objectEntries(value: any): [string, any][] {
+    if (Array.isArray(value)) return value.map((row, index) => [String(index), row]);
+    return value && typeof value === "object" ? Object.entries(value) : [];
+}
+
+function battleRepresentativeOrder(a: any, b: any) {
+    return (
+        b.players - a.players ||
+        b.kills - a.kills ||
+        b.kill_fame - a.kill_fame ||
+        (a.guild_name < b.guild_name ? -1 : a.guild_name > b.guild_name ? 1 : 0)
+    );
+}
+
+function formatSideHeadline(allianceName: string | null, primaryGuildName: string) {
+    if (!allianceName) return primaryGuildName;
+    return allianceName.toLowerCase() === primaryGuildName.toLowerCase()
+        ? `[${allianceName}]`
+        : `[${allianceName}] ${primaryGuildName}`;
+}
+
+function rankBattleSides(guilds: any[], alliances: any[]) {
+    const sideMap = new Map<string, any>();
+    for (const g of guilds) {
+        const ally = g.alliance_name ? String(g.alliance_name).trim() : "";
+        const key = ally
+            ? `ally:${ally.toLowerCase()}`
+            : `guild:${String(g.guild_id || g.guild_name).toLowerCase()}`;
+        let acc = sideMap.get(key);
+        if (!acc) {
+            acc = { primary: g, guilds_count: 0, players: 0, kills: 0, deaths: 0, kill_fame: 0 };
+            sideMap.set(key, acc);
+        }
+        acc.guilds_count += 1;
+        acc.players += g.players;
+        acc.kills += g.kills;
+        acc.deaths += g.deaths;
+        acc.kill_fame += g.kill_fame;
+        if (battleRepresentativeOrder(g, acc.primary) < 0) acc.primary = g;
+    }
+    for (const ally of alliances) {
+        const key = `ally:${String(ally.guild_name).toLowerCase()}`;
+        if (!ally.players && !sideMap.has(key)) continue;
+        let acc = sideMap.get(key);
+        if (!acc) {
+            acc = { primary: ally, guilds_count: 0, players: 0, kills: 0, deaths: 0, kill_fame: 0 };
+            sideMap.set(key, acc);
+        }
+        acc.players = Math.max(acc.players, ally.players);
+        acc.kills = Math.max(acc.kills, ally.kills);
+        acc.deaths = Math.max(acc.deaths, ally.deaths);
+        acc.kill_fame = Math.max(acc.kill_fame, ally.kill_fame);
+    }
+    const sides = [...sideMap.values()].map(acc => {
+        const alliance_name = acc.primary.alliance_name ?? null;
+        const primary_guild_name = acc.primary.guild_name;
+        return {
+            label: formatSideHeadline(alliance_name, primary_guild_name),
+            alliance_name,
+            primary_guild_name,
+            guilds_count: acc.guilds_count,
+            players: acc.players,
+            kills: acc.kills,
+            deaths: acc.deaths,
+            kill_fame: acc.kill_fame,
+        };
+    });
+    const maxPlayers = Math.max(1, ...sides.map(s => s.players));
+    const maxKills = Math.max(1, ...sides.map(s => s.kills));
+    const maxFame = Math.max(1, ...sides.map(s => s.kill_fame));
+    const dominance = (s: any) =>
+        (s.players / maxPlayers) * 0.5 + (s.kills / maxKills) * 0.25 + (s.kill_fame / maxFame) * 0.25;
+    return sides.sort(
+        (a, b) =>
+            dominance(b) - dominance(a) ||
+            b.players - a.players ||
+            b.kills - a.kills ||
+            b.kill_fame - a.kill_fame ||
+            a.label.localeCompare(b.label),
+    );
+}
+
+function normalizeBattleDetail(raw: any, server: AlbionServer) {
+    const allianceEntries = objectEntries(field(raw, "alliances", "Alliances"));
+    const allianceNames = new Map<string, string>();
+    const allianceStats: any[] = [];
+    for (const [key, row] of allianceEntries) {
+        const id = asText(field(row, "id", "Id", "allianceId", "AllianceId") ?? key);
+        const name = asText(field(row, "name", "Name", "allianceName", "AllianceName") ?? key);
+        if (id && name) allianceNames.set(id.toLowerCase(), name);
+        if (name) {
+            const roster = field(row, "players", "Players");
+            allianceStats.push({
+                guild_id: id || name,
+                guild_name: name,
+                alliance_id: id || null,
+                alliance_name: name,
+                players:
+                    asNumber(field(row, "playerCount", "playersCount")) ||
+                    (typeof roster === "object" && roster !== null ? objectEntries(roster).length : asNumber(roster)),
+                kills: asNumber(field(row, "kills", "Kills")),
+                deaths: asNumber(field(row, "deaths", "Deaths")),
+                kill_fame: asNumber(field(row, "killFame", "KillFame", "kill_fame")),
+            });
+        }
+    }
+
+    const guildsById = new Map<string, any>();
+    const guildsByName = new Map<string, any>();
+    for (const [key, row] of objectEntries(field(raw, "guilds", "Guilds"))) {
+        const id = asText(field(row, "guildId", "GuildId", "id", "Id") ?? key);
+        const name = asText(field(row, "guildName", "GuildName", "name", "Name") ?? key);
+        if (!name) continue;
+        const allianceId = asText(field(row, "allianceId", "AllianceId"));
+        const playerRoster = field(row, "players", "Players");
+        const guild = {
+            guild_id: id || name,
+            guild_name: name,
+            alliance_id: allianceId || null,
+            alliance_name:
+                asText(field(row, "allianceName", "AllianceName")) ||
+                allianceNames.get(allianceId.toLowerCase()) ||
+                null,
+            players:
+                asNumber(field(row, "playerCount", "playersCount")) ||
+                (typeof playerRoster === "object" && playerRoster !== null
+                    ? objectEntries(playerRoster).length
+                    : asNumber(playerRoster)),
+            kills: asNumber(field(row, "kills", "Kills")),
+            deaths: asNumber(field(row, "deaths", "Deaths")),
+            kd_ratio: 0,
+            kill_fame: asNumber(field(row, "killFame", "KillFame", "kill_fame")),
+        };
+        guild.kd_ratio = guild.kills / Math.max(1, guild.deaths);
+        guildsById.set(guild.guild_id.toLowerCase(), guild);
+        guildsByName.set(guild.guild_name.toLowerCase(), guild);
+    }
+
+    const rosterByGuild = new Map<string, { players: number; kills: number; deaths: number; fame: number }>();
+    const players = objectEntries(field(raw, "players", "Players")).map(([key, player]) => {
+        const guildId = asText(field(player, "guildId", "GuildId"));
+        const guildName = asText(field(player, "guildName", "GuildName", "guild_name"));
+        const allianceId = asText(field(player, "allianceId", "AllianceId"));
+        const allianceName =
+            asText(field(player, "allianceName", "AllianceName", "alliance")) ||
+            allianceNames.get(allianceId.toLowerCase()) ||
+            null;
+        let guild =
+            (guildId && guildsById.get(guildId.toLowerCase())) ||
+            (guildName && guildsByName.get(guildName.toLowerCase()));
+        if (!guild && guildName) {
+            guild = {
+                guild_id: guildId || guildName,
+                guild_name: guildName,
+                alliance_id: allianceId || null,
+                alliance_name: allianceName,
+                players: 0,
+                kills: 0,
+                deaths: 0,
+                kd_ratio: 0,
+                kill_fame: 0,
+            };
+            guildsById.set(guild.guild_id.toLowerCase(), guild);
+            guildsByName.set(guildName.toLowerCase(), guild);
+        }
+        const kills = asNumber(field(player, "kills", "Kills"));
+        const deaths = asNumber(field(player, "deaths", "Deaths"));
+        const fame = asNumber(field(player, "killFame", "KillFame", "kill_fame"));
+        if (guild) {
+            const totals = rosterByGuild.get(guild.guild_id.toLowerCase()) ?? {
+                players: 0,
+                kills: 0,
+                deaths: 0,
+                fame: 0,
+            };
+            totals.players++;
+            totals.kills += kills;
+            totals.deaths += deaths;
+            totals.fame += fame;
+            rosterByGuild.set(guild.guild_id.toLowerCase(), totals);
+        }
+        const equipment = field(player, "Equipment", "equipment") ?? {};
+        const mainHand = field(equipment, "MainHand", "main_hand");
+        return {
+            id: asText(field(player, "id", "Id") ?? key),
+            name: asText(field(player, "name", "Name")),
+            guild_id: guildId || null,
+            guild_name: guildName || null,
+            alliance_name: allianceName,
+            kills,
+            deaths,
+            kill_fame: fame,
+            weapon: mainHand
+                ? {
+                      name: asText(field(player, "name", "Name")),
+                      guild: guildName || null,
+                      alliance: allianceName,
+                      weapon: asText(field(mainHand, "Type", "type", "item_type")),
+                      quality: asNumber(field(mainHand, "Quality", "quality")),
+                  }
+                : null,
+        };
+    });
+    const guilds = [...guildsById.values()]
+        .map(guild => {
+            const roster = rosterByGuild.get(guild.guild_id.toLowerCase());
+            if (roster) {
+                guild.players = Math.max(guild.players, roster.players);
+                if (!guild.kills) guild.kills = roster.kills;
+                if (!guild.deaths) guild.deaths = roster.deaths;
+                if (!guild.kill_fame) guild.kill_fame = roster.fame;
+            }
+            guild.kd_ratio = guild.kills / Math.max(1, guild.deaths);
+            return guild;
+        })
+        .sort((a, b) => b.kill_fame - a.kill_fame || b.players - a.players);
+    const mvpOrder = (a: any, b: any) => b.kill_fame - a.kill_fame || b.kills - a.kills;
+    const mappedPlayers = players.filter(player => player.name);
+    const id = asNumber(field(raw, "id", "Id"));
+    const startTime = asText(field(raw, "startTime", "StartTime", "start_time"));
+    const endTime = asText(field(raw, "endTime", "EndTime", "end_time"));
+    const durationMs = Date.parse(endTime) - Date.parse(startTime);
+    const sides = rankBattleSides(guilds, allianceStats);
+    const summedSidePlayers = sides.reduce((sum, side) => sum + side.players, 0);
+    const topSides = sides.slice(0, 2);
+    return {
+        id,
+        server,
+        start_time: startTime,
+        end_time: endTime,
+        duration_secs: Number.isFinite(durationMs) ? Math.max(0, Math.floor(durationMs / 1000)) : 0,
+        total_fame: asNumber(field(raw, "totalFame", "TotalFame", "total_fame")),
+        total_kills: asNumber(field(raw, "totalKills", "TotalKills", "total_kills")),
+        total_players: Math.max(
+            summedSidePlayers,
+            mappedPlayers.length,
+            asNumber(field(raw, "totalPlayers", "TotalPlayers", "playerCount", "PlayerCount")),
+        ),
+        matchup_label: topSides.map(side => side.label).join(" vs ") || `Batalla #${id}`,
+        side_a: sides[0] ?? null,
+        side_b: sides[1] ?? null,
+        other_sides_count: Math.max(0, sides.length - 2),
+        guilds,
+        top_killers: [...mappedPlayers]
+            .sort((a, b) => b.kills - a.kills || mvpOrder(a, b))
+            .filter(player => player.kills || player.kill_fame)
+            .slice(0, 5),
+        top_fame: [...mappedPlayers]
+            .sort(mvpOrder)
+            .filter(player => player.kill_fame)
+            .slice(0, 5),
+        weapons: players.flatMap(player => (player.weapon ? [player.weapon] : [])),
+        cached: false,
+    };
+}
+
+function normalizeBattleKills(raw: any[], battleId: number, server: AlbionServer) {
+    const kills = raw.flatMap(event => {
+        const eventId = asNumber(field(event, "EventId", "eventId"));
+        const killer = field(event, "Killer", "killer") ?? {};
+        const victim = field(event, "Victim", "victim") ?? {};
+        if (!eventId || !field(killer, "Name", "name") || !field(victim, "Name", "name")) return [];
+        const actorWeapon = (actor: any) => {
+            const equipment = field(actor, "Equipment", "equipment") ?? {};
+            const slot = field(equipment, "MainHand", "main_hand");
+            return slot
+                ? {
+                      name: asText(field(actor, "Name", "name")),
+                      guild: asText(field(actor, "GuildName", "guildName")) || null,
+                      alliance:
+                          asText(field(actor, "AllianceTag", "allianceTag", "AllianceName", "allianceName")) || null,
+                      weapon: asText(field(slot, "Type", "type", "item_type")),
+                      quality: asNumber(field(slot, "Quality", "quality")),
+                  }
+                : null;
+        };
+        const participants = field(event, "Participants", "participants") ?? [];
+        const weapons = [killer, victim, ...participants].map(actorWeapon).filter(Boolean);
+        const participantsCount =
+            asNumber(field(event, "numberOfParticipants", "NumberOfParticipants")) || participants.length;
+        return [
+            {
+                event_id: eventId,
+                timestamp: asText(field(event, "TimeStamp", "timestamp")),
+                killer_name: asText(field(killer, "Name", "name")),
+                killer_guild: asText(field(killer, "GuildName", "guildName")) || null,
+                killer_alliance:
+                    asText(field(killer, "AllianceTag", "allianceTag", "AllianceName", "allianceName")) || null,
+                killer_weapon: asText(actorWeapon(killer)?.weapon) || null,
+                killer_weapon_quality: asNumber(actorWeapon(killer)?.quality) || 1,
+                killer_ip: asNumber(field(killer, "AverageItemPower", "averageItemPower")),
+                victim_name: asText(field(victim, "Name", "name")),
+                victim_guild: asText(field(victim, "GuildName", "guildName")) || null,
+                victim_alliance:
+                    asText(field(victim, "AllianceTag", "allianceTag", "AllianceName", "allianceName")) || null,
+                victim_weapon: asText(actorWeapon(victim)?.weapon) || null,
+                victim_weapon_quality: asNumber(actorWeapon(victim)?.quality) || 1,
+                victim_ip: asNumber(field(victim, "AverageItemPower", "averageItemPower")),
+                kill_fame: asNumber(field(event, "TotalVictimKillFame", "totalVictimKillFame")),
+                participants: participantsCount,
+                reported_participants: asNumber(field(event, "numberOfParticipants", "NumberOfParticipants")),
+                weapons,
+            },
+        ];
+    });
+    const unique = [...new Map(kills.map(kill => [kill.event_id, kill])).values()];
+    unique.sort((a, b) => b.kill_fame - a.kill_fame || b.event_id - a.event_id);
+    return { battle_id: battleId, server, kills: unique.slice(0, 20), cached: false };
+}
+
 async function fetchMarket(args: WebArgs) {
+    await loadWebCatalog().catch(() => []);
     const payload = args.payload ?? {};
     const server: AlbionServer = isAlbionServer(payload.server) ? payload.server : "americas";
     const ids = Array.isArray(payload.item_ids) ? payload.item_ids.slice(0, 20) : [];
@@ -311,10 +953,11 @@ async function fetchMarket(args: WebArgs) {
 }
 
 function normalizeNewsItem(item: any, source: string) {
+    const body = item.contents ?? item.summary ?? "";
     return {
         id: asText(item.gid ?? item.id ?? item.url),
         title: cleanNewsText(item.title),
-        summary: cleanNewsText(item.contents ?? item.summary),
+        summary: cleanNewsText(body),
         url: asText(item.url),
         image_url: newsImage(item),
         category: "",
@@ -322,7 +965,7 @@ function normalizeNewsItem(item: any, source: string) {
         published_at_utc: item.date
             ? new Date(asNumber(item.date) * 1000).toISOString()
             : asText(item.published_at_utc),
-        body_blocks: [],
+        body_blocks: parseNewsBody(body),
     };
 }
 
@@ -337,17 +980,42 @@ async function fetchNews(language: Language, limit: number) {
             const doc = new DOMParser().parseFromString(html, "text/html");
             const anchors = Array.from(doc.querySelectorAll<HTMLAnchorElement>(`a[href*="/${language}/news/"]`));
             const seen = new Set<string>();
+            const articleLinks = `a[href*="/${language}/news/"]`;
             items = anchors
                 .flatMap(anchor => {
                     const url = new URL(anchor.getAttribute("href") ?? "", "https://albiononline.com").href;
                     const title = (anchor.textContent ?? "").trim();
                     if (!title || seen.has(url)) return [];
                     seen.add(url);
-                    const article = anchor.closest("article, li, [class*=news]") ?? anchor.parentElement;
+                    const semanticArticle = anchor.closest("article");
+                    const listItem = anchor.closest("li");
+                    let article =
+                        semanticArticle ??
+                        (listItem?.querySelectorAll(articleLinks).length === 1 && listItem.querySelector("img")
+                            ? listItem
+                            : null);
+                    if (!article) {
+                        let parent = anchor.parentElement;
+                        let candidate: HTMLElement | null = null;
+                        while (parent && parent !== doc.body) {
+                            if (parent.matches("main, body")) break;
+                            const links = parent.querySelectorAll(articleLinks);
+                            if (links.length > 1) break;
+                            if (links.length === 1 && parent.querySelector("img")) candidate = parent;
+                            parent = parent.parentElement;
+                        }
+                        article = candidate ?? listItem ?? anchor.parentElement;
+                    }
                     const image = article?.querySelector("img")?.getAttribute("src") ?? null;
                     return [
                         normalizeNewsItem(
-                            { id: url, title, url, summary: article?.textContent?.trim() ?? "", image },
+                            {
+                                id: url,
+                                title,
+                                url,
+                                summary: article?.innerHTML ?? article?.textContent?.trim() ?? "",
+                                image,
+                            },
                             "albiononline.com",
                         ),
                     ];
@@ -456,6 +1124,8 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
             ]);
             const stats = detail.LifetimeStatistics ?? detail.lifetimeStatistics ?? {};
             const pve = stats.PvE ?? stats.Pve ?? stats.pve ?? {};
+            const gathering = stats.Gathering ?? stats.gathering ?? {};
+            const gatheringAll = gathering.All ?? gathering.all ?? 0;
             const equipmentRaw = detail.Equipment ?? detail.equipment ?? {};
             const latestEquipment = Object.fromEntries(
                 ["MainHand", "OffHand", "Head", "Armor", "Shoes", "Cape", "Bag", "Mount", "Food", "Potion"].map(
@@ -497,7 +1167,7 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                         hellgate: asNumber(pve.Hellgate),
                         corrupted_dungeon: asNumber(pve.CorruptedDungeon),
                     },
-                    gathering_total: asNumber(stats.Gathering?.All ?? stats.gathering?.all),
+                    gathering_total: asNumber(gatheringAll.Total ?? gatheringAll.total ?? gatheringAll),
                     crafting_total: asNumber(stats.Crafting?.Total ?? stats.crafting?.total),
                     fishing_fame: asNumber(stats.FishingFame ?? stats.fishingFame),
                     farming_fame: asNumber(stats.FarmingFame ?? stats.farmingFame),
@@ -507,7 +1177,7 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                 recent_deaths: deaths.length,
                 latest_item_power: asNumber(detail.AverageItemPower ?? detail.averageItemPower),
                 latest_equipment: latestEquipment,
-                combats: [],
+                combats: normalizePlayerCombats(kills, deaths),
                 synced_at_utc: new Date().toISOString(),
             };
             writeWebStorage(`${REGION_SNAPSHOT_KEY}${server}`, JSON.stringify(playerSnapshot));
@@ -531,6 +1201,36 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
         case "cmd_fetch_market_prices":
         case "cmd_fetch_crafting_prices":
             return (await fetchMarket(args)) as T;
+        case "cmd_parse_chest_log": {
+            const { parseWebChestLog } = await import("./webEconomy.ts");
+            return parseWebChestLog(asText(args.raw), args.timeFilter ?? null) as T;
+        }
+        case "cmd_parse_external_loot_log": {
+            const { parseExternalLootLog } = await import("./webEconomy.ts");
+            return parseExternalLootLog(asText(args.raw), asText(args.callerSource)) as T;
+        }
+        case "cmd_run_audit": {
+            const { runWebAudit } = await import("./webEconomy.ts");
+            return runWebAudit(args.input) as T;
+        }
+        case "cmd_calculate_split": {
+            const { calculateWebSplit } = await import("./webEconomy.ts");
+            return calculateWebSplit(args.input, args.language === "en" ? "en" : "es") as T;
+        }
+        case "cmd_get_crafting_recipe": {
+            const catalog = await loadWebCatalog().catch(() => []);
+            const { getWebCraftingRecipe } = await import("./webCrafting.ts");
+            return (await getWebCraftingRecipe(asText(args.itemId), args.enchantment, catalog)) as T;
+        }
+        case "cmd_ensure_crafting_recipes": {
+            const { getEmbeddedRecipeCount } = await import("./webCrafting.ts");
+            const total = await getEmbeddedRecipeCount();
+            return { total_recipes: total, source: "verified_embedded", updated_at: null, warning: null } as T;
+        }
+        case "cmd_calculate_crafting_profit": {
+            const { calculateWebCraftingProfit } = await import("./webCrafting.ts");
+            return calculateWebCraftingProfit(args.input) as T;
+        }
         case "cmd_fetch_market_history": {
             const payload = args.payload ?? {};
             const server: AlbionServer = isAlbionServer(payload.server) ? payload.server : config.active_server;
@@ -621,6 +1321,28 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                 args.language === "en" ? "en" : "es",
                 Math.max(1, Math.min(25, args.limit ?? 25)),
             )) as T;
+        case "cmd_fetch_news_article_body": {
+            const articleUrl = new URL(asText(args.url));
+            if (
+                articleUrl.protocol !== "https:" ||
+                articleUrl.hostname !== "albiononline.com" ||
+                !/^\/(?:es|en)\/news\//i.test(articleUrl.pathname)
+            ) {
+                throw new Error("No se pudo cargar el artículo.");
+            }
+            const response = await fetch(proxyUrl("official-news", articleUrl.pathname), {
+                headers: { Accept: "text/html" },
+            });
+            if (!response.ok) throw new Error(`Artículo no disponible (${response.status}).`);
+            const html = await response.text();
+            const doc = typeof DOMParser === "undefined" ? null : new DOMParser().parseFromString(html, "text/html");
+            const article =
+                doc?.querySelector("main article, article[class*=content], main [class*=article-content], main") ??
+                doc?.body;
+            const body = parseNewsBody(article?.innerHTML ?? html);
+            const image = article?.querySelector("img")?.getAttribute("src") ?? null;
+            return { body_blocks: body, image_url: image, is_spanish: articleUrl.pathname.startsWith("/es/") } as T;
+        }
         case "cmd_fetch_server_status": {
             const checked = new Date().toISOString();
             const statuses = await Promise.all(
@@ -669,58 +1391,28 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
             const raw = await fetchJson<any[]>(GAMEINFO_SERVICE[server], `/battles?${params}`);
             const battles = raw
                 .map((battle: any) => {
-                    const id = asNumber(battle.id ?? battle.Id);
-                    const rawGuilds = battle.guilds ?? battle.Guilds ?? [];
-                    const guilds = Array.isArray(rawGuilds) ? rawGuilds : Object.values(rawGuilds);
-                    const rawPlayers = battle.players ?? battle.Players ?? {};
-                    const players = Array.isArray(rawPlayers) ? rawPlayers : Object.values(rawPlayers);
-                    const guildNames = [
-                        ...new Set(
-                            [
-                                ...guilds.map((guild: any) => asText(guild.name ?? guild.guildName)),
-                                ...players.map((player: any) => asText(player.guildName ?? player.guild_name)),
-                            ].filter(Boolean),
-                        ),
-                    ];
+                    const detail = normalizeBattleDetail(battle, server);
+                    const guildNames = detail.guilds.map((g: any) => g.guild_name).filter(Boolean);
                     const alliances = [
-                        ...new Set(
-                            guilds
-                                .map((guild: any) => asText(guild.allianceName ?? guild.alliance_name))
+                        ...new Set([
+                            ...detail.guilds.map((g: any) => g.alliance_name).filter(Boolean),
+                            ...objectEntries(field(battle, "alliances", "Alliances"))
+                                .map(([, row]) => asText(field(row, "name", "Name", "allianceName", "AllianceName")))
                                 .filter(Boolean),
-                        ),
+                        ]),
                     ];
-                    const sides = guilds
-                        .map((guild: any) => ({
-                            label: asText(guild.allianceName ?? guild.alliance_name ?? guild.name ?? guild.guildName),
-                            alliance_name: guild.allianceName ?? guild.alliance_name ?? null,
-                            primary_guild_name: asText(guild.name ?? guild.guildName),
-                            guilds_count: 1,
-                            players:
-                                asNumber(guild.playersCount ?? guild.playerCount ?? guild.players?.length) ||
-                                players.filter(
-                                    (player: any) =>
-                                        (player.guildName ?? player.guild_name) === (guild.name ?? guild.guildName),
-                                ).length,
-                            kills: asNumber(guild.kills),
-                            deaths: asNumber(guild.deaths),
-                            kill_fame: asNumber(guild.killFame ?? guild.kill_fame),
-                        }))
-                        .sort((a: any, b: any) => b.kill_fame - a.kill_fame);
-                    const startTime = asText(battle.startTime ?? battle.start_time);
-                    const endTime = asText(battle.endTime ?? battle.end_time);
-                    const duration = Math.max(0, Date.parse(endTime) - Date.parse(startTime));
                     return {
-                        id,
-                        start_time: startTime,
-                        end_time: endTime,
-                        duration_secs: Number.isFinite(duration) ? Math.floor(duration / 1000) : 0,
-                        total_fame: asNumber(battle.totalFame ?? battle.total_fame),
-                        total_kills: asNumber(battle.totalKills ?? battle.total_kills),
-                        total_players: asNumber(battle.totalPlayers ?? battle.total_players) || players.length,
-                        matchup_label: guildNames.slice(0, 2).join(" vs ") || `Batalla #${id}`,
-                        side_a: sides[0] ?? null,
-                        side_b: sides[1] ?? null,
-                        other_sides_count: Math.max(0, sides.length - 2),
+                        id: detail.id,
+                        start_time: detail.start_time,
+                        end_time: detail.end_time,
+                        duration_secs: detail.duration_secs,
+                        total_fame: detail.total_fame,
+                        total_kills: detail.total_kills,
+                        total_players: detail.total_players,
+                        matchup_label: detail.matchup_label,
+                        side_a: detail.side_a,
+                        side_b: detail.side_b,
+                        other_sides_count: detail.other_sides_count,
                         guild_names: guildNames,
                         alliance_names: alliances,
                         contains_player_guild: false,
@@ -759,25 +1451,16 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
                 GAMEINFO_SERVICE[server],
                 `/battles/${encodeURIComponent(String(args.battleId))}`,
             );
-            return {
-                id: asNumber(raw.id ?? raw.Id),
-                server,
-                start_time: asText(raw.startTime),
-                end_time: asText(raw.endTime),
-                duration_secs: 0,
-                total_fame: asNumber(raw.totalFame),
-                total_kills: asNumber(raw.totalKills),
-                total_players: asNumber(raw.totalPlayers),
-                matchup_label: `Batalla #${asNumber(raw.id ?? raw.Id)}`,
-                side_a: null,
-                side_b: null,
-                other_sides_count: 0,
-                guilds: [],
-                top_killers: [],
-                top_fame: [],
-                weapons: [],
-                cached: false,
-            } as T;
+            return normalizeBattleDetail(raw, server) as T;
+        }
+        case "cmd_fetch_battle_notable_kills": {
+            const server: AlbionServer = isAlbionServer(args.server) ? args.server : config.active_server;
+            const battleId = asNumber(args.battleId);
+            const raw = await fetchJson<any[]>(
+                GAMEINFO_SERVICE[server],
+                `/events/battle/${encodeURIComponent(String(battleId))}?limit=51&offset=0`,
+            );
+            return normalizeBattleKills(raw, battleId, server) as T;
         }
         case "cmd_translate_news_text":
             return { texts: args.payload?.texts ?? [], cached: false, provider: "original" } as T;
@@ -794,22 +1477,31 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
         case "cmd_get_capture_diagnostic":
             return { os: "web", needs_permission: false, message: "Disponible en la app de escritorio" } as T;
         case "cmd_get_market_catalog_status":
-        case "cmd_ensure_market_catalog":
-            return {
-                total_items: 0,
-                source: "fallback",
-                updated_at: null,
-                warning: "El catálogo completo está disponible en la app de escritorio.",
-            } as T;
+        case "cmd_ensure_market_catalog": {
+            try {
+                const items = await loadWebCatalog();
+                return { total_items: items.length, source: "live", updated_at: Date.now(), warning: null } as T;
+            } catch {
+                return {
+                    total_items: cachedWebCatalog?.length ?? 0,
+                    source: cachedWebCatalog ? "cached" : "fallback",
+                    updated_at: null,
+                    warning: "No se pudo cargar el catálogo de Albion.",
+                } as T;
+            }
+        }
         case "cmd_search_market_catalog": {
             const query = asText(args.query).trim().toLowerCase();
             const tier = args.tier == null ? null : asNumber(args.tier);
-            const matches = webCatalogItems().filter(
+            const items = await loadWebCatalog();
+            const matches = items.filter(
                 item =>
                     (!tier || item.tier === tier) &&
-                    `${item.item_id} ${item.name_en} ${item.name_es}`.toLowerCase().includes(query),
+                    `${item.item_id} ${item.name_en} ${item.name_es} ${/\b(?:stew|guiso)\b/i.test(`${item.name_en} ${item.name_es}`) ? "estofado stew guiso" : ""}`
+                        .toLowerCase()
+                        .includes(query),
             );
-            if (/^t[4-8]_[a-z0-9_]+(?:@[0-4])?$/i.test(query)) {
+            if (/^t[1-8]_[a-z0-9_]+(?:@[0-4])?$/i.test(query)) {
                 const itemId = query.toUpperCase();
                 if (!matches.some(item => item.item_id.toLowerCase() === itemId.toLowerCase())) {
                     const [baseId, enchantment] = itemId.split("@");
@@ -826,7 +1518,8 @@ export async function invokeWeb<T>(command: string, args: WebArgs = {}): Promise
         }
         case "cmd_browse_market_catalog": {
             const payload = args.payload ?? {};
-            const items = webCatalogItems().filter(
+            const catalog = await loadWebCatalog();
+            const items = catalog.filter(
                 item => (!payload.tier || item.tier === payload.tier) && item.category === payload.branch,
             );
             const offset = Math.max(0, payload.offset ?? 0);

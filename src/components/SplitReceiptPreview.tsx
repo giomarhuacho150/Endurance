@@ -51,10 +51,6 @@ export function SplitSummaryCard({
         setError(false);
         // Keep the current art, geometry and foreground together until the next PNG is decoded.
         const render = () => {
-            if (!isTauriRuntime()) {
-                setError(true);
-                return;
-            }
             void previewReceipt(data, language)
                 .then(async result => {
                     if (!active) return;
@@ -129,25 +125,15 @@ export function SplitSummaryCard({
                     }}
                 />
             )}
-            {error &&
-                (isTauriRuntime() ? (
-                    <button
-                        type="button"
-                        className="absolute bottom-3 left-3 z-30 rounded-lg border border-white/15 bg-[#0f1117] px-4 py-2 text-sm"
-                        onClick={() => setAttempt(n => n + 1)}
-                    >
-                        {t.retryReceipt}
-                    </button>
-                ) : (
-                    <p
-                        role="status"
-                        className="absolute bottom-3 left-3 z-30 rounded-lg border border-white/15 bg-[#0f1117]/90 px-4 py-2 text-xs text-zinc-200"
-                    >
-                        {language === "es"
-                            ? "Vista PNG disponible en la app de escritorio"
-                            : "PNG preview is available in the desktop app"}
-                    </p>
-                ))}
+            {error && (
+                <button
+                    type="button"
+                    className="absolute bottom-3 left-3 z-30 rounded-lg border border-white/15 bg-[#0f1117] px-4 py-2 text-sm"
+                    onClick={() => setAttempt(n => n + 1)}
+                >
+                    {t.retryReceipt}
+                </button>
+            )}
         </article>
     );
     return (
@@ -250,14 +236,7 @@ export function ReceiptExportActions({
             <button
                 type="button"
                 className={button + " wl-pearl-action"}
-                disabled={!data || disabled || !!busy || !isTauriRuntime()}
-                title={
-                    !isTauriRuntime()
-                        ? es
-                            ? "Disponible en la app de escritorio"
-                            : "Available in the desktop app"
-                        : undefined
-                }
+                disabled={!data || disabled || !!busy}
                 onClick={() => void run("png")}
             >
                 {done === "png" ? <Check size={15} /> : <Download size={15} />}

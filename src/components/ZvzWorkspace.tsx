@@ -3,6 +3,7 @@ import { memo, useEffect, useMemo, useRef, useState } from "react";
 import { liveLootDisplay, untradableLoot } from "../lib/albionItems";
 import { formatCompactSilver, formatSilver, TEXT } from "../lib/i18n";
 import { api } from "../lib/tauri";
+import { isTauriRuntime } from "../lib/webAdapter";
 import { summarizeLoot, type OfficerRow } from "../lib/zvz";
 import { createCtaSample } from "../lib/zvzExample";
 import type { Language, ZvzControls, ZvzSnapshot } from "../types/endurance";
@@ -288,9 +289,9 @@ export const ZvzWorkspace = memo(function ZvzWorkspace({
         () => (allowExample && sample ? createCtaSample(sample.now, sample.scope) : undefined),
         [allowExample, sample],
     );
-    const live = useOfficerLedger(active && !demo);
+    const live = useOfficerLedger(active && !demo && isTauriRuntime());
     const snapshot = demo ?? live.snapshot;
-    const offline = !demo && live.offline;
+    const offline = !demo && Boolean(live.snapshot) && live.offline;
     const change = live.change;
     const scope = snapshot?.scope ?? "guild";
     const allInScope = useMemo(() => summarizeLoot(snapshot?.guild_loot ?? []), [snapshot]);

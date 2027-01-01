@@ -32,7 +32,7 @@ import { InlineEmptyState } from "../components/ui";
 import { useChestPages } from "../components/useChestPages";
 import { ZvzWorkspace } from "../components/ZvzWorkspace";
 import { cleanLootName } from "../lib/albionItems";
-import { auditKey, auditRows, reviewPlayers } from "../lib/chestReview";
+import { auditKey, auditRows, deliveryLabel, reviewPlayers } from "../lib/chestReview";
 import { activityLabel, formatCompactSilver, formatSilver, serverLabel, TEXT } from "../lib/i18n";
 import { listenWithSnapshot } from "../lib/liveSnapshot";
 import { partyRowsFor, stressParty } from "../lib/party";
@@ -299,6 +299,7 @@ export function CombatLootView({
     const [detail, setDetail] = useState<"audit" | "history" | null>(null);
 
     const { raw: rawChestLog, replace: setRawChestLog, pastePage, pages, warning } = useChestPages("", isEs);
+    const [tolerance, setTolerance] = useState(120);
     const [zvzFame, setZvzFame] = useState(false);
     useEffect(() => {
         if (warning) onNotify(warning);
@@ -452,7 +453,7 @@ export function CombatLootView({
                         resolutions: params.manualRes,
                         guild: activeProfile?.members ?? [],
                     },
-                    language,
+                    language, tolerance,
                 );
                 if (request !== auditRequest.current) return;
                 setChestPreview(chestRes);
@@ -470,7 +471,7 @@ export function CombatLootView({
                 if (request === auditRequest.current) setBusy(false);
             }
         },
-        [activeProfile?.members, onAuditReady, onNotify, partyMembers, partyHistory, language],
+        [activeProfile?.members, onAuditReady, onNotify, partyMembers, partyHistory, language, tolerance],
     );
 
     useEffect(() => {
@@ -494,7 +495,7 @@ export function CombatLootView({
             auditRequest.current++;
         };
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [activeTimeFilter, liveLootSignature, rawChestLog, chestModalOpen]);
+    }, [activeTimeFilter, liveLootSignature, rawChestLog, chestModalOpen, tolerance]);
 
     useEffect(() => {
         if (!auditReport) return;
@@ -889,6 +890,7 @@ export function CombatLootView({
                 activity,
                 raw: rawChestLog,
                 pages,
+                tolerance,
                 filter: activeTimeFilter,
                 deaths: deathLosses,
                 resolutions,
@@ -1406,6 +1408,19 @@ export function CombatLootView({
                             {isEs ? "Páginas pegadas: " : "Pages pasted: "}
                             {pages}
                         </span>
+                        <label className="flex items-center gap-2 text-xs">
+                            {isEs ? "Tolerancia" : "Tolerance"}
+                            <select className="rounded bg-zinc-900 p-1" value={tolerance}
+                                onChange={event => setTolerance(Number(event.target.value))}>
+                                <option value={60}>±1 min</option>
+                                <option value={90}>±90 s</option>
+                                <option value={120}>±2 min</option>
+                            </select>
+                        </label>
+                        {auditReport?.matched && <span className="text-xs">
+                            {isEs ? "En ventana" : "In window"} · {auditReport.matched.temporal}
+                            {" · "}Residual · {auditReport.matched.residual}
+                        </span>}
                         <button type="button" onClick={handleClearContent}>
                             {isEs ? "Limpiar registro" : "Clear log"}
                         </button>
@@ -1519,7 +1534,9 @@ export function CombatLootView({
                                                     : "hover:bg-white/[0.025]"
                                             }`}
                                         >
-                                            <td className="py-3 pr-3 pl-5 font-semibold">{row.playerName}</td>
+                                            <td className="py-3 pr-3 pl-5 font-semibold">{row.playerName}
+                                                <div className="text-xs text-zinc-300">{deliveryLabel([...row.lootedItems, ...row.depositedItems.filter(i => !i.quantity_looted)], isEs)}</div>
+                                            </td>
                                             <td className="px-3 py-3">
                                                 {row.lootedItems.length === 0 ? (
                                                     <span className="text-[12.5px] text-zinc-400">—</span>
@@ -1539,7 +1556,7 @@ export function CombatLootView({
                                                                     {cleanLootName(item.item_name)}
                                                                 </span>
                                                                 <span className="tabular-nums text-[11.5px] font-semibold text-zinc-300">
-                                                                    ×{item.quantity_looted}
+                                                                    {deliveryLabel([item], isEs) || "×" + item.quantity_looted}
                                                                 </span>
                                                             </div>
                                                         ))}
@@ -2130,6 +2147,13 @@ export function CombatLootView({
                                 )}
                             </div>
 
+                            <div className="flex items-center justify-between gap-2 text-sm">
+                                <span>{isEs ? "Páginas pegadas" : "Pages pasted"} · {pages}</span>
+                                {warning && <span role="alert">{warning}</span>}
+                                <button type="button" onClick={() => setRawChestLog("")}>
+                                    {isEs ? "Limpiar registro" : "Clear log"}
+                                </button>
+                            </div>
                             <textarea
                                 onPaste={event => {
                                     event.preventDefault();

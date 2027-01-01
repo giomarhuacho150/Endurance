@@ -160,8 +160,16 @@ export function playerSummary(row: PlayerReview, es: boolean) {
 
 // Preserve clipboard order. Only identical lines overlap between Albion pages.
 export function appendChestPage(previous: string, page: string) {
-  const rows = (previous + "\n" + page).split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  return [...new Set(rows)].join("\n");
+  const lines = (text: string) => text.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const rows = lines(previous);
+  const seen = new Map<string, number>();
+  for (const row of rows) seen.set(row, (seen.get(row) ?? 0) + 1);
+  for (const row of lines(page)) {
+    const count = seen.get(row) ?? 0;
+    if (count) seen.set(row, count - 1);
+    else rows.push(row);
+  }
+  return rows.join("\n");
 }
 
 export function addCombatLoss(
@@ -220,4 +228,20 @@ export function removeCombatLoss(
   >,
 ): DeathLossEntry[] {
   return deaths.filter((loss) => !matchesCombatLoss(loss, item));
+}
+
+export function deliveryLabel(items: AuditItemRecord[], es: boolean) {
+  let delivered = 0, expected = 0, extra = 0;
+  for (const item of items) {
+    const due = Math.max(0, item.quantity_looted - (item.quantity_resolved || 0) - (item.quantity_lost_on_death || 0));
+    expected += due;
+    delivered += Math.min(due, item.quantity_deposited);
+    extra += Math.max(0, item.quantity_deposited - due);
+  }
+  const state = delivered === expected ? (es ? "Completo" : "Complete")
+    : delivered ? (es ? "Parcial" : "Partial") : (es ? "Pendiente" : "Pending");
+  return [
+    expected && state + " " + delivered + "/" + expected,
+    extra && (es ? "Sobrante/no registrado +" : "Extra/unrecorded +") + extra,
+  ].filter(Boolean).join(" · ");
 }

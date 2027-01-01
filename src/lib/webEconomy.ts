@@ -1,7 +1,7 @@
+import { reconcileChest } from "./chestMatch.ts";
 import type {
     AuditInput,
     AuditReport,
-    ChestLogEntry,
     ChestParseResult,
     Language,
     SplitComputationResponse,
@@ -11,45 +11,7 @@ import type {
 import { auditKey } from "./chestReview.ts";
 import { formatSilver } from "./i18n.ts";
 
-function cells(line: string, delimiter: string): string[] {
-    const fields: string[] = [];
-    let value = "";
-    let quoted = false;
-    for (let index = 0; index < line.length; index++) {
-        const char = line[index];
-        if (char === '"') {
-            if (quoted && line[index + 1] === '"') {
-                value += '"';
-                index++;
-            } else quoted = !quoted;
-        } else if (char === delimiter && !quoted) {
-            fields.push(value.trim());
-            value = "";
-        } else value += char;
-    }
-    fields.push(value.trim());
-    return fields;
-}
-
-function delimiterFor(lines: string[]): string {
-    const candidates = ["\t", ";", ","];
-    return (
-        candidates
-            .map(delimiter => ({
-                delimiter,
-                count: lines.slice(0, 5).reduce((sum, line) => sum + cells(line, delimiter).length - 1, 0),
-            }))
-            .sort((a, b) => b.count - a.count)[0]?.delimiter ?? "\t"
-    );
-}
-
-function headerKey(value: string): string {
-    return auditKey(value)
-        .normalize("NFD")
-        .replace(/[\u0300-\u036f]/g, "")
-        .replace(/[^a-z0-9_ ]/g, "")
-        .trim();
-}
+import { cells, delimiterFor, headerKey, readChestRows, chestTime } from "./chestLog.ts";
 
 function parseDate(value: string): number | null {
     const clean = value
@@ -88,140 +50,11 @@ function enchantmentFrom(item: string, explicit: string): number {
 }
 
 export function parseWebChestLog(raw: string, timeFilter: any = null): ChestParseResult {
-    const lines = raw
-        .replace(/^\uFEFF/, "")
-        .split(/\r?\n/)
-        .map(line => line.trim())
-        .filter(Boolean);
-    if (!lines.length)
-        return {
-            entries: [],
-            detected_language: null,
-            total_deposits: 0,
-            total_withdrawals: 0,
-            warnings: [],
-            time_filter: null,
-            detected_windows: [],
-            recommended_window_id: null,
-        };
-    const delimiter = delimiterFor(lines);
-    const first = cells(lines[0], delimiter);
-    const aliases: Record<string, string> = {
-        date: "timestamp",
-        timestamp: "timestamp",
-        time: "timestamp",
-        datetime: "timestamp",
-        fecha: "timestamp",
-        hora: "timestamp",
-        "fecha y hora": "timestamp",
-        player: "player",
-        member: "player",
-        character: "player",
-        user: "player",
-        jugador: "player",
-        miembro: "player",
-        personaje: "player",
-        usuario: "player",
-        item: "item",
-        "item name": "item",
-        object: "item",
-        objeto: "item",
-        articulo: "item",
-        "nombre del objeto": "item",
-        enchantment: "enchantment",
-        enchant: "enchantment",
-        tier: "enchantment",
-        encantamiento: "enchantment",
-        encanto: "enchantment",
-        quality: "quality",
-        calidad: "quality",
-        amount: "amount",
-        quantity: "amount",
-        qty: "amount",
-        count: "amount",
-        cantidad: "amount",
-        monto: "amount",
-        unidades: "amount",
-        action: "action",
-        type: "action",
-        accion: "action",
-        tipo: "action",
-    };
-    const columns = first.map(value => aliases[headerKey(value)] ?? "");
-    const hasHeader = columns.includes("player") && columns.includes("item") && columns.includes("amount");
-    const index = (name: string) => columns.indexOf(name);
-    const language =
-        hasHeader &&
-        columns.includes("timestamp") &&
-        first.some(value => ["fecha", "jugador", "objeto", "cantidad"].includes(headerKey(value)))
-            ? "es"
-            : "en";
-    const warnings: string[] = [];
-    const entries: ChestLogEntry[] = [];
-    const seen = new Set<string>();
-    let totalDeposits = 0;
-    let totalWithdrawals = 0;
-    const start = hasHeader ? 1 : 0;
-    for (let lineIndex = start; lineIndex < lines.length; lineIndex++) {
-        const row = cells(lines[lineIndex], delimiter);
-        let timestamp: string,
-            player: string,
-            item: string,
-            ench: number,
-            quality: number,
-            amountRaw: string,
-            action = "";
-        if (hasHeader) {
-            timestamp = row[index("timestamp")] ?? "";
-            player = row[index("player")] ?? "";
-            item = row[index("item")] ?? "";
-            ench = enchantmentFrom(item, row[index("enchantment")] ?? "");
-            quality = Math.min(5, Math.max(0, parseNumber(row[index("quality")] ?? "") ?? 0));
-            amountRaw = row[index("amount")] ?? "";
-            action = row[index("action")] ?? "";
-        } else if (row.length >= 6) {
-            [timestamp, player, item] = row;
-            ench = enchantmentFrom(item, row[3] ?? "");
-            quality = Math.min(5, Math.max(0, parseNumber(row[4] ?? "") ?? 0));
-            amountRaw = row[5] ?? "";
-            action = row[6] ?? "";
-        } else if (row.length >= 4) {
-            [timestamp, player, item, amountRaw] = row;
-            ench = enchantmentFrom(item, "");
-            quality = 0;
-        } else {
-            warnings.push(`Línea ${lineIndex + 1}: columnas insuficientes.`);
-            continue;
-        }
-        if (!player?.trim() || !item?.trim()) {
-            warnings.push(`Línea ${lineIndex + 1}: falta jugador u objeto.`);
-            continue;
-        }
-        let amount = parseNumber(amountRaw ?? "");
-        if (amount === null) {
-            warnings.push(`Línea ${lineIndex + 1}: cantidad inválida.`);
-            continue;
-        }
-        if (/(retir|withdraw|took|^out$)/i.test(action) && amount > 0) amount = -amount;
-        if (!amount) continue;
-        const unique = lines[lineIndex];
-        if (seen.has(unique)) continue;
-        seen.add(unique);
-        const normalizedTime = normalizedStamp(timestamp ?? "");
-        entries.push({
-            timestamp: normalizedTime,
-            player: player.trim(),
-            item_name: item.trim().replace(/\s+\.[1-4]$/, ""),
-            enchantment: ench,
-            quality,
-            amount,
-            kind: amount > 0 ? "deposit" : "withdrawal",
-            raw_line: lineIndex + 1,
-            clearing_sweep: false,
-        });
-        if (amount > 0) totalDeposits += amount;
-        else totalWithdrawals += Math.abs(amount);
-    }
+    const { entries, language, warnings } = readChestRows(raw);
+    const totalDeposits = entries.reduce((sum, entry) => sum + Math.max(0, entry.amount), 0);
+    const totalWithdrawals = entries.reduce((sum, entry) => sum + Math.max(0, -entry.amount), 0);
+    const parseDate = (stamp: string) => chestTime(stamp, language);
+    const stamp = (ms: number) => new Date(ms).toISOString().slice(0, 19).replace("T", " ");
     const dated = entries
         .map(entry => parseDate(entry.timestamp))
         .filter((value): value is number => value !== null)
@@ -233,7 +66,11 @@ export function parseWebChestLog(raw: string, timeFilter: any = null): ChestPars
         startMs = timeFilter.start ? parseDate(String(timeFilter.start)) : null;
         endMs = timeFilter.end ? parseDate(String(timeFilter.end)) : null;
     } else if (timeFilter?.mode === "since_utc") {
-        startMs = parseDate(String(timeFilter.time));
+        const time = String(timeFilter.time);
+        if (latest !== null && /^\d{2}:\d{2}$/.test(time)) {
+            startMs = parseDate(stamp(latest).slice(0, 11) + time);
+            if (startMs !== null && startMs > latest) startMs -= 86400000;
+        } else startMs = parseDate(time);
     } else if (timeFilter?.mode === "last_hours" && latest !== null) {
         startMs = latest - Math.max(0, Number(timeFilter.hours) || 0) * 3_600_000;
         endMs = latest;
@@ -252,8 +89,8 @@ export function parseWebChestLog(raw: string, timeFilter: any = null): ChestPars
         ? {
               id: "web-window-1",
               kind: totalWithdrawals > totalDeposits ? ("withdrawal_only" as const) : ("deposit_burst" as const),
-              start_utc: new Date(dated[0]).toISOString(),
-              end_utc: new Date(dated[dated.length - 1]!).toISOString(),
+              start_utc: stamp(dated[0]),
+              end_utc: stamp(dated[dated.length - 1]!),
               entry_count: entries.length,
               player_count: new Set(entries.map(entry => auditKey(entry.player))).size,
               depositor_count: new Set(entries.filter(entry => entry.amount > 0).map(entry => auditKey(entry.player)))
@@ -265,7 +102,7 @@ export function parseWebChestLog(raw: string, timeFilter: any = null): ChestPars
         : null;
     return {
         entries: filtered,
-        detected_language: hasHeader ? language : null,
+        detected_language: language,
         total_deposits: filteredDeposits,
         total_withdrawals: filteredWithdrawals,
         warnings,
@@ -274,9 +111,9 @@ export function parseWebChestLog(raw: string, timeFilter: any = null): ChestPars
             kept_entries: filtered.length,
             discarded_entries: entries.length - filtered.length,
             undated_entries: entries.filter(entry => parseDate(entry.timestamp) === null).length,
-            window_start_utc: startMs === null ? null : new Date(startMs).toISOString(),
-            window_end_utc: endMs === null ? undefined : new Date(endMs).toISOString(),
-            latest_entry_utc: latest === null ? null : new Date(latest).toISOString(),
+            window_start_utc: startMs === null ? null : stamp(startMs),
+            window_end_utc: endMs === null ? undefined : stamp(endMs),
+            latest_entry_utc: latest === null ? null : stamp(latest),
         },
         detected_windows: detectedWindow ? [detectedWindow] : [],
         recommended_window_id: detectedWindow?.id ?? null,
@@ -284,17 +121,20 @@ export function parseWebChestLog(raw: string, timeFilter: any = null): ChestPars
 }
 
 function cents(pool: number, bps: number): number {
-    return Math.floor((pool * bps) / 10_000);
+    return Number(BigInt(pool) * BigInt(bps) / 10_000n);
 }
 
 function allocate(pool: number, units: number[]): { shares: number[]; remainder: number } {
-    const total = units.reduce((sum, unit) => sum + unit, 0);
-    const shares = units.map(unit => (total > 0 ? Math.floor((pool * unit) / total) : 0));
+    // Largest remainders first, ties in roster order, as in the native engine.
+    const total = units.reduce((sum, unit) => sum + BigInt(unit), 0n);
+    if (!total) return { shares: units.map(() => 0), remainder: 0 };
+    const products = units.map(unit => BigInt(pool) * BigInt(unit));
+    const shares = products.map(product => Number(product / total));
     const remainder = pool - shares.reduce((sum, share) => sum + share, 0);
-    const fractions = units
-        .map((unit, index) => ({ index, fraction: total > 0 ? (pool * unit) % total : 0 }))
-        .filter(item => item.fraction > 0)
-        .sort((a, b) => b.fraction - a.fraction || a.index - b.index);
+    const fractions = products
+        .map((product, index) => ({ index, fraction: product % total }))
+        .filter(item => item.fraction > 0n)
+        .sort((a, b) => Number(b.fraction - a.fraction) || a.index - b.index);
     for (const { index } of fractions.slice(0, remainder)) shares[index]++;
     return { shares, remainder };
 }
@@ -332,7 +172,7 @@ export function calculateWebSplit(input: SplitInput, language: Language): SplitC
         tabDiscountBps = input.valuation.discount_bps;
         if (raw < 0 || tabDiscountBps < 0 || tabDiscountBps > 10_000)
             throw new Error("Valor estimado o descuento inválido.");
-        effective = Math.floor((raw * (10_000 - tabDiscountBps)) / 10_000);
+        effective = cents(raw, 10_000 - tabDiscountBps);
         discount = raw - effective;
     } else {
         raw = input.valuation.closed_silver;
@@ -563,7 +403,7 @@ export function runWebAudit(input: AuditInput): AuditReport {
     let deduplicated = 0;
     for (const event of allEvents) {
         callerSet.add(auditKey(event.caller_source || "Caller"));
-        const duplicate = merged.find(existing => {
+        const duplicate = callerSet.size > 1 && merged.find(existing => {
             if (
                 auditKey(existing.player) !== auditKey(event.player) ||
                 existing.quantity !== event.quantity ||
@@ -592,11 +432,10 @@ export function runWebAudit(input: AuditInput): AuditReport {
             enchantment: number;
             quality: number;
             deposit: number;
-            withdraw: number;
-            last: string;
         }
     >();
-    for (const entry of input.chest_entries ?? []) {
+    const { allocated, matched } = reconcileChest(merged, input.chest_entries, input.tolerance_secs);
+    for (const entry of allocated) {
         const key = `${auditKey(entry.player)}|${itemKey(entry.item_name, entry.enchantment)}|${entry.quality ?? 0}`;
         const row = chest.get(key) ?? {
             player: entry.player,
@@ -604,12 +443,8 @@ export function runWebAudit(input: AuditInput): AuditReport {
             enchantment: entry.enchantment,
             quality: entry.quality ?? 0,
             deposit: 0,
-            withdraw: 0,
-            last: "",
         };
-        if (entry.amount > 0) row.deposit += entry.amount;
-        else if (entry.amount < 0) row.withdraw += Math.abs(entry.amount);
-        if (entry.amount < 0 && (!row.last || entry.timestamp > row.last)) row.last = entry.timestamp;
+        row.deposit += entry.amount;
         chest.set(key, row);
     }
     const loot = new Map<
@@ -702,7 +537,7 @@ export function runWebAudit(input: AuditInput): AuditReport {
     for (const [key, row] of loot) {
         const [playerKey] = key.split("|");
         const chestRow = chest.get(key);
-        const deposited = Math.max(0, (chestRow?.deposit ?? 0) - (chestRow?.withdraw ?? 0));
+        const deposited = chestRow?.deposit ?? 0;
         const coveredByDeposit = Math.min(row.quantity, deposited);
         const afterDeposit = row.quantity - coveredByDeposit;
         const lossKey = `${playerKey}|${itemKey(row.item, row.enchantment)}|${row.quality}`;
@@ -746,7 +581,7 @@ export function runWebAudit(input: AuditInput): AuditReport {
             quality: row.quality,
             quantity_looted: row.quantity,
             quantity_deposited: deposited,
-            quantity_withdrawn: chestRow?.withdraw ?? 0,
+            quantity_withdrawn: 0,
             quantity_lost_on_death: coveredByDeath,
             quantity_resolved: coveredByResolution,
             quantity_missing: missing,
@@ -757,52 +592,20 @@ export function runWebAudit(input: AuditInput): AuditReport {
             notes: notes.length ? notes.join("; ") : null,
         });
     }
-    const suspicious: any[] = [];
     for (const [key, row] of chest) {
-        if (loot.has(key) || row.withdraw <= row.deposit) continue;
-        const missing = row.withdraw - row.deposit;
-        const withdrawal = {
-            player_name: row.player,
-            item_name: row.item,
-            item_id: null,
-            clearing_sweep: false,
-            enchantment: row.enchantment,
-            quality: row.quality,
-            net_withdrawn: missing,
-            timestamp: row.last,
-        };
-        suspicious.push(withdrawal);
-        const [playerKey] = key.split("|");
-        const summary = addPlayer(playerKey, row.player);
-        summary.suspicious_withdrawals_count++;
-        summary.status = "missing";
-        if (!merged.length) {
-            const price = prices.get(itemKey(row.item, row.enchantment)) ?? 0;
-            summary.total_missing += missing;
-            summary.estimated_missing_silver += missing * price;
-            totalMissingSilver += missing * price;
-            counts.missing++;
-            itemRows.push({
-                item_key: itemKey(row.item, row.enchantment),
-                player_name: row.player,
-                item_name: row.item,
-                item_id: null,
-                clearing_sweep: false,
-                enchantment: row.enchantment,
-                quality: row.quality,
-                quantity_looted: 0,
-                quantity_deposited: 0,
-                quantity_withdrawn: row.withdraw,
-                quantity_lost_on_death: 0,
-                quantity_resolved: 0,
-                quantity_missing: missing,
-                estimated_unit_value: price,
-                estimated_missing_value: missing * price,
-                status: "missing",
-                caller_sources: [],
-                notes: "Retiro neto sin respaldo",
-            });
-        }
+        if (loot.has(key)) continue;
+        const summary = addPlayer(auditKey(row.player), row.player);
+        summary.total_deposited += row.deposit;
+        counts.deposited++;
+        itemRows.push({
+            item_key: itemKey(row.item, row.enchantment),
+            player_name: row.player, item_name: row.item, item_id: null,
+            clearing_sweep: false, enchantment: row.enchantment, quality: row.quality,
+            quantity_looted: 0, quantity_deposited: row.deposit, quantity_withdrawn: 0,
+            quantity_lost_on_death: 0, quantity_resolved: 0, quantity_missing: 0,
+            estimated_unit_value: prices.get(itemKey(row.item, row.enchantment)) ?? 0,
+            estimated_missing_value: 0, status: "deposited", caller_sources: [], notes: null,
+        });
     }
     itemRows.sort(
         (a, b) =>
@@ -824,11 +627,12 @@ export function runWebAudit(input: AuditInput): AuditReport {
             merged_events_count: merged.length,
             callers: [...new Set(allEvents.map(event => event.caller_source))],
         },
+        matched,
         chest_only: merged.length === 0,
         nontradable_by_player: [...personal.values()],
         items: itemRows,
         players,
-        suspicious_withdrawals: suspicious,
+        suspicious_withdrawals: [],
         counts_by_status: counts,
         total_estimated_missing_silver: totalMissingSilver,
     };

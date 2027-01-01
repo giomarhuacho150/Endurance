@@ -1,3 +1,4 @@
+import type { SplitCost } from "./presets.ts";
 import {
   clampFrame,
   normalizeBannerUrl,
@@ -24,6 +25,7 @@ export interface SplitParticipantInputRow {
   id: string;
   name: string;
   role: SplitParticipantRole;
+  weightBps?: number;
   penaltyKind: PenaltyKind;
   penaltyValue: number;
   penaltyReason: string;
@@ -32,6 +34,7 @@ export interface SplitParticipantInputRow {
 export interface SplitParticipantPayout {
   name: string;
   role: SplitParticipantRole;
+  weightBps?: number;
   basePayout: number;
   penaltySilver: number;
   penaltyKind: PenaltyKind;
@@ -72,6 +75,9 @@ export interface SplitReceiptData {
   objectives?: number;
   nontradableToGuild?: number;
   fixedCosts?: number;
+  costs?: SplitCost[];
+  edited?: boolean;
+  guildBps?: number;
   uncoveredExpenses?: number;
   repairsOrder?: "before_tax" | "after_tax";
   scoutPct?: number;
@@ -107,6 +113,9 @@ interface ExtendedSplitMetadataV2 {
   objectives?: number;
   nontradableToGuild?: number;
   fixedCosts?: number;
+  costs?: SplitCost[];
+  edited?: boolean;
+  guildBps?: number;
   uncoveredExpenses?: number;
   repairsOrder?: RepairsOrder;
   scoutPct?: number;
@@ -142,6 +151,7 @@ function readPayouts(raw: unknown): SplitParticipantPayout[] {
       name: row.name.trim(),
       role: ["caller", "scout", "excluded"].includes(row.role) ? row.role : "member",
       basePayout: silver(row.basePayout),
+      weightBps: row.weightBps == null ? undefined : silver(row.weightBps),
       roleBonusSilver: silver(row.roleBonusSilver),
       nontradableDeducted: silver(row.nontradableDeducted),
       penaltySilver: silver(row.penaltySilver),
@@ -191,6 +201,10 @@ function parseExtendedSplitMeta(raw: string): ExtendedSplitMetadataV2 | null {
         scoutPct: Number.isFinite(parsed.scoutPct) ? Math.min(100, Math.max(0, parsed.scoutPct)) : undefined,
         repairsOrder: parsed.repairsOrder === "after_tax" ? "after_tax" : "before_tax",
         fixedCosts: silver(parsed.fixedCosts),
+        edited: parsed.edited === true,
+        guildBps: parsed.guildBps == null ? undefined : Math.min(10000, silver(parsed.guildBps)),
+        costs: Array.isArray(parsed.costs) ? parsed.costs.filter((c: SplitCost) =>
+          typeof c?.label === "string" && silver(c.amount) === c.amount) : undefined,
         uncoveredExpenses: parsed.uncoveredExpenses == null ? undefined : silver(parsed.uncoveredExpenses),
         guildTax: parsed.guildTax == null ? undefined : silver(parsed.guildTax),
         objectives: silver(parsed.objectives),
@@ -244,6 +258,9 @@ export function pingRecordToCardData(
     totalDeductions: v2?.totalDeductions,
     guildTax: v2?.guildTax,
     fixedCosts: v2?.fixedCosts,
+    edited: v2?.edited,
+    costs: v2?.costs,
+    guildBps: v2?.guildBps,
     uncoveredExpenses: v2?.uncoveredExpenses,
     repairsOrder: v2?.repairsOrder,
     scoutPct: v2?.scoutPct,
@@ -305,6 +322,9 @@ export function buildSavePayload(
     objectives: summary.objectives,
     nontradableToGuild: summary.nontradableToGuild,
     fixedCosts: summary.fixedCosts,
+    edited: summary.edited,
+    costs: summary.costs,
+    guildBps: summary.guildBps,
     uncoveredExpenses: summary.uncoveredExpenses,
     repairsOrder: summary.repairsOrder,
     scoutPct: summary.scoutPct,
@@ -391,12 +411,31 @@ function allocationLabel(data: SplitReceiptData, language: Language, fallback: s
   return data.activity === "world_boss" || data.activity === "zvz" ? t.presetReserve : fallback;
 }
 
+function grossLabel(data: SplitReceiptData, language: Language) {
+  if (data.edited) return language === "es" ? "Bruto (venta real)" : "Gross (actual sale)";
+  return language === "es" ? "Total del cofre" : "Gross chest";
+}
+
+function guildLabel(data: SplitReceiptData, language: Language, fallback: string) {
+  if (data.guildBps == null) return allocationLabel(data, language, fallback);
+  return (language === "es" ? "Gremio " : "Guild ") + data.guildBps / 100 + "%";
+}
+
+function weightLabel(p: SplitParticipantPayout) {
+  return p.role !== "excluded" && p.weightBps != null && p.weightBps !== 10000 ? p.weightBps / 100 + "%" : "";
+}
+
 function fixedCostLines(data: SplitReceiptData, language: Language) {
   const costs = data.fixedCosts ?? 0;
   if (costs <= 0) return [];
   const es = language === "es";
+  const details = data.costs?.filter(c => c.amount > 0) ?? [];
+  const label = es ? "Gastos fijos" : "Fixed costs";
+  const lines = details.reduce((sum, c) => sum + c.amount, 0) === costs
+    ? details.map(c => ({ label: label + " · " + (c.label.trim() || "—"), amount: -c.amount }))
+    : [{ label, amount: -costs }];
   return [
-    { label: es ? "Gastos / costos fijos" : "Fixed costs", amount: -costs },
+    ...lines,
     { label: es ? "Bote neto" : "Net pot", amount: Math.max(0, data.gross - costs), showZero: true },
   ];
 }
@@ -406,13 +445,13 @@ export function receiptBreakdown(data: SplitReceiptData, language: Language) {
   const costs = [
     { label: data.activity === "ganking" ? TEXT[language].presetMounts : TEXT[language].presetRepairs, amount: -data.repair },
     {
-      label: allocationLabel(data, language, TEXT[language].presetTax),
+      label: guildLabel(data, language, TEXT[language].presetTax), showZero: data.guildBps != null,
       amount: -(data.guildTax ?? 0),
     },
   ];
   if (data.repairsOrder === "after_tax") costs.reverse();
   const ledger = [
-    { label: es ? "Total del cofre" : "Gross chest", amount: data.gross },
+    { label: grossLabel(data, language), amount: data.gross, showZero: true },
     ...fixedCostLines(data, language),
     ...costs,
     { label: TEXT[language].boundRetained, amount: -(data.nontradableToGuild ?? 0) },
@@ -452,6 +491,7 @@ function adjustmentLines(
   language: Language,
 ) {
   const parts: string[] = [];
+  if (weightLabel(p)) parts.push((language === "es" ? "Peso " : "Weight ") + weightLabel(p));
   if (p.roleBonusSilver && (p.role !== "scout" || p.basePayout > 0))
     parts.push("+" + formatSilver(p.roleBonusSilver, language));
   const fine = language === "es" ? "multa" : "fine";
@@ -514,7 +554,8 @@ export function formatReceiptDiscordText(
       [data.guildName, data.server && serverLabel(data.server, language), data.utcStamp].filter(Boolean).join(" · "),
       "**" + TEXT[language].guildDeposit + " · " + money(deposit.amount) + (es ? " plata**" : " silver**"),
       TEXT[language].participantsTitle + " " + money(data.players) + " · " + TEXT[language].openedChests + " " + money(data.objectives ?? 0),
-      ...fixedCostLines(data, language).map(line => line.label + " · " + money(line.amount)),
+      ...receiptBreakdown(data, language).ledger.filter(line => line.amount || ("showZero" in line && line.showZero))
+        .map(line => line.label + " · " + money(line.amount)),
       deposit.pending,
     ].filter(Boolean).join("\n");
   }
@@ -530,6 +571,7 @@ export function formatReceiptDiscordText(
     ]
       .filter(Boolean)
       .join(" · "),
+    data.participants?.some(weightLabel) ? (es ? "**Reparto ponderado**" : "**Weighted split**") :
     `**${es ? "Pago base por persona" : "Base pay per player"} · ${money(data.perPerson)} ${es ? "plata" : "silver"}**`,
     "```text",
     ...[
@@ -538,7 +580,7 @@ export function formatReceiptDiscordText(
       ...bonuses,
       ...(data.remainder === undefined ? [] : [remainder]),
       ...(deficit.amount ? [deficit] : []),
-    ].filter(line => line === total || "showZero" in line || line.amount !== 0).map((line) => {
+    ].filter(line => line === total || ("showZero" in line && line.showZero) || line.amount !== 0).map((line) => {
       const sign = line === redistributed && line.amount > 0 ? "+" : "";
       return line.label.padEnd(27) + (sign + money(line.amount)).padStart(17);
     }),
@@ -687,7 +729,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
   const { remainder } = receiptBreakdown(data, language);
   const costs = [
     { label: data.activity === "ganking" ? TEXT[language].presetMounts : TEXT[language].presetRepairs, amount: -data.repair },
-    { label: allocationLabel(data, language, TEXT[language].taxShort), amount: -(data.guildTax ?? 0) },
+    { label: guildLabel(data, language, TEXT[language].taxShort), amount: -(data.guildTax ?? 0), showZero: data.guildBps != null },
   ];
   if (data.repairsOrder === "after_tax") costs.reverse();
   const adjustments = [
@@ -700,17 +742,16 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     { label: data.remainder ? (es ? "Resto" : "Remainder") : (es ? "Asignado" : "Allocated"),
       amount: remainder.amount },
     { label: es ? "Sin cubrir" : "Uncovered", amount: data.uncoveredExpenses ?? 0 },
-  ].filter(({ amount }) => Number.isSafeInteger(amount) && amount !== 0);
-  const summary =
-    adjustments.length > 0 || data.gross !== data.distributable
-      ? [
-          ...(Number.isSafeInteger(data.gross) && data.gross !== 0
-            ? [{ label: es ? "Cofre" : "Chest", amount: data.gross }]
-            : []),
-          ...fixedCostLines(data, language),
-          ...adjustments,
-        ]
-      : [];
+  ].filter(line => Number.isSafeInteger(line.amount) && (line.amount !== 0 || ("showZero" in line && line.showZero)));
+  const gross = { label: grossLabel(data, language), amount: data.gross, showZero: true };
+  const costsSummary = fixedCostLines(data, language);
+  // Native receipts allow 32 ledger entries. Keep the full list in history and Discord.
+  const summary = [
+    gross,
+    ...(costsSummary.length + adjustments.length < 32 ? costsSummary :
+      fixedCostLines({ ...data, costs: undefined }, language)),
+    ...adjustments,
+  ];
 
   const pending = pendingPlayerNames(data.missingPlayers);
   const guild = data.guildName?.trim();
@@ -719,9 +760,11 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     const deposit = depositSummary(data, language);
     return {
       language, deposit: true, context: [guild || "Endurance", region].filter(Boolean).join(" · "),
-      title: deposit.activity, subtitle: deposit.zone, stamp: data.utcStamp,
+      title: deposit.activity + (data.guildBps === 10000 ? " · 100%" : ""), subtitle: deposit.zone, stamp: data.utcStamp,
       folio: data.folioId || generateFolioId(title), players: data.players, base: data.objectives ?? 0,
-      total: deposit.amount, summary: fixedCostLines(data, language), payouts: [], pending: "",
+      total: deposit.amount, summary: [gross, {
+        label: es ? "Gastos totales" : "Total expenses", amount: -((data.fixedCosts ?? 0) + data.repair),
+      }], payouts: [], pending: "",
     };
   }
   return {
@@ -729,7 +772,10 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
     context: [guild || "Endurance", region].filter(Boolean).join(" · "),
     title,
     stamp: data.utcStamp,
-    subtitle: objectiveSubtitle(data.activity, data.objectives, language),
+    subtitle: [
+      objectiveSubtitle(data.activity, data.objectives, language),
+      data.participants?.some(weightLabel) && (es ? "Base al 100%" : "Base at 100%"),
+    ].filter(Boolean).join(" · "),
     folio: data.folioId || generateFolioId(title),
     base: data.perPerson,
     players: data.players,
@@ -744,7 +790,7 @@ export function receiptSpec(data: SplitReceiptData, language: Language) {
       return {
         name: p.name,
         amount: Math.max(0, p.finalPayout),
-        badge: [role, adjustment, p.nontradableDeducted
+        badge: [role, weightLabel(p), adjustment, p.nontradableDeducted
           ? TEXT[language].boundBags + " −" + formatSilver(p.nontradableDeducted, language)
           : ""].filter(Boolean).join(" · "),
         attention: fineAmount > 0,

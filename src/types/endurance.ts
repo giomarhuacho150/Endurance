@@ -275,6 +275,7 @@ export interface AuditInput {
   guild_members: string[];
   price_overrides: Record<string, number>;
   dedupe_window_secs: number;
+  tolerance_secs?: number;
 }
 
 export interface MergeSummary {
@@ -344,6 +345,7 @@ export interface NontradableTotal {
 }
 
 export interface AuditReport {
+  matched?: { temporal: number; residual: number };
   chest_only?: boolean;
   nontradable_by_player?: NontradableTotal[];
   merge_summary: MergeSummary;

@@ -15,6 +15,7 @@ import {
     addCombatLoss,
     auditKey,
     auditRows,
+    deliveryLabel,
     itemName,
     lootOverview,
     removeCombatLoss,
@@ -66,6 +67,7 @@ export interface SplitChestSnapshot extends PartyAuditSource {
     objectives?: number;
     raw: string;
     pages?: number;
+    tolerance?: number;
     filter: AuditWindow;
     feed: PartyLootFeedItem[];
     activity: ActivityProfile;
@@ -207,6 +209,7 @@ export const SplitChest = memo(function SplitChest({
     const paste = useRef<HTMLTextAreaElement>(null);
     const [detail, setDetail] = useState<string>();
     const { raw, replace, pastePage, pages, warning } = useChestPages(chest.raw, es, chest.pages);
+    const [tolerance, setTolerance] = useState(chest.tolerance ?? 120);
     const [selection, setSelection] = useState<WindowSelection>({ kind: "auto" });
     const [showCustomRange, setShowCustomRange] = useState(false);
     const [customStart, setCustomStart] = useState("");
@@ -265,12 +268,12 @@ export const SplitChest = memo(function SplitChest({
 
     const fullPeriod = selection.kind === "all";
     const members = useMemo(() => {
-        if (fullPeriod || !result?.start || !chest.feed.length) return chest.members;
+        if (fullPeriod || selection.kind === "auto" || !result?.start || !chest.feed.length) return chest.members;
         const startMs = Date.parse(result.start.replace(" ", "T") + "Z");
         if (!Number.isFinite(startMs)) return chest.members;
         // Allow a small pre-deposit buffer because players loot items before walking to the chest.
         return pickupsSince(chest.members, chest.feed, startMs - 90 * 60_000);
-    }, [chest, fullPeriod, result?.start]);
+    }, [chest, fullPeriod, selection.kind, result?.start]);
 
     const totals = useMemo(() => lootOverview(members, fullPeriod), [members, fullPeriod]);
 
@@ -356,7 +359,7 @@ export const SplitChest = memo(function SplitChest({
                     chest.filter.first,
                     sessionEndMs,
                 );
-                if (picked && windows.length > 1) {
+                if (picked && windows.length > 1 && pages <= 1) {
                     chosenWindowId = picked.id;
                     parsed = await api.parseChestLog(raw, {
                         mode: "range_utc",
@@ -365,7 +368,7 @@ export const SplitChest = memo(function SplitChest({
                     });
                     if (cancelled) return;
                 } else {
-                    chosenWindowId = picked?.id ?? null;
+                    chosenWindowId = windows.length === 1 ? picked?.id ?? null : null;
                     parsed = full;
                 }
             } else if (selection.kind === "all") {
@@ -405,7 +408,7 @@ export const SplitChest = memo(function SplitChest({
             const startStamp = parsed.time_filter?.window_start_utc;
             const startMs = startStamp ? Date.parse(startStamp.replace(" ", "T") + "Z") : NaN;
             const scopedMembers =
-                selection.kind === "all" || !Number.isFinite(startMs) || !chest.feed.length
+                (selection.kind === "all" || selection.kind === "auto") || !Number.isFinite(startMs) || !chest.feed.length
                     ? chest.members
                     : pickupsSince(chest.members, chest.feed, startMs - 90 * 60_000);
 
@@ -417,7 +420,7 @@ export const SplitChest = memo(function SplitChest({
                     deaths,
                     resolutions: chest.resolutions,
                 },
-                language,
+                language, tolerance,
             );
             if (cancelled) return;
 
@@ -457,7 +460,7 @@ export const SplitChest = memo(function SplitChest({
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [hasLog, raw, selection, invalidCustomRange, chest, sessionEndMs, deaths, language, es]);
+    }, [hasLog, raw, pages, selection, invalidCustomRange, chest, sessionEndMs, deaths, language, es, tolerance]);
 
     function handleMarkLoss(item: AuditItemRecord) {
         setNotice("");
@@ -766,7 +769,21 @@ export const SplitChest = memo(function SplitChest({
                             {pages}
                         </span>
                     )}
-                    {warning && <span role="status">{warning}</span>}
+                    <label className="flex items-center gap-2 text-xs">
+                        {es ? "Tolerancia" : "Tolerance"}
+                        <select className="rounded bg-zinc-900 p-1" value={tolerance}
+                            onChange={event => setTolerance(Number(event.target.value))}>
+                            <option value={60}>±1 min</option>
+                            <option value={90}>±90 s</option>
+                            <option value={120}>±2 min</option>
+                        </select>
+                    </label>
+                    {report && <span>{es ? "Entregado / esperado" : "Delivered / expected"} · {deliveryLabel(report.items, es)}</span>}
+                    {report?.matched && <span>
+                        {es ? "En ventana" : "In window"} · {report.matched.temporal}
+                        {" · "}Residual · {report.matched.residual}
+                    </span>}
+                    {warning && <span role="alert">{warning}</span>}
                     <textarea
                         id="chest-log-textarea"
                         ref={paste}
@@ -1091,6 +1108,7 @@ export const SplitChest = memo(function SplitChest({
                                                                     {row.name}
                                                                 </strong>
 
+                                                                <span className="text-xs">{deliveryLabel(row.items, es)}</span>
                                                                 {isAlert ? (
                                                                     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] font-medium tabular-nums">
                                                                         {row.missing > 0 && (
@@ -1306,7 +1324,7 @@ export const SplitChest = memo(function SplitChest({
                     key={selected.key}
                     row={selected}
                     language={language}
-                    status={statuses[selected.status][es ? 0 : 1]}
+                    status={deliveryLabel(selected.items, es) || statuses[selected.status][es ? 0 : 1]}
                     tone={statuses[selected.status][2]}
                     context={context}
                     catalog={catalog}

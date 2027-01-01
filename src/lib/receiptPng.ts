@@ -27,6 +27,12 @@ async function renderWebReceipt(data: SplitReceiptData, language: Language): Pro
     const layout = computeReceiptLayoutFromData(data, language);
     const spec = receiptSpec(data, language);
     const canvas = document.createElement("canvas");
+    const minBody = 235 + Math.ceil(spec.summary.length / 3) * 70 + 75;
+    if (layout.bodyY < minBody) {
+        layout.height += minBody - layout.bodyY;
+        layout.bodyY = minBody;
+    }
+    if (!layout.rows) layout.height = layout.bodyY + 36;
     canvas.width = layout.width;
     canvas.height = layout.height;
     const context = canvas.getContext("2d");
@@ -88,7 +94,7 @@ async function renderWebReceipt(data: SplitReceiptData, language: Language): Pro
             summaryWidth - 32,
         );
         text(
-            formatSilver(Math.abs(entry.amount), language),
+            formatSilver(entry.amount, language),
             x + 16,
             y + 14,
             "700 19px 'Space Grotesk Variable', sans-serif",
@@ -97,10 +103,12 @@ async function renderWebReceipt(data: SplitReceiptData, language: Language): Pro
         );
     });
 
+    const totalLabel = spec.deposit ? (language === "es" ? "Gremio" : "Guild") :
+        (language === "es" ? "Total de pagos" : "Total payouts");
     text(
-        `${activityLabel(data.activity, language)} · ${formatSilver(data.players, language)} ${language === "es" ? "jugadores" : "players"}`,
+        `${totalLabel} · ${formatSilver(spec.total, language)} · ${activityLabel(data.activity, language)} · ${formatSilver(data.players, language)} ${language === "es" ? "jugadores" : "players"}`,
         edge,
-        layout.bodyY - 30,
+        layout.bodyY - (layout.rows ? layout.rowHeight + 8 : 20),
         "600 20px 'Space Grotesk Variable', sans-serif",
         "#f2f3f7",
     );
@@ -188,9 +196,10 @@ export async function downloadReceiptPng(data: SplitReceiptData, language: Langu
 export async function copyReceiptImage(data: SplitReceiptData, language: Language) {
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") return false;
     // Start the clipboard operation within the original gesture (WebKitGTK).
-    const blob = exportReceipt(data, language, false).then(
-        bytes => new Blob([new Uint8Array(bytes)], { type: "image/png" }),
-    );
+    const blob = isTauriRuntime()
+        ? exportReceipt(data, language, false).then(bytes => new Blob([new Uint8Array(bytes)], { type: "image/png" }))
+        : renderWebReceipt(data, language).then(({ png }) =>
+            new Blob([Uint8Array.from(atob(png), char => char.charCodeAt(0))], { type: "image/png" }));
     try {
         await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
         return true;

@@ -19,7 +19,7 @@ import {
 import { Activity, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadReceiptBackground, saveReceiptBackground, type ReceiptBackgroundPref } from "../lib/bannerCatalog";
 import { activityLabel, formatSilver, TEXT } from "../lib/i18n";
-import { ACTIVITIES, addUnnamedPlayers, buildInitialRoster, guildDepositOnly, PRESETS } from "../lib/presets";
+import { ACTIVITIES, addUnnamedPlayers, buildInitialRoster, guildDepositOnly, loadGuildPresets, saveGuildPreset, splitPot, type SplitCost, PRESETS } from "../lib/presets";
 import { preloadBannerGallery } from "../lib/profileShowcase";
 import { downloadReceiptPng } from "../lib/receiptPng";
 import {
@@ -129,7 +129,12 @@ const noBonus: RoleBonus = { kind: "percent", bps: 0 };
 const roleIcons = { member: User, caller: Crown, scout: Eye, excluded: UserMinus };
 const roles: SplitParticipantRole[] = ["member", "caller", "scout", "excluded"];
 
-function Percentage({ value, label, onChange }: { value: number; label: string; onChange: (value: number) => void }) {
+function Percentage({ value, label, onChange, max = 100 }: {
+    value: number;
+    label: string;
+    onChange: (value: number) => void;
+    max?: number;
+}) {
     const [draft, setDraft] = useState<string | null>(null);
     return (
         <input
@@ -144,7 +149,7 @@ function Percentage({ value, label, onChange }: { value: number; label: string; 
                 const raw = event.target.value;
                 if (!/^\d{0,3}([.,]\d{0,2})?$/.test(raw)) return;
                 const next = Number(raw.replace(",", ".")) || 0;
-                if (next > 100) return;
+                if (next > max) return;
                 setDraft(raw);
                 onChange(next);
             }}
@@ -366,10 +371,20 @@ function StudioDraft({
     const roleLabel = (role: SplitParticipantRole) => participantRoleLabel(role, language);
     const cta = studioActivity === "zvz";
     const availableRoles = cta ? roles.filter(role => role !== "scout") : roles;
-    const [chestSilver, setChestSilver] = useState(initialChestSilver);
-    const [fromSession, setFromSession] = useState(initialChestSilver > 0 && chest.members.length > 0);
-    const [fixedCosts, setFixedCosts] = useState(0);
-    const netPot = Math.max(0, chestSilver - fixedCosts);
+    const [sale, setSale] = useState<number | null>(null);
+    const [costs, setCosts] = useState<SplitCost[]>([]);
+    const { gross: chestSilver, fixedCosts, valid: validPot, netPot } = splitPot(initialChestSilver, sale, costs);
+    const [customPresets, setCustomPresets] = useState(loadGuildPresets);
+    const [presetName, setPresetName] = useState("");
+    function changePreset(name: string, bps: number | null) {
+        try {
+            setCustomPresets(saveGuildPreset(customPresets, name, bps));
+            setPresetName("");
+            setNotice("");
+        } catch {
+            setNotice(es ? "No se pudo guardar el preset local." : "Unable to save the local preset.");
+        }
+    }
     const costsLabel = es ? "Gastos / costos fijos" : "Fixed costs";
     const [bankRepair, setBankRepair] = useState(0);
     const [advancedOpen, setAdvancedOpen] = useState<boolean>();
@@ -379,6 +394,7 @@ function StudioDraft({
         if (next === studioActivity) return;
         const defaults = PRESETS[next];
         setStudioActivity(next);
+        setPresetName("");
         setTax({ kind: "percent", bps: defaults.reserveBps });
         setAdvancedOpen(undefined);
         setAddRole("member");
@@ -452,7 +468,7 @@ function StudioDraft({
     const copyingPayout = useRef(false);
     const calculation = useMemo(
         () => ({}),
-        [language, server, guildName, contentTitle, objectives, chestSilver, fixedCosts],
+        [language, server, guildName, contentTitle, objectives, chestSilver, costs, sale],
     );
     const included = guildOnly ? roster.length : roster.filter(p => p.role !== "excluded").length;
     const canCalculate = guildOnly || included > 0;
@@ -507,7 +523,7 @@ function StudioDraft({
                       role: row.role,
                       pay_mode: {
                           kind: "weighted_share",
-                          weight_bps: 10_000,
+                          weight_bps: row.weightBps ?? 10_000,
                           minutes_played: 1,
                       },
                       fines:
@@ -546,15 +562,15 @@ function StudioDraft({
     useEffect(() => {
         if (!canCalculate) return;
         if (
-            ![chestSilver, fixedCosts, bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)
+            !validPot || ![bankRepair, fixedTax].every(value => Number.isSafeInteger(value) && value >= 0)
         ) {
             setResponse({
                 calculation,
                 input,
                 missingPlayers,
                 error: es
-                    ? "Revisa los importes de plata. El reparto necesita números enteros dentro del límite."
-                    : "Check the silver amounts. The split requires whole numbers within range.",
+                    ? "Usa importes enteros. Los gastos fijos no pueden superar el bote bruto."
+                    : "Use whole amounts. Fixed costs cannot exceed the gross pot.",
             });
             return;
         }
@@ -572,16 +588,22 @@ function StudioDraft({
         let active = true;
         function toReceipt(result: SplitResult): SplitReceiptData {
             if (
+                fixedCosts + result.expenses_total_silver + result.total_guild_silver +
+                    result.payouts.reduce((sum, p) => sum + p.net_payout_silver, 0) !== chestSilver ||
                 result.payouts.length !== input.participants.length ||
                 result.payouts.some(
                     (p, i) =>
                         p.player_name !== roster[i]?.name ||
                         !Number.isSafeInteger(p.net_payout_silver) ||
-                        p.net_payout_silver < 0,
+                        p.net_payout_silver < 0 || (p.role === "excluded" && p.net_payout_silver !== 0),
                 )
             ) {
                 throw new Error(es ? "Revisa los jugadores y los pagos." : "Check players and payouts.");
             }
+            // The native PNG shows a base amount. With weights this is one 100% share.
+            const totalWeight = result.payouts.reduce((sum, p) =>
+                sum + (p.role === "member" || p.role === "caller" ? p.weight_bps : 0), 0);
+            const base = totalWeight ? Number(BigInt(result.weighted_pool_silver) * 10000n / BigInt(totalWeight)) : 0;
             return {
                 folioId: generateFolioId(recordId),
                 guildOnly,
@@ -598,6 +620,9 @@ function StudioDraft({
                 missingPlayers,
                 repairsOrder,
                 gross: chestSilver,
+                edited: sale !== null,
+                costs,
+                guildBps: tax.kind === "percent" ? tax.bps : undefined,
                 fixedCosts,
                 repair: result.expenses_total_silver - fixedTax,
                 guildTax: result.guild_tax_silver + fixedTax,
@@ -612,13 +637,14 @@ function StudioDraft({
                 scoutsTotalSilver: result.scout_bonus_silver,
                 perScoutSilver: result.per_scout_bonus_silver,
                 distributable: result.total_players_payout_silver,
-                perPerson: result.base_per_person_silver,
+                perPerson: Number.isSafeInteger(base) ? base : result.base_per_person_silver,
                 fineDestination: result.fine_destination === "guild_fund" ? "guild_bank" : "redistribute",
                 totalPenaltiesSilver: result.fines_collected_silver,
                 penaltiesToGuildBank: result.fines_to_guild_silver,
                 penaltiesRedistributed: result.fines_redistributed_silver,
                 participants: result.payouts.map((p, i) => ({
                     name: p.player_name,
+                    weightBps: p.role === "excluded" || p.role === "scout" ? undefined : roster[i].weightBps,
                     role: p.role,
                     basePayout: p.base_payout_silver,
                     roleBonusSilver: p.role_bonus_silver,
@@ -657,6 +683,7 @@ function StudioDraft({
         bankRepair,
         chestSilver,
         fixedCosts,
+        validPot, sale, costs, tax,
         netPot,
         language,
         es,
@@ -789,7 +816,7 @@ function StudioDraft({
     function update(id: string, patch: Partial<SplitParticipantInputRow>) {
         setRoster(roster.map(row => (row.id === id ? { ...row, ...patch } : row)));
     }
-    const grossLabel = es ? "Total del cofre" : "Gross chest silver";
+    const grossLabel = es ? "Valor real vendido" : "Actual sale price";
     function autoSplit() {
         setRoster(buildInitialRoster(roster.map(row => row.name)));
         setBankRepair(0);
@@ -1013,58 +1040,76 @@ function StudioDraft({
                                             2. {t.splitPot}
                                         </h2>
                                         <span className="text-[11px]">
-                                            {fromSession
-                                                ? sample
-                                                    ? t.localSample
-                                                    : t.splitFromSession
-                                                : t.splitManual}
+                                            {sale !== null ? grossLabel : sample ? t.localSample : es ? "Estimado" : "Estimated"}
                                         </span>
                                     </div>
-                                    <Money
-                                        language={language}
-                                        value={chestSilver}
-                                        label={grossLabel}
-                                        hero
-                                        onChange={value => {
-                                            setChestSilver(value);
-                                            setFromSession(false);
-                                        }}
-                                    />
-                                    <label className={field}>
-                                        {costsLabel}
-                                        <Money
-                                            language={language}
-                                            label={costsLabel}
-                                            value={fixedCosts}
-                                            onChange={setFixedCosts}
-                                        />
-                                    </label>
+                                    <Money language={language} value={chestSilver} label={grossLabel} hero onChange={setSale} />
+                                    <button type="button" className="text-left text-xs text-sapphire disabled:text-zinc-400"
+                                        disabled={sale === null} onClick={() => setSale(null)}>
+                                        {es ? "Volver al estimado" : "Restore estimate"} · {formatSilver(initialChestSilver, language)}
+                                    </button>
                                 </div>
                             </div>
-                            {preset.objectives && (
-                                <div
-                                    className="mt-4 flex flex-wrap items-center gap-x-5 border-t border-white/10 pt-2"
-                                    role="group"
-                                    aria-label={t.splitDestination}
-                                >
-                                    {([10_000, 0] as const).map(bps => (
-                                        <button
-                                            key={bps}
-                                            type="button"
-                                            aria-pressed={guildOnly === Boolean(bps)}
-                                            className="border-b border-transparent py-2 text-[13px] font-medium text-zinc-400 hover:text-white aria-pressed:border-sapphire aria-pressed:text-sapphire"
-                                            onClick={() => setTax({ kind: "percent", bps })}
-                                        >
-                                            {bps ? t.presetBank : t.presetEqual}
-                                        </button>
-                                    ))}
-                                    {guildOnly && (
-                                        <span className="ml-auto text-xs text-zinc-300">
-                                            {t.participantsTitle} · {included}
-                                        </span>
-                                    )}
+                            <div className="mt-4 space-y-2 text-sm">
+                                <div className="flex flex-wrap justify-between gap-2">
+                                    <span>{costsLabel} · {formatSilver(fixedCosts, language)}</span>
+                                    <button type="button" className="text-sapphire"
+                                        onClick={() => setCosts([...costs, { label: "", amount: 0 }])}>
+                                        {es ? "+ Añadir gasto" : "+ Add expense"}
+                                    </button>
                                 </div>
-                            )}
+                                {costs.map((cost, i) => (
+                                    <div key={i} className="grid grid-cols-[1fr_1fr_auto] items-center gap-2">
+                                        <input className="wl-input min-w-0 p-2" value={cost.label} maxLength={40}
+                                            aria-label={(es ? "Concepto " : "Expense name ") + (i + 1)}
+                                            placeholder={es ? "Reparaciones, consumibles…" : "Repairs, food…"}
+                                            onChange={event => setCosts(costs.map(c => c === cost ? { ...c, label: event.target.value } : c))} />
+                                        <Money language={language} label={cost.label || costsLabel + " " + (i + 1)}
+                                            value={cost.amount}
+                                            onChange={amount => setCosts(costs.map(c => c === cost ? { ...c, amount } : c))} />
+                                        <button type="button" aria-label={(es ? "Eliminar gasto " : "Remove expense ") + (i + 1)}
+                                            onClick={() => setCosts(costs.filter(c => c !== cost))}><Trash2 size={16} /></button>
+                                    </div>
+                                ))}
+                                {costs.length > 0 && <p role="status" className={validPot ? "text-zinc-300" : "text-crimson"}>
+                                    {validPot ? (es ? "Bote neto · " : "Net pot · ") + formatSilver(netPot, language)
+                                        : es ? "Los gastos superan el bote." : "Expenses exceed the pot."}
+                                </p>}
+                            </div>
+                            <div
+                                className="mt-4 flex flex-wrap items-center gap-x-5 border-t border-white/10 pt-2"
+                                role="group"
+                                aria-label={t.splitDestination}
+                            >
+                                {([10_000, 0] as const).map(bps => (
+                                    <button
+                                        key={bps}
+                                        type="button"
+                                        aria-pressed={tax.kind === "percent" && tax.bps === bps}
+                                        className="border-b border-transparent py-2 text-[13px] font-medium text-zinc-400 hover:text-white aria-pressed:border-sapphire aria-pressed:text-sapphire"
+                                        onClick={() => setTax({ kind: "percent", bps })}
+                                    >
+                                        {bps ? t.presetBank : t.presetEqual}
+                                    </button>
+                                ))}
+                                {guildOnly && (
+                                    <span className="ml-auto text-xs text-zinc-300">
+                                        {t.participantsTitle} · {included}
+                                    </span>
+                                )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-xs">
+                                {customPresets.map(row => (
+                                    <div key={row.name} className="flex items-center gap-1">
+                                        <button type="button" className="rounded bg-white/10 p-2"
+                                            onClick={() => { setTax({ kind: "percent", bps: row.bps }); setPresetName(row.name); setAdvancedOpen(true); }}>
+                                            {row.name} · {row.bps / 100}%
+                                        </button>
+                                        <button type="button" aria-label={(es ? "Eliminar " : "Delete ") + row.name}
+                                            onClick={() => changePreset(row.name, null)}><Trash2 size={14} /></button>
+                                    </div>
+                                ))}
+                            </div>
                             <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                                 <button
                                     type="button"
@@ -1192,6 +1237,18 @@ function StudioDraft({
                                             {taxLabel}
                                         </span>
                                         <Amount language={language} label={taxLabel} value={tax} onChange={setTax} />
+                                        {tax.kind === "percent" && (
+                                            <div className="flex gap-2 text-xs">
+                                                <input className="wl-input min-w-0 grow rounded p-2" maxLength={32}
+                                                    value={presetName} onChange={event => setPresetName(event.target.value)}
+                                                    placeholder={es ? "Nombre del preset" : "Preset name"} />
+                                                <button type="button" disabled={!presetName.trim()} className="text-sapphire disabled:text-zinc-500"
+                                                    onClick={() => changePreset(presetName, tax.bps)}>
+                                                    {customPresets.some(row => row.name.toLowerCase() === presetName.trim().toLowerCase())
+                                                        ? es ? "Actualizar" : "Update" : es ? "Guardar" : "Save"}
+                                                </button>
+                                            </div>
+                                        )}
                                         {(worldBoss || studioActivity === "zvz") && (
                                             <p className="text-[11.5px] leading-snug font-normal text-zinc-400">
                                                 {t.presetReserveHelp}
@@ -1486,6 +1543,16 @@ function StudioDraft({
                                                             <Trash2 size={14} />
                                                         </button>
                                                     </div>
+                                                    {p.role !== "excluded" && p.role !== "scout" && (
+                                                        <label className="flex items-center gap-2 px-2 pb-2 text-xs text-zinc-300">
+                                                            {es ? "Peso relativo" : "Relative weight"}
+                                                            <span className="w-20 rounded border border-white/15">
+                                                                <Percentage max={999.99} label={(es ? "Peso de " : "Weight of ") + p.name}
+                                                                    value={(p.weightBps ?? 10000) / 100}
+                                                                    onChange={value => update(p.id, { weightBps: Math.round(value * 100) })} />
+                                                            </span>%
+                                                        </label>
+                                                    )}
                                                     {advanced && p.role !== "excluded" && deductBags && (
                                                         <label className="flex items-center justify-between gap-2 px-2 pb-3 text-xs text-zinc-300">
                                                             {t.boundPerPlayer}

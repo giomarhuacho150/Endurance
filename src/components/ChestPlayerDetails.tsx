@@ -4,6 +4,7 @@ import { Check, Copy, Download, RotateCcw, X } from "lucide-react";
 import { itemSupportsQuality, lootIconLabel } from "../lib/albionItems";
 import type { AuditCardData } from "../lib/auditCard";
 import {
+  deliveryLabel,
   itemName,
   playerSummary,
   withdrawalLabel,
@@ -22,8 +23,7 @@ function itemSummary(item: AuditItemRecord, language: Language) {
   if (!item.quantity_looted && item.quantity_missing && item.quantity_withdrawn)
     return withdrawalLabel(item.quantity_missing, language);
   return [
-    item.quantity_looted && t.homeSourcePickup + " ×" + item.quantity_looted,
-    item.quantity_deposited && t.auditDeposited + " ×" + item.quantity_deposited,
+    deliveryLabel([item], language === "es"),
     item.quantity_withdrawn && t.auditWithdrawnLabel + " ×" + item.quantity_withdrawn,
     item.quantity_resolved && t.auditReturnedLabel + " ×" + item.quantity_resolved,
     item.quantity_lost_on_death && t.chestLostCombat + " ×" + item.quantity_lost_on_death,
@@ -200,10 +200,6 @@ export function ChestPlayerDetails({
         <LootList language={language} items={items} className="min-h-0 flex-1 divide-y divide-white/[0.08] overflow-y-auto overscroll-contain px-6">
           {({ missing, record, detail }, i) => {
             const item = card.items[i];
-            const deposited = record && record.quantity_deposited > 0 &&
-              (!record.quantity_looted || record.quantity_looted === record.quantity_deposited) &&
-              !record.quantity_withdrawn && !record.quantity_resolved &&
-              !record.quantity_lost_on_death && !record.quantity_missing;
             return (
               <li key={i} className="flex items-center gap-4 py-4">
                 <AlbionItemIcon
@@ -225,7 +221,7 @@ export function ChestPlayerDetails({
                     )}
                   </div>
                   <p title={item.detail} className={"mt-1 text-[13.5px] leading-relaxed wrap-anywhere " + (missing ? "text-rose-200" : "text-zinc-300")}>
-                    {deposited ? TEXT[language].auditDeposited + " ×" + formatSilver(record.quantity_deposited, language) : detail}
+                    {detail}
                   </p>
                 </div>
                 {record && ((missing && record.quantity_looted > 0) || record.quantity_lost_on_death > 0) && (

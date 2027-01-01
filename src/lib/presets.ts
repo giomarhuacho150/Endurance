@@ -60,3 +60,39 @@ export function addUnnamedPlayers(
   }
   return roster.concat(buildInitialRoster(names).map((row) => ({ ...row, role })));
 }
+
+export type GuildPreset = { name: string; bps: number };
+const presetKey = "endurance.split.guild-presets.v1";
+
+export function loadGuildPresets(): GuildPreset[] {
+  try {
+    const rows = JSON.parse(localStorage.getItem(presetKey) ?? "[]");
+    return Array.isArray(rows) ? rows.filter(row =>
+      typeof row?.name === "string" && row.name.trim() && Number.isInteger(row.bps) &&
+      row.bps >= 0 && row.bps <= 10000) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveGuildPreset(rows: GuildPreset[], name: string, bps: number | null) {
+  name = name.trim();
+  if (!name || (bps !== null && (!Number.isInteger(bps) || bps < 0 || bps > 10000))) {
+    throw new RangeError("Invalid guild preset");
+  }
+  const next = rows.filter(row => row.name.toLowerCase() !== name.toLowerCase());
+  if (bps !== null) next.push({ name, bps });
+  localStorage.setItem(presetKey, JSON.stringify(next));
+  return next;
+}
+
+export type SplitCost = { label: string; amount: number };
+
+export function splitPot(estimate: number, sale: number | null, costs: SplitCost[]) {
+  const gross = sale ?? estimate;
+  const fixedCosts = costs.reduce((total, cost) => total + cost.amount, 0);
+  const valid = [gross, fixedCosts, ...costs.map(cost => cost.amount)].every(
+    value => Number.isSafeInteger(value) && value >= 0,
+  ) && fixedCosts <= gross;
+  return { gross, fixedCosts, valid, netPot: valid ? gross - fixedCosts : 0 };
+}

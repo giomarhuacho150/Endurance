@@ -1,3 +1,5 @@
+import { reconcileChest } from "./chestMatch.ts";
+import { depositLog } from "./chestLog.ts";
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import type {
     ActivityProfile,
@@ -123,11 +125,14 @@ export const api = {
     importGuildProfileJson: (rawJson: string, setActive: boolean) =>
         invoke<GuildProfile>("import_guild_profile_json", { rawJson, setActive }),
 
-    parseChestLog: (raw: string, timeFilter?: ChestTimeFilter | null) =>
-        invoke<ChestParseResult>("cmd_parse_chest_log", {
-            raw,
+    parseChestLog: async (raw: string, timeFilter?: ChestTimeFilter | null) => {
+        const log = depositLog(raw, isTauriRuntime());
+        const result = await invoke<ChestParseResult>("cmd_parse_chest_log", {
+            raw: log.raw,
             timeFilter: timeFilter ?? null,
-        }),
+        });
+        return { ...result, warnings: [...log.warnings, ...result.warnings] };
+    },
 
     parseExternalLootLog: (raw: string, callerSource: string) =>
         invoke<ExternalLootParseResult>("cmd_parse_external_loot_log", {
@@ -137,7 +142,13 @@ export const api = {
 
     parseGuildMembers: (raw: string) => invoke<GuildMemberEntry[]>("cmd_parse_guild_members", { raw }),
 
-    runAudit: (input: AuditInput) => invoke<AuditReport>("cmd_run_audit", { input }),
+    runAudit: async (input: AuditInput) => {
+        if (!isTauriRuntime()) return invokeWeb<AuditReport>("cmd_run_audit", { input });
+        const events = input.caller_batches.flatMap(batch => batch.events);
+        const { allocated, matched } = reconcileChest(events, input.chest_entries, input.tolerance_secs);
+        const report = await invoke<AuditReport>("cmd_run_audit", { input: { ...input, chest_entries: allocated } });
+        return { ...report, matched };
+    },
 
     exportAudit: (report: AuditReport, title: string, language: Language) =>
         invoke<AuditExportResponse>("cmd_export_audit", { report, title, language }),

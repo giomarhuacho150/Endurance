@@ -1,3 +1,4 @@
+import { chestItem } from "./chestLog.ts";
 import { auditKey } from "./chestReview.ts";
 import { api } from "./tauri.ts";
 import type { ReceiptMissingPlayer } from "./splitReceipt.ts";
@@ -67,18 +68,11 @@ export function auditPendingReturns(
   return Array.from(returns.values());
 }
 
-// The catalog can append " .3" for display. Albion logs carry enchantment
-// in a separate column, as does the audit engine's identity key.
-function baseName(name: string, enchantment: number) {
-  return enchantment && name.endsWith(" ." + enchantment)
-    ? name.slice(0, -3)
-    : name;
-}
-
 export async function reviewPartyChest(
   parsed: ChestParseResult,
   { members, deaths, resolutions, guild }: PartyAuditSource,
   language: Language,
+  tolerance = 120,
 ) {
   if (!parsed.entries.length) return undefined;
   const source = language === "es" ? "En vivo" : "Live";
@@ -86,12 +80,34 @@ export async function reviewPartyChest(
   // Pages can be copied in either language, including without a header.
   // Use only exact, unambiguous aliases supplied by the live capture.
   const aliases = new Map<string, string | null>();
+  const aliasKey = (player: string, name: string, level: number) =>
+    JSON.stringify([auditKey(player ?? ""), auditKey(name), level]);
+  const liveItem = (item: LiveCombatPlayer["looted_items"][number]) =>
+    chestItem((spanish ? item.name_es : item.name_en) || item.name_en || item.name_es || item.item_id,
+      item.enchantment || Number(item.item_id?.match(/@(\d)$/)?.[1] ?? 0));
   for (const member of members) {
     for (const item of member.looted_items) {
-      const target = baseName(spanish ? item.name_es : item.name_en, item.enchantment);
-      for (const name of [item.name_en, item.name_es]) {
-        const key = auditKey(baseName(name, item.enchantment));
-        if (key && target) aliases.set(key, aliases.has(key) && aliases.get(key) !== target ? null : target);
+      const target = liveItem(item);
+      const tier = item.item_id?.match(/^T[1-8]/i)?.[0];
+      for (const raw of [item.name_en, item.name_es, item.item_id]) {
+        if (!raw) continue;
+        const name = chestItem(raw, target.enchantment).item_name;
+        const bare = name.replace(/^T[1-8]\s+/i, "").replace(/\s+T[1-8]$/i, "");
+        const variants = new Set([name, bare]);
+        if (tier) {
+          const short = bare.replace(/^(adept|expert|master|grandmaster|elder)['’]s\s+/i, "")
+            .replace(/ del (iniciado|adepto|experto|maestro|gran maestro|anciano)$/i, "");
+          for (const label of [bare, short]) {
+            variants.add(tier + " " + label);
+            variants.add(label + " " + tier);
+          }
+        }
+        for (const variant of variants) {
+          for (const owner of [member.player_name, ""]) {
+            const key = aliasKey(owner, variant, target.enchantment);
+            aliases.set(key, aliases.has(key) && aliases.get(key) !== target.item_name ? null : target.item_name);
+          }
+        }
       }
     }
   }
@@ -103,11 +119,7 @@ export async function reviewPartyChest(
       timestamp: item.timestamp_utc,
       epoch_secs: null,
       item_id: item.item_id,
-      item_name: baseName(
-        spanish ? item.name_es : item.name_en,
-        item.enchantment,
-      ),
-      enchantment: item.enchantment,
+      ...liveItem(item),
       quality: item.quality,
       quantity: item.quantity,
       estimated_value: item.estimated_unit_value,
@@ -118,14 +130,16 @@ export async function reviewPartyChest(
   return api.runAudit({
     caller_batches: events.length ? [{ caller_name: source, events }] : [],
     chest_entries: parsed.entries.map(entry => {
-      const name = baseName(entry.item_name, entry.enchantment);
-      return { ...entry, item_name: aliases.get(auditKey(name)) ?? name };
+      const item = chestItem(entry.item_name, entry.enchantment);
+      const name = aliases.get(aliasKey(entry.player, item.item_name, item.enchantment));
+      return { ...entry, ...item, item_name: name ?? item.item_name };
     }),
     death_losses: deaths,
     resolutions,
     guild_members: guild,
     price_overrides: {},
     dedupe_window_secs: 5,
+    tolerance_secs: tolerance,
   });
 }
 

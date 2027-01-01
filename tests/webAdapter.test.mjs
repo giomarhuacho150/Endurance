@@ -499,10 +499,10 @@ test("web chest parser accepts TSV and CSV and audit computes deposited and pend
             dedupe_window_secs: 5,
         },
     });
-    assert.equal(report.items[0].quantity_deposited, 7);
-    assert.equal(report.items[0].quantity_missing, 3);
-    assert.equal(report.players[0].total_missing, 3);
-    assert.equal(report.total_estimated_missing_silver, 1500);
+    assert.equal(report.items[0].quantity_deposited, 8);
+    assert.equal(report.items[0].quantity_missing, 2);
+    assert.equal(report.players[0].total_missing, 2);
+    assert.equal(report.total_estimated_missing_silver, 1000);
 });
 
 test("web crafting calculator returns a complete profit report", () => {
